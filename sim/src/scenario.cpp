@@ -333,10 +333,10 @@ SimulationScenario make_default_scenario() {
     s.adaptive_control.max_control_step_per_sec = 0.08;
     s.adaptive_control.cooldown_after_rescue_s = 20.0;
 
-    s.basal_rate_scale = 8.0;
+    s.basal_rate_scale = 2.0;
     s.plant_growth_scale = 0.18;
     s.max_age_seconds = 160.0;
-    s.starting_energy_fraction = 0.40;
+    s.starting_energy_fraction = 0.70;
     s.motor_blend = 0.0;
     s.brain_foraging = true;
     s.asexual_fallback = true;
