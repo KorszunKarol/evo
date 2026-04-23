@@ -312,12 +312,19 @@ namespace {
 evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                                      const evolution::genome::GenomeT& b,
                                      const ReproConfig& config,
-                                     std::uint64_t seed) noexcept {
+                                     std::uint64_t seed,
+                                     float fitness_a,
+                                     float fitness_b) noexcept {
     Pcg32 rng(seed ^ 0xC6BC279692B5CC83ULL);
 
-    // Determine fitter parent (prefer higher energy/lifespan proxy via generation)
-    const evolution::genome::GenomeT& fitter = (a.generation <= b.generation) ? a : b;
-    const evolution::genome::GenomeT& other = (a.generation <= b.generation) ? b : a;
+    // Determine fitter parent using fitness proxy when available.
+    // When both fitness values are zero (unknown), fall back to random choice
+    // to avoid biasing toward older genomes.
+    const bool a_is_fitter = (fitness_a > 0.0f || fitness_b > 0.0f)
+                                 ? (fitness_a >= fitness_b)
+                                 : (rng.next_unit() < 0.5);
+    const evolution::genome::GenomeT& fitter = a_is_fitter ? a : b;
+    const evolution::genome::GenomeT& other = a_is_fitter ? b : a;
 
     evolution::genome::GenomeT child{};
     child.version = std::max(a.version, b.version);
@@ -630,8 +637,6 @@ double compatibility_distance(const evolution::genome::Genome& a,
 [[nodiscard]] evolution::genome::GenomeT CreateBasePlantGenome(
     std::uint64_t seed,
     std::uint8_t species_type) {
-    Pcg32 rng(seed);
-
     const double growth_rates[] = {2.0, 1.5, 2.5, 1.0, 2.0};
     const double max_energies[] = {20.0, 25.0, 15.0, 18.0, 22.0};
     const double seed_intervals[] = {20.0, 30.0, 15.0, 40.0, 22.0};
@@ -659,10 +664,9 @@ double compatibility_distance(const evolution::genome::Genome& a,
     traits.seed_min_energy = min_energy;
     traits.seed_cost = seed_cost;
 
-    GenomeStorage storage;
-    const GenomeId genome_id = storage.insert(std::move(genome));
-
-    spdlog::trace("created base plant genome: id={} species={}", genome_id, idx);
+    spdlog::trace("created base plant genome: species={} seed={}",
+                  static_cast<int>(idx),
+                  seed);
 
     return genome;
 }

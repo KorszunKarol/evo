@@ -7,8 +7,24 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\\..')).Path
-$buildPath = Join-Path $repoRoot $BuildDir
+$repoRootRaw = (Resolve-Path (Join-Path $PSScriptRoot '..\\..')).Path
+$repoRoot = [System.IO.Path]::GetFullPath(($repoRootRaw -replace '^[^:]+::', ''))
+
+function Resolve-BuildPath {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$BuildDir
+    )
+    if ([System.IO.Path]::IsPathRooted($BuildDir)) {
+        return $BuildDir
+    }
+    if ($RepoRoot -like '\\*') {
+        return (Join-Path (Join-Path $env:LOCALAPPDATA 'evolution-build') $BuildDir)
+    }
+    return (Join-Path $RepoRoot $BuildDir)
+}
+
+$buildPath = Resolve-BuildPath -RepoRoot $repoRoot -BuildDir $BuildDir
 
 function Get-VsInstallPath {
     $pf = [Environment]::GetFolderPath('ProgramFilesX86')
@@ -48,6 +64,25 @@ function Get-CMakeGenerator {
     return ($line -split '=', 2)[1]
 }
 
+function Stop-TargetProcesses {
+    param([Parameter(Mandatory = $true)][string[]]$Targets)
+    $processNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($target in $Targets) {
+        switch ($target) {
+            'render_client' { [void]$processNames.Add('render_client') }
+            'sim_app' { [void]$processNames.Add('sim_app') }
+            default { }
+        }
+    }
+    foreach ($name in $processNames) {
+        $running = Get-Process -Name $name -ErrorAction SilentlyContinue
+        if ($running) {
+            Write-Host "Stopping running process: $name"
+            $running | Stop-Process -Force
+        }
+    }
+}
+
 Write-Host "== Build (Windows) =="
 Write-Host "BuildDir: $buildPath"
 Write-Host "Targets: $($Targets -join ', ')"
@@ -55,6 +90,7 @@ Write-Host "Configuration: $Configuration"
 
 $generator = Get-CMakeGenerator -BuildPath $buildPath
 Write-Host "Generator: $generator"
+Stop-TargetProcesses -Targets $Targets
 
 if ($generator -eq 'NMake Makefiles') {
     $vsDevCmd = Get-VsDevCmdPath

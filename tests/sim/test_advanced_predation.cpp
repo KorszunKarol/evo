@@ -1,9 +1,13 @@
 #include <gtest/gtest.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/feeding_system.h"
+#include "evolution/sim/frame_ai_state.h"
+#include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/simulation_context.h"
+#include "evolution/sim/simulation_world.h"
 
 using namespace evolution::sim;
 
@@ -16,7 +20,7 @@ entt::entity spawn_predator(entt::registry& registry, const Vec3& pos) {
     registry.emplace<FeedingIntent>(e, FeedingIntent{.request_eat = true, .reach = 1.6, .rate = 20.0});
     registry.emplace<DietComponent>(e, DietComponent{DietType::Carnivore});
     registry.emplace<CarnivoreTag>(e);
-    registry.emplace<ActuationComponent>(e, ActuationComponent{.attack = true});
+    registry.emplace<ActuationComponent>(e, ActuationComponent{});
     registry.emplace<CombatComponent>(e,
                                       CombatComponent{.attack_cooldown = 0.5,
                                                       .attack_timer = 0.0,
@@ -42,19 +46,28 @@ entt::entity spawn_prey(entt::registry& registry, const Vec3& pos, double health
     return e;
 }
 
+void refresh_spatial_state(entt::registry& registry, SimulationWorld* world = nullptr) {
+    DerivedStateRefreshSystem refresh;
+    SimulationContext context(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, world);
+    refresh.tick(context);
+}
+
 }  // namespace
 
 TEST(AdvancedPredation, DealsDamageAndAppliesCooldown) {
     entt::registry registry;
-    registry.ctx().emplace<CreatureSpatialIndex>(2.0);
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
 
     const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
     const entt::entity prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 20.0);
 
-    registry.ctx().get<CreatureSpatialIndex>().rebuild(registry);
+    refresh_spatial_state(registry, &world);
 
     FeedingSystem system;
-    SimulationContext context(registry, 0.1, 0.0);
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+    context.decisions().get_or_create(predator).attack = true;
     system.tick(context);
 
     const auto& prey_health = registry.get<HealthComponent>(prey);
@@ -67,34 +80,41 @@ TEST(AdvancedPredation, DealsDamageAndAppliesCooldown) {
 
 TEST(AdvancedPredation, KillTransfersEnergyAndDestroysPrey) {
     entt::registry registry;
-    registry.ctx().emplace<CreatureSpatialIndex>(2.0);
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
 
     const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
     const entt::entity prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 1.0);
 
     const double predator_energy_before = registry.get<MetabolismComponent>(predator).energy;
 
-    registry.ctx().get<CreatureSpatialIndex>().rebuild(registry);
+    refresh_spatial_state(registry, &world);
 
     FeedingSystem system;
-    SimulationContext context(registry, 0.2, 0.0);
+    FrameCommandBuffer commands;
+    SimulationContext context(
+        registry, 0.2, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    context.decisions().get_or_create(predator).attack = true;
     system.tick(context);
 
+    EXPECT_TRUE(registry.valid(prey));
+    commands.apply(registry);
     EXPECT_FALSE(registry.valid(prey));
     EXPECT_GT(registry.get<MetabolismComponent>(predator).energy, predator_energy_before);
 }
 
 TEST(AdvancedPredation, CarnivoreDoesNotAttackCarnivore) {
     entt::registry registry;
-    registry.ctx().emplace<CreatureSpatialIndex>(2.0);
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
 
     const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
     const entt::entity other_carnivore = spawn_predator(registry, Vec3{1.0, 0.0, 0.0});
 
-    registry.ctx().get<CreatureSpatialIndex>().rebuild(registry);
+    refresh_spatial_state(registry, &world);
 
     FeedingSystem system;
-    SimulationContext context(registry, 0.1, 0.0);
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
     system.tick(context);
 
     const auto& combat = registry.get<CombatComponent>(predator);

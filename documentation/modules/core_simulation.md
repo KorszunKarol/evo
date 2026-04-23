@@ -2,293 +2,363 @@
 
 ## Overview
 
-The core simulation module provides the foundational infrastructure for the entire evolution system. It manages the simulation lifecycle, system execution, and provides the primary interfaces for interacting with the simulation.
+The core simulation module provides the foundational infrastructure for the evolution system. It manages the simulation lifecycle, frame-phased system execution, deferred command buffers, and per-tick AI state (perception/decision caches). Systems are organized into 13 ordered `FramePhase` stages, with barriers that apply deferred commands between phases to avoid mid-frame mutation hazards.
 
 ## Files
 
+### Headers
+
 - `sim/include/evolution/sim/simulation_app.h`
-- `sim/src/simulation_app.cpp`
 - `sim/include/evolution/sim/scheduler.h`
-- `sim/src/scheduler.cpp`
 - `sim/include/evolution/sim/simulation_context.h`
+- `sim/include/evolution/sim/frame_command_buffer.h`
+- `sim/include/evolution/sim/frame_ai_state.h`
+- `sim/include/evolution/sim/simulation_world.h`
 - `sim/include/evolution/sim/metabolism_system.h`
-- `sim/src/metabolism_system.cpp`
 - `sim/include/evolution/sim/fitness_update_system.h`
-- `sim/src/fitness_update_system.cpp`
 - `sim/include/evolution/sim/stats_system.h`
-- `sim/src/stats_system.cpp`
 - `sim/include/evolution/sim/brain_inference_system.h`
-- `sim/src/brain_inference_system.cpp`
 - `sim/include/evolution/sim/motor_system.h`
+- `sim/include/evolution/sim/environment/soil_system.h`
+- `sim/include/evolution/sim/environment/feeding_system.h`
+- `sim/include/evolution/sim/perception/vision_system.h`
+- `sim/include/evolution/sim/lifecycle_update_system.h`
+- `sim/include/evolution/sim/reproduction_system.h`
+- `sim/include/evolution/sim/physics_system.h`
+- `sim/include/evolution/sim/derived_state_refresh_system.h`
+- `sim/include/evolution/sim/species_index_system.h`
+- `sim/include/evolution/sim/adaptive_control_system.h`
+- `sim/include/evolution/sim/telemetry_system.h`
+
+### Sources
+
+- `sim/src/simulation_app.cpp`
+- `sim/src/scheduler.cpp`
+- `sim/src/simulation_world.cpp`
+- `sim/src/metabolism_system.cpp`
+- `sim/src/fitness_update_system.cpp`
+- `sim/src/stats_system.cpp`
+- `sim/src/brain_inference_system.cpp`
 - `sim/src/motor_system.cpp`
+- `sim/src/environment/soil_system.cpp`
+- `sim/src/environment/feeding_system.cpp`
+- `sim/src/perception/vision_system.cpp`
+- `sim/src/lifecycle_update_system.cpp`
+- `sim/src/reproduction_system.cpp`
+- `sim/src/physics_system.cpp`
+- `sim/src/derived_state_refresh_system.cpp`
+- `sim/src/species_index_system.cpp`
+- `sim/src/adaptive_control_system.cpp`
+- `sim/src/telemetry/telemetry_system.cpp`
 
 ## Classes
 
 ### SimulationApp
 
-**Purpose**: High-level façade managing simulation lifecycle and systems.
+**Purpose**: High-level facade managing simulation lifecycle, world state, and system execution.
 
 **Responsibilities**:
-- Owns the ECS registry
-- Manages simulation time progression
-- Orchestrates system execution
-- Provides access to simulation state
+- Owns the ECS registry, `Scheduler`, and `SimulationWorld`
+- Manages simulation time progression via `fixed_dt` increments
+- Orchestrates frame-phased system execution through `begin_tick()` / `end_tick()`
+- Implements `IWorldTime` interface for time queries
 
 **Public API**:
 
 ```cpp
-// Construction
-explicit SimulationApp(SimulationConfig config = {});
+struct SimulationConfig {
+    double fixed_dt{1.0 / 60.0};
+};
 
-// Execution
-void tick();                                    // Single timestep
-void run_for_steps(std::size_t steps);         // Multiple timesteps
-
-// Accessors
-[[nodiscard]] entt::registry& registry();     // Mutable registry access
-[[nodiscard]] Scheduler& scheduler();          // System management
-[[nodiscard]] double simulation_time() const;  // Current sim time
-[[nodiscard]] double fixed_dt() const;        // Timestep duration
+class SimulationApp : public IWorldTime {
+public:
+    explicit SimulationApp(SimulationConfig config = {});
+    void tick();
+    void run_for_steps(std::size_t steps);
+    [[nodiscard]] entt::registry& registry();
+    [[nodiscard]] Scheduler& scheduler();
+    [[nodiscard]] Scheduler& pipeline();
+    [[nodiscard]] SimulationWorld& world() noexcept;
+    [[nodiscard]] const SimulationWorld& world() const noexcept;
+    [[nodiscard]] double simulation_time() const noexcept override;
+    [[nodiscard]] double fixed_dt() const noexcept override;
+    [[nodiscard]] std::size_t tick_count() const noexcept override;
+};
 ```
-
-**Parameters**:
-
-- `SimulationConfig config`:
-  - `double fixed_dt`: Fixed timestep in seconds (default: 1/60.0)
-  - Used during construction only
-  - No validation performed (caller responsible for positive values)
-
-**Returns**:
-
-- `registry()`: Reference to internal `entt::registry` instance
-  - Lifetime: Valid for lifetime of `SimulationApp`
-  - Thread safety: Not thread-safe
-  - Modifications: Direct component access allowed
-
-- `scheduler()`: Reference to internal `Scheduler` instance
-  - Lifetime: Valid for lifetime of `SimulationApp`
-  - Thread safety: Not thread-safe
-  - Usage: Register systems during setup phase
-
-- `simulation_time()`: Current accumulated simulation time
-  - Type: `double` (seconds)
-  - Range: [0, ∞)
-  - Precision: Double precision floating point
-  - Updates: Incremented by `fixed_dt` each tick
-
-- `fixed_dt()`: Configured timestep duration
-  - Type: `double` (seconds)
-  - Immutable: Set at construction, never changes
-  - Typical values: 1/60.0 (60 Hz), 1/120.0 (120 Hz)
 
 **State Management**:
 
-- `registry_`: Owned `entt::registry` instance
-  - Lifetime: Created at construction, destroyed at destruction
-  - Thread safety: Not thread-safe
-  - Access: Via `registry()` accessor
-
-- `scheduler_`: Owned `Scheduler` instance
-  - Lifetime: Created at construction, destroyed at destruction
-  - Thread safety: Not thread-safe
-  - Access: Via `scheduler()` accessor
-
-- `fixed_dt_`: Timestep duration
-  - Set from `config.fixed_dt` at construction
-  - Never modified after construction
-
-- `simulation_time_`: Accumulated time
-  - Initialized to 0.0
-  - Incremented by `fixed_dt_` each `end_tick()`
-
-- `tick_count_`: Total ticks executed
-  - Initialized to 0
-  - Incremented each `end_tick()`
+| Field | Type | Description |
+|---|---|---|
+| `registry_` | `entt::registry` | Owned ECS registry |
+| `scheduler_` | `Scheduler` | Owned system scheduler with staged execution |
+| `world_` | `SimulationWorld` | Owned world state |
+| `fixed_dt_` | `double` | Timestep duration, set from config, immutable after construction |
+| `simulation_time_` | `double` | Accumulated time, incremented each `end_tick()` |
+| `tick_count_` | `std::size_t` | Total ticks executed, incremented each `end_tick()` |
 
 **Lifecycle**:
 
-1. **Construction**: Initialize registry, scheduler, time counters
-2. **Setup Phase**: Register systems via `scheduler().add_system()`
+1. **Construction**: Initialize registry, scheduler, world, time counters
+2. **Setup Phase**: Register systems via `scheduler().add_system(stage, system)`
 3. **Execution Phase**: Call `tick()` or `run_for_steps()` repeatedly
 4. **Destruction**: Automatic cleanup of all owned resources
 
-**Thread Safety**:
+`tick()` calls `begin_tick()`, iterates all 13 `FramePhase` stages via the scheduler (with command-buffer barriers between phases), then calls `end_tick()`. `scheduler()` and `pipeline()` return the same `Scheduler&` (alias).
 
-- **Not thread-safe**: All methods must be called from single thread
-- **Exception**: `fixed_dt()` is read-only and safe for concurrent reads
-- **Future**: Parallel tick execution planned for later milestones
+### FramePhase Enum
 
-**Error Handling**:
+**Purpose**: Defines the 13 ordered execution stages within each simulation tick. Systems are bucketed into these stages; deferred command buffers are flushed at specific barriers between phases.
 
-- No exceptions thrown by `SimulationApp` itself
-- Systems may throw exceptions (propagate to caller)
-- Registry operations may throw (EnTT exceptions)
+```cpp
+enum class FramePhase : std::size_t {
+    Bootstrap = 0,
+    WorldUpdate = 1,
+    ResolveWorld = 2,
+    CommitWorld = 3,
+    RefreshDerivedState = 4,
+    Decide = 5,
+    ResolveEcology = 6,
+    CommitEcology = 7,
+    Physics = 8,
+    RefreshPopulationState = 9,
+    ResolvePopulationControl = 10,
+    CommitPopulationControl = 11,
+    Accounting = 12,
+    Count = 13
+};
+```
 
-**Performance**:
+**Stage Descriptions**:
 
-- `tick()`: O(S) where S = number of registered systems
-- `run_for_steps(n)`: O(S × n)
-- Memory: O(E × C) where E = entities, C = average components
+| Phase | Systems | Purpose |
+|---|---|---|
+| **Bootstrap** (0) | *(none currently)* | One-time or per-tick bootstrap hooks |
+| **WorldUpdate** (1) | SoilSystem, PlantGrowthSystem | Advance world state (soil, plant growth) |
+| **ResolveWorld** (2) | PlantSeedingSystem, PlantCleanupSystem | Resolve pending world changes; **barrier**: apply deferred commands queued during WorldUpdate |
+| **CommitWorld** (3) | *(none currently)* | Finalize world mutations; **barrier**: apply remaining deferred commands |
+| **RefreshDerivedState** (4) | DerivedStateRefreshSystem, VisionSystem | Recompute derived/cached state and perception data |
+| **Decide** (5) | LifecycleUpdateSystem, BrainInferenceSystem | AI decision-making and neural inference |
+| **ResolveEcology** (6) | MotorSystem, FeedingSystem, MetabolismSystem, ReproductionSystem | Execute ecological interactions; **barrier**: apply deferred ecology commands |
+| **CommitEcology** (7) | *(none currently)* | Finalize ecology mutations; **barrier**: apply deferred ecology commands |
+| **Physics** (8) | PhysicsSystem | Physics simulation step |
+| **RefreshPopulationState** (9) | PopulationSystem (SnapshotOnly) | Snapshot current population metrics |
+| **ResolvePopulationControl** (10) | PopulationSystem (ControlOnly) | Apply population control decisions; **barrier**: apply population control commands |
+| **CommitPopulationControl** (11) | *(none currently)* | Finalize population control; **barrier**: apply final population commands |
+| **Accounting** (12) | DerivedStateRefreshSystem (SpatialAndPopulation), SpeciesIndexSystem, FitnessUpdateSystem, StatsSystem, AdaptiveControlSystem, TelemetrySystem | Telemetry, fitness, stats, and adaptive control |
+
+**Deferred Command Barriers**:
+
+Commands queued into `FrameCommandBuffer` during a phase are applied at the next barrier phase:
+
+- **ResolveWorld** (2): flush commands from WorldUpdate
+- **CommitWorld** (3): flush remaining deferred commands
+- **ResolveEcology** (6): flush deferred ecology commands
+- **CommitEcology** (7): flush deferred ecology commands
+- **ResolvePopulationControl** (10): flush population control commands
+- **CommitPopulationControl** (11): flush final population commands
 
 ### Scheduler
 
-**Purpose**: Manages ordered execution of registered systems.
-
-**Responsibilities**:
-- Store systems in stage + registration order
-- Execute systems sequentially each tick
-- Provide system management interface
+**Purpose**: Manages ordered execution of registered systems across `FramePhase` stages.
 
 **Public API**:
 
 ```cpp
-enum class SystemStage : std::size_t {
-    Bootstrap,
-    PrePhysics,
-    Ecology,
-    Physics,
-    Metrics,
-    PostTick,
-    Count
+class Scheduler {
+public:
+    using SystemStage = FramePhase;
+    void add_system(std::unique_ptr<ISystem> system);
+    void add_system(SystemStage stage, std::unique_ptr<ISystem> system);
+    void tick_systems(SimulationContext& context);
 };
-
-void add_system(std::unique_ptr<ISystem> system);
-void add_system(SystemStage stage, std::unique_ptr<ISystem> system);
-void tick_systems(SimulationContext& context);
 ```
 
-**Parameters**:
+**State**:
 
-- `add_system(std::unique_ptr<ISystem> system)`:
-  - **Input**: Ownership-transferring pointer to system instance
-  - **Precondition**: `system != nullptr`
-  - **Postcondition**: System added to default `Ecology` stage
-  - **Order**: Stage order then registration order
-  - **Thread safety**: Must be called during setup phase (single-threaded)
-
-- `add_system(SystemStage stage, std::unique_ptr<ISystem> system)`:
-  - **Input**: stage bucket + ownership-transferring system pointer
-  - **Precondition**: `system != nullptr`
-  - **Postcondition**: System added to selected stage
-  - **Order**: Stages execute in fixed order (`Bootstrap` → `PrePhysics` → `Ecology` → `Physics` → `Metrics` → `PostTick`)
-  - **Thread safety**: Must be called during setup phase (single-threaded)
-
-- `tick_systems(SimulationContext& context)`:
-  - **Input**: Reference to tick-scoped context
-  - **Precondition**: Context must reference valid registry
-  - **Postcondition**: All systems executed once
-  - **Order**: Sequential execution (no parallelism)
-  - **Thread safety**: Must be called from simulation thread
-
-**Returns**:
-
-- `add_system()`: `void` (no return value)
-- `tick_systems()`: `void` (no return value)
-
-**State Management**:
-
-- `staged_systems_`: stage-indexed vectors of `std::unique_ptr<ISystem>`
-  - Storage: Owns all registered systems
-  - Lifetime: Systems destroyed when scheduler destroyed
-  - Order: Preserves insertion order within each stage
-  - Capacity: Grows dynamically as systems added
+- `staged_systems_`: `std::array<std::vector<std::unique_ptr<ISystem>>, 13>` — stage-indexed buckets. Systems execute in registration order within each stage, and stages execute in numeric order.
 
 **Execution Model**:
 
 ```
-For each stage in fixed stage order:
-    For each system in stage:
-        1. Log system name (trace level)
-        2. Call system->tick(context)
-        3. Continue to next system
-```
-
-**Thread Safety**:
-
-- **Not thread-safe**: All methods require single-threaded access
-- **Setup phase**: `add_system()` called during initialization
-- **Execution phase**: `tick_systems()` called from simulation thread
-
-**Performance**:
-
-- `add_system()`: O(1) amortized (vector push_back)
-- `tick_systems()`: O(S) where S = number of systems
-- Memory: O(S) for system storage
-
-### SimulationContext
-
-**Purpose**: Bundles state passed to systems during a simulation tick.
-
-**Responsibilities**:
-- Provide read/write access to ECS registry
-- Expose immutable timing metadata
-- Scope tick-specific information
-
-**Public API**:
-
-```cpp
-// Construction
-SimulationContext(entt::registry& registry, double fixed_dt, double sim_time);
-
-// Accessors
-[[nodiscard]] entt::registry& registry();
-[[nodiscard]] const entt::registry& registry() const;
-[[nodiscard]] double fixed_dt() const;
-[[nodiscard]] double simulation_time() const;
+for phase in [0..12]:
+    update SimulationContext phase
+    for system in staged_systems_[phase]:
+        system->tick(context)
 ```
 
 **Parameters**:
 
-- Constructor:
-  - `entt::registry& registry`: Reference to ECS registry (must outlive context)
-  - `double fixed_dt`: Timestep duration in seconds
-  - `double sim_time`: Current simulation time in seconds
+- `add_system(std::unique_ptr<ISystem> system)`: Adds to default stage (implementation-defined).
+- `add_system(SystemStage stage, std::unique_ptr<ISystem> system)`: Adds to specified stage bucket. Ownership transfers to the scheduler.
+- `tick_systems(SimulationContext& context)`: Executes all systems across all stages sequentially.
 
-**Returns**:
+### ISystem Interface
 
-- `registry()`: Mutable registry reference
-  - Lifetime: Valid while context exists
-  - Thread safety: Not thread-safe
-  - Usage: Systems modify components via this reference
-
-- `registry() const`: Immutable registry reference
-  - Lifetime: Valid while context exists
-  - Thread safety: Read-only access (but registry itself not thread-safe)
-  - Usage: Systems read components via this reference
-
-- `fixed_dt()`: Timestep duration
-  - Type: `double` (seconds)
-  - Immutable: Never changes during context lifetime
-  - Usage: Systems use for time-based calculations
-
-- `simulation_time()`: Current simulation time
-  - Type: `double` (seconds)
-  - Immutable: Never changes during context lifetime
-  - Usage: Systems can timestamp events
-
-**Lifetime**:
-
-- Created: At start of each `SimulationApp::tick()`
-- Destroyed: At end of `SimulationApp::tick()`
-- Scope: Single tick execution only
-
-**Thread Safety**:
-
-- **Not thread-safe**: Context tied to single tick execution
-- **Registry access**: Not thread-safe (shared with other systems)
-- **Timing data**: Read-only, safe for concurrent reads (but context not shared)
-
-**Usage Pattern**:
+**Purpose**: Abstract interface all simulation systems must implement.
 
 ```cpp
-void MySystem::tick(SimulationContext& context) {
-    auto& registry = context.registry();
-    const double dt = context.fixed_dt();
-    const double time = context.simulation_time();
-    
-    // Use registry and timing info
-}
+class ISystem {
+public:
+    virtual ~ISystem() = default;
+    virtual void tick(SimulationContext& context) = 0;
+    virtual std::string_view name() const = 0;
+};
 ```
+
+- `tick(context)`: Called once per simulation tick. Systems read/write the registry and other context state.
+- `name()`: Returns a stable string identifier for logging and diagnostics.
+
+### SimulationContext
+
+**Purpose**: Bundles all per-tick state passed to systems — registry, timing, current phase, command buffer, world, perception cache, and decision buffer.
+
+**Public API**:
+
+```cpp
+class SimulationContext {
+public:
+    SimulationContext(entt::registry& registry, double fixed_dt, double sim_time);
+    SimulationContext(entt::registry& registry, double fixed_dt, double sim_time,
+                      std::size_t tick_count, FramePhase phase,
+                      FrameCommandBuffer* command_buffer, SimulationWorld* world = nullptr);
+
+    [[nodiscard]] entt::registry& registry();
+    [[nodiscard]] const entt::registry& registry() const;
+    [[nodiscard]] double fixed_dt() const;
+    [[nodiscard]] double simulation_time() const;
+    [[nodiscard]] std::size_t tick_count() const noexcept;
+    [[nodiscard]] FramePhase phase() const noexcept;
+    [[nodiscard]] FrameCommandBuffer& commands() noexcept;
+    [[nodiscard]] const FrameCommandBuffer& commands() const noexcept;
+    [[nodiscard]] SimulationWorld& world() noexcept;
+    [[nodiscard]] const SimulationWorld& world() const noexcept;
+    [[nodiscard]] PerceptionCache& perception() noexcept;
+    [[nodiscard]] const PerceptionCache& perception() const noexcept;
+    [[nodiscard]] DecisionBuffer& decisions() noexcept;
+    [[nodiscard]] const DecisionBuffer& decisions() const noexcept;
+    void set_phase(FramePhase phase) noexcept;
+    void prepare_caches();
+};
+```
+
+**Constructors**:
+
+- **Minimal**: Takes registry reference, `fixed_dt`, and `sim_time`. Used for testing or simple contexts.
+- **Full**: Takes all fields including `tick_count`, `phase`, `command_buffer` pointer, and optional `world` pointer. Used by `SimulationApp` during normal tick execution.
+
+**Key Accessors**:
+
+| Accessor | Returns | Notes |
+|---|---|---|
+| `registry()` | `entt::registry&` | Mutable access to ECS registry |
+| `fixed_dt()` | `double` | Timestep duration (immutable per tick) |
+| `simulation_time()` | `double` | Current accumulated time |
+| `tick_count()` | `std::size_t` | Monotonic tick counter |
+| `phase()` | `FramePhase` | Current execution phase |
+| `commands()` | `FrameCommandBuffer&` | Deferred command buffer for this tick |
+| `world()` | `SimulationWorld&` | World state |
+| `perception()` | `PerceptionCache&` | Entity-indexed perception snapshots |
+| `decisions()` | `DecisionBuffer&` | Entity-indexed decision snapshots |
+| `set_phase()` | `void` | Updates current phase (called by scheduler between stages) |
+| `prepare_caches()` | `void` | Pre-allocates/resizes perception and decision caches for current entity set |
+
+**Lifetime**: Created at the start of `SimulationApp::tick()`, destroyed at tick end.
+
+### FrameCommandBuffer
+
+**Purpose**: Buffers deferred mutations (spawns, destroys, arbitrary registry mutations) so that systems can schedule structural changes without invalidating mid-frame iteration. Applied at phase barriers.
+
+**Public API**:
+
+```cpp
+class FrameCommandBuffer {
+public:
+    using RegistryMutation = std::function<void(entt::registry&)>;
+    using DestroyCallback = std::function<void(entt::registry&, entt::entity)>;
+    using SpawnMaterializer = std::function<bool(entt::registry&, entt::entity)>;
+
+    explicit FrameCommandBuffer(entt::registry* immediate_registry = nullptr);
+    [[nodiscard]] bool deferred() const noexcept;
+    void queue_registry_mutation(RegistryMutation mutation);
+    void queue_destroy(entt::entity entity, DestroyCallback callback = {});
+    void queue_plant_spawn(SpawnMaterializer materialize);
+    void queue_creature_spawn(SpawnMaterializer materialize);
+    void apply(entt::registry& registry);
+    void clear();
+};
+```
+
+**Deferred vs Immediate Mode**:
+
+- **Deferred** (`immediate_registry == nullptr`): Commands are queued and only applied when `apply()` is called. This is the normal mode during simulation ticks.
+- **Immediate** (`immediate_registry != nullptr`): Commands execute directly against the registry. Useful for tests or non-phased contexts.
+
+`deferred()` returns `true` when in deferred mode.
+
+**Command Types**:
+
+| Method | Description |
+|---|---|
+| `queue_registry_mutation(mutation)` | Queue an arbitrary lambda that receives the registry |
+| `queue_destroy(entity, callback)` | Queue entity destruction with optional pre-destroy callback |
+| `queue_plant_spawn(materialize)` | Queue a plant spawn; materializer receives (registry, entity) and returns success |
+| `queue_creature_spawn(materialize)` | Queue a creature spawn; same signature as plant spawn |
+
+**Apply Order**:
+
+`apply(registry)` flushes queued commands in the order they were enqueued, then calls `clear()`. Systems should not assume a specific interleaving of mutation types — only FIFO ordering within each category.
+
+### PerceptionCache and DecisionBuffer
+
+**Purpose**: Per-entity caches that store AI perception data and brain decision outputs for the current tick. Allocated and sized via `SimulationContext::prepare_caches()`.
+
+**PerceptionSnapshot** (per entity):
+
+```cpp
+struct PerceptionSnapshot {
+    Vec3 heading_forward{1.0, 0.0, 0.0};
+    std::array<VisionRaySample, 64> vision_rays{};
+    std::array<double, 64 * 3> vision_buffer{};
+    std::uint32_t active_ray_count{0};
+    double contact_count_norm{0.0};
+    Vec3 contact_normal_sum{0.0, 0.0, 0.0};
+    double contact_force_norm{0.0};
+    bool threat_present{false};
+    Vec3 threat_direction{0.0, 0.0, 0.0};
+    entt::entity pursuit_target{entt::null};
+    double pursuit_distance_norm{0.0};
+    double pursuit_bearing{0.0};
+    double nearest_plant_bearing_rel{0.0};
+    double nearest_plant_dist_norm{1.0};
+    double plant_ray_fraction{0.0};
+    double nearest_prey_bearing_rel{0.0};
+    double nearest_prey_dist_norm{1.0};
+    double prey_ray_fraction{0.0};
+};
+```
+
+Captures vision ray results, contact normals, threat presence/direction, pursuit target, and nearest food/prey bearings. Written by `VisionSystem` and `DerivedStateRefreshSystem` during `RefreshDerivedState`, consumed by `BrainInferenceSystem` during `Decide`.
+
+**DecisionSnapshot** (per entity):
+
+```cpp
+struct DecisionSnapshot {
+    double impulse_x{0.0};
+    double impulse_z{0.0};
+    bool jump{false};
+    bool eat{false};
+    bool attack{false};
+    bool fresh_this_tick{false};
+};
+```
+
+Stores motor commands output by brain inference. Written by `BrainInferenceSystem`, consumed by `MotorSystem` and `FeedingSystem` during `ResolveEcology`.
+
+**Container types**:
+
+- `PerceptionCache`: Entity-indexed vector of `PerceptionSnapshot`
+- `DecisionBuffer`: Entity-indexed vector of `DecisionSnapshot`
 
 ### MetabolismSystem
 
@@ -311,41 +381,14 @@ void set_destroy_on_zero(bool enabled) noexcept;
 
 **Parameters**:
 
-- `destroy_on_zero` (constructor):
-  - Type: `bool`
-  - Meaning: Whether the system destroys entities when energy reaches zero
-  - Default: `true`
-  - Validation: None
+- `destroy_on_zero` (constructor): `bool`, default `true`. Whether to destroy entities when energy reaches zero.
+- `enabled` (`set_destroy_on_zero`): Toggle for depletion-driven destruction.
 
-- `context` (`tick`):
-  - Type: `SimulationContext&`
-  - Provides registry/timing data
-  - Precondition: Context references a live registry
+**Returns**: `name()` returns `"metabolism"`.
 
-- `enabled` (`set_destroy_on_zero`):
-  - Type: `bool`
-  - Meaning: Toggle for depletion-driven destruction
+**State**: `destroy_on_zero_` (policy flag), `recycle_bin_` (scratch buffer for batched destruction).
 
-**Returns**:
-
-- `name()` → `std::string_view` literal `"metabolism"`
-- Other functions return `void`
-
-**State Management**:
-
-- `destroy_on_zero_`: Current depletion policy
-- `recycle_bin_`: Scratch buffer holding depleted entities until destruction phase
-
-**Thread Safety**:
-
-- `tick()` mutates ECS state → not thread-safe
-- `set_destroy_on_zero()` should be invoked during setup
-- `name()` is safe for concurrent reads
-
-**Performance**:
-
-- `tick()` is O(N) with N = entities containing `MetabolismComponent`
-- Memory overhead: transient vector sized to worst-case depletion count
+**Performance**: O(N) where N = entities with `MetabolismComponent`.
 
 ### FitnessUpdateSystem
 
@@ -365,35 +408,13 @@ void tick(SimulationContext& context) override;
 [[nodiscard]] std::string_view name() const noexcept override;
 ```
 
-**Parameters**:
+**Returns**: `name()` returns `"fitness_update"`.
 
-- `weights` (constructor):
-  - Type: `FitnessWeights`
-  - Meaning: Weights applied to age, energy integral, and offspring count
-  - Default: `{0.2, 1.0, 5.0}`
+**State**: `weights_` — immutable coefficients for fitness computation.
 
-- `context` (`tick`):
-  - Type: `SimulationContext&`
-  - Provides registry and timing data
+**Execution Order**: Runs in the Accounting phase, after cleanup and before species indexing/reproduction.
 
-**Returns**:
-
-- `name()` → `std::string_view` literal `"fitness_update"`
-- Other functions return `void`
-
-**State Management**:
-
-- `weights_`: Immutable coefficients applied during fitness recompute
-
-**Execution Order**:
-
-- Should run after cleanup systems to avoid counting destroyed entities
-- Must precede species indexing, reproduction, and selection systems
-
-**Performance**:
-
-- `tick()` is O(N) with N = entities matching `{FitnessComponent, MetabolismComponent}`
-- No dynamic allocations
+**Performance**: O(N) where N = entities with `{FitnessComponent, MetabolismComponent}`.
 
 ### StatsSystem
 
@@ -415,271 +436,91 @@ void set_interval(double interval_seconds) noexcept;
 
 **Parameters**:
 
-- `interval_seconds` (constructor / setter):
-  - Type: `double`
-  - Meaning: Seconds between logs (`<= 0` → every tick)
-  - Default: `1.0`
-  - Validation: None
+- `interval_seconds`: Seconds between logs. `<= 0` logs every tick. Default `1.0`.
 
-- `context` (`tick`):
-  - Type: `SimulationContext&`
-  - Provides registry/timing metadata
+**Returns**: `name()` returns `"stats"`.
 
-**Returns**:
+**State**: `interval_` (cadence), `accumulator_` (elapsed since last log).
 
-- `name()` → `std::string_view` literal `"stats"`
-- `tick()`/`set_interval()` return `void`
-
-**State Management**:
-
-- `interval_`: Current logging cadence in seconds
-- `accumulator_`: Accumulated elapsed time since last log
-
-**Thread Safety**:
-
-- `tick()` reads registry → must stay on simulation thread
-- `set_interval()` should be invoked during setup
-- `name()` safe for concurrent reads
-
-**Performance**:
-
-- `tick()` is O(M) with M = entities carrying `MetabolismComponent`
-- Logging cost dominated by `spdlog::info`
-
-### BrainInferenceSystem
-
-**Purpose**: Executes neural controllers (MLP or NEAT) and writes actuation commands.
-
-**Responsibilities**:
-- Iterate entities with `BrainComponent` and `ActuationComponent`
-- Respect `update_rate_hz` (accumulate dt, skip frames when needed)
-- Dispatch to MLP or NEAT inference engines
-- Write normalized outputs to `ActuationComponent`
-
-**Public API**:
-
-```cpp
-explicit BrainInferenceSystem(genetics::GenomeStorage& storage) noexcept;
-void tick(SimulationContext& context) override;
-[[nodiscard]] std::string_view name() const override noexcept;
-```
-
-**Parameters**:
-
-- `storage` (constructor):
-  - Type: `genetics::GenomeStorage&`
-  - Meaning: Source of serialized genomes (must outlive system)
-  - Validation: None
-
-- `context` (`tick`):
-  - Type: `SimulationContext&`
-  - Provides registry/timing metadata
-
-**Returns**:
-
-- `name()` → `std::string_view` literal `"brain_inference"`
-- `tick()` returns `void`
-
-**State Management**:
-
-- `storage_`: Reference to genome storage
-- `neat_slots_`: Cached NEAT runtime instances (per-genome)
-- `input_buffer_`: Reusable input buffer for sensor values
-- `output_buffer_`: Reusable output buffer for brain outputs
-
-**Thread Safety**:
-
-- `tick()` mutates ECS state → not thread-safe
-- Constructor stores reference (must outlive system)
-- `name()` safe for concurrent reads
-
-**Performance**:
-
-- `tick()` is O(E × W) where E = active brains, W = weights/edges per brain
-- Update rate control skips evaluation when `accum < update_interval` (saves CPU)
-
-### MotorSystem
-
-**Purpose**: Converts brain actuation commands into physics impulses and charges metabolic cost.
-
-**Responsibilities**:
-- Read `ActuationComponent` commands
-- Apply forces to `KinematicsComponent.accumulated_force`
-- Deduct energy cost from `MetabolismComponent`
-- Reset actuation commands after application
-
-**Public API**:
-
-```cpp
-explicit MotorSystem(double impulse_scale = 150.0, double jump_impulse = 250.0) noexcept;
-void tick(SimulationContext& context) override;
-[[nodiscard]] std::string_view name() const override noexcept;
-```
-
-**Parameters**:
-
-- `impulse_scale` (constructor):
-  - Type: `double`
-  - Meaning: Baseline Newton force applied for unit actuation
-  - Default: `150.0`
-
-- `jump_impulse` (constructor):
-  - Type: `double`
-  - Meaning: Vertical impulse magnitude for jump command
-  - Default: `250.0`
-
-- `context` (`tick`):
-  - Type: `SimulationContext&`
-  - Provides registry and timestep
-
-**Returns**:
-
-- `name()` → `std::string_view` literal `"motor"`
-- `tick()` returns `void`
-
-**State Management**:
-
-- `impulse_scale_`: Force scaling coefficient
-- `jump_impulse_`: Jump impulse magnitude
-
-**Thread Safety**:
-
-- `tick()` mutates ECS state → not thread-safe
-- Constructor parameters immutable after construction
-- `name()` safe for concurrent reads
-
-**Performance**:
-
-- `tick()` is O(N) where N = entities with `ActuationComponent`
-- Force application is O(1) per entity
+**Performance**: O(M) where M = entities with `MetabolismComponent`; logging cost dominated by `spdlog::info`.
 
 ## Data Contracts
 
-### SimulationApp ↔ Scheduler
+### SimulationApp → Scheduler
 
-**Contract**: `SimulationApp` owns `Scheduler`, provides access via `scheduler()`.
-
-**Data Flow**:
-- Setup: `SimulationApp` → `Scheduler::add_system()` (system registration)
-- Execution: `SimulationApp::tick()` → `Scheduler::tick_systems()` (system execution)
-
-**Ownership**: `SimulationApp` owns `Scheduler` instance
-
-**Threading**: Both accessed from single simulation thread
-
-### SimulationApp ↔ SimulationContext
-
-**Contract**: `SimulationApp` creates `SimulationContext` each tick, passes to scheduler.
+**Contract**: `SimulationApp` owns `Scheduler`, provides access via `scheduler()` (aliased as `pipeline()`).
 
 **Data Flow**:
-- Creation: `SimulationApp::tick()` creates context with registry reference
-- Propagation: Context passed to `Scheduler::tick_systems()`
-- Distribution: Context passed to each `ISystem::tick()`
+- Setup: `SimulationApp` → `Scheduler::add_system(stage, system)`
+- Execution: `SimulationApp::tick()` iterates phases, calls `Scheduler::tick_systems(context)`
 
-**Lifetime**: Context created at tick start, destroyed at tick end
+### SimulationApp → SimulationContext
 
-**Registry Reference**: Context holds reference to `SimulationApp`'s registry
-
-### Scheduler ↔ ISystem
-
-**Contract**: `Scheduler` owns system instances, invokes `tick()` method.
+**Contract**: `SimulationApp` constructs a `SimulationContext` each tick with all required state and passes it through the scheduler to systems.
 
 **Data Flow**:
-- Registration: System passed to `Scheduler::add_system()` (ownership transfer)
-- Optional stage routing: `Scheduler::add_system(SystemStage, ...)`
-- Execution: `Scheduler::tick_systems()` calls `system->tick(context)`
+- `begin_tick()` creates `SimulationContext` with registry, timing, `FrameCommandBuffer`, `SimulationWorld`
+- Context phase is updated between stages via `set_phase()`
+- `end_tick()` destroys context
 
-**Ownership**: `Scheduler` owns all registered systems via `unique_ptr`
+### SimulationContext → FrameCommandBuffer
 
-**Interface**: Systems implement `ISystem` interface
+**Contract**: Systems queue deferred mutations via `context.commands()`. Barriers between phases call `commands().apply(registry)` to flush.
 
-### Systems ↔ Registry
+**Ownership**: `SimulationApp` owns the `FrameCommandBuffer`; `SimulationContext` holds a pointer.
 
-**Contract**: Systems access registry via `SimulationContext::registry()`.
+### SimulationContext → PerceptionCache / DecisionBuffer
 
-**Data Flow**:
-- Read: Systems query components via `registry.view<Components>()`
-- Write: Systems modify components via component references
+**Contract**: `prepare_caches()` sizes both caches to the current entity set. Vision/derived-state systems write perception; brain systems write decisions; motor/feeding systems consume decisions.
 
-**Access Pattern**: Systems use EnTT views for component iteration
+**Lifetime**: Caches are valid for the duration of a single tick.
 
-**Thread Safety**: Registry access not thread-safe (single-threaded execution)
+### Scheduler → ISystem
 
-### MetabolismSystem ↔ MetabolismComponent
+**Contract**: `Scheduler` owns system instances via `unique_ptr`, invokes `tick()` in stage order.
 
-**Contract**: MetabolismSystem reads and writes `MetabolismComponent` fields and may destroy entities.
+**Ownership**: `Scheduler` owns all registered systems.
+
+### Systems → Registry
+
+**Contract**: Systems access the ECS registry via `context.registry()` using EnTT views.
+
+**Access Pattern**: Systems use `registry.view<Components...>()` for iteration. Structural changes (create/destroy) must go through `FrameCommandBuffer` during phased execution.
+
+### MetabolismSystem → MetabolismComponent
 
 - **Read**: `energy`, `max_energy`, `basal_rate`
-- **Write**: `energy`
+- **Write**: `energy` (clamped to `[0, max_energy]`)
 - **Side Effects**: Optional `registry.destroy(entity)` when energy depleted
-- **Guarantees**: `energy` clamped to `[0, max_energy]` after each tick
 
-### StatsSystem ↔ Registry
-
-**Contract**: StatsSystem samples registry-level statistics and aggregates energy metrics.
+### StatsSystem → Registry
 
 - **Read**: `registry.alive()`, `MetabolismComponent::energy`
-- **Write**: None (read-only)
-- **Guarantees**: Logging skipped if no metabolic data is present
-
-### BrainInferenceSystem ↔ GenomeStorage
-
-**Contract**: BrainInferenceSystem reads genomes from storage to evaluate brains.
-
-- **Read**: `storage.get(genome_id)` → `const Genome*`
-- **Write**: None (read-only)
-- **Guarantees**: Genome pointer valid during evaluation
-
-### BrainInferenceSystem ↔ ActuationComponent
-
-**Contract**: BrainInferenceSystem writes actuation commands based on brain outputs.
-
-- **Read**: `BrainComponent` (update rate, accumulator)
-- **Write**: `ActuationComponent` (impulses, jump, eat)
-- **Guarantees**: Outputs clamped to valid ranges, commands reset after MotorSystem consumes
-
-### MotorSystem ↔ ActuationComponent
-
-**Contract**: MotorSystem consumes actuation commands and applies forces.
-
-- **Read**: `ActuationComponent` (impulses, jump, eat)
-- **Write**: `KinematicsComponent.accumulated_force`, `MetabolismComponent.energy`
-- **Side Effects**: Resets `ActuationComponent` to defaults after application
-- **Guarantees**: Forces applied deterministically, energy costs deducted
+- **Write**: None
 
 ## Dependencies
 
-### Internal Dependencies
+### Internal
 
-- `sim/components`: Component definitions
+- `sim/components`: Component definitions (MetabolismComponent, FitnessComponent, etc.)
 - `sim/systems`: System interfaces (`ISystem`)
+- `sim/environment`: SoilSystem, FeedingSystem
+- `sim/perception`: VisionSystem
+- `sim/telemetry`: TelemetrySystem
 
-### External Dependencies
+### External
 
-- **EnTT**: ECS framework (`entt::registry`)
+- **EnTT**: ECS framework (`entt::registry`, `entt::entity`)
 - **spdlog**: Logging (`spdlog::trace`, `spdlog::info`)
 - **genetics**: Genome storage and brain inference (via `sim_genetics` library)
 
-## Extension Points
+## Related Documentation
 
-### Adding Custom Systems
-
-1. Implement `ISystem` interface
-2. Register with `app.scheduler().add_system(std::make_unique<MySystem>())`
-3. Access components via `context.registry()`
-
-### Custom Tick Hooks
-
-Override `SimulationApp::begin_tick()` and `end_tick()` (currently private, could be made virtual)
-
-## Performance Considerations
-
-- **Registry access**: EnTT optimized for cache locality
-- **System execution**: Sequential (future: parallel execution)
-- **Context creation**: Minimal overhead (just reference storage)
-
-## Testing Strategy
-
-- **Unit tests**: Test `Scheduler` with mock systems
-- **Integration tests**: Test `SimulationApp` with real systems
-- **Performance tests**: Measure tick time with varying entity counts
+- [Brain Module](brain.md) — Brain inference and neural network details
+- [Components](components.md) — ECS component definitions
+- [Environment](environment.md) — Soil, feeding, and plant systems
+- [Physics System](physics_system.md) — Physics integration
+- [Reproduction](reproduction.md) — Reproduction lifecycle
+- [Scenario](scenario.md) — System registration and scenario configuration
+- [Species Index](species_index.md) — Species tracking and indexing
+- [Telemetry](telemetry.md) — Telemetry and adaptive control

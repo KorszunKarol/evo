@@ -14,14 +14,13 @@
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
 
 /**
  * @brief Species identifier type.
  */
-using SpeciesId = std::uint32_t;
-
 /**
  * @brief System that clusters genomes into species using compatibility distance.
  * @param None.

@@ -58,7 +58,7 @@ public:
             std::clamp(static_cast<int>(x / volume_->voxel_size()), 0, volume_->width() - 1);
         int iz =
             std::clamp(static_cast<int>(z / volume_->voxel_size()), 0, volume_->depth() - 1);
-        SoilVoxel& voxel = volume_->at(ix, 0, iz);
+        auto voxel = volume_->at(ix, 0, iz);
         voxel.nitrogen = static_cast<float>(
             std::max(0.0, static_cast<double>(voxel.nitrogen) - amount));
     }

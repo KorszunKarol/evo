@@ -23,7 +23,7 @@ public:
 
     FeedingSystem() noexcept : FeedingSystem(Tuning{}) {}
 
-    explicit FeedingSystem(Tuning tuning) noexcept
+    explicit FeedingSystem(const Tuning& tuning) noexcept
         : tuning_(tuning),
           debug_enabled_(tuning.enable_debug),
           debug_interval_s_(tuning.debug_interval_s) {}

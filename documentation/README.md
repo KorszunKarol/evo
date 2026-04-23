@@ -16,17 +16,17 @@
 
 ## Module Documentation
 
-- [Core Simulation Module](./modules/core_simulation.md) - SimulationApp, Scheduler, Context
+- [Core Simulation Module](./modules/core_simulation.md) - SimulationApp, Scheduler, SimulationContext, FrameCommandBuffer, FramePhase pipeline
 - [Physics System Module](./modules/physics_system.md) - PhysicsSystem, IPhysicsBackend, SimplePhysicsBackend
-- [Render Client Module](./modules/render_client.md) - OpenGL visualization client
-- [Components Module](./modules/components.md) - ECS component definitions
+- [Components Module](./modules/components.md) - All ECS component definitions (25+ components)
 - [Genome Module](./modules/genome.md) - Genome storage, operations, and RNG utilities
-- [Phenotype Module](./modules/phenotype.md) - Building ECS entities from genomes
-- [Brain Module](./modules/brain.md) - MLP and NEAT inference engines
-- [Telemetry Module](./modules/telemetry.md) - Event and rollup telemetry pipeline
-- [Reproduction Module](./modules/reproduction.md) - Mating, crossover, mutation system
-- [Species Index Module](./modules/species_index.md) - Species clustering system
-- [Scenario Module](./modules/scenario.md) - Simulation configuration and initialization
+- [Phenotype Module](./modules/phenotype.md) - Building ECS entities from genomes (20+ components)
+- [Brain Module](./modules/brain.md) - MLP/NEAT inference, modular brain, gating, 24+ inputs, 5 outputs
+- [Environment Module](./modules/environment.md) - Terrain, soil, plants, feeding, spatial indexes
+- [Telemetry Module](./modules/telemetry.md) - SQLite metrics, events, snapshots, timings, and typed emit API
+- [Reproduction Module](./modules/reproduction.md) - Mating, crossover, mutation, density-dependent reproduction
+- [Species Index Module](./modules/species_index.md) - Species clustering with periodic execution
+- [Scenario Module](./modules/scenario.md) - 13-stage system registration, 30+ config fields, presets
 
 ## API Reference
 
@@ -45,17 +45,26 @@
 - TransformComponent → [Components Module](./modules/components.md#transformcomponent)
 - KinematicsComponent → [Components Module](./modules/components.md#kinematicscomponent)
 - MetabolismComponent → [Components Module](./modules/components.md#metabolismcomponent)
+- BrainComponent → [Components Module](./modules/components.md#braincomponent)
+- LifecycleComponent → [Components Module](./modules/components.md#lifecyclecomponent)
+- VisionComponent → [Components Module](./modules/components.md#visioncomponent)
+- HealthComponent → [Components Module](./modules/components.md#healthcomponent)
 
 **By Class**:
 - SimulationApp → [Core Simulation Module](./modules/core_simulation.md#simulationapp)
 - Scheduler → [Core Simulation Module](./modules/core_simulation.md#scheduler)
+- SimulationContext → [Core Simulation Module](./modules/core_simulation.md#simulationcontext)
+- SimulationWorld → [Architecture Overview](./architecture/overview.md#simulationworld)
+- FrameCommandBuffer → [Core Simulation Module](./modules/core_simulation.md#framecommandbuffer)
 - PhysicsSystem → [Physics System Module](./modules/physics_system.md#physicssystem)
 - GenomeStorage → [Genome Module](./modules/genome.md#genomestorage)
 - PhenotypeBuilder → [Phenotype Module](./modules/phenotype.md#phenotypebuilder)
-- BrainInferenceSystem → [Core Simulation Module](./modules/core_simulation.md#braininferencesystem)
-- MotorSystem → [Core Simulation Module](./modules/core_simulation.md#motorsystem)
+- BrainInferenceSystem → [Brain Module](./modules/brain.md#braininferencesystem)
+- MotorSystem → [API Reference](./api/function_reference.md#motorsystem)
+- FeedingSystem → [Environment Module](./modules/environment.md#feedingsystem)
 - ReproductionSystem → [Reproduction Module](./modules/reproduction.md#reproductionsystem)
 - SpeciesIndexSystem → [Species Index Module](./modules/species_index.md#speciesindexsystem)
+- TelemetrySystem → [Telemetry Module](./modules/telemetry.md#telemetrysystem)
 - SimulationScenario → [Scenario Module](./modules/scenario.md#simulationscenario)
 
 **By Function**:
@@ -133,3 +142,4 @@ When adding new code:
 
 - [Project Health Template](./tools/project_health.md) - Standardized health checkpoint format
 - [Windows Native Runtime Workflow](./tools/windows_native_workflow.md) - Windows build/run path with WSL as secondary tooling environment
+- [Headless Quality Loop](./tools/headless_quality_loop.md) - No-GUI run→telemetry→proxy-gate workflow with artifact bundles

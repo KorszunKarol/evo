@@ -2,7 +2,7 @@
 
 ## Overview
 
-The brain module provides deterministic inference engines for MLP and NEAT neural networks. It supports feed-forward evaluation, recurrent state management (NEAT), and integration with the ECS actuation system.
+The brain module provides deterministic inference engines for MLP and NEAT neural networks within the ECS simulation. `BrainInferenceSystem` is the central system that assembles sensor inputs from `PerceptionCache`, evaluates neural networks (single brain or modular architecture with gating), optionally applies hardcoded foraging overrides, and writes decisions to `DecisionBuffer` and `ActuationComponent`.
 
 ## Files
 
@@ -92,7 +92,7 @@ class BrainNeat {
 public:
     explicit BrainNeat(const evolution::genome::NEAT& neat) noexcept;
     void Evaluate(std::span<const double> inputs, std::span<double> outputs) noexcept;
-    void Reset() noexcept;  // Clear recurrent state
+    void Reset() noexcept;
 };
 ```
 
@@ -146,75 +146,207 @@ public:
 
 ### BrainInferenceSystem
 
-**Purpose**: ECS system that executes brain inference for all entities.
-
-**Responsibilities**:
-- Iterate entities with `BrainComponent` and `ActuationComponent`
-- Respect `update_rate_hz` (accumulate dt, skip frames)
-- Dispatch to MLP or NEAT engines based on brain kind
-- Write outputs to `ActuationComponent`
+**Purpose**: ECS system that assembles sensor inputs, evaluates neural networks (single or modular with gating), applies hardcoded foraging overrides, and writes decisions to both `DecisionBuffer` and `ActuationComponent`.
 
 **Public API**:
 
 ```cpp
 class BrainInferenceSystem final : public ISystem {
 public:
-    explicit BrainInferenceSystem(genetics::GenomeStorage& storage) noexcept;
+    explicit BrainInferenceSystem(genetics::GenomeStorage& storage,
+                                  bool enable_hardcoded_foraging = true) noexcept;
     void tick(SimulationContext& context) override;
     [[nodiscard]] std::string_view name() const noexcept override;
 };
 ```
 
-**Parameters**:
+**Constructor**:
 
-- `BrainInferenceSystem(storage)`:
-  - **Input**: Reference to genome storage (must outlive system)
-  - **Complexity**: O(1)
-  - **Side Effects**: None (stores reference)
+- `BrainInferenceSystem(storage, enable_hardcoded_foraging)`:
+  - `storage`: Reference to `GenomeStorage` (must outlive system)
+  - `enable_hardcoded_foraging`: When true, herbivores with high hunger get steering toward nearest plant (default: `true`)
 
-- `tick(context)`:
-  - **Input**: Simulation context (registry, dt, time)
-  - **Returns**: `void`
-  - **Complexity**: O(E × W) where E = active brains, W = weights/edges per brain
-  - **Side Effects**: Updates `ActuationComponent` and `BrainComponent.accum`
+**Private Members**:
+
+- `storage_`: Reference to genome storage
+- `enable_hardcoded_foraging_`: Toggle for hardcoded foraging override
+- `neat_runtimes_`: `unordered_map<NeatKey, BrainNeat>` — cached NEAT runtimes keyed by `(genome_id, module_index)`
+- `input_buffer_`, `output_buffer_`, `context_buffer_`, `gating_buffer_`, `module_buffer_`: Reusable scratch buffers
+
+**NEAT Runtime Caching**:
+
+- Key: `(genome_id << 32) | module_index` (uint64_t)
+- Each `BrainNeat` instance maintains recurrent state across ticks
+- Looked up or created on first evaluation via `fetch_neat_runtime()`
 
 **Execution Flow**:
 
-1. Iterate entities with `BrainComponent` + `ActuationComponent`
+1. Iterate entities with `BrainComponent`
 2. For each entity:
-   - Accumulate `dt` into `BrainComponent.accum`
-   - If `accum >= update_interval`:
-     - Read sensors (energy, age, velocity, ground contact, etc.)
-     - Get genome from storage
-     - Dispatch to `BrainMlp::Evaluate()` or `BrainNeat::Evaluate()`
-     - Write outputs to `ActuationComponent`
-     - Reset `accum` to `0.0`
-   - Otherwise: Increment `update_skip` counter
+   - Read `PerceptionSnapshot` from `context.perception()` (indexed by entity)
+   - Read `MemoryComponent` from registry
+   - Assemble `input_buffer_` from sensor groups (see Sensor Input Groups below)
+   - Retrieve genome from `GenomeStorage`
+   - If genome has `modules` array → evaluate modular architecture (see Modular Brain Architecture)
+   - Else → evaluate single brain (`MLP` via `BrainMlp::Evaluate` or `NEAT` via cached `BrainNeat`)
+   - Apply hardcoded foraging override if eligible (see Hardcoded Foraging Override)
+   - Write outputs to `DecisionSnapshot` via `context.decisions().get_or_create(entity)`
+   - Write outputs to `ActuationComponent` (legacy/debug path)
 
-**Sensor Inputs** (normalized):
+## Sensor Input Groups
 
-- `energy_frac`: `energy / max_energy` (clamped to `[0, 1]`)
-- `age_frac`: `age / max_age` (clamped to `[0, 1]`)
-- `vertical_speed`: `velocity.y / max_speed` (clamped to `[-1, 1]`)
-- `on_ground`: `1.0` if ground contact, `0.0` otherwise
-- `ground_slope_mag`: Slope magnitude `[0, 1]`
-- `nearest_plant_dist`: Distance to nearest plant (normalized, capped)
-- `nearest_plant_dir_xz`: Direction to plant `(cos(θ), sin(θ))`
+Inputs are written sequentially to `input_buffer_` in this order:
 
-**Output Mapping**:
+| # | Group | Features | Description |
+|---|-------|----------|-------------|
+| 1 | Proprioception | 8 | Internal body state: `energy_frac`, `hunger_signal`, `age_frac`, `speed_norm`, `slope`, `soil_factor`, `density`, `on_ground` |
+| 2 | Contact Sense | 4 | Physical contact data: `contact_count_norm`, `contact_normal.x`, `contact_normal.z`, `contact_force_norm` |
+| 3 | Threat | 1 | `threat_signal` (1.0 if threat present, 0.0 otherwise) |
+| 4 | Pursuit | 2 | `pursuit_distance_norm`, `pursuit_bearing` |
+| 5 | Vision | N×3 | Per active ray: `[distance_norm, hit_type_norm, hit_energy_frac]`; count = `active_ray_count × 3` |
+| 6 | Aggregate Context | 6 | `nearest_plant_bearing_rel`, `nearest_plant_dist_norm`, `plant_ray_fraction`, `nearest_prey_bearing_rel`, `nearest_prey_dist_norm`, `prey_ray_fraction` |
+| 7 | Memory | 3 | `last_feed_bearing`, `ticks_since_feed / 1000`, `last_threat_bearing` |
 
-- `outputs[0]` → `ActuationComponent.impulse_x` (clamped to `[-1, 1]`)
-- `outputs[1]` → `ActuationComponent.impulse_z` (clamped to `[-1, 1]`)
-- `outputs[2]` → `ActuationComponent.jump` (threshold `> 0.5`)
-- `outputs[3]` → `ActuationComponent.eat` (threshold `> 0.5`)
+**Total fixed inputs**: 8 + 4 + 1 + 2 + 6 + 3 = 24
 
-**State Management**:
+**Total with vision**: 24 + (`active_ray_count` × 3)
 
-- `neat_slots_`: `std::vector<NeatSlot>` - Cached NEAT runtime instances
-- `input_buffer_`: `std::vector<double>` - Reusable input buffer
-- `output_buffer_`: `std::vector<double>` - Reusable output buffer
+### Feature Details
 
-**Thread Safety**: Not thread-safe; operates on mutable ECS state.
+**Proprioception (8 features)**:
+
+| Feature | Formula | Range |
+|---------|---------|-------|
+| `energy_frac` | `energy / max_energy` | [0, 1] |
+| `hunger_signal` | `1.0 - energy_frac` | [0, 1] |
+| `age_frac` | `lifecycle.age / lifecycle.max_stage_age` | [0, 1] |
+| `speed_norm` | `sqrt(vx² + vz²) / 12.0` | [0, 1] |
+| `slope` | terrain slope magnitude | [0, 1] |
+| `soil_factor` | soil nutrient fraction | [0, 1] |
+| `density` | `registry.alive() / 250.0` | [0, 1] |
+| `on_ground` | 1.0 if within 0.2m of ground, else 0.0 | {0, 1} |
+
+**Contact Sense (4 features)**: Populated from `PerceptionSnapshot`.
+
+| Feature | Description | Range |
+|---------|-------------|-------|
+| `contact_count_norm` | Normalized contact count | [0, 1] |
+| `contact_normal.x` | Contact normal X component (clamped) | [-1, 1] |
+| `contact_normal.z` | Contact normal Z component (clamped) | [-1, 1] |
+| `contact_force_norm` | Normalized contact force | [0, 1] |
+
+**Threat (1 feature)**: Binary threat presence from `PerceptionSnapshot`.
+
+**Pursuit (2 features)**: Target pursuit data from `PerceptionSnapshot`.
+
+**Vision (variable)**: Raw ray-cast data from `PerceptionSnapshot.vision_buffer`. Each active ray contributes 3 values: distance, hit type, and hit energy — all normalized.
+
+**Aggregate Context (6 features)**: Pre-computed nearest-entity bearings and distances (heading-relative for bearings). Sourced from `PerceptionSnapshot`.
+
+**Memory (3 features)**: Sourced from `MemoryComponent` attached to the entity.
+
+| Feature | Formula | Range |
+|---------|---------|-------|
+| `last_feed_bearing` | Bearing of last feeding event | [-1, 1] |
+| `ticks_since_feed` | `ticks_since_feed / 1000` | [0, 1] |
+| `last_threat_bearing` | Bearing of last threat event | [-1, 1] |
+
+## Output Mapping
+
+The network (single brain or combined modular output) produces 5 values:
+
+| Index | Output | Mapping | Range/Threshold |
+|-------|--------|---------|-----------------|
+| 0 | `impulse_x` | Direct, clamped | [-1, 1] |
+| 1 | `impulse_z` | Direct, clamped | [-1, 1] |
+| 2 | `jump` | Threshold | > 0.5 → true |
+| 3 | `eat` | Threshold | > 0.5 → true |
+| 4 | `attack` | Threshold | > 0.5 → true |
+
+## Modular Brain Architecture
+
+When the genome contains a `modules` array, the brain uses a modular architecture with optional gating:
+
+### Module Evaluation
+
+1. Each module in the `modules` array is evaluated independently using the same `input_buffer_`
+2. Module kind can be `MLP` or `NEAT` independently
+3. Each module produces its own output vector (5 values)
+
+### Gating Network
+
+1. A separate `gating` network (if present) receives 6 context features from `context_buffer_`
+2. The gating network outputs one scalar gate value per module, clamped to [0, 1]
+3. Gate values weight each module's contribution to the final output
+
+### Output Combination
+
+```
+for each module m:
+    gate_value = gating_network_output[m]  (or 1.0 if no gating network)
+    for each output out:
+        adjusted = module_output[m][out] * bias/scale adjustments from plasticity
+        outputs[out] += gate_value * adjusted
+```
+
+### Plasticity
+
+Each module can have bias and scale adjustments computed from context features, allowing modules to specialize their responses based on the agent's current situation.
+
+### Fallback
+
+If the genome has no `modules` array, the system evaluates a single brain defined by `brain.kind` (either `MLP` or `NEAT`).
+
+## Hardcoded Foraging Override
+
+When all conditions are met:
+
+- `enable_hardcoded_foraging_` is `true`
+- `hunger_signal > 0.15`
+- Entity is an `Herbivore`
+
+The system overrides neural network outputs:
+
+1. Query `PlantSpatialIndex` for the nearest plant within `forage_radius`
+2. Compute steering direction toward the plant
+3. Blend impulse with `kSteerBlend = 0.7`: `impulse = lerp(network_impulse, plant_direction, 0.7)`
+4. Set `eat = true`
+
+This ensures herbivores can feed even before evolution discovers foraging behavior through neural networks.
+
+## Frame-Level AI State
+
+### PerceptionCache
+
+- **Type**: Entity-indexed `std::vector<PerceptionSnapshot>`
+- **Access**: `context.perception()`
+- **Populated by**: `VisionSystem`, `DerivedStateRefreshSystem`
+- **Contains**: Per-entity sensor data (vision rays, contacts, threats, pursuit, aggregate context)
+
+### DecisionBuffer
+
+- **Type**: Entity-indexed `std::vector<DecisionSnapshot>`
+- **Access**: `context.decisions()`
+- **Populated by**: `BrainInferenceSystem`
+- **Contains**: Per-entity actuation commands (impulse_x, impulse_z, jump, eat, attack)
+
+### PerceptionSnapshot
+
+Stores the complete sensory state for one entity:
+
+- `vision_buffer`: Raw ray-cast results (distance, hit_type, hit_energy per ray)
+- `active_ray_count`: Number of valid rays
+- Contact data (count, normal, force)
+- Threat signal
+- Pursuit data (distance, bearing)
+- Aggregate context (nearest plant/prey bearings, distances, ray fractions)
+
+### DecisionSnapshot
+
+Stores the decided actions for one entity:
+
+- `impulse_x`, `impulse_z`: Movement direction
+- `jump`, `eat`, `attack`: Boolean action flags
 
 ## Data Contracts
 
@@ -223,57 +355,93 @@ public:
 **Contract**: System reads genomes from storage.
 
 **Data Flow**:
-- `storage.get(genome_id)` → `const Genome*`
-- System reads brain definition from genome
+- `storage.get(genome_id)` → genome with brain definition and optional modules
+- System reads brain kind, MLP/NEAT parameters, module definitions, gating network
 
 **Guarantees**:
 - Genome pointer valid during evaluation
 - Storage not mutated during tick
 
-### BrainInferenceSystem ↔ ActuationComponent
+### BrainInferenceSystem ↔ PerceptionCache
 
-**Contract**: System writes actuation commands.
+**Contract**: System reads pre-computed sensor data.
 
 **Data Flow**:
-- Read: `BrainComponent` (update rate, accumulator)
-- Write: `ActuationComponent` (impulses, jump, eat)
+- `context.perception()[entity]` → `PerceptionSnapshot`
+- System reads contact, threat, pursuit, vision, and aggregate context data
+
+**Guarantees**:
+- Perception populated by `VisionSystem` and `DerivedStateRefreshSystem` before brain tick
+- Snapshot valid for the current frame
+
+### BrainInferenceSystem ↔ DecisionBuffer
+
+**Contract**: System writes neural network decisions.
+
+**Data Flow**:
+- `context.decisions().get_or_create(entity)` → `DecisionSnapshot`
+- System writes impulse and action decisions
+
+**Guarantees**:
+- Decision written once per entity per tick
+- Available to downstream systems (MotorSystem, etc.)
+
+### BrainInferenceSystem ↔ ActuationComponent
+
+**Contract**: System writes actuation commands (legacy/debug path).
+
+**Data Flow**:
+- `registry.try_get<ActuationComponent>(entity)` → optional component
+- If present, writes impulses and actions
 
 **Guarantees**:
 - Outputs clamped to valid ranges
-- Commands reset after `MotorSystem` consumes them
+- Dual-written alongside `DecisionSnapshot`
 
 ### BrainInferenceSystem ↔ MotorSystem
 
 **Contract**: Brain inference runs before motor integration.
 
 **Execution Order**:
-1. `BrainInferenceSystem::tick()` - Writes actuation commands
-2. `MotorSystem::tick()` - Consumes commands, applies forces
+1. `VisionSystem::tick()` — populates `PerceptionCache`
+2. `DerivedStateRefreshSystem::tick()` — enriches `PerceptionSnapshot`
+3. `BrainInferenceSystem::tick()` — evaluates brains, writes `DecisionBuffer`
+4. `MotorSystem::tick()` — consumes decisions, applies forces
 
 **Guarantees**:
-- Actuation commands available for motor system
+- Decisions available for motor system
 - Commands reset after motor consumption
 
 ## Performance Considerations
 
 - **MLP Evaluation**: O(S) where S = weight count (cache-friendly sequential access)
 - **NEAT Evaluation**: O(N + C) where N = nodes, C = connections (topological order)
-- **Update Rate Control**: Skips evaluation when `accum < update_interval` (saves CPU)
-- **Memory**: O(E × N) for NEAT state buffers (E = entities, N = node count per brain)
+- **Modular Overhead**: Each module evaluated independently; gating adds one extra forward pass
+- **Buffer Reuse**: `input_buffer_`, `output_buffer_`, `context_buffer_`, `gating_buffer_`, `module_buffer_` are reused across entities to avoid allocations
+- **NEAT Caching**: `neat_runtimes_` map avoids reconstructing topological sort each tick; recurrent state persists across ticks
+- **Hardcoded Foraging**: `PlantSpatialIndex` query is O(log N) for spatial lookup
 
 ## Extension Points
 
 ### Adding New Sensor Inputs
 
-1. Extend sensor array in `BrainInferenceSystem::tick()`
-2. Update `BrainComponent.input_count` (if schema changes)
-3. Ensure normalization/clamping
+1. Add the feature to `PerceptionSnapshot` or `MemoryComponent`
+2. Extend the assembly code in `BrainInferenceSystem::tick()` to write to `input_buffer_`
+3. Ensure normalization to [0, 1] or [-1, 1]
+4. Update the sensor input groups table in this documentation
 
 ### Adding New Output Actions
 
-1. Extend `ActuationComponent` with new fields
-2. Map brain outputs to new fields in `BrainInferenceSystem`
-3. Update `MotorSystem` to consume new actions
+1. Extend `DecisionSnapshot` and `ActuationComponent` with new fields
+2. Add a new output index in `BrainInferenceSystem` output mapping
+3. Update `MotorSystem` to consume the new action
+4. Update the output mapping table in this documentation
+
+### Adding New Module Kinds
+
+1. Define the module kind in the genome FlatBuffers schema
+2. Add evaluation dispatch in the modular brain architecture code path
+3. Ensure the module produces the standard 5 output values
 
 ### Custom Activation Functions
 
@@ -283,8 +451,7 @@ public:
 
 ## Related Documentation
 
-- [Genome Module](./genome.md) - Genome storage and MLP/NEAT definitions
-- [Motor System](./core_simulation.md#motorsystem) - Force application from actuation
-- [Components Module](./components.md) - BrainComponent and ActuationComponent definitions
-- [Data Contracts](../data-contracts/genetics.md) - Inter-module data flow
-
+- [Genome Module](./genome.md) — Genome storage and MLP/NEAT definitions
+- [Motor System](./core_simulation.md#motorsystem) — Force application from actuation
+- [Components Module](./components.md) — BrainComponent, ActuationComponent, MemoryComponent definitions
+- [Data Contracts](../data-contracts/genetics.md) — Inter-module data flow

@@ -10,6 +10,10 @@
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_types.h"
 
+namespace evolution::sim {
+class SimulationWorld;
+}
+
 namespace evolution::genetics {
 
 /**
@@ -40,9 +44,8 @@ public:
     [[nodiscard]] static PhenotypeBuildResult build(GenomeId id,
                                                     entt::registry& registry,
                                                     entt::entity entity,
-                                                    const GenomeStorage& storage) noexcept;
+                                                    const GenomeStorage& storage,
+                                                    const evolution::sim::SimulationWorld* world = nullptr) noexcept;
 };
 
 }  // namespace evolution::genetics
-
-

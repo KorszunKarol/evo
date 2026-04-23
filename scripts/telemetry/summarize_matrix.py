@@ -17,6 +17,8 @@ def main() -> int:
         if not child.is_dir():
             continue
         inv = child / "invariants.json"
+        perf = child / "perf_summary.json"
+        proxies = child / "quality_proxies.json"
         if not inv.exists():
             presets.append({
                 "preset": child.name,
@@ -33,11 +35,36 @@ def main() -> int:
                 "error": f"invalid json: {exc}",
             })
             continue
+        inv_passed = bool(payload.get("passed", False))
+        proxy_passed = bool(payload.get("proxies", {}).get("passed", True))
+        if proxies.exists():
+            try:
+                proxy_payload = json.loads(proxies.read_text(encoding="utf-8"))
+                proxy_passed = bool(proxy_payload.get("passed", proxy_passed))
+            except Exception:
+                proxy_passed = False
+
+        perf_passed = True
+        perf_payload = {}
+        if perf.exists():
+            try:
+                perf_payload = json.loads(perf.read_text(encoding="utf-8"))
+                perf_passed = bool(perf_payload.get("passed", True))
+            except Exception:
+                perf_passed = False
+        else:
+            perf_passed = False
+
+        run_passed = inv_passed and proxy_passed and perf_passed
         presets.append(
             {
                 "preset": child.name,
-                "passed": bool(payload.get("passed", False)),
+                "passed": run_passed,
+                "invariants_passed": inv_passed,
+                "proxies_passed": proxy_passed,
+                "perf_passed": perf_passed,
                 "summary": payload.get("summary", {}),
+                "perf": perf_payload,
             }
         )
 

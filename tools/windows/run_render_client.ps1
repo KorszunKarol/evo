@@ -6,8 +6,24 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\\..')).Path
-$buildPath = Join-Path $repoRoot $BuildDir
+$repoRootRaw = (Resolve-Path (Join-Path $PSScriptRoot '..\\..')).Path
+$repoRoot = [System.IO.Path]::GetFullPath(($repoRootRaw -replace '^[^:]+::', ''))
+
+function Resolve-BuildPath {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$BuildDir
+    )
+    if ([System.IO.Path]::IsPathRooted($BuildDir)) {
+        return $BuildDir
+    }
+    if ($RepoRoot -like '\\*') {
+        return (Join-Path (Join-Path $env:LOCALAPPDATA 'evolution-build') $BuildDir)
+    }
+    return (Join-Path $RepoRoot $BuildDir)
+}
+
+$buildPath = Resolve-BuildPath -RepoRoot $repoRoot -BuildDir $BuildDir
 $exe = Join-Path $buildPath 'bin\\render_client.exe'
 $exeWithConfig = Join-Path $buildPath (Join-Path 'bin' (Join-Path $Configuration 'render_client.exe'))
 

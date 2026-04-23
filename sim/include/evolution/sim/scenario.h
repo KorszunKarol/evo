@@ -7,6 +7,7 @@
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/sim/adaptive_control_system.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_app.h"
@@ -26,15 +27,7 @@ struct SimulationScenario {
     bool enable_species_index{true};        ///< Run species clustering system.
     bool enable_population_system{true};    ///< Run population monitoring/control system.
     PopulationConfig population{};          ///< Population dynamics and safety-net configuration.
-    bool enable_telemetry{true};           ///< Enable telemetry system and outputs.
-    std::string telemetry_output_dir{"output"}; ///< Output root for telemetry files.
-    std::string telemetry_run_id{"default"};   ///< Telemetry run identifier.
-    double telemetry_rollup_interval{2.0}; ///< Rollup cadence in seconds (0 disables).
-    std::size_t telemetry_buffer_size{1000}; ///< Flush threshold for event buffer.
-    double telemetry_sampling_rate{0.0};   ///< Sampling rate for non-targeted events.
-    std::size_t telemetry_max_events_per_second{5000}; ///< Global event budget (0 disables).
-    std::size_t telemetry_max_events_per_type_per_second{1000}; ///< Per-type budget (0 disables).
-    MovementCaptureMode telemetry_movement_capture_mode{MovementCaptureMode::TargetedOnly}; ///< Movement telemetry mode.
+    TelemetryConfig telemetry{};           ///< SQLite telemetry capture configuration.
     double species_index_interval_s{5.0};  ///< Cadence for expensive species clustering updates.
     double stats_interval_s{2.0};          ///< Stats emission interval in seconds.
     bool enable_feeding_debug{false};      ///< Enables periodic feeding diagnostic logs.
@@ -45,6 +38,15 @@ struct SimulationScenario {
     double predation_conversion_efficiency_scale{1.0}; ///< Scalar for carnivore harvest efficiency.
     double pursuit_timeout_scale{1.0}; ///< Scalar for pursuit timeout windows.
     double attack_cooldown_scale{1.0}; ///< Scalar for attack cooldown.
+    double basal_rate_scale{8.0}; ///< Multiplier on basal metabolic drain (higher = faster starvation).
+    double plant_growth_scale{0.18}; ///< Multiplier on plant nutrient-to-energy conversion.
+    double max_age_seconds{160.0}; ///< Maximum creature age before death (0 = disabled).
+    double starting_energy_fraction{0.40}; ///< Fraction of max_energy at birth.
+    bool heritable_diet{true}; ///< Use mass_density threshold for diet instead of hash.
+    double forage_radius{128.0}; ///< Search radius for herbivore plant foraging (meters).
+    double motor_blend{0.0}; ///< 0.0 = full hardcoded foraging, 1.0 = full brain control.
+    bool brain_foraging{true}; ///< When true, BrainInferenceSystem overrides herbivore movement toward plants.
+    bool asexual_fallback{true}; ///< When true, creatures clone themselves if no mate is found.
 };
 
 /**
@@ -66,7 +68,36 @@ void setup_scenario(SimulationApp& app,
  * @param scenario Scenario configuration for spawn counts.
  */
 void seed_initial_population(entt::registry& registry,
-                             genetics::GenomeStorage& storage,
-                             const SimulationScenario& scenario);
+                              genetics::GenomeStorage& storage,
+                              const SimulationScenario& scenario);
+void seed_initial_population(entt::registry& registry,
+                              SimulationWorld& world,
+                              genetics::GenomeStorage& storage,
+                              const SimulationScenario& scenario);
+
+/**
+ * @brief Preset: large-world default scenario (headless main entry).
+ *
+ * 512x512 terrain, 800 plants, 24 creatures, telemetry on, species indexing on.
+ * Environment overrides (EVOL_BASAL_SCALE, EVOL_PLANT_GROWTH_SCALE, etc.)
+ * should be applied after this preset.
+ */
+[[nodiscard]] SimulationScenario make_default_scenario();
+
+/**
+ * @brief Preset: evolutionary benchmark scenario.
+ *
+ * 144x144 terrain, 300 plants, 150 creatures, no telemetry, no species index.
+ * Callers should set motor_blend and brain_foraging after this preset.
+ */
+[[nodiscard]] SimulationScenario make_benchmark_scenario();
+
+/**
+ * @brief Preset: lightweight profiler scenario.
+ *
+ * 144x144 terrain, 250 plants, 120 creatures, no telemetry, no species index.
+ * Optimized for fast frame profiling.
+ */
+[[nodiscard]] SimulationScenario make_profile_scenario();
 
 }  // namespace evolution::sim

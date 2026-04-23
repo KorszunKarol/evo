@@ -1,16 +1,9 @@
-/**
- * @file telemetry_system.h
- * @brief Event-based telemetry system for offline analytics.
- */
-
 #pragma once
 
-#include <stdint.h>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -18,15 +11,29 @@
 #include "evolution/genetics/genome_types.h"
 #include "evolution/sim/math_types.h"
 #include "evolution/sim/scheduler.h"
-#include "evolution/sim/species_index_system.h"
 
 namespace evolution::sim {
 
-/// @brief Current schema version for telemetry outputs.
-constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 2;
+using SpeciesId = std::uint32_t;
 
-/// @brief Supported telemetry event types.
-enum class TelemetryEventType : uint8_t {
+constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 1;
+
+enum class TelemetryProfile : std::uint8_t {
+    Off,
+    Lean,
+    Standard,
+    Forensic,
+    Custom,
+};
+
+enum class TelemetryCaptureMode : std::uint8_t {
+    Off,
+    Important,
+    Sampled,
+    Always,
+};
+
+enum class TelemetryEventType : std::uint8_t {
     SPECIES_CREATED,
     SPECIES_EXTINCT,
     ENTITY_SPAWN,
@@ -37,155 +44,203 @@ enum class TelemetryEventType : uint8_t {
     MOVEMENT_METRIC,
     GENOME_TRAITS,
     LINEAGE_LINK,
-    ROLLUP_SNAPSHOT,
+    TICK_SNAPSHOT,
     POPULATION_RESCUE,
     OVERPOPULATION_CULL,
+    REPRODUCTION_FUNNEL,
+    ANOMALY,
 };
 
-/// @brief Death causes for ENTITY_DEATH events.
-enum class DeathCause : uint8_t {
+enum class DeathCause : std::uint8_t {
     STARVATION,
     OLD_AGE,
+    PREDATION,
     UNKNOWN,
 };
 
-/// @brief Selective telemetry capture configuration.
-struct TelemetryTargeting {
-    std::unordered_set<SpeciesId> target_species{};
-    std::unordered_set<entt::entity> target_entities{};
-    std::unordered_set<genetics::GenomeId> target_lineages{};
-    double sampling_rate{0.0};
+struct TelemetryConfig {
+    bool enabled{true};
+    TelemetryProfile profile{TelemetryProfile::Standard};
+    std::filesystem::path output_dir{"output/telemetry"};
+    std::string run_id{"default"};
+    TelemetryCaptureMode tick_metrics_mode{TelemetryCaptureMode::Always};
+    TelemetryCaptureMode system_timing_mode{TelemetryCaptureMode::Always};
+    TelemetryCaptureMode event_mode{TelemetryCaptureMode::Important};
+    std::uint64_t entity_snapshot_interval_ticks{100};
+    bool anomaly_snapshots{true};
+    double plant_snapshot_sample_rate{0.05};
+    double brain_trace_sample_rate{0.02};
+    double movement_trace_sample_rate{0.02};
+    std::uint64_t flush_interval_ticks{60};
+    std::size_t max_buffered_events{10000};
+    bool fail_on_db_error{false};
 };
 
-enum class TelemetryDropPolicy : uint8_t {
-    DropNewest,
-    DropOldest,
-    Sample,
-};
+[[nodiscard]] TelemetryConfig resolve_telemetry_config(TelemetryConfig config);
+[[nodiscard]] std::string_view to_string(TelemetryProfile profile) noexcept;
+[[nodiscard]] std::string_view to_string(TelemetryCaptureMode mode) noexcept;
+[[nodiscard]] std::string_view to_string(TelemetryEventType type) noexcept;
+[[nodiscard]] std::string_view to_string(DeathCause cause) noexcept;
 
-enum class MovementCaptureMode : uint8_t {
-    Off,
-    Sampled,
-    TargetedOnly,
-};
-
-/// @brief Rollup aggregation configuration.
-struct RollupConfig {
-    double interval_seconds{1.0};
-    std::size_t buffer_size{1000};
-    std::size_t max_events_per_second{5000};
-    std::size_t max_events_per_type_per_second{1000};
-    TelemetryDropPolicy drop_policy{TelemetryDropPolicy::DropNewest};
-    bool adaptive_sampling_enabled{true};
-    MovementCaptureMode movement_capture_mode{MovementCaptureMode::TargetedOnly};
-};
-
-/// @brief Telemetry event payload wrapper.
-struct TelemetryEvent {
-    TelemetryEventType type{TelemetryEventType::ENTITY_SPAWN};
-    double sim_time{0.0};
-    std::string payload{};
-};
-
-/// @brief Per-species rollup metrics.
-struct SpeciesRollup {
+struct SpawnEventData {
+    std::uint32_t entity_id{0};
+    genetics::GenomeId genome_id{0};
+    std::uint32_t parent_a{0};
+    std::uint32_t parent_b{0};
+    bool asexual{false};
     SpeciesId species_id{0};
-    double sim_time{0.0};
-    std::size_t population{0};
-    double mean_energy{0.0};
-    std::unordered_map<DeathCause, std::size_t> deaths_by_cause{};
-    std::unordered_map<uint8_t, double> feeding_energy_by_source{};
+    float x{0.0f};
+    float z{0.0f};
 };
 
-/// @brief Global rollup metrics.
-struct GlobalRollup {
-    double sim_time{0.0};
-    std::size_t total_population{0};
-    std::size_t species_count{0};
-    double mean_energy{0.0};
-    double total_feeding_energy{0.0};
-    double creature_density{0.0};
-    double herbivore_to_plant_ratio{0.0};
-    double carnivore_to_herbivore_ratio{0.0};
-    double reproduction_rate{0.0};
-    double death_rate{0.0};
-    double population_stability_index{0.0};
-    std::uint64_t rescue_count{0};
-    std::uint64_t cull_count{0};
-    std::uint64_t events_dropped{0};
-    std::uint64_t events_written{0};
-    double effective_sampling_rate{0.0};
-    std::vector<SpeciesRollup> species_rollups{};
+struct DeathEventData {
+    std::uint32_t entity_id{0};
+    genetics::GenomeId genome_id{0};
+    SpeciesId species_id{0};
+    DeathCause cause{DeathCause::UNKNOWN};
+    double age{0.0};
+    double energy{0.0};
+    double max_energy{0.0};
+    float x{0.0f};
+    float z{0.0f};
+    std::uint32_t offspring_count{0};
+    double fitness{0.0};
 };
 
-/// @brief Event-based telemetry system for offline analytics.
+struct FeedingEventData {
+    std::uint32_t actor_id{0};
+    std::uint32_t target_id{0};
+    genetics::GenomeId actor_genome{0};
+    SpeciesId actor_species{0};
+    bool is_carnivore{false};
+    double energy_transferred{0.0};
+    float actor_energy_before{0.0f};
+    float target_energy_before{0.0f};
+    float x{0.0f};
+    float z{0.0f};
+};
+
+struct SpeciesCreatedData {
+    SpeciesId species_id{0};
+    genetics::GenomeId founding_genome{0};
+    double threshold{0.0};
+};
+
+struct SpeciesExtinctData {
+    SpeciesId species_id{0};
+    std::uint32_t last_population{0};
+    std::uint64_t lifetime_ticks{0};
+};
+
+struct BrainOutputData {
+    std::uint32_t entity_id{0};
+    genetics::GenomeId genome_id{0};
+    SpeciesId species_id{0};
+    float impulse_x{0.0f};
+    float impulse_z{0.0f};
+    bool jump{false};
+    bool eat{false};
+    bool attack{false};
+    float hunger{0.0f};
+    float energy_frac{0.0f};
+    float speed{0.0f};
+};
+
+struct ActuationData {
+    std::uint32_t entity_id{0};
+    genetics::GenomeId genome_id{0};
+    float force_x{0.0f};
+    float force_z{0.0f};
+    float movement_cost{0.0f};
+    bool jumped{false};
+};
+
+struct RescueEventData {
+    std::uint32_t before_count{0};
+    std::uint32_t spawned{0};
+    std::uint32_t after_count{0};
+    std::uint32_t grace_ticks{0};
+    float effective_min_viable{0.0f};
+};
+
+struct CullEventData {
+    std::uint32_t before_count{0};
+    std::uint32_t culled{0};
+    std::uint32_t after_count{0};
+    std::uint32_t hard_cap{0};
+    std::uint32_t target_cap{0};
+};
+
 class TelemetrySystem final : public ISystem {
 public:
-    explicit TelemetrySystem(const std::filesystem::path& output_dir,
-                             std::string_view run_id = "default",
-                             const TelemetryTargeting& targeting = {},
-                             const RollupConfig& rollup_config = {});
-
+    explicit TelemetrySystem(TelemetryConfig config);
+    TelemetrySystem(const std::filesystem::path& output_dir, std::string_view run_id = "default");
     ~TelemetrySystem() override;
 
-    void tick(SimulationContext& context) override;
+    TelemetrySystem(const TelemetrySystem&) = delete;
+    TelemetrySystem& operator=(const TelemetrySystem&) = delete;
 
+    void tick(SimulationContext& context) override;
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
-    bool emit_event(const TelemetryEvent& event, bool force_capture = false);
+    void emit_spawn(double sim_time, const SpawnEventData& data);
+    void emit_death(double sim_time, const DeathEventData& data);
+    void emit_feeding(double sim_time, const FeedingEventData& data);
+    void emit_species_created(double sim_time, const SpeciesCreatedData& data);
+    void emit_species_extinct(double sim_time, const SpeciesExtinctData& data);
+    void emit_brain_output(double sim_time, const BrainOutputData& data);
+    void emit_actuation(double sim_time, const ActuationData& data);
+    void emit_rescue(double sim_time, const RescueEventData& data);
+    void emit_cull(double sim_time, const CullEventData& data);
+    void emit_lineage(double sim_time,
+                      genetics::GenomeId child,
+                      genetics::GenomeId parent_a,
+                      genetics::GenomeId parent_b,
+                      bool asexual);
+    void emit_traits(double sim_time, genetics::GenomeId genome_id, const std::vector<float>& traits);
 
+    void record_event(TelemetryEventType type,
+                      std::uint64_t tick,
+                      double sim_time,
+                      std::uint32_t entity_id,
+                      std::uint32_t related_entity_id,
+                      genetics::GenomeId genome_id,
+                      SpeciesId species_id,
+                      std::string_view severity,
+                      std::string payload_json);
+
+    void force_snapshot(std::string reason);
     void flush();
 
-    [[nodiscard]] bool should_capture(entt::entity entity,
-                                       SpeciesId species_id = 0,
-                                       genetics::GenomeId genome_id = 0) const noexcept;
-
-    [[nodiscard]] bool should_sample() const noexcept;
-
-    [[nodiscard]] const TelemetryTargeting& targeting() const noexcept { return targeting_; }
-
-    void set_targeting(const TelemetryTargeting& targeting) noexcept { targeting_ = targeting; }
+    [[nodiscard]] const TelemetryConfig& config() const noexcept { return config_; }
+    [[nodiscard]] const std::filesystem::path& database_path() const noexcept { return database_path_; }
+    [[nodiscard]] std::uint64_t events_written_total() const noexcept { return events_written_total_; }
+    [[nodiscard]] std::uint64_t events_dropped_total() const noexcept { return events_dropped_total_; }
 
 private:
-    void EmitRollup(SimulationContext& context);
-    void EmitMovementMetrics(SimulationContext& context);
-    void WriteEventJsonl(const TelemetryEvent& event);
-    void WriteRollupCsv(const GlobalRollup& rollup);
-    void WriteSpeciesRollupCsv(const GlobalRollup& rollup);
-    bool ShouldCaptureTargeted(entt::entity entity,
-                               SpeciesId species_id,
-                               genetics::GenomeId genome_id) const noexcept;
-
     static constexpr std::string_view name_ = "telemetry";
-    static constexpr std::string_view kEventsFile = "telemetry/events.jsonl";
-    static constexpr std::string_view kRollupsFile = "telemetry/metrics.csv";
-    static constexpr std::string_view kSpeciesRollupsFile = "telemetry/species_rollups.csv";
 
-    std::filesystem::path output_dir_;
-    std::string run_id_;
-    TelemetryTargeting targeting_;
-    RollupConfig rollup_config_;
+    struct Impl;
 
-    double rollup_accumulator_{0.0};
-    std::vector<TelemetryEvent> event_buffer_{};
-    bool csv_header_written_{false};
-    bool species_csv_header_written_{false};
-    uint64_t tick_counter_{0};
-    std::unordered_map<entt::entity, Vec3> last_positions_{};
+    void RecordTick(SimulationContext& context);
+    void RecordSystemTimings(SimulationContext& context);
+    void RecordReproductionFunnel(SimulationContext& context);
+    void MaybeRecordEntitySnapshots(SimulationContext& context, std::string_view reason);
+    void DetectAnomalies(SimulationContext& context);
+    void HandleError(std::string_view operation, std::string_view message);
+    [[nodiscard]] bool ShouldCaptureSample(double rate, std::uint32_t entity_id) const noexcept;
+
+    TelemetryConfig config_{};
+    std::filesystem::path database_path_{};
+    Impl* impl_{nullptr};
+    std::uint64_t tick_counter_{0};
     std::uint64_t prev_births_total_{0};
     std::uint64_t prev_deaths_total_{0};
-    double prev_rollup_time_{0.0};
-    std::uint64_t events_attempted_total_{0};
     std::uint64_t events_written_total_{0};
     std::uint64_t events_dropped_total_{0};
-    std::size_t events_window_total_{0};
-    std::unordered_map<TelemetryEventType, std::size_t> events_window_by_type_{};
-    double events_window_accumulator_{0.0};
-};
-
-/// @brief Registry context wrapper providing access to the telemetry system.
-struct TelemetryContext {
-    TelemetrySystem* system{nullptr};
+    std::string forced_snapshot_reason_{};
+    std::vector<std::size_t> recent_populations_{};
+    std::vector<double> recent_tick_wall_ms_{};
 };
 
 }  // namespace evolution::sim

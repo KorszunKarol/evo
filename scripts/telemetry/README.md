@@ -1,13 +1,24 @@
-# Telemetry Visualization Scripts
+# Telemetry Scripts
 
 Offline analytics for simulation telemetry outputs.
 
 ## Inputs
 
-Expected files under `output/telemetry/`:
-- `metrics.csv`
-- `species_rollups.csv`
-- `events.jsonl` (optional; only when `--use-events` is enabled)
+New simulation runs write one SQLite database per run:
+
+- `output/telemetry/<run_id>/telemetry.sqlite`
+
+The database contains tick metrics, per-system timings, important events, entity snapshots, brain traces, reproduction funnel counters, and anomaly records.
+
+## Quick inspection
+
+```bash
+python3 scripts/telemetry/inspect_run.py \
+  output/telemetry/default/telemetry.sqlite \
+  --pretty
+```
+
+The summary is JSON so another agent can parse it directly. It includes row counts, population ranges, slowest ticks, top systems by total time, event type counts, and recent anomalies.
 
 ## One-command report
 
@@ -34,7 +45,10 @@ python3 scripts/telemetry/check_invariants.py \
   --preset default \
   --out-json output/telemetry/invariants.json \
   --min-pop 100 \
-  --max-pop 1200
+  --max-pop 1200 \
+  --proxy-thresholds tools/qa/proxy_thresholds/default.json \
+  --proxy-json output/telemetry/quality_proxies.json \
+  --fail-on-proxy-regression
 ```
 
 Aggregate matrix results:
@@ -53,12 +67,29 @@ SIM_STEPS=10800 ./tools/run_stability_matrix.sh
 
 Per preset it generates:
 - `sim.log`
-- `telemetry/*.csv`
+- `<run_id>/telemetry.sqlite`
 - `report/index.html`
 - `invariants.json`
 
 Matrix-level:
 - `matrix_summary.json`
+
+## Headless quality loop (no GUI required)
+
+Run the full artifact + gate loop with one command:
+
+```bash
+./tools/qa/run_quality_loop.sh --profile quick_sanity
+```
+
+Artifacts are written to:
+
+- `output/quality_runs/<profile>_<timestamp>/summary.json`
+- `output/quality_runs/<profile>_<timestamp>/report.md`
+- `output/quality_runs/<profile>_<timestamp>/<run>/invariants.json`
+- `output/quality_runs/<profile>_<timestamp>/<run>/quality_proxies.json`
+- `output/quality_runs/<profile>_<timestamp>/<run>/perf_summary.json`
+- `output/quality_runs/<profile>_<timestamp>/<run>/report/index.html`
 
 ## Individual analyzers
 
@@ -68,9 +99,9 @@ python3 scripts/telemetry/analyze_species.py --telemetry-dir output/telemetry
 python3 scripts/telemetry/analyze_energy_flow.py --telemetry-dir output/telemetry
 ```
 
-## Optional event parsing
+## Optional event charts
 
-`events.jsonl` can be large. Event parsing is disabled by default.
+Event chart generation is disabled by default.
 
 ```bash
 python3 scripts/telemetry/generate_report.py --use-events

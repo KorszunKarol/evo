@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/reproduction_system.h"
 #include "test_fixtures.h"
@@ -12,6 +14,17 @@ class DensityReproductionFixture : public SimulationFixture {
 public:
     void Initialize() { SetUp(); }
 };
+
+namespace {
+
+void refresh_spatial_state(entt::registry& registry, SimulationWorld* world = nullptr) {
+    DerivedStateRefreshSystem refresh;
+    SimulationContext context(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, world);
+    refresh.tick(context);
+}
+
+}  // namespace
 
 TEST(DensityReproduction, HighDensityIncreasesThresholdAndBlocksReproduction) {
     DensityReproductionFixture fixture;
@@ -37,17 +50,23 @@ TEST(DensityReproduction, HighDensityIncreasesThresholdAndBlocksReproduction) {
         registry.emplace<MetabolismComponent>(e, MetabolismComponent{.energy = 20.0, .max_energy = 20.0, .basal_rate = 0.0});
     }
 
-    registry.ctx().get<CreatureSpatialIndex>().rebuild(registry);
+    auto& world = fixture.app().world();
+    refresh_spatial_state(registry, &world);
 
     ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
     system.set_asexual_fallback(true);
 
     const std::size_t before = registry.storage<entt::entity>().in_use();
-    SimulationContext ctx(registry, 1.0 / 60.0, 0.0);
+    FrameCommandBuffer commands;
+    SimulationContext ctx(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
     system.tick(ctx);
-    const std::size_t after = registry.storage<entt::entity>().in_use();
+    const std::size_t after_tick = registry.storage<entt::entity>().in_use();
+    commands.apply(registry);
+    const std::size_t after_commit = registry.storage<entt::entity>().in_use();
 
-    EXPECT_EQ(after, before);
+    EXPECT_EQ(after_tick, before);
+    EXPECT_EQ(after_commit, before);
 }
 
 TEST(DensityReproduction, LowDensityDoesNotPenalizeAsexualFallback) {
@@ -68,17 +87,23 @@ TEST(DensityReproduction, LowDensityDoesNotPenalizeAsexualFallback) {
     auto& parent_met = registry.get<MetabolismComponent>(parent);
     parent_met.energy = 120.0;
 
-    registry.ctx().get<CreatureSpatialIndex>().rebuild(registry);
+    auto& world = fixture.app().world();
+    refresh_spatial_state(registry, &world);
 
     ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
     system.set_asexual_fallback(true);
 
     const std::size_t before = registry.storage<entt::entity>().in_use();
-    SimulationContext ctx(registry, 1.0 / 60.0, 0.0);
+    FrameCommandBuffer commands;
+    SimulationContext ctx(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
     system.tick(ctx);
-    const std::size_t after = registry.storage<entt::entity>().in_use();
+    const std::size_t after_tick = registry.storage<entt::entity>().in_use();
+    commands.apply(registry);
+    const std::size_t after_commit = registry.storage<entt::entity>().in_use();
 
-    EXPECT_GT(after, before);
+    EXPECT_EQ(after_tick, before);
+    EXPECT_GT(after_commit, before);
 }
 
 TEST(DensityReproduction, DensityQueryRespectsRadius) {
@@ -103,15 +128,21 @@ TEST(DensityReproduction, DensityQueryRespectsRadius) {
     registry.emplace<TransformComponent>(far_dummy, TransformComponent{Vec3{5.0, 0.0, 0.0}});
     registry.emplace<MetabolismComponent>(far_dummy, MetabolismComponent{});
 
-    registry.ctx().get<CreatureSpatialIndex>().rebuild(registry);
+    auto& world = fixture.app().world();
+    refresh_spatial_state(registry, &world);
 
     ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
     system.set_asexual_fallback(true);
 
     const std::size_t before = registry.storage<entt::entity>().in_use();
-    SimulationContext ctx(registry, 1.0 / 60.0, 0.0);
+    FrameCommandBuffer commands;
+    SimulationContext ctx(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
     system.tick(ctx);
-    const std::size_t after = registry.storage<entt::entity>().in_use();
+    const std::size_t after_tick = registry.storage<entt::entity>().in_use();
+    commands.apply(registry);
+    const std::size_t after_commit = registry.storage<entt::entity>().in_use();
 
-    EXPECT_GT(after, before);
+    EXPECT_EQ(after_tick, before);
+    EXPECT_GT(after_commit, before);
 }

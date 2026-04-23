@@ -253,55 +253,43 @@ bool collide_with_ground(entt::entity entity,
     manifold.count = 0;
 
     const Vec3 center = position + collider.offset;
-    const Vec3 surface_point = terrain ? Vec3{center.x, terrain->height(center.x, center.z), center.z}
-                                       : Vec3{center.x, ground_y, center.z};
-    // Use a vertical support normal for terrain contacts. Slope normals in this
-    // simplified solver can inject lateral impulses and cause runaway drift.
-    const Vec3 normal{0.0, 1.0, 0.0};
+    const double surface_y = terrain ? terrain->height(center.x, center.z) : ground_y;
+    // Keep the manifold normal pointing from the body down into the ground so
+    // constraint solvers push entities upward when they penetrate the terrain.
+    const Vec3 ground_normal{0.0, -1.0, 0.0};
 
     auto set_contact = [&](const Vec3& point, double penetration) {
-        set_single_point(manifold, entity, entt::null, point, normal, penetration);
+        set_single_point(manifold, entity, entt::null, point, ground_normal, penetration);
     };
 
     switch (collider.type) {
         case ShapeType::Sphere: {
-            const double signed_distance = (center - surface_point).x * normal.x
-                                           + (center - surface_point).y * normal.y
-                                           + (center - surface_point).z * normal.z;
-            if (signed_distance >= collider.sphere.radius) {
+            const double height_over_ground = center.y - surface_y;
+            if (height_over_ground >= collider.sphere.radius) {
                 return false;
             }
-            const double penetration = collider.sphere.radius - signed_distance;
-            const Vec3 point = center - normal * collider.sphere.radius;
+            const double penetration = collider.sphere.radius - height_over_ground;
+            const Vec3 point = center + ground_normal * collider.sphere.radius;
             set_contact(point, penetration);
             return true;
         }
         case ShapeType::Aabb: {
-            Vec3 support{
-                (normal.x >= 0.0) ? -collider.aabb.half_extents.x : collider.aabb.half_extents.x,
-                (normal.y >= 0.0) ? -collider.aabb.half_extents.y : collider.aabb.half_extents.y,
-                (normal.z >= 0.0) ? -collider.aabb.half_extents.z : collider.aabb.half_extents.z};
-            const Vec3 support_point = center + support;
-            const double signed_distance = (support_point - surface_point).x * normal.x
-                                           + (support_point - surface_point).y * normal.y
-                                           + (support_point - surface_point).z * normal.z;
-            if (signed_distance >= 0.0) {
+            const Vec3 support_point = center + Vec3{0.0, -collider.aabb.half_extents.y, 0.0};
+            if (support_point.y >= surface_y) {
                 return false;
             }
-            const double penetration = -signed_distance;
+            const double penetration = surface_y - support_point.y;
             set_contact(support_point, penetration);
             return true;
         }
         case ShapeType::CapsuleY: {
             const Vec3 bottom_center = center + Vec3{0.0, -collider.capsule.half_height, 0.0};
-            const double signed_distance = (bottom_center - surface_point).x * normal.x
-                                           + (bottom_center - surface_point).y * normal.y
-                                           + (bottom_center - surface_point).z * normal.z;
-            if (signed_distance >= collider.capsule.radius) {
+            const double base_distance = bottom_center.y - surface_y;
+            if (base_distance >= collider.capsule.radius) {
                 return false;
             }
-            const double penetration = collider.capsule.radius - signed_distance;
-            const Vec3 point = bottom_center - normal * collider.capsule.radius;
+            const double penetration = collider.capsule.radius - base_distance;
+            const Vec3 point = bottom_center + ground_normal * collider.capsule.radius;
             set_contact(point, penetration);
             return true;
         }
@@ -311,4 +299,3 @@ bool collide_with_ground(entt::entity entity,
 }
 
 }  // namespace evolution::sim
-

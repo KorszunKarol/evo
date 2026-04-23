@@ -6,6 +6,7 @@
 
 #include "evolution/sim/runtime_contracts.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/simulation_world.h"
 
 namespace evolution::sim {
 
@@ -65,6 +66,9 @@ public:
     /// @notthreadsafe Scheduler manipulations must happen on the main thread.
     ///
     [[nodiscard]] Scheduler& scheduler() { return scheduler_; }
+    [[nodiscard]] Scheduler& pipeline() { return scheduler_; }
+    [[nodiscard]] SimulationWorld& world() noexcept { return world_; }
+    [[nodiscard]] const SimulationWorld& world() const noexcept { return world_; }
 
     ///
     /// @brief Fetches the accumulated simulation time.
@@ -100,6 +104,8 @@ private:
     double simulation_time_{0.0};
     /// @brief Total number of ticks executed so far.
     std::size_t tick_count_{0};
+    /// @brief Typed runtime service facade shared across frame contexts.
+    SimulationWorld world_{};
 };
 
 }  // namespace evolution::sim

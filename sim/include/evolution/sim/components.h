@@ -185,7 +185,8 @@ struct PlantSeedParams {
 ///
 /// @brief Declares that an entity attempts to feed from nearby plants each tick.
 ///
-/// @note For the initial milestone the `request_eat` flag is always treated as true.
+/// @note Herbivores require decision.eat=true (via brain output) to feed when
+///        fresh brain decisions exist; otherwise falls back to intent.request_eat.
 ///
 struct FeedingIntent {
     /// @brief When true the feeding system will attempt to consume nearby plants.
@@ -283,12 +284,11 @@ struct CombatComponent {
 /// @note Energy values are expressed in arbitrary simulation units.
 /// @notthreadsafe Concurrent reads/writes require external synchronization.
 struct MetabolismComponent {
-    /// @brief Current energy reserve.
     double energy{100.0};
-    /// @brief Maximum energy capacity.
     double max_energy{100.0};
-    /// @brief Basal metabolic consumption per second.
     double basal_rate{1.0};
+    double max_age{0.0};
+    double age{0.0};
 };
 
 ///
@@ -335,8 +335,9 @@ struct VisionComponent {
 ///
 /// @note `buffer` stores packed triples [distance_norm, hit_type_norm, hit_energy] per ray.
 struct VisionResult {
-    std::vector<VisionRaySample> rays{};
-    std::vector<double> buffer{};
+    std::array<VisionRaySample, 64> rays{};
+    std::array<double, 64 * 3> buffer{};
+    std::uint32_t active_rays{0};
 };
 
 ///
@@ -355,7 +356,7 @@ struct PursuitComponent {
     entt::entity target_entity{entt::null};
     double pursuit_time{0.0};
     double max_pursuit_time{5.0};
-    double engage_distance{10.0};
+    double engage_distance{64.0};
 };
 
 ///
@@ -373,6 +374,21 @@ struct HealthComponent {
 struct ThreatComponent {
     entt::entity attacker_entity{entt::null};
     Vec3 threat_direction{0.0, 0.0, 0.0};
+};
+
+///
+/// @brief Simple spatial memory for learned food-seeking and threat avoidance.
+///
+/// @note Updated by FeedingSystem (successful feeds) and BrainInferenceSystem
+///       (threat perception). Read by BrainInferenceSystem as extra inputs.
+/// @notthreadsafe Mutated on simulation thread only.
+struct MemoryComponent {
+    /// @brief Heading-relative bearing to last food source, normalized [-1, 1].
+    double last_feed_bearing{0.0};
+    /// @brief Raw ticks since last successful feeding.
+    std::uint32_t ticks_since_feed{0};
+    /// @brief Heading-relative bearing to last threat, normalized [-1, 1].
+    double last_threat_bearing{0.0};
 };
 
 /**

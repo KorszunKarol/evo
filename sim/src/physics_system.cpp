@@ -14,8 +14,8 @@ namespace {
 constexpr double kMaxPlanarSpeed = 12.0;
 constexpr double kBoundaryVelocityDamping = 0.35;
 
-void enforce_world_bounds(entt::registry& registry) {
-    const auto* terrain = registry.ctx().find<Terrain>();
+void enforce_world_bounds(entt::registry& registry, const SimulationWorld& world) {
+    const auto* terrain = world.terrain();
     if (terrain == nullptr) {
         return;
     }
@@ -92,9 +92,10 @@ PhysicsSystem::PhysicsSystem(std::unique_ptr<IPhysicsBackend> backend)
 
 void PhysicsSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
-    backend_->sync_from_registry(registry);
-    backend_->step(registry, context.fixed_dt());
-    enforce_world_bounds(registry);
+    auto& world = context.world();
+    backend_->sync_from_registry(registry, world);
+    backend_->step(registry, world, context.fixed_dt());
+    enforce_world_bounds(registry, world);
     stats_cache_ = backend_->stats();
 
     auto contact_view = registry.view<ContactSenseComponent>();

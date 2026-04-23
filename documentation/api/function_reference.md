@@ -102,6 +102,46 @@ void run_for_steps(std::size_t steps);
 
 ---
 
+### pipeline()
+
+```cpp
+[[nodiscard]] Scheduler& pipeline();
+```
+
+**Parameters**: None
+
+**Returns**: `Scheduler&` - Reference to internal scheduler (alias for `scheduler()`)
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+**Thread Safety**: Not thread-safe
+
+**Lifetime**: Valid for lifetime of `SimulationApp`
+
+---
+
+### world()
+
+```cpp
+[[nodiscard]] SimulationWorld& world() noexcept;
+```
+
+**Parameters**: None
+
+**Returns**: `SimulationWorld&` - Reference to internal simulation world
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+**Thread Safety**: Not thread-safe
+
+**Lifetime**: Valid for lifetime of `SimulationApp`
+
+---
+
 ### simulation_time()
 
 ```cpp
@@ -160,21 +200,30 @@ void run_for_steps(std::size_t steps);
 
 ## Scheduler
 
-### SystemStage
+### SystemStage / FramePhase
 
 ```cpp
-enum class SystemStage : std::size_t {
-    Bootstrap,
-    PrePhysics,
-    Ecology,
-    Physics,
-    Metrics,
-    PostTick,
-    Count
+using SystemStage = FramePhase;
+
+enum class FramePhase : std::size_t {
+    Bootstrap = 0,
+    WorldUpdate = 1,
+    ResolveWorld = 2,
+    CommitWorld = 3,
+    RefreshDerivedState = 4,
+    Decide = 5,
+    ResolveEcology = 6,
+    CommitEcology = 7,
+    Physics = 8,
+    RefreshPopulationState = 9,
+    ResolvePopulationControl = 10,
+    CommitPopulationControl = 11,
+    Accounting = 12,
+    Count = 13
 };
 ```
 
-**Description**: High-level execution buckets; systems run in stage order, preserving insertion order within each stage.
+**Description**: Fine-grained execution phases for frame-pipeline scheduling. Systems run in phase order, preserving insertion order within each phase. `SystemStage` is an alias for `FramePhase`.
 
 ---
 
@@ -248,7 +297,7 @@ void tick_systems(SimulationContext& context);
 
 ## SimulationContext
 
-### Constructor
+### Constructor (basic)
 
 ```cpp
 SimulationContext(entt::registry& registry, double fixed_dt, double sim_time);
@@ -270,7 +319,32 @@ SimulationContext(entt::registry& registry, double fixed_dt, double sim_time);
 
 ---
 
-### registry() (mutable)
+### Constructor (full)
+
+```cpp
+SimulationContext(entt::registry& registry, double fixed_dt, double sim_time,
+                  std::size_t tick_count, FramePhase phase,
+                  FrameCommandBuffer* command_buffer, SimulationWorld* world = nullptr);
+```
+
+**Parameters**:
+- `registry`: `entt::registry&` - Reference to ECS registry
+- `fixed_dt`: `double` - Timestep duration in seconds
+- `sim_time`: `double` - Current simulation time in seconds
+- `tick_count`: `std::size_t` - Current tick number
+- `phase`: `FramePhase` - Current frame phase
+- `command_buffer`: `FrameCommandBuffer*` - Pointer to command buffer (non-owning)
+- `world`: `SimulationWorld*` - Pointer to simulation world (optional, non-owning)
+
+**Returns**: `SimulationContext` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### registry()
 
 ```cpp
 [[nodiscard]] entt::registry& registry();
@@ -285,24 +359,6 @@ SimulationContext(entt::registry& registry, double fixed_dt, double sim_time);
 **Complexity**: O(1)
 
 **Thread Safety**: Not thread-safe
-
----
-
-### registry() (const)
-
-```cpp
-[[nodiscard]] const entt::registry& registry() const;
-```
-
-**Parameters**: None
-
-**Returns**: `const entt::registry&` - Immutable registry reference
-
-**Exceptions**: None
-
-**Complexity**: O(1)
-
-**Thread Safety**: Read-only access (but registry itself not thread-safe)
 
 ---
 
@@ -335,6 +391,137 @@ SimulationContext(entt::registry& registry, double fixed_dt, double sim_time);
 **Exceptions**: None
 
 **Complexity**: O(1)
+
+---
+
+### tick_count()
+
+```cpp
+[[nodiscard]] std::size_t tick_count() const noexcept;
+```
+
+**Parameters**: None
+
+**Returns**: `std::size_t` - Current tick number
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### phase()
+
+```cpp
+[[nodiscard]] FramePhase phase() const noexcept;
+```
+
+**Parameters**: None
+
+**Returns**: `FramePhase` - Current frame phase
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### commands()
+
+```cpp
+[[nodiscard]] FrameCommandBuffer& commands() noexcept;
+```
+
+**Parameters**: None
+
+**Returns**: `FrameCommandBuffer&` - Reference to the frame command buffer
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### world()
+
+```cpp
+[[nodiscard]] SimulationWorld& world() noexcept;
+```
+
+**Parameters**: None
+
+**Returns**: `SimulationWorld&` - Reference to the simulation world
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### perception()
+
+```cpp
+[[nodiscard]] PerceptionCache& perception() noexcept;
+```
+
+**Parameters**: None
+
+**Returns**: `PerceptionCache&` - Reference to the perception cache
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### decisions()
+
+```cpp
+[[nodiscard]] DecisionBuffer& decisions() noexcept;
+```
+
+**Parameters**: None
+
+**Returns**: `DecisionBuffer&` - Reference to the decision buffer
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### set_phase()
+
+```cpp
+void set_phase(FramePhase phase) noexcept;
+```
+
+**Parameters**:
+- `phase`: `FramePhase` - New frame phase
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### prepare_caches()
+
+```cpp
+void prepare_caches();
+```
+
+**Parameters**: None
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: Implementation-defined (depends on cache initialization)
+
+**Side Effects**: Initializes or resets internal caches for the current frame
 
 ---
 
@@ -655,6 +842,542 @@ void set_interval(double interval_seconds) noexcept;
 **Complexity**: O(1)
 
 **Side Effects**: Updates scheduling cadence for subsequent ticks
+
+---
+
+## BrainInferenceSystem
+
+### Constructor
+
+```cpp
+explicit BrainInferenceSystem(genetics::GenomeStorage& storage,
+                              bool enable_hardcoded_foraging = true) noexcept;
+```
+
+**Parameters**:
+- `storage`: `genetics::GenomeStorage&` - Reference to genome storage (must outlive system)
+- `enable_hardcoded_foraging`: `bool` - Whether to use hardcoded foraging behavior as fallback (default: true)
+
+**Returns**: `BrainInferenceSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### tick()
+
+```cpp
+void tick(SimulationContext& context) override;
+```
+
+**Parameters**:
+- `context`: `SimulationContext&` - Tick-scoped simulation state
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(N) where N = entities with `GenomeHandleComponent`
+
+**Side Effects**: Writes inference results to both `DecisionBuffer` and `ActuationComponent` for each creature
+
+**Component Requirements**: `GenomeHandleComponent`, `TransformComponent`, `MetabolismComponent`
+
+---
+
+### name()
+
+```cpp
+[[nodiscard]] std::string_view name() const noexcept override;
+```
+
+**Returns**: `std::string_view` literal `"brain_inference"`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+## MotorSystem
+
+### Constructor
+
+```cpp
+explicit MotorSystem(double impulse_scale = 35.0, double jump_impulse = 90.0,
+                     double motor_blend = 0.0) noexcept;
+```
+
+**Parameters**:
+- `impulse_scale`: `double` - Scaling factor applied to movement impulses (default: 35.0)
+- `jump_impulse`: `double` - Impulse magnitude for jump actions (default: 90.0)
+- `motor_blend`: `double` - Blending factor for motor output interpolation (default: 0.0)
+
+**Returns**: `MotorSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### tick()
+
+```cpp
+void tick(SimulationContext& context) override;
+```
+
+**Parameters**:
+- `context`: `SimulationContext&` - Tick-scoped simulation state
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(N) where N = entities with `ActuationComponent`
+
+**Side Effects**: Applies impulses to physics bodies based on actuation input
+
+**Component Requirements**: `ActuationComponent`, `TransformComponent`, `KinematicsComponent`
+
+---
+
+### name()
+
+```cpp
+[[nodiscard]] std::string_view name() const noexcept override;
+```
+
+**Returns**: `std::string_view` literal `"motor"`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+## DerivedStateRefreshSystem
+
+### Constructor (default)
+
+```cpp
+DerivedStateRefreshSystem() = default;
+```
+
+**Parameters**: None
+
+**Returns**: `DerivedStateRefreshSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### Constructor (SpatialAndPopulation mode)
+
+```cpp
+explicit DerivedStateRefreshSystem(SimulationWorld* world);
+```
+
+**Parameters**:
+- `world`: `SimulationWorld*` - Non-owning pointer to simulation world for spatial index refresh
+
+**Returns**: `DerivedStateRefreshSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+**Note**: When constructed with a world pointer, also refreshes spatial and population-derived state
+
+---
+
+### tick()
+
+```cpp
+void tick(SimulationContext& context) override;
+```
+
+**Parameters**:
+- `context`: `SimulationContext&` - Tick-scoped simulation state
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(N) where N = entities with derived components
+
+**Side Effects**: Recomputes derived/cached state from primary components
+
+---
+
+### name()
+
+```cpp
+[[nodiscard]] std::string_view name() const noexcept override;
+```
+
+**Returns**: `std::string_view` literal `"derived_state_refresh"`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+## VisionSystem
+
+### Constructor
+
+```cpp
+VisionSystem() = default;
+```
+
+**Parameters**: None
+
+**Returns**: `VisionSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### tick()
+
+```cpp
+void tick(SimulationContext& context) override;
+```
+
+**Parameters**:
+- `context`: `SimulationContext&` - Tick-scoped simulation state
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(N × V) where N = entities with vision, V = visible entities per observer
+
+**Side Effects**: Populates perception cache with nearby entity observations
+
+**Component Requirements**: `TransformComponent`, `VisionComponent`
+
+---
+
+### name()
+
+```cpp
+[[nodiscard]] std::string_view name() const noexcept override;
+```
+
+**Returns**: `std::string_view` literal `"vision"`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+## LifecycleUpdateSystem
+
+### Constructor
+
+```cpp
+explicit LifecycleUpdateSystem(genetics::GenomeStorage& storage);
+```
+
+**Parameters**:
+- `storage`: `genetics::GenomeStorage&` - Reference to genome storage (must outlive system)
+
+**Returns**: `LifecycleUpdateSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### tick()
+
+```cpp
+void tick(SimulationContext& context) override;
+```
+
+**Parameters**:
+- `context`: `SimulationContext&` - Tick-scoped simulation state
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(N) where N = entities with lifecycle components
+
+**Side Effects**: Updates age, maturity, and lifecycle transitions for entities
+
+---
+
+### name()
+
+```cpp
+[[nodiscard]] std::string_view name() const noexcept override;
+```
+
+**Returns**: `std::string_view` literal `"lifecycle_update"`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+## PopulationSystem
+
+### Mode enum
+
+```cpp
+enum class Mode {
+    SnapshotOnly,
+    ControlOnly
+};
+```
+
+**Values**:
+- `SnapshotOnly`: Only records population snapshots
+- `ControlOnly`: Only performs population control actions
+
+---
+
+### Constructor
+
+```cpp
+PopulationSystem(genetics::GenomeStorage& storage,
+                 PopulationConfig config,
+                 uint64_t seed,
+                 Mode mode);
+```
+
+**Parameters**:
+- `storage`: `genetics::GenomeStorage&` - Reference to genome storage (must outlive system)
+- `config`: `PopulationConfig` - Population control parameters
+- `seed`: `uint64_t` - Seed for deterministic operations
+- `mode`: `Mode` - Operating mode (SnapshotOnly or ControlOnly)
+
+**Returns**: `PopulationSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### tick()
+
+```cpp
+void tick(SimulationContext& context) override;
+```
+
+**Parameters**:
+- `context`: `SimulationContext&` - Tick-scoped simulation state
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(N) where N = entity count
+
+**Side Effects**: Records population snapshots and/or enforces population limits depending on mode
+
+---
+
+### name()
+
+```cpp
+[[nodiscard]] std::string_view name() const noexcept override;
+```
+
+**Returns**: `std::string_view` literal `"population"`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+## AdaptiveControlSystem
+
+### Constructor
+
+```cpp
+explicit AdaptiveControlSystem(AdaptiveControlConfig config);
+```
+
+**Parameters**:
+- `config`: `AdaptiveControlConfig` - Configuration for adaptive control parameters
+
+**Returns**: `AdaptiveControlSystem` instance
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+### tick()
+
+```cpp
+void tick(SimulationContext& context) override;
+```
+
+**Parameters**:
+- `context`: `SimulationContext&` - Tick-scoped simulation state
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(N) where N = entities subject to adaptive control
+
+**Side Effects**: Adjusts control parameters adaptively based on population and ecology state
+
+---
+
+### name()
+
+```cpp
+[[nodiscard]] std::string_view name() const noexcept override;
+```
+
+**Returns**: `std::string_view` literal `"adaptive_control"`
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+---
+
+## FrameCommandBuffer
+
+### queue_registry_mutation()
+
+```cpp
+void queue_registry_mutation(RegistryMutation mutation);
+```
+
+**Parameters**:
+- `mutation`: `RegistryMutation` - Mutation operation to queue
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(1) amortized
+
+**Side Effects**: Queues a generic registry mutation for deferred application
+
+---
+
+### queue_destroy()
+
+```cpp
+void queue_destroy(entt::entity entity, DestroyCallback callback = {});
+```
+
+**Parameters**:
+- `entity`: `entt::entity` - Entity to destroy
+- `callback`: `DestroyCallback` - Optional callback invoked after destruction (default: empty)
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(1) amortized
+
+**Side Effects**: Queues entity destruction for deferred application
+
+---
+
+### queue_plant_spawn()
+
+```cpp
+void queue_plant_spawn(SpawnMaterializer materialize);
+```
+
+**Parameters**:
+- `materialize`: `SpawnMaterializer` - Function that creates the plant entity components
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(1) amortized
+
+**Side Effects**: Queues a plant spawn for deferred application
+
+---
+
+### queue_creature_spawn()
+
+```cpp
+void queue_creature_spawn(SpawnMaterializer materialize);
+```
+
+**Parameters**:
+- `materialize`: `SpawnMaterializer` - Function that creates the creature entity components
+
+**Returns**: `void`
+
+**Exceptions**: None
+
+**Complexity**: O(1) amortized
+
+**Side Effects**: Queues a creature spawn for deferred application
+
+---
+
+### apply()
+
+```cpp
+void apply(entt::registry& registry);
+```
+
+**Parameters**:
+- `registry`: `entt::registry&` - Registry to apply all queued operations against
+
+**Returns**: `void`
+
+**Exceptions**: May propagate exceptions from queued operations
+
+**Complexity**: O(N) where N = number of queued operations
+
+**Side Effects**: Executes all queued mutations, destroys, and spawns against the registry
+
+---
+
+## SimulationWorld
+
+### Accessors
+
+```cpp
+[[nodiscard]] Terrain& terrain() noexcept;
+[[nodiscard]] SoilGrid& soil_grid() noexcept;
+[[nodiscard]] SpatialIndex& plant_spatial_index() noexcept;
+[[nodiscard]] SpatialIndex& creature_spatial_index() noexcept;
+[[nodiscard]] TelemetrySystem& telemetry_system() noexcept;
+[[nodiscard]] SpeciesIndexSystem& species_index_system() noexcept;
+```
+
+**Returns**: Mutable references to internal world subsystems
+
+**Exceptions**: None
+
+**Complexity**: O(1)
+
+**Thread Safety**: Not thread-safe
+
+**Lifetime**: Valid for lifetime of `SimulationWorld`
 
 ---
 
@@ -1334,13 +2057,37 @@ explicit EnvironmentBootstrapSystem(const TerrainConfig& terrain_config, const S
 
 ## FeedingSystem
 
+### Tuning struct
+
+```cpp
+struct Tuning {
+    bool enable_debug{true};
+    double debug_interval_s{1.0};
+    double predation_damage_scale{1.0};
+    double predation_conversion_efficiency_scale{1.0};
+    double pursuit_timeout_scale{1.0};
+    double attack_cooldown_scale{1.0};
+};
+```
+
+**Fields**:
+- `enable_debug`: `bool` - Enable debug logging (default: true)
+- `debug_interval_s`: `double` - Seconds between debug log emissions (default: 1.0)
+- `predation_damage_scale`: `double` - Multiplier for predation damage (default: 1.0)
+- `predation_conversion_efficiency_scale`: `double` - Multiplier for energy conversion efficiency (default: 1.0)
+- `pursuit_timeout_scale`: `double` - Multiplier for pursuit timeout duration (default: 1.0)
+- `attack_cooldown_scale`: `double` - Multiplier for attack cooldown duration (default: 1.0)
+
+---
+
 ### Constructor
 
 ```cpp
-FeedingSystem() = default;
+explicit FeedingSystem(const Tuning& tuning) noexcept;
 ```
 
-**Parameters**: None
+**Parameters**:
+- `tuning`: `const Tuning&` - Feeding behavior tuning parameters
 
 **Returns**: `FeedingSystem` instance
 
@@ -1540,21 +2287,19 @@ void tick(SimulationContext& context) override;
 ### Construction
 
 ```cpp
-explicit TelemetrySystem(const std::filesystem::path& output_dir,
-                         std::string_view run_id = "default",
-                         const TelemetryTargeting& targeting = {},
-                         const RollupConfig& rollup_config = {});
+explicit TelemetrySystem(TelemetryConfig config);
+TelemetrySystem(const std::filesystem::path& output_dir,
+                std::string_view run_id = "default");
 ```
 
 **Parameters**:
-- `output_dir`: `std::filesystem::path` - Output root for telemetry files
-- `run_id`: `std::string_view` - Identifier for the run (used in output records)
-- `targeting`: `TelemetryTargeting` - Filtering and sampling configuration
-- `rollup_config`: `RollupConfig` - Rollup cadence and buffer configuration
+- `config`: `TelemetryConfig` - SQLite telemetry profile, output path, sampling, snapshot, and flush configuration
+- `output_dir`: `std::filesystem::path` - Output root for telemetry databases
+- `run_id`: `std::string_view` - Identifier for the run
 
 **Returns**: `TelemetrySystem` instance
 
-**Exceptions**: `std::filesystem::filesystem_error` if output directory cannot be created
+**Exceptions**: Handles SQLite/filesystem setup failures according to `TelemetryConfig::fail_on_db_error`
 
 **Complexity**: O(1)
 
@@ -1653,18 +2398,17 @@ void flush();
 
 ---
 
-### set_targeting()
+### flush()
 
 ```cpp
-void set_targeting(const TelemetryTargeting& targeting) noexcept;
+void flush();
 ```
 
-**Parameters**:
-- `targeting`: `TelemetryTargeting` - New targeting configuration
+**Parameters**: None
 
 **Returns**: `void`
 
-**Exceptions**: None
+**Exceptions**: Handles SQLite commit failures according to `TelemetryConfig::fail_on_db_error`
 
 **Complexity**: O(1)
 
@@ -1772,7 +2516,9 @@ void set_asexual_fallback(bool enabled) noexcept;
 explicit SpeciesIndexSystem(genetics::GenomeStorage& storage,
                            const genetics::ReproConfig& config,
                            std::size_t target_species_count = 10,
-                           double initial_threshold = 3.0) noexcept;
+                           double initial_threshold = 3.0,
+                           double update_interval_s = 0.0,
+                           bool verbose_logs = false) noexcept;
 ```
 
 **Parameters**:
@@ -1781,6 +2527,8 @@ explicit SpeciesIndexSystem(genetics::GenomeStorage& storage,
 - `config`: `const genetics::ReproConfig&` - Reproduction configuration for distance computation
 - `target_species_count`: `std::size_t` - Target number of species to maintain (default: 10)
 - `initial_threshold`: `double` - Initial compatibility distance threshold (default: 3.0)
+- `update_interval_s`: `double` - Minimum seconds between species re-evaluation (default: 0.0, every tick)
+- `verbose_logs`: `bool` - Enable verbose logging of species assignments (default: false)
 
 **Returns**: `SpeciesIndexSystem` instance
 
@@ -1935,12 +2683,7 @@ struct SimulationScenario {
     std::uint64_t genome_seed{2025};
     std::uint64_t reproduction_seed{0xBEEFu};
     bool enable_species_index{true};
-    bool enable_telemetry{true};
-    std::string telemetry_output_dir{"output"};
-    std::string telemetry_run_id{"default"};
-    double telemetry_rollup_interval{1.0};
-    std::size_t telemetry_buffer_size{1000};
-    double telemetry_sampling_rate{0.0};
+    TelemetryConfig telemetry{};
 };
 ```
 
@@ -1953,12 +2696,7 @@ struct SimulationScenario {
 - `genome_seed`: `std::uint64_t` - Seed for initial genome generation (default: 2025)
 - `reproduction_seed`: `std::uint64_t` - Global reproduction system seed (default: 0xBEEFu)
 - `enable_species_index`: `bool` - Run species clustering system (default: true)
-- `enable_telemetry`: `bool` - Enable telemetry system for offline analytics (default: true)
-- `telemetry_output_dir`: `std::string` - Directory for telemetry outputs (default: "output")
-- `telemetry_run_id`: `std::string` - Identifier for telemetry run (default: "default")
-- `telemetry_rollup_interval`: `double` - Rollup cadence in seconds, 0 disables (default: 1.0)
-- `telemetry_buffer_size`: `std::size_t` - Event buffer flush threshold (default: 1000)
-- `telemetry_sampling_rate`: `double` - Sampling rate for non-targeted events (default: 0.0)
+- `telemetry`: `TelemetryConfig` - SQLite telemetry configuration
 
 ---
 
@@ -2018,7 +2756,3 @@ void seed_initial_population(entt::registry& registry,
 - Assigns initial components (Transform, Kinematics, Metabolism, etc.)
 
 **Note**: Seeds an initial population of randomly generated genomes
-
----
-
-## Vec3

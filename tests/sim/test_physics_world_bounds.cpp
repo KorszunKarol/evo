@@ -8,11 +8,13 @@
 #include "evolution/sim/physics/simple_backend.h"
 #include "evolution/sim/physics_system.h"
 #include "evolution/sim/simulation_context.h"
+#include "evolution/sim/simulation_world.h"
 
 using namespace evolution::sim;
 
 TEST(PhysicsWorldBounds, ClampsDynamicBodyToTerrainDomainAndCapsPlanarSpeed) {
     entt::registry registry;
+    SimulationWorld world{registry};
 
     TerrainConfig terrain_config{};
     terrain_config.width_cells = 32;
@@ -20,7 +22,7 @@ TEST(PhysicsWorldBounds, ClampsDynamicBodyToTerrainDomainAndCapsPlanarSpeed) {
     terrain_config.cell_size = 2.0;
     terrain_config.elevation_scale = 0.0;
     terrain_config.seed = 7;
-    registry.ctx().emplace<Terrain>(terrain_config);
+    world.set_terrain(std::make_unique<Terrain>(terrain_config));
 
     const entt::entity entity = registry.create();
     registry.emplace<TransformComponent>(entity, TransformComponent{Vec3{200.0, 3.0, -50.0}});
@@ -39,16 +41,17 @@ TEST(PhysicsWorldBounds, ClampsDynamicBodyToTerrainDomainAndCapsPlanarSpeed) {
 
     auto backend = std::make_unique<SimplePhysicsBackend>(SimplePhysicsConfig{});
     PhysicsSystem physics(std::move(backend));
-    SimulationContext context(registry, 1.0 / 60.0, 0.0);
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 0, FramePhase::Physics, nullptr, &world);
 
     physics.tick(context);
 
-    const auto& terrain = registry.ctx().get<Terrain>();
+    const auto* terrain = world.terrain();
+    ASSERT_NE(terrain, nullptr);
     const auto& transform = registry.get<TransformComponent>(entity);
     const auto& kinematics = registry.get<KinematicsComponent>(entity);
 
-    const double max_x = static_cast<double>(terrain.width() - 1) * terrain.cell_size();
-    const double max_z = static_cast<double>(terrain.height_cells() - 1) * terrain.cell_size();
+    const double max_x = static_cast<double>(terrain->width() - 1) * terrain->cell_size();
+    const double max_z = static_cast<double>(terrain->height_cells() - 1) * terrain->cell_size();
     EXPECT_GE(transform.position.x, 0.0);
     EXPECT_LE(transform.position.x, max_x);
     EXPECT_GE(transform.position.z, 0.0);

@@ -93,14 +93,15 @@ private:
         entt::registry& registry,
         entt::entity seeker,
         const Vec3& seeker_pos,
-        double radius) const;
+        double radius,
+        const CreatureSpatialIndex* creature_index) const;
 
     [[nodiscard]] double EvaluatePreference(
         const evolution::genome::Genome& evaluator_genome,
         const evolution::genome::Genome& candidate_genome) const noexcept;
 
     [[nodiscard]] bool AttemptReproduction(
-        entt::registry& registry,
+        SimulationContext& context,
         entt::entity parent_a,
         entt::entity parent_b,
         std::uint64_t seed,

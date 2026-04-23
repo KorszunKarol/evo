@@ -5,6 +5,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <string>
 
@@ -20,67 +22,79 @@ int main() {
     SimulationApp app;
     evolution::genetics::GenomeStorage genome_storage;
 
-    SimulationScenario scenario{};
-    scenario.environment.terrain.width_cells = 512;
-    scenario.environment.terrain.height_cells = 512;
-    scenario.environment.terrain.cell_size = 2.0;
-    scenario.environment.terrain.elevation_scale = 18.0;
-    scenario.environment.terrain.octaves = 5;
-    scenario.environment.terrain.base_frequency = 0.004;
-    scenario.environment.terrain.seed = 2025;
+    SimulationScenario scenario = make_default_scenario();
 
-    scenario.environment.soil.width_cells = 256;
-    scenario.environment.soil.height_cells = 256;
-    scenario.environment.soil.cell_size = 4.0;
-    scenario.environment.soil.max_nutrient = 12.0F;
-    scenario.environment.soil.diffusion_rate = 0.45F;
-    scenario.environment.soil.regeneration_rate = 0.08F;
-    scenario.environment.soil.baseline_nutrient = 5.0F;
-
-    scenario.environment.plants.initial_count = 800;
-    scenario.environment.plants.min_initial_energy = 6.0;
-    scenario.environment.plants.max_initial_energy = 16.0;
-    scenario.environment.plants.seed = 1337;
-    scenario.environment.plant_spatial_cell_size = 4.0;
-    scenario.population.plant_soft_capacity = 6000;
-    scenario.population.plant_high_pressure_capacity = 12000;
-    scenario.population.min_plant_seeding_multiplier = 0.02;
-    scenario.population.max_plant_seeding_multiplier = 1.0;
-    scenario.population.plant_pressure_gain = 1.0;
-    scenario.population.density_feedback_gain = 1.2;
-    scenario.population.herbivore_pressure_gain = 0.8;
-    scenario.population.seeding_update_interval_s = 1.0;
-    scenario.population.hard_cap = 2000;
-    scenario.population.target_cap = 1500;
-    scenario.population.max_carry_capacity = 1200;
-
-    scenario.initial_population = 24;
-    scenario.genome_seed = 0xDEADBEEF;
-    scenario.reproduction_seed = 0xBADA55;
-    scenario.species_index_interval_s = 5.0;
-    scenario.stats_interval_s = 2.0;
-    scenario.enable_feeding_debug = false;
-    scenario.feeding_debug_interval_s = 5.0;
-    scenario.enable_species_info_logs = false;
-    scenario.telemetry_rollup_interval = 2.0;
-    scenario.telemetry_max_events_per_second = 4000;
-    scenario.telemetry_max_events_per_type_per_second = 800;
-    scenario.telemetry_movement_capture_mode = MovementCaptureMode::TargetedOnly;
-    scenario.adaptive_control.enabled = true;
-    scenario.adaptive_control.target_population_min = 300;
-    scenario.adaptive_control.target_population_max = 1200;
-    scenario.adaptive_control.target_herbivore_plant_ratio_min = 0.03;
-    scenario.adaptive_control.target_herbivore_plant_ratio_max = 0.25;
-    scenario.adaptive_control.max_control_step_per_sec = 0.08;
-    scenario.adaptive_control.cooldown_after_rescue_s = 20.0;
-    scenario.predation_damage_scale = 1.0;
-    scenario.predation_conversion_efficiency_scale = 1.0;
-    scenario.pursuit_timeout_scale = 1.0;
-    scenario.attack_cooldown_scale = 1.0;
+    if (const char* v = std::getenv("EVOL_BASAL_SCALE"); v && *v) {
+        try { scenario.basal_rate_scale = std::stod(v); } catch (...) {}
+    }
+    if (const char* v = std::getenv("EVOL_PLANT_GROWTH_SCALE"); v && *v) {
+        try { scenario.plant_growth_scale = std::stod(v); } catch (...) {}
+    }
+    if (const char* v = std::getenv("EVOL_MAX_AGE"); v && *v) {
+        try { scenario.max_age_seconds = std::stod(v); } catch (...) {}
+    }
+    if (const char* v = std::getenv("EVOL_STARTING_ENERGY_FRAC"); v && *v) {
+        try { scenario.starting_energy_fraction = std::clamp(std::stod(v), 0.05, 1.0); } catch (...) {}
+    }
+    if (const char* v = std::getenv("EVOL_HERITABLE_DIET"); v && *v) {
+        scenario.heritable_diet = (std::string(v) == "1" || std::string(v) == "true");
+    }
+    if (const char* v = std::getenv("EVOL_FORAGE_RADIUS"); v && *v) {
+        try { scenario.forage_radius = std::stod(v); } catch (...) {}
+    }
 
     const std::string preset = std::getenv("SIM_PRESET") != nullptr ? std::getenv("SIM_PRESET") : "default";
     if (const char* out_dir = std::getenv("SIM_OUTPUT_DIR"); out_dir != nullptr && *out_dir != '\0') {
-        scenario.telemetry_output_dir = out_dir;
+        scenario.telemetry.output_dir = out_dir;
+    }
+    if (const char* run_id = std::getenv("SIM_RUN_ID"); run_id != nullptr && *run_id != '\0') {
+        scenario.telemetry.run_id = run_id;
+    }
+    if (const char* sampling = std::getenv("SIM_TELEMETRY_BRAIN_SAMPLE_RATE"); sampling != nullptr && *sampling != '\0') {
+        try {
+            scenario.telemetry.brain_trace_sample_rate = std::clamp(std::stod(sampling), 0.0, 1.0);
+        } catch (...) {
+            spdlog::warn("Invalid SIM_TELEMETRY_BRAIN_SAMPLE_RATE '{}', keeping default {}",
+                         sampling,
+                         scenario.telemetry.brain_trace_sample_rate);
+        }
+    }
+    if (const char* movement_sampling = std::getenv("SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE");
+        movement_sampling != nullptr && *movement_sampling != '\0') {
+        try {
+            scenario.telemetry.movement_trace_sample_rate = std::clamp(std::stod(movement_sampling), 0.0, 1.0);
+        } catch (...) {
+            spdlog::warn("Invalid SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE '{}', keeping default {}",
+                         movement_sampling,
+                         scenario.telemetry.movement_trace_sample_rate);
+        }
+    }
+    if (const char* flush_ticks = std::getenv("SIM_TELEMETRY_FLUSH_INTERVAL_TICKS");
+        flush_ticks != nullptr && *flush_ticks != '\0') {
+        try {
+            scenario.telemetry.flush_interval_ticks = static_cast<std::uint64_t>(std::stoull(flush_ticks));
+        } catch (...) {
+            spdlog::warn("Invalid SIM_TELEMETRY_FLUSH_INTERVAL_TICKS '{}', keeping default {}",
+                         flush_ticks,
+                         scenario.telemetry.flush_interval_ticks);
+        }
+    }
+    if (const char* profile_env = std::getenv("SIM_TELEMETRY_PROFILE");
+        profile_env != nullptr && *profile_env != '\0') {
+        std::string mode(profile_env);
+        std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (mode == "off") {
+            scenario.telemetry.profile = TelemetryProfile::Off;
+            scenario.telemetry.enabled = false;
+        } else if (mode == "lean") {
+            scenario.telemetry.profile = TelemetryProfile::Lean;
+        } else if (mode == "standard") {
+            scenario.telemetry.profile = TelemetryProfile::Standard;
+        } else if (mode == "forensic") {
+            scenario.telemetry.profile = TelemetryProfile::Forensic;
+        } else {
+            spdlog::warn("Invalid SIM_TELEMETRY_PROFILE '{}', expected off|lean|standard|forensic", profile_env);
+        }
     }
     if (preset == "stability_low_resources") {
         scenario.environment.soil.regeneration_rate = 0.04F;

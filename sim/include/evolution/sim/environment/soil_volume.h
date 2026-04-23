@@ -32,6 +32,24 @@ struct SoilVoxel {
 };
 
 /**
+ * @brief Mutable reference to a single soil voxel in SoA storage.
+ *
+ * Allows field-wise access (e.g. ref.nitrogen = 4.0f) and implicit conversion
+ * to SoilVoxel value type.
+ */
+struct SoilVoxelRef {
+    float& nitrogen;
+    float& phosphorus;
+    float& potassium;
+    float& ph;
+    float& water;
+
+    operator SoilVoxel() const {
+        return SoilVoxel{nitrogen, phosphorus, potassium, ph, water};
+    }
+};
+
+/**
  * @brief Configuration for the 3D soil volume.
  * @param None.
  * @return None.
@@ -55,7 +73,8 @@ struct SoilVolumeConfig {
  * @return None.
  * @throws None.
  * @complexity O(W*H*D) storage.
- * @note Uses a 3D buffer to store NPK, pH, and water values with trilinear sampling.
+ * @note Uses SoA storage internally for SIMD-friendly diffusion. Only nitrogen
+ *       is actively diffused/regenerated; other fields exist for API compatibility.
  * @warning Callers must ensure indices and world positions are within configured bounds.
  * @threadsafe @notthreadsafe Mutations must be single-threaded.
  */
@@ -78,27 +97,27 @@ public:
      * @param x X index in [0, width).
      * @param y Y index in [0, height).
      * @param z Z index in [0, depth).
-     * @return Mutable reference to the voxel.
+     * @return Mutable reference proxy to the voxel.
      * @throws None.
      * @complexity O(1).
      * @note No bounds checks are performed.
      * @warning Passing out-of-range indices is undefined behavior.
      * @threadsafe @notthreadsafe.
      */
-    [[nodiscard]] SoilVoxel& at(int x, int y, int z);
+    [[nodiscard]] SoilVoxelRef at(int x, int y, int z);
     /**
      * @brief Access voxel by grid coordinates (const).
      * @param x X index in [0, width).
      * @param y Y index in [0, height).
      * @param z Z index in [0, depth).
-     * @return Const reference to the voxel.
+     * @return SoilVoxel value copy.
      * @throws None.
      * @complexity O(1).
      * @note No bounds checks are performed.
      * @warning Passing out-of-range indices is undefined behavior.
      * @threadsafe @notthreadsafe Safe only with no concurrent writes.
      */
-    [[nodiscard]] const SoilVoxel& at(int x, int y, int z) const;
+    [[nodiscard]] SoilVoxel at(int x, int y, int z) const;
 
     /**
      * @brief Sample soil properties at a world position using trilinear interpolation.
@@ -218,11 +237,19 @@ private:
     [[nodiscard]] std::size_t index(int x, int y, int z) const;
 
     SoilVolumeConfig config_;
-    std::vector<SoilVoxel> voxels_;
-     std::vector<SoilVoxel> scratch_;  ///< Double buffer for diffusion
+
+    // SoA storage: only nitrogen is in the hot diffusion path.
+    std::vector<float> nitrogen_;
+    std::vector<float> phosphorus_;
+    std::vector<float> potassium_;
+    std::vector<float> ph_;
+    std::vector<float> water_;
+    std::vector<float> nitrogen_scratch_;
 
     std::vector<std::uint8_t> biome_idx_cache_{};
     bool biome_idx_cache_valid_{false};
+    mutable double cached_mean_nitrogen_{0.0};
+    mutable bool mean_nitrogen_dirty_{true};
 };
 
 }  // namespace evolution::sim

@@ -9,6 +9,7 @@
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/species_index_system.h"
+#include "evolution/sim/scenario.h"
 #include "test_fixtures.h"
 
 using namespace evolution::sim;
@@ -42,16 +43,18 @@ TEST(SpeciesIndexCadence, RunsOnlyWhenIntervalElapses) {
 
 TEST(PlantSeedingScaling, HerbivorePressureRelaxesPlantThrottle) {
     entt::registry registry;
+    SimulationWorld world{registry};
     EnvironmentConfig config = evolution::sim::test::create_test_env_config(2026);
-    initialize_environment(registry, config);
-    const auto& terrain = registry.ctx().get<Terrain>();
+    initialize_environment(registry, world, config);
+    const auto* terrain = world.terrain();
+    ASSERT_NE(terrain, nullptr);
 
     for (int i = 0; i < 30; ++i) {
         const entt::entity plant_entity = registry.create();
         const double x = 2.0 + static_cast<double>(i) * 2.0;
         const double z = 4.0 + static_cast<double>((i * 3) % 20) * 2.0;
         registry.emplace<TransformComponent>(
-            plant_entity, TransformComponent{.position = Vec3{x, terrain.height(x, z), z}});
+            plant_entity, TransformComponent{.position = Vec3{x, terrain->height(x, z), z}});
 
         PlantComponent plant{};
         plant.alive = true;
@@ -79,18 +82,51 @@ TEST(PlantSeedingScaling, HerbivorePressureRelaxesPlantThrottle) {
     monitor.config.herbivore_pressure_gain = 0.8;
     monitor.config.seeding_update_interval_s = 0.0;
     monitor.latest.herbivore_count = 0;
-    registry.ctx().emplace<PopulationMonitor>(monitor);
+    world.ensure_population_state(monitor.config);
+    *world.population_monitor() = monitor;
 
     PlantSeedingSystem system(PlantSeedingSystem::Tuning{.seed = 77, .update_interval_s = 0.0});
-    SimulationContext ctx_low(registry, 1.0 / 60.0, 0.0);
+    SimulationContext ctx_low(registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveWorld, nullptr, &world);
     system.tick(ctx_low);
     const double low_pressure_multiplier = system.debug_seeding_multiplier();
     EXPECT_LT(low_pressure_multiplier, 0.30);
 
-    auto& monitor_ref = registry.ctx().get<PopulationMonitor>();
+    auto& monitor_ref = *world.population_monitor();
     monitor_ref.latest.herbivore_count = 40;
-    SimulationContext ctx_high(registry, 1.0 / 60.0, 1.0);
+    SimulationContext ctx_high(registry, 1.0 / 60.0, 1.0, 1, FramePhase::ResolveWorld, nullptr, &world);
     system.tick(ctx_high);
     const double high_pressure_multiplier = system.debug_seeding_multiplier();
     EXPECT_GT(high_pressure_multiplier, low_pressure_multiplier);
+}
+
+TEST(ScenarioScaling, StartingEnergyFractionAffectsInitialPopulationEnergy) {
+    auto mean_creature_energy = [](SimulationApp& app) {
+        auto& registry = app.registry();
+        auto view = registry.view<MetabolismComponent, GenomeHandleComponent>();
+        double energy_sum = 0.0;
+        std::size_t count = 0;
+        for (auto entity : view) {
+            energy_sum += view.get<MetabolismComponent>(entity).energy;
+            ++count;
+        }
+        return (count > 0) ? (energy_sum / static_cast<double>(count)) : 0.0;
+    };
+
+    evolution::genetics::GenomeStorage low_storage;
+    SimulationApp low_app;
+    auto low_scenario = make_benchmark_scenario();
+    low_scenario.initial_population = 8;
+    low_scenario.environment.plants.initial_count = 16;
+    low_scenario.starting_energy_fraction = 0.5;
+    setup_scenario(low_app, low_storage, low_scenario);
+
+    evolution::genetics::GenomeStorage high_storage;
+    SimulationApp high_app;
+    auto high_scenario = make_benchmark_scenario();
+    high_scenario.initial_population = 8;
+    high_scenario.environment.plants.initial_count = 16;
+    high_scenario.starting_energy_fraction = 1.0;
+    setup_scenario(high_app, high_storage, high_scenario);
+
+    EXPECT_LT(mean_creature_energy(low_app), mean_creature_energy(high_app));
 }

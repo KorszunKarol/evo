@@ -1,6 +1,8 @@
+# Telemetry Module
+
 ## Overview
 
-The telemetry module captures event-based and aggregated simulation data for offline analysis. It writes JSONL event streams and CSV rollups to disk, enabling downstream ingestion into Parquet and analysis via notebooks.
+The telemetry module captures event-based and aggregate simulation data into a per-run SQLite database. It is designed for post-run agent investigation: an agent can query ticks, system timings, entity snapshots, brain traces, reproduction state, anomalies, and important lifecycle events from one durable file. The system is registered during the **Accounting** stage and accessed by other systems via `SimulationWorld`.
 
 ## Files
 
@@ -11,79 +13,161 @@ The telemetry module captures event-based and aggregated simulation data for off
 
 ### TelemetrySystem
 
-**Purpose**: Capture telemetry events and periodic rollups for analytics.
-
-**Responsibilities**:
-- Buffer and flush JSONL event records
-- Emit periodic CSV rollups
-- Emit movement metrics for entities
-- Apply targeting and sampling controls
-- Expose a registry context for other systems
-
-**Public API**:
+Central telemetry recorder. It batches prepared SQLite writes inside short transactions, uses WAL mode for low-friction reads, and periodically flushes based on tick cadence or buffered write count.
 
 ```cpp
-explicit TelemetrySystem(const std::filesystem::path& output_dir,
-                         std::string_view run_id = "default",
-                         const TelemetryTargeting& targeting = {},
-                         const RollupConfig& rollup_config = {});
+explicit TelemetrySystem(TelemetryConfig config);
+TelemetrySystem(const std::filesystem::path& output_dir,
+                std::string_view run_id = "default");
 
 void tick(SimulationContext& context);
-bool emit_event(const TelemetryEvent& event, bool force_capture = false);
 void flush();
-bool should_capture(entt::entity entity, SpeciesId species_id = 0, genetics::GenomeId genome_id = 0) const noexcept;
-bool should_sample() const noexcept;
-void set_targeting(const TelemetryTargeting& targeting) noexcept;
 ```
 
-**Outputs**:
-- `telemetry/events.jsonl`: Event stream with schema version, run id, event type, sim time, payload
-- `telemetry/metrics.csv`: Global rollup snapshots per interval
-- `telemetry/species_rollups.csv`: Per-species rollup snapshots
+### BrainOutputData
 
-**Event Types**:
-- `SPECIES_CREATED`, `SPECIES_EXTINCT`
-- `ENTITY_SPAWN`, `ENTITY_DEATH`
-- `FEEDING_EVENT`
-- `BRAIN_OUTPUT`, `ACTUATION_APPLIED`
-- `MOVEMENT_METRIC`
-- `GENOME_TRAITS`
-- `LINEAGE_LINK`
+Emitted by `BrainInferenceSystem` for each inference step.
 
-**Thread Safety**:
-- Not thread-safe; must run on simulation thread
+```cpp
+struct BrainOutputData {
+    std::uint32_t entity_id;
+    float impulse_x, impulse_z;
+    bool jump, eat, attack;
+    float hunger, energy_frac, speed;
+    std::uint64_t genome_id;
+    std::uint32_t species_id;
+};
+```
+
+### TelemetryConfig
+
+```cpp
+struct TelemetryConfig {
+    bool enabled{true};
+    TelemetryProfile profile{TelemetryProfile::Standard};
+    std::filesystem::path output_dir{"output/telemetry"};
+    std::string run_id{"default"};
+    TelemetryCaptureMode tick_metrics_mode{TelemetryCaptureMode::Always};
+    TelemetryCaptureMode system_timing_mode{TelemetryCaptureMode::Always};
+    TelemetryCaptureMode event_mode{TelemetryCaptureMode::Important};
+    std::uint64_t entity_snapshot_interval_ticks{100};
+    bool anomaly_snapshots{true};
+    double plant_snapshot_sample_rate{0.05};
+    double brain_trace_sample_rate{0.02};
+    double movement_trace_sample_rate{0.02};
+    std::uint64_t flush_interval_ticks{60};
+    std::size_t max_buffered_events{10000};
+    bool fail_on_db_error{false};
+};
+```
+
+Profiles:
+
+| Profile | Purpose |
+|---|---|
+| `Off` | Disable telemetry entirely. |
+| `Lean` | Tick metrics and system timings only; no snapshots or traces. |
+| `Standard` | Agent-friendly default with metrics, timings, important events, full creature snapshots, sampled plant snapshots, and sampled traces. |
+| `Forensic` | High-detail debugging profile with frequent snapshots and full trace capture. |
+| `Custom` | Respect caller-provided capture modes and sample rates. |
+
+## Event Types
+
+Schema version **1**. Complete list of event types:
+
+| Type | Description |
+|---|---|
+| `SPECIES_CREATED` | A new species has been registered in the species index. |
+| `SPECIES_EXTINCT` | A species has no remaining living members. |
+| `ENTITY_SPAWN` | An entity has been spawned into the simulation. |
+| `ENTITY_DEATH` | An entity has died and been removed. |
+| `FEEDING_EVENT` | An entity consumed a food resource. |
+| `BRAIN_OUTPUT` | Brain inference output for an entity (emitted by `BrainInferenceSystem`). |
+| `GENOME_TRAITS` | Snapshot of an entity's genome trait values. |
+| `LINEAGE_LINK` | Parent-child lineage relationship recorded. |
+| `MOVEMENT_METRIC` | Per-entity movement statistics. |
+| `POPULATION_RESCUE` | Adaptive control triggered a population rescue intervention. |
+| `OVERPOPULATION_CULL` | Population control culled excess entities. |
+| `REPRODUCTION_FUNNEL` | Aggregate reproduction readiness and blocking counters. |
+| `ANOMALY` | Telemetry detected a suspicious runtime condition. |
+
+## Typed Emit API
+
+Instead of a single generic `emit_event()`, TelemetrySystem exposes typed emit methods:
+
+```cpp
+void emit_spawn(double sim_time, const SpawnEventData& data);
+void emit_feeding(double sim_time, const FeedingEventData& data);
+void emit_death(double sim_time, const DeathEventData& data);
+void emit_brain_output(double sim_time, const BrainOutputData& data);
+void emit_species_created(double sim_time, const SpeciesCreatedData& data);
+void emit_species_extinct(double sim_time, const SpeciesExtinctData& data);
+void emit_actuation(double sim_time, const ActuationData& data);
+void emit_rescue(double sim_time, const RescueEventData& data);
+void emit_cull(double sim_time, const CullEventData& data);
+void emit_lineage(double sim_time, genetics::GenomeId child, genetics::GenomeId parent_a,
+                  genetics::GenomeId parent_b, bool asexual);
+void emit_traits(double sim_time, genetics::GenomeId genome_id, const std::vector<float>& traits);
+```
+
+Each method stores a compact row in `events` with indexed tick/entity/type columns and a JSON payload for details that do not deserve separate columns.
+
+## Database Schema
+
+The database is written to:
+
+```text
+<output_dir>/<run_id>/telemetry.sqlite
+```
+
+Primary tables:
+
+| Table | Purpose |
+|---|---|
+| `runs` | Run metadata, schema version, profile, and resolved config JSON. |
+| `ticks` | Per-tick simulation metrics: wall time, population, births/deaths, energy stats, soil nitrogen, anomaly flags. |
+| `system_timings` | Per-system timing samples recorded by the scheduler. |
+| `events` | Important domain events with indexed tick/entity/type columns and JSON payloads. |
+| `entity_snapshots` | Periodic or anomaly-triggered creature/plant state snapshots. |
+| `brain_traces` | Sampled brain output traces for selected entities. |
+| `reproduction_funnel` | Reproduction readiness counters per tick. |
+| `anomalies` | Detected slow ticks, population drops, and future anomaly types. |
+
+## Sampling
+
+Brain and movement traces are deterministic samples based on entity id and tick. Important lifecycle and population-control events are always kept when the event mode is enabled. `Forensic` profile captures all trace opportunities.
 
 ## Data Contracts
 
-### Telemetry Context Access
+### Access via SimulationWorld
 
-- Telemetry system is exposed via `entt::registry::ctx()` as `TelemetryContext`
-- Systems should check for context existence before emitting events
+TelemetrySystem is registered during the **Accounting** stage. A raw pointer is stored in `SimulationWorld`:
 
-### Event Schema
-
-Each JSONL record contains:
-
-```json
-{
-  "schema_version": 2,
-  "run_id": "default",
-  "type": "ENTITY_SPAWN",
-  "sim_time": 12.34,
-  "payload": { "entity_id": 42 }
+```cpp
+auto* telem = context.world().telemetry_system();
+if (telem) {
+    telem->emit_spawn(sim_time, data);
 }
 ```
 
-### Rollup Schema
+Systems **must** check for null before emitting, since telemetry may be disabled.
 
-CSV columns:
+### Scenario Configuration
 
-```
-schema_version,run_id,sim_time,total_population,mean_energy,total_feeding_energy
+Telemetry is configured as one nested object:
+
+```cpp
+TelemetryConfig telemetry{};
 ```
 
-Per-species rollups:
+### Outputs
 
-```
-schema_version,run_id,sim_time,species_id,population,mean_energy
-```
+- **Database**: `output/telemetry/<run_id>/telemetry.sqlite`
+- **WAL sidecars**: SQLite may create `telemetry.sqlite-wal` and `telemetry.sqlite-shm` while a run is active.
+
+## Related Documentation
+
+- [Scenario Configuration](scenario.md)
+- [Core Simulation](core_simulation.md)
+- [Brain System](brain.md)
+- [Components](components.md)

@@ -25,14 +25,6 @@ constexpr float kMaxDensity = 900.0f;
     return static_cast<float>(rng.uniform(min, max));
 }
 
-[[nodiscard]] evolution::genome::Vec3FT MakeVec3(float x, float y, float z) {
-    evolution::genome::Vec3FT vec{};
-    vec.x = x;
-    vec.y = y;
-    vec.z = z;
-    return vec;
-}
-
 [[nodiscard]] std::unique_ptr<evolution::genome::Vec3FT> MakeVec3Ptr(float x, float y, float z) {
     auto vec = std::make_unique<evolution::genome::Vec3FT>();
     vec->x = x;
@@ -66,9 +58,13 @@ void PopulateBody(evolution::genome::BodyT& body, Pcg32& rng) {
                              RandomBetween(rng, 0.1f, 0.9f));
 }
 
+// Genome input budget must cover the maximum phenotype sensor configuration.
+// 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 6 aggregates + 3 memory = 72
+constexpr std::uint32_t kMinBrainInputs = 72;
+
 void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
-    mlp.input_count = 8;
-    mlp.output_count = 4;
+    mlp.input_count = kMinBrainInputs;
+    mlp.output_count = 5;
     mlp.hidden_layers = {16, 16};
     mlp.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
 
@@ -102,8 +98,8 @@ void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
 }
 
 void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
-    neat.input_count = 8;
-    neat.output_count = 4;
+    neat.input_count = kMinBrainInputs;
+    neat.output_count = 5;
     neat.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
 
     std::uint32_t next_id = 0;

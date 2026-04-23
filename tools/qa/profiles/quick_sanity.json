@@ -1,0 +1,37 @@
+{
+  "name": "quick_sanity",
+  "description": "Fast headless smoke gate with telemetry, invariants, proxy checks, and report artifacts.",
+  "build_target": "sim_app",
+  "rolling_window_sec": 12.0,
+  "proxy_thresholds": {
+    "near_extinction_fraction_max": 0.55,
+    "population_volatility_max": 1.35,
+    "species_entropy_mean_min": 0.0,
+    "event_drop_rate_max": 0.95,
+    "movement_signal_rate_min": 0.02,
+    "min_movement_events_for_gate": 40
+  },
+  "perf_thresholds": {
+    "min_ticks_per_sec": 40.0,
+    "max_wall_time_s": 300.0
+  },
+  "runs": [
+    {
+      "name": "default",
+      "sim_preset": "default",
+      "sim_steps": 2400,
+      "invariants": {
+        "min_pop": 60,
+        "max_pop": 1800,
+        "min_pop_compliance": 0.7,
+        "max_drop_rate": 0.95
+      },
+      "env": {
+        "SIM_TELEMETRY_MOVEMENT_CAPTURE_MODE": "sampled",
+        "SIM_TELEMETRY_SAMPLING_RATE": "0.08",
+        "SIM_TELEMETRY_MAX_EVENTS_PER_SECOND": "3000",
+        "SIM_TELEMETRY_MAX_EVENTS_PER_TYPE_PER_SECOND": "600"
+      }
+    }
+  ]
+}

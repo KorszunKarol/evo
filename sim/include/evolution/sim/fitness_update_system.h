@@ -46,7 +46,7 @@ public:
      * @warning Passing NaN coefficients yields undefined behaviour downstream.
      * @threadsafe @notthreadsafe.
      */
-    explicit FitnessUpdateSystem(FitnessWeights weights = {}) noexcept;
+    explicit FitnessUpdateSystem(const FitnessWeights& weights = {}) noexcept;
 
     /**
      * @brief Update fitness metrics for all entities containing FitnessComponent and MetabolismComponent.
@@ -78,5 +78,4 @@ private:
 };
 
 }  // namespace evolution::sim
-
 

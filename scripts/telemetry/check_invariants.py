@@ -5,9 +5,15 @@ import argparse
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+import sys
 
 import numpy as np
 import pandas as pd
+
+if __package__ is None or __package__ == "":
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+from telemetry.common import load_metrics, load_species_rollups, maybe_load_events
 
 
 @dataclass
@@ -26,6 +32,138 @@ def _append(results: list[CheckResult], name: str, passed: bool, details: str) -
     results.append(CheckResult(name=name, passed=passed, details=details))
 
 
+def _compute_species_entropy(species_rollups: pd.DataFrame) -> tuple[float, int]:
+    if species_rollups.empty:
+        return 0.0, 0
+
+    entropies: list[float] = []
+    for _, group in species_rollups.groupby("sim_time"):
+        pops = pd.to_numeric(group["population"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        total = float(np.sum(pops))
+        if total <= 0.0:
+            entropies.append(0.0)
+            continue
+        p = pops / total
+        p = p[p > 0.0]
+        if p.size == 0:
+            entropies.append(0.0)
+            continue
+        entropies.append(float(-np.sum(p * np.log(p))))
+    if not entropies:
+        return 0.0, 0
+    return float(np.mean(entropies)), len(entropies)
+
+
+def _load_proxy_thresholds(path: Path | None) -> dict:
+    if path is None:
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            return payload
+    except Exception:
+        pass
+    return {}
+
+
+def _compute_quality_proxies(args: argparse.Namespace,
+                             frame: pd.DataFrame,
+                             drop_rate: float) -> tuple[dict, list[dict]]:
+    thresholds = _load_proxy_thresholds(args.proxy_thresholds)
+
+    near_extinction_cutoff = max(5.0, float(args.min_pop) * 0.1)
+    near_extinction_fraction = float((frame["total_population"] <= near_extinction_cutoff).mean())
+    population_mean = float(max(1e-6, frame["total_population"].mean()))
+    population_std = float(frame["total_population"].std(ddof=0))
+    population_volatility = population_std / population_mean
+
+    species_entropy_mean = 0.0
+    species_entropy_points = 0
+    try:
+        species_rollups = load_species_rollups(args.telemetry_dir, run_id=args.preset)
+        if not species_rollups.empty and {"sim_time", "population"}.issubset(species_rollups.columns):
+            species_entropy_mean, species_entropy_points = _compute_species_entropy(species_rollups)
+    except Exception:
+        species_entropy_mean = 0.0
+        species_entropy_points = 0
+
+    movement_events_total = 0
+    movement_signal_rate = 0.0
+    try:
+        movement_events = maybe_load_events(args.telemetry_dir, run_id=args.preset, allowed_types={"actuation_applied"})
+    except Exception:
+        movement_events = pd.DataFrame()
+    if not movement_events.empty:
+        movement_distances: list[float] = []
+        for _, record in movement_events.iterrows():
+            try:
+                fx = float(record.get("force_x", 0.0))
+                fz = float(record.get("force_z", 0.0))
+            except (TypeError, ValueError):
+                continue
+            movement_distances.append(float(np.hypot(fx, fz)))
+        movement_events_total = len(movement_distances)
+        if movement_events_total > 0:
+            movement_signal_rate = float(np.mean(np.asarray(movement_distances) > 1e-4))
+
+    proxies = {
+        "near_extinction_fraction": near_extinction_fraction,
+        "near_extinction_cutoff": near_extinction_cutoff,
+        "population_volatility": population_volatility,
+        "species_entropy_mean": species_entropy_mean,
+        "species_entropy_points": species_entropy_points,
+        "event_drop_rate": float(drop_rate),
+        "movement_events_total": movement_events_total,
+        "movement_signal_rate": movement_signal_rate,
+    }
+
+    checks: list[dict] = []
+    near_extinction_max = float(thresholds.get("near_extinction_fraction_max", 1.0))
+    checks.append({
+        "name": "near_extinction_fraction_max",
+        "passed": near_extinction_fraction <= near_extinction_max,
+        "details": f"value={near_extinction_fraction:.3f}, limit={near_extinction_max:.3f}",
+    })
+
+    volatility_max = float(thresholds.get("population_volatility_max", 10.0))
+    checks.append({
+        "name": "population_volatility_max",
+        "passed": population_volatility <= volatility_max,
+        "details": f"value={population_volatility:.3f}, limit={volatility_max:.3f}",
+    })
+
+    entropy_min = float(thresholds.get("species_entropy_mean_min", -1.0))
+    checks.append({
+        "name": "species_entropy_mean_min",
+        "passed": species_entropy_mean >= entropy_min,
+        "details": f"value={species_entropy_mean:.3f}, limit>={entropy_min:.3f}",
+    })
+
+    drop_rate_max = float(thresholds.get("event_drop_rate_max", float(args.max_drop_rate)))
+    checks.append({
+        "name": "event_drop_rate_max",
+        "passed": float(drop_rate) <= drop_rate_max,
+        "details": f"value={float(drop_rate):.3f}, limit={drop_rate_max:.3f}",
+    })
+
+    min_events_for_motion = int(thresholds.get("min_movement_events_for_gate", 50))
+    min_signal_rate = float(thresholds.get("movement_signal_rate_min", 0.0))
+    if movement_events_total >= min_events_for_motion:
+        checks.append({
+            "name": "movement_signal_rate_min",
+            "passed": movement_signal_rate >= min_signal_rate,
+            "details": f"value={movement_signal_rate:.3f}, limit>={min_signal_rate:.3f}, samples={movement_events_total}",
+        })
+    else:
+        checks.append({
+            "name": "movement_signal_rate_min",
+            "passed": True,
+            "details": f"skipped (samples={movement_events_total}, required={min_events_for_motion})",
+        })
+
+    return proxies, checks
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate simulation telemetry invariants.")
     parser.add_argument("--telemetry-dir", type=Path, required=True)
@@ -35,37 +173,29 @@ def main() -> int:
     parser.add_argument("--max-pop", type=float, required=True)
     parser.add_argument("--min-pop-compliance", type=float, default=0.85)
     parser.add_argument("--max-drop-rate", type=float, default=0.95)
+    parser.add_argument("--max-soil-mean-nitrogen", type=float, default=100.0)
+    parser.add_argument("--proxy-thresholds", type=Path, default=None)
+    parser.add_argument("--proxy-json", type=Path, default=None)
+    parser.add_argument("--fail-on-proxy-regression", action="store_true")
     args = parser.parse_args()
 
-    metrics_path = args.telemetry_dir / "metrics.csv"
     results: list[CheckResult] = []
 
-    if not metrics_path.exists():
-        _append(results, "metrics_file_exists", False, f"Missing file: {metrics_path}")
+    try:
+        frame = load_metrics(args.telemetry_dir, run_id=args.preset)
+    except Exception as exc:
+        _append(results, "telemetry_database_loads", False, str(exc))
         payload = {
             "preset": args.preset,
             "passed": False,
             "checks": [asdict(r) for r in results],
-            "summary": {"reason": "missing_metrics"},
+            "summary": {"reason": "missing_or_invalid_telemetry_database"},
         }
         args.out_json.parent.mkdir(parents=True, exist_ok=True)
         args.out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        print(f"[invariants] {args.preset}: FAIL (missing metrics.csv)")
+        print(f"[invariants] {args.preset}: FAIL (telemetry database load failed)")
         return 2
-
-    frame = pd.read_csv(metrics_path)
-    if frame.empty:
-        _append(results, "metrics_non_empty", False, "metrics.csv has no rows")
-        payload = {
-            "preset": args.preset,
-            "passed": False,
-            "checks": [asdict(r) for r in results],
-            "summary": {"reason": "empty_metrics"},
-        }
-        args.out_json.parent.mkdir(parents=True, exist_ok=True)
-        args.out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        print(f"[invariants] {args.preset}: FAIL (empty metrics.csv)")
-        return 2
+    _append(results, "telemetry_database_loads", True, f"rows={len(frame)}")
 
     required_cols = [
         "sim_time",
@@ -75,6 +205,7 @@ def main() -> int:
         "reproduction_rate",
         "death_rate",
         "population_stability_index",
+        "soil_mean_nitrogen",
         "rescue_count",
         "cull_count",
         "events_dropped",
@@ -122,6 +253,18 @@ def main() -> int:
             break
     _append(results, "non_negative_core_metrics", non_negative_ok, "all >= 0" if non_negative_ok else "negative values found")
 
+    soil_mean = pd.to_numeric(frame["soil_mean_nitrogen"], errors="coerce")
+    soil_finite = bool(np.isfinite(soil_mean.to_numpy(dtype=float)).all())
+    soil_min = float(soil_mean.min()) if len(soil_mean) > 0 else 0.0
+    soil_max = float(soil_mean.max()) if len(soil_mean) > 0 else 0.0
+    soil_ok = soil_finite and soil_min >= 0.0 and soil_max <= args.max_soil_mean_nitrogen
+    _append(
+        results,
+        "soil_mean_nitrogen_bounded",
+        soil_ok,
+        f"min={soil_min:.3g}, max={soil_max:.3g}, limit={args.max_soil_mean_nitrogen:.3g}",
+    )
+
     in_window = (frame["total_population"] >= args.min_pop) & (frame["total_population"] <= args.max_pop)
     compliance = float(in_window.mean()) if len(frame) > 0 else 0.0
     compliance_ok = compliance >= args.min_pop_compliance
@@ -149,6 +292,14 @@ def main() -> int:
     sample_rate_ok = bool(((frame["effective_sampling_rate"] >= 0.0) & (frame["effective_sampling_rate"] <= 1.0)).all())
     _append(results, "effective_sampling_rate_in_unit_interval", sample_rate_ok, "within [0,1]" if sample_rate_ok else "out of bounds")
 
+    proxies, proxy_checks = _compute_quality_proxies(args, frame, drop_rate)
+    proxies_passed = all(bool(item.get("passed", False)) for item in proxy_checks)
+    if args.fail_on_proxy_regression:
+        _append(results,
+                "proxy_regression_gate",
+                proxies_passed,
+                "all proxy thresholds passed" if proxies_passed else "proxy thresholds failed")
+
     passed = all(item.passed for item in results)
     summary = {
         "rows": int(len(frame)),
@@ -160,6 +311,8 @@ def main() -> int:
         "drop_rate": drop_rate,
         "rescues_total": int(frame["rescue_count"].max()),
         "culls_total": int(frame["cull_count"].max()),
+        "soil_mean_nitrogen_min": soil_min,
+        "soil_mean_nitrogen_max": soil_max,
     }
 
     payload = {
@@ -167,16 +320,36 @@ def main() -> int:
         "passed": passed,
         "checks": [asdict(r) for r in results],
         "summary": summary,
+        "proxies": {
+            "passed": proxies_passed,
+            "values": proxies,
+            "checks": proxy_checks,
+        },
         "inputs": {
             "min_pop": args.min_pop,
             "max_pop": args.max_pop,
             "min_pop_compliance": args.min_pop_compliance,
             "max_drop_rate": args.max_drop_rate,
+            "max_soil_mean_nitrogen": args.max_soil_mean_nitrogen,
         },
     }
 
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    if args.proxy_json is not None:
+        args.proxy_json.parent.mkdir(parents=True, exist_ok=True)
+        args.proxy_json.write_text(
+            json.dumps(
+                {
+                    "preset": args.preset,
+                    "passed": proxies_passed,
+                    "values": proxies,
+                    "checks": proxy_checks,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
     print(f"[invariants] {args.preset}: {'PASS' if passed else 'FAIL'}")
     return 0 if passed else 2
 

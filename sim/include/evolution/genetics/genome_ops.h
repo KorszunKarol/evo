@@ -55,17 +55,22 @@ struct ReproConfig {
  * @param b Second parent genome.
  * @param config Reproduction configuration.
  * @param seed Deterministic RNG seed.
+ * @param fitness_a Optional fitness proxy for parent a (default 0 = unknown).
+ * @param fitness_b Optional fitness proxy for parent b (default 0 = unknown).
  * @return Offspring genome with id cleared.
  * @throws None.
  * @complexity O(N) with N = max(a.metric, b.metric).
- * @note Placeholder implementation currently selects dominant parent features.
+ * @note Fitter parent (by fitness proxy) contributes more traits. Falls back to
+ *       random choice when both fitness values are zero.
  * @warning Revisit after NEAT innovation table is implemented.
  * @threadsafe @notthreadsafe.
  */
 [[nodiscard]] evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                                                    const evolution::genome::GenomeT& b,
                                                    const ReproConfig& config,
-                                                   std::uint64_t seed) noexcept;
+                                                   std::uint64_t seed,
+                                                   float fitness_a = 0.0f,
+                                                   float fitness_b = 0.0f) noexcept;
 
 /**
  * @brief Compute compatibility distance between two genomes for speciation.

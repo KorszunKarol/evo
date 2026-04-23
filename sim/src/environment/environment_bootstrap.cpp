@@ -1,7 +1,9 @@
 #include "evolution/sim/environment/environment_bootstrap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -47,125 +49,86 @@ namespace {
 }  // namespace
 
 void initialize_environment(entt::registry& registry, const EnvironmentConfig& config) {
-    auto& ctx = registry.ctx();
+    SimulationWorld inline_world{registry};
+    initialize_environment(registry, inline_world, config);
+}
 
-    // Persist the selected soil mode in the registry context for systems/tests.
-    if (!ctx.contains<SoilMode>()) {
-        ctx.emplace<SoilMode>(config.soil_mode);
-    } else {
-        ctx.erase<SoilMode>();
-        ctx.emplace<SoilMode>(config.soil_mode);
-    }
+void initialize_environment(entt::registry& registry,
+                            SimulationWorld& world,
+                            const EnvironmentConfig& config) {
+    world.bind_registry(registry);
 
-    // Initialize terrain first (required for biome and water maps)
-    Terrain* terrain_ptr = nullptr;
-    if (!ctx.contains<Terrain>()) {
-        terrain_ptr = &ctx.emplace<Terrain>(config.terrain);
-    } else {
-        ctx.erase<Terrain>();
-        terrain_ptr = &ctx.emplace<Terrain>(config.terrain);
-    }
-    const Terrain& terrain = *terrain_ptr;
+    auto terrain = std::make_unique<Terrain>(config.terrain);
 
-    // Initialize biome map (depends on terrain)
     BiomeConfig biome_config = config.biome;
-    biome_config.width_cells = terrain.width();
-    biome_config.height_cells = terrain.height_cells();
-    biome_config.cell_size = terrain.cell_size();
-    biome_config.seed = config.terrain.seed;  // Use terrain seed for consistency
+    biome_config.width_cells = terrain->width();
+    biome_config.height_cells = terrain->height_cells();
+    biome_config.cell_size = terrain->cell_size();
+    biome_config.seed = config.terrain.seed;
+    auto biome_map = std::make_unique<BiomeMap>(biome_config, *terrain);
 
-    if (!ctx.contains<BiomeMap>()) {
-        ctx.emplace<BiomeMap>(biome_config, terrain);
-    } else {
-        ctx.erase<BiomeMap>();
-        ctx.emplace<BiomeMap>(biome_config, terrain);
-    }
-
-    // Initialize water map (depends on terrain)
     WaterConfig water_config = config.water;
-    water_config.width_cells = terrain.width();
-    water_config.height_cells = terrain.height_cells();
-    water_config.cell_size = terrain.cell_size();
-    water_config.seed = config.terrain.seed;  // Use terrain seed for consistency
+    water_config.width_cells = terrain->width();
+    water_config.height_cells = terrain->height_cells();
+    water_config.cell_size = terrain->cell_size();
+    water_config.seed = config.terrain.seed;
+    auto water_map = std::make_unique<WaterMap>(water_config, *terrain);
 
-    if (!ctx.contains<WaterMap>()) {
-        ctx.emplace<WaterMap>(water_config, terrain);
-    } else {
-        ctx.erase<WaterMap>();
-        ctx.emplace<WaterMap>(water_config, terrain);
-    }
-
-    // Initialize soil grid (2D legacy)
+    std::unique_ptr<SoilGrid> soil_grid;
     if (config.soil_mode == SoilMode::Legacy2D) {
-        if (!ctx.contains<SoilGrid>()) {
-            ctx.emplace<SoilGrid>(config.soil);
-        } else {
-            ctx.erase<SoilGrid>();
-            ctx.emplace<SoilGrid>(config.soil);
-        }
-    } else if (ctx.contains<SoilGrid>()) {
-        ctx.erase<SoilGrid>();
+        soil_grid = std::make_unique<SoilGrid>(config.soil);
     }
 
-    // Initialize soil volume (3D)
     SoilVolumeConfig vol_config;
     vol_config.width = config.soil.width_cells;
-    vol_config.depth = config.soil.height_cells; // In config 'height_cells' is Z
-    vol_config.height = 16; // Default vertical depth for now
+    vol_config.depth = config.soil.height_cells;
+    vol_config.height = 16;
     vol_config.voxel_size = config.soil.cell_size;
     vol_config.diffusion_rate = config.soil.diffusion_rate;
-    
-    if (!ctx.contains<SoilVolume>()) {
-        ctx.emplace<SoilVolume>(vol_config);
-    } else {
-        ctx.erase<SoilVolume>();
-        ctx.emplace<SoilVolume>(vol_config);
-    }
+    auto soil_volume = std::make_unique<SoilVolume>(vol_config);
 
-    // Initialize plant spatial index
-    if (!ctx.contains<PlantSpatialIndex>()) {
-        ctx.emplace<PlantSpatialIndex>(config.plant_spatial_cell_size);
-    } else {
-        ctx.erase<PlantSpatialIndex>();
-        ctx.emplace<PlantSpatialIndex>(config.plant_spatial_cell_size);
-    }
+    world.set_terrain(std::move(terrain));
+    world.set_biome_map(std::move(biome_map));
+    world.set_water_map(std::move(water_map));
+    world.set_soil_grid(std::move(soil_grid));
+    world.set_soil_volume(std::move(soil_volume));
+    world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
 
-    // Initialize creature spatial index
-    if (!ctx.contains<CreatureSpatialIndex>()) {
-        ctx.emplace<CreatureSpatialIndex>(config.plant_spatial_cell_size);
-    } else {
-        ctx.erase<CreatureSpatialIndex>();
-        ctx.emplace<CreatureSpatialIndex>(config.plant_spatial_cell_size);
-    }
-
-    // Initialize feeding statistics
-    if (!ctx.contains<FeedingStatistics>()) {
-        ctx.emplace<FeedingStatistics>();
-    } else {
-        ctx.erase<FeedingStatistics>();
-        ctx.emplace<FeedingStatistics>();
-    }
-
-    // Initialize plant species registry
-    if (!ctx.contains<PlantSpeciesRegistry>()) {
-        ctx.emplace<PlantSpeciesRegistry>();
-    } else {
-        ctx.erase<PlantSpeciesRegistry>();
-        ctx.emplace<PlantSpeciesRegistry>();
-    }
+    const int spatial_dim_x = static_cast<int>(std::ceil(
+        static_cast<double>(config.terrain.width_cells) * config.terrain.cell_size /
+        config.plant_spatial_cell_size));
+    const int spatial_dim_z = static_cast<int>(std::ceil(
+        static_cast<double>(config.terrain.height_cells) * config.terrain.cell_size /
+        config.plant_spatial_cell_size));
+    world.initialize_spatial_indexes(config.plant_spatial_cell_size,
+                                     spatial_dim_x,
+                                     spatial_dim_z,
+                                     config.plant_spatial_cell_size);
+    world.ensure_feeding_statistics();
+    world.ensure_environment_stats();
 }
 
 void seed_initial_plants(entt::registry& registry, const EnvironmentConfig& config) {
-    auto& terrain = registry.ctx().get<Terrain>();
-    const auto* biome_map = registry.ctx().find<BiomeMap>();
-    const auto* water_map = registry.ctx().find<WaterMap>();
-    auto* species_registry = registry.ctx().find<PlantSpeciesRegistry>();
+    SimulationWorld inline_world{registry};
+    seed_initial_plants(registry, inline_world, config);
+}
+
+void seed_initial_plants(entt::registry& registry,
+                         SimulationWorld& world,
+                         const EnvironmentConfig& config) {
+    auto* terrain = world.terrain();
+    if (terrain == nullptr) {
+        return;
+    }
+    const auto* biome_map = world.biome_map();
+    const auto* water_map = world.water_map();
+    auto* species_registry = world.plant_species_registry();
 
     std::mt19937 rng(config.plants.seed);
     std::uniform_real_distribution<double> dist_x(
-        0.0, static_cast<double>(terrain.width() - 1) * terrain.cell_size());
+        0.0, static_cast<double>(terrain->width() - 1) * terrain->cell_size());
     std::uniform_real_distribution<double> dist_z(
-        0.0, static_cast<double>(terrain.height_cells() - 1) * terrain.cell_size());
+        0.0, static_cast<double>(terrain->height_cells() - 1) * terrain->cell_size());
     std::uniform_real_distribution<double> dist_energy(config.plants.min_initial_energy,
                                                        config.plants.max_initial_energy);
     std::uniform_real_distribution<double> jitter_radius(0.0, config.plant_spatial_cell_size);
@@ -184,8 +147,8 @@ void seed_initial_plants(entt::registry& registry, const EnvironmentConfig& conf
         const double radius = jitter_radius(rng);
         const double x = base_x + std::cos(angle) * radius;
         const double z = base_z + std::sin(angle) * radius;
-        const double y = terrain.height(x, z);
-        const Vec3 normal = terrain.normal(x, z);
+        const double y = terrain->height(x, z);
+        const Vec3 normal = terrain->normal(x, z);
 
         if (!should_place_on_normal(normal)) {
             continue;
@@ -265,7 +228,7 @@ void seed_initial_plants(entt::registry& registry, const EnvironmentConfig& conf
         spdlog::info("Spawned {} plants across the terrain", spawned);
     }
 
-    update_environment_stats(registry);
+    update_environment_stats(registry, world);
 }
 
 }  // namespace evolution::sim

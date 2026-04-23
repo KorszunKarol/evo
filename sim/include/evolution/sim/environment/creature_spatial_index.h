@@ -51,18 +51,10 @@ private:
     double cell_size_{4.0};
     double inv_cell_size_{0.25};
     std::unordered_map<CellKey, std::vector<entt::entity>, CellHasher> grid_{};
-};
-
-class CreatureSpatialSystem final : public ISystem {
-public:
-    CreatureSpatialSystem() = default;
-
-    void tick(SimulationContext& context) override;
-
-    [[nodiscard]] std::string_view name() const noexcept override { return name_; }
-
-private:
-    static constexpr std::string_view name_ = "creature_spatial";
+    int min_ix_{0};
+    int max_ix_{-1};
+    int min_iz_{0};
+    int max_iz_{-1};
 };
 
 }  // namespace evolution::sim
@@ -72,14 +64,26 @@ void evolution::sim::CreatureSpatialIndex::for_each_in_radius(entt::registry& re
                                                               const Vec3& position,
                                                               double radius,
                                                               Func&& func) const {
-    if (grid_.empty()) {
+    if (grid_.empty() || !std::isfinite(position.x) || !std::isfinite(position.z) ||
+        !std::isfinite(radius) || radius < 0.0 || max_ix_ < min_ix_ || max_iz_ < min_iz_) {
         return;
     }
     const double radius_sq = radius * radius;
-    const int min_ix = static_cast<int>(std::floor(position.x * inv_cell_size_ - radius * inv_cell_size_));
-    const int max_ix = static_cast<int>(std::floor(position.x * inv_cell_size_ + radius * inv_cell_size_));
-    const int min_iz = static_cast<int>(std::floor(position.z * inv_cell_size_ - radius * inv_cell_size_));
-    const int max_iz = static_cast<int>(std::floor(position.z * inv_cell_size_ + radius * inv_cell_size_));
+    const int min_ix = std::max(min_ix_,
+                                static_cast<int>(std::floor(position.x * inv_cell_size_ -
+                                                            radius * inv_cell_size_)));
+    const int max_ix = std::min(max_ix_,
+                                static_cast<int>(std::floor(position.x * inv_cell_size_ +
+                                                            radius * inv_cell_size_)));
+    const int min_iz = std::max(min_iz_,
+                                static_cast<int>(std::floor(position.z * inv_cell_size_ -
+                                                            radius * inv_cell_size_)));
+    const int max_iz = std::min(max_iz_,
+                                static_cast<int>(std::floor(position.z * inv_cell_size_ +
+                                                            radius * inv_cell_size_)));
+    if (min_ix > max_ix || min_iz > max_iz) {
+        return;
+    }
 
     for (int iz = min_iz; iz <= max_iz; ++iz) {
         for (int ix = min_ix; ix <= max_ix; ++ix) {

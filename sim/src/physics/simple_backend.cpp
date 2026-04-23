@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <unordered_set>
 
+#include "evolution/sim/simulation_world.h"
+
 namespace evolution::sim {
 
 namespace {
@@ -53,10 +55,10 @@ void SimplePhysicsBackend::configure(const Config& config) {
     spatial_hash_ = SpatialHash(config_.core.cell_size);
 }
 
-void SimplePhysicsBackend::sync_from_registry(entt::registry& registry) {
+void SimplePhysicsBackend::sync_from_registry(entt::registry& registry, const SimulationWorld& world) {
     terrain_ = nullptr;
     if (config_.enable_heightfield) {
-        terrain_ = registry.ctx().find<Terrain>();
+        terrain_ = world.terrain();
     }
     rebuild_body_records(registry);
     generate_broad_phase_pairs();
@@ -64,7 +66,8 @@ void SimplePhysicsBackend::sync_from_registry(entt::registry& registry) {
     stats_.pairs = candidate_pairs_.size();
 }
 
-void SimplePhysicsBackend::step(entt::registry& registry, double dt) {
+void SimplePhysicsBackend::step(entt::registry& registry, const SimulationWorld& world, double dt) {
+    (void)world;
     run_narrow_phase();
     stats_.contacts = 0;
     for (const auto& manifold : manifolds_) {
@@ -391,4 +394,3 @@ void SimplePhysicsBackend::dispatch_contact_events() {
 }
 
 }  // namespace evolution::sim
-

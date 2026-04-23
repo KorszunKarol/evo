@@ -12,14 +12,15 @@ TEST(EnvironmentBootstrapRegression, TerrainNormalsPointUpward) {
     EnvironmentConfig config = create_test_env_config(2025);
 
     SimulationFixture fixture;
-    initialize_environment(fixture.app().registry(), config);
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
 
-    const auto& terrain = fixture.app().registry().ctx().get<Terrain>();
+    const auto* terrain = fixture.app().world().terrain();
+    ASSERT_NE(terrain, nullptr);
 
     // Sample a small grid of points and ensure normals point upward.
     for (double x = 10.0; x <= 100.0; x += 15.0) {
         for (double z = 10.0; z <= 100.0; z += 15.0) {
-            const Vec3 normal = terrain.normal(x, z);
+            const Vec3 normal = terrain->normal(x, z);
             EXPECT_GT(normal.y, 0.0) << "Normal should have positive Y at (" << x << ", " << z << ")";
         }
     }
@@ -50,8 +51,8 @@ TEST(EnvironmentBootstrapRegression, MainScenarioConfigSeedsPlants) {
     config.plant_spatial_cell_size = 4.0;
 
     SimulationFixture fixture;
-    initialize_environment(fixture.app().registry(), config);
-    seed_initial_plants(fixture.app().registry(), config);
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
+    seed_initial_plants(fixture.app().registry(), fixture.app().world(), config);
 
     std::size_t alive_plants = 0;
     auto view = fixture.app().registry().view<PlantComponent>();

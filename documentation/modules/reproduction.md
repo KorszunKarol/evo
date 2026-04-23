@@ -2,7 +2,7 @@
 
 ## Overview
 
-The reproduction system handles sexual reproduction with preference-based mate selection, enabling evolutionary dynamics in the simulation. It manages parent selection, genome crossover, mutation, and offspring spawning with energy costs and cooldown timers.
+The reproduction system handles sexual reproduction with preference-based mate selection, enabling evolutionary dynamics in the simulation. It manages parent selection, genome crossover, mutation, and offspring spawning with energy costs, cooldown timers, density-dependent gating, and lifecycle checks.
 
 ## Files
 
@@ -13,31 +13,31 @@ The reproduction system handles sexual reproduction with preference-based mate s
 
 ### ReproductionSystem
 
-**Purpose**: Preference-driven mate selection and reproduction for evolutionary simulation.
+**Purpose**: Preference-driven mate selection and reproduction for evolutionary simulation, with density-dependent population control.
 
 **Responsibilities**:
-- Identify eligible parents based on energy and cooldown
+- Identify eligible parents based on energy, cooldown, and lifecycle state
+- Query local creature density via `CreatureSpatialIndex`
+- Scale reproduction probability based on population density
 - Find candidate mates within mate radius
 - Evaluate mate preference using neural networks or trait similarity
 - Perform genome crossover and mutation
-- Spawn offspring with proper phenotype
+- Spawn offspring via deferred command queue at the CommitEcology barrier
 - Deduct energy costs from parents
-- Emit telemetry events for spawns and lineage links
+- Update `PopulationEventCounters` for birth tracking
+- Emit typed telemetry events for spawns and lineage links
 - Support asexual fallback when no mate available
 
 **Public API**:
 
 ```cpp
-// Construction
 explicit ReproductionSystem(genetics::GenomeStorage& storage,
-                           const genetics::ReproConfig& config,
-                           std::uint64_t global_seed) noexcept;
+                            const genetics::ReproConfig& config,
+                            std::uint64_t global_seed) noexcept;
 
-// System interface
 void tick(SimulationContext& context) override;
 [[nodiscard]] std::string_view name() const noexcept override;
 
-// Configuration
 void set_asexual_fallback(bool enabled) noexcept;
 ```
 
@@ -84,46 +84,91 @@ void set_asexual_fallback(bool enabled) noexcept;
 
 ```
 For each eligible parent entity:
-    1. Check energy >= energy_threshold and cooldown <= 0
-    2. Find candidates within mate_radius:
+    1. Check LifecycleComponent::reproduction_allowed is true
+    2. Check energy >= energy_threshold and cooldown <= 0
+    3. Query local density via context.world().creature_spatial_index()
+       within density_query_radius of parent position
+    4. Compute density scaling factor:
+       - If local_density >= critical_density_pressure: skip (blocked)
+       - Otherwise: scale probability by density_sensitivity factor
+         based on distance from ideal_local_density
+    5. Find candidates within mate_radius:
         - Exclude self
         - Filter by cooldown and energy
-    3. For each candidate:
+    6. For each candidate:
         - Evaluate acceptance probability:
             * Preference network (if available) → sigmoid output
             * Trait similarity fallback → 1.0 - cosine_distance (min 0.3)
         - Apply distance factor: closer = higher acceptance
         - Apply energy factor: higher energy = higher acceptance
-    4. Stochastic selection based on acceptance probability
-    5. Attempt reproduction with selected mate:
+        - Apply density scaling factor
+    7. Stochastic selection based on acceptance probability
+    8. Attempt reproduction with selected mate:
         * Crossover parent genomes
         * Mutate offspring genome
         * Insert genome into storage
-        * Build phenotype and spawn entity
+        * Build phenotype and queue spawn via
+          context.commands().queue_creature_spawn()
         * Deduct energy costs (40% each parent)
         * Reset parent cooldown timers
-    6. If no mate found and asexual_fallback enabled:
+        * Update PopulationEventCounters via context.world()
+    9. If no mate found and asexual_fallback enabled:
         * Clone parent genome with mutation
+        * Queue spawn via context.commands().queue_creature_spawn()
         * Deduct 20% energy cost
 ```
 
 **Thread Safety**:
 
 - **Not thread-safe**: All methods must be called from single simulation thread
-- `tick()` mutates ECS state, genome storage, and telemetry
+- `tick()` mutates ECS state, genome storage, telemetry, and population counters
 - `set_asexual_fallback()` should be called during setup only
 - `name()` is safe for concurrent reads (read-only literal)
 
 **Performance**:
 
-- `tick()`: O(N × M × C) where:
+- `tick()`: O(N × (D + M × C)) where:
   - N = eligible parent count
+  - D = density query cost (spatial index lookup)
   - M = average candidates per parent
   - C = preference network evaluation cost
 - Space overhead: O(M) candidate buffer
 - Memory allocation: Candidate vectors resize per eligible parent
 
 ## Reproduction Logic
+
+### Eligibility Checks
+
+Before a creature can attempt reproduction, it must satisfy all of:
+
+1. **Lifecycle gate**: `LifecycleComponent::reproduction_allowed` must be `true`. This allows the simulation to disable reproduction for specific lifecycle stages (e.g., juvenile, senescent).
+2. **Energy gate**: `energy >= energy_threshold` — creature has sufficient energy reserves.
+3. **Cooldown gate**: `cooldown <= 0` — reproduction timer has elapsed since last attempt.
+4. **Density gate**: Local creature density is below the critical threshold (see below).
+
+### Density-Dependent Reproduction
+
+Reproduction probability is scaled by local population density to prevent runaway growth and encourage dispersal.
+
+**Mechanism**:
+
+1. Query `CreatureSpatialIndex` (accessed via `context.world().creature_spatial_index()`) for all creatures within `density_query_radius` meters of the parent.
+2. Count the number of creatures in that radius as `local_density`.
+3. If `local_density >= critical_density_pressure`, reproduction is **fully blocked** for this parent this tick.
+4. Otherwise, compute a density scaling factor:
+   - When `local_density <= ideal_local_density`: factor = 1.0 (no penalty)
+   - When `local_density > ideal_local_density`: factor decreases proportionally, scaled by `density_sensitivity`
+   - Formula: `factor = max(0.0, 1.0 - density_sensitivity × (local_density - ideal_local_density) / (critical_density_pressure - ideal_local_density))`
+5. This factor multiplies the final acceptance probability before the stochastic roll.
+
+**ReproductionComponent Density Fields**:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `density_sensitivity` | `double` | 0.8 | Multiplicative sensitivity to local density. Higher values cause steeper probability decline. |
+| `ideal_local_density` | `double` | 6.0 | Ideal creature count in the query area before penalties apply. |
+| `density_query_radius` | `double` | 4.0 | Radius in meters for the spatial density query. |
+| `critical_density_pressure` | `double` | 3.0 | Pressure threshold above which reproduction is fully blocked. Note: this is a scaling parameter applied relative to `ideal_local_density`. |
 
 ### Mate Selection Algorithm
 
@@ -153,6 +198,7 @@ Two-tier evaluation:
 acceptance = base_preference
            × distance_factor (1.0 / (1.0 + distance × 0.2))
            × energy_factor (min(candidate_energy / threshold, 1.5))
+           × density_scaling_factor
            clamped to [0.0, 1.0]
 ```
 
@@ -166,26 +212,32 @@ acceptance = base_preference
 
 ```mermaid
 flowchart TD
-    A[Select Parent A] --> B[Select Parent B]
-    B --> C[Retrieve Parent Genomes]
-    C --> D[Crossover]
-    D --> E[Mutate Offspring]
-    E --> F[Insert to GenomeStorage]
-    F --> G[Build Phenotype]
-    G --> H[Spawn Entity]
-    H --> I[Deduct Parent Energy]
-    I --> J[Reset Parent Cooldowns]
+    A[Check Lifecycle Gate] --> B[Check Density Gate]
+    B --> C[Select Parent A]
+    C --> D[Select Parent B]
+    D --> E[Retrieve Parent Genomes]
+    E --> F[Crossover]
+    F --> G[Mutate Offspring]
+    G --> H[Insert to GenomeStorage]
+    H --> I[Build Phenotype]
+    I --> J[Queue Spawn Command]
+    J --> K[Deduct Parent Energy]
+    K --> L[Reset Parent Cooldowns]
+    L --> M[Update PopulationEventCounters]
 
-    style A fill:#e1f5e
-    style B fill:#e1f5e
-    style C fill:#4caf50
-    style D fill:#2196f3
-    style E fill:#ff9800
-    style F fill:#795548
-    style G fill:#607d8b
-    style H fill:#9c27b0
-    style I fill:#f44336
-    style J fill:#9e9eef
+    style A fill:#ffcc80
+    style B fill:#ffcc80
+    style C fill:#e1f5e1
+    style D fill:#e1f5e1
+    style E fill:#4caf50
+    style F fill:#2196f3
+    style G fill:#ff9800
+    style H fill:#795548
+    style I fill:#607d8b
+    style J fill:#9c27b0
+    style K fill:#f44336
+    style L fill:#9e9eef
+    style M fill:#00bcd4
 ```
 
 **Crossover**:
@@ -203,9 +255,15 @@ flowchart TD
 - Creates all required components
 - Returns error if building fails (logs warning)
 
-**Entity Initialization**:
+**Deferred Spawn**:
+- Offspring are not created as entities immediately during `tick()`.
+- Instead, `context.commands().queue_creature_spawn()` is called to enqueue a spawn command.
+- Commands are executed at the **CommitEcology barrier**, ensuring all ecological systems complete their reads before new entities are visible.
+- This prevents order-dependent bugs where a later system sees offspring created by an earlier system in the same tick.
+
+**Entity Initialization** (at commit time):
 - Position: Midpoint between parents
-- Components: FeedingIntent, HerbivoreTag, ReproductionComponent
+- Components: FeedingIntent, HerbivoreTag, ReproductionComponent (with all 8 fields)
 - Cooldown: Set to reproduction cooldown duration
 
 **Energy Costs**:
@@ -218,9 +276,10 @@ flowchart TD
 
 When enabled and no mate found:
 1. Clone parent genome with mutation only
-2. Deduct 20% energy cost (vs 40% for sexual)
-3. Treat offspring as having single parent
-4. Emit telemetry with `asexual:true` flag
+2. Queue spawn via `context.commands().queue_creature_spawn()`
+3. Deduct 20% energy cost (vs 40% for sexual)
+4. Treat offspring as having single parent
+5. Emit telemetry with `asexual:true` flag
 
 ## Data Contracts
 
@@ -249,73 +308,83 @@ When enabled and no mate found:
 
 **Data Flow**:
 - ReproductionSystem: Provides child genome ID
-- PhenotypeBuilder: Creates entity and attaches all components
+- PhenotypeBuilder: Creates phenotype data for the spawn command
 - Returns: `PhenotypeResult` (ok/error status)
 
 **Guarantees**:
-- Entity created if `result.ok == true`
-- All required components attached (Transform, Brain, Metabolism, etc.)
+- Spawn queued if `result.ok == true`
+- All required components prepared (Transform, Brain, Metabolism, etc.)
 - Error logged if phenotype building fails
+
+### ReproductionSystem ↔ SimulationContext
+
+**Contract**: System accesses world services and command queue through context.
+
+**Access Patterns**:
+- `context.world().creature_spatial_index()` → `CreatureSpatialIndex` for density queries
+- `context.commands().queue_creature_spawn()` → Deferred spawn command queue
+- `context.world()` → `PopulationEventCounters` for birth event tracking
+- `context.world().telemetry_system()` → Typed telemetry emission
 
 ### ReproductionSystem ↔ ECS Registry
 
-**Contract**: System reads/writes components, creates entities.
+**Contract**: System reads/writes components, queues entity creation.
 
 **Read Components**:
-- `ReproductionComponent`: timer, energy_threshold, mate_radius, cooldown
+- `ReproductionComponent`: timer, energy_threshold, mate_radius, cooldown, density_sensitivity, ideal_local_density, density_query_radius, critical_density_pressure
+- `LifecycleComponent`: reproduction_allowed (eligibility gate)
 - `GenomeHandleComponent`: genome_id (parent lookup)
 - `MetabolismComponent`: energy (check eligibility, deduct cost)
 - `TransformComponent`: position (spatial query, child placement)
 
 **Write Components**:
-- `ReproductionComponent`: Initialize child timer to cooldown
-- `FeedingIntent`: Initialize child feeding capabilities
-- `HerbivoreTag`: Mark child as herbivore
-- Entity creation: New offspring entity
+- `ReproductionComponent`: Reset parent cooldown timer
+- `MetabolismComponent`: Deduct energy from parents
+- Entity creation: Queued via `context.commands().queue_creature_spawn()` (deferred to CommitEcology barrier)
 
 **Side Effects**:
-- Entities may be destroyed (if phenotype build fails)
 - Parent energy reduced (reproduction cost)
 - Parent cooldown reset
+- `PopulationEventCounters` incremented (births)
+
+### ReproductionSystem ↔ CreatureSpatialIndex
+
+**Contract**: System queries local density to gate reproduction.
+
+**Access**: Via `context.world().creature_spatial_index()`
+
+**Query**:
+- Radius: `ReproductionComponent::density_query_radius`
+- Returns: Count of creatures within radius of parent position
+- Used for: Density scaling factor and critical block check
+
+**Guarantees**:
+- Spatial index is up-to-date for current tick
+- Query is point-radius based
+
+### ReproductionSystem ↔ PopulationEventCounters
+
+**Contract**: System updates birth counters for population tracking.
+
+**Access**: Via `context.world()`
+
+**Updates**:
+- Increment birth count on successful reproduction (sexual or asexual)
+- Used for: Population-level statistics and monitoring
 
 ### ReproductionSystem ↔ TelemetrySystem
 
-**Contract**: System emits spawn and lineage events.
+**Contract**: System emits spawn and lineage events via typed API.
 
-**Emitted Events**:
-- `ENTITY_SPAWN`: Child entity spawned with genome_id, parent IDs
-- `LINEAGE_LINK`: Parent-child genome relationships
-- `GENOME_TRAITS`: Trait vectors for spawned genomes
+**Access**: Via `context.world().telemetry_system()`
 
-**Data Format**:
-
-```json
-// ENTITY_SPAWN
-{
-  "entity_id": 42,
-  "genome_id": 1001,
-  "parent_a": 5,
-  "parent_b": 7,
-  "asexual": false
-}
-
-// LINEAGE_LINK
-{
-  "child_genome_id": 1001,
-  "parent_a_genome_id": 500,
-  "parent_b_genome_id": 501,
-  "asexual": false
-}
-
-// GENOME_TRAITS
-{
-  "genome_id": 1001,
-  "traits": [0.2, 0.8, -0.1, 0.5, 0.3, 0.7, 0.9]
-}
-```
+**Typed Emit API**:
+- `emit_spawn(entity_id, genome_id, parent_a_id, parent_b_id, asexual)` → Records spawn event
+- `emit_lineage_link(child_genome_id, parent_a_genome_id, parent_b_genome_id, asexual)` → Records lineage
+- `emit_genome_traits(genome_id, traits)` → Records trait vector for analysis
 
 **Guarantees**:
-- Events emitted only if `TelemetryContext` available
+- Events emitted only if telemetry system is available
 - Parent-child relationships accurately recorded
 - Trait vectors captured for offline analysis
 
@@ -323,8 +392,12 @@ When enabled and no mate found:
 
 ### Internal Dependencies
 
-- `evolution/sim/components.h`: Component definitions
-- `evolution/sim/telemetry_system.h`: Telemetry emission
+- `evolution/sim/components.h`: Component definitions (including ReproductionComponent density fields and LifecycleComponent)
+- `evolution/sim/telemetry_system.h`: Typed telemetry emission
+- `evolution/sim/simulation_context.h`: Context providing world access and command queue
+- `evolution/sim/simulation_world.h`: World containing CreatureSpatialIndex and PopulationEventCounters
+- `evolution/sim/creature_spatial_index.h`: Spatial index for density queries
+- `evolution/sim/population_event_counters.h`: Birth/death event tracking
 - `evolution/genetics/genome_storage.h`: Genome storage
 - `evolution/genetics/genome_ops.h`: Crossover and mutation
 - `evolution/genetics/phenotype_builder.h`: Phenotype building
@@ -357,17 +430,26 @@ When enabled and no mate found:
 - Asexual reproduction: Edit `0.2` cost multiplier
 - Add config option for dynamic cost scaling
 
+### Density Tuning
+
+**Per-Species Density Control**:
+- `density_sensitivity`: Higher values cause sharper decline in reproduction under crowding
+- `ideal_local_density`: Set lower for territorial species, higher for pack species
+- `density_query_radius`: Larger radius for wide-ranging species
+- `critical_density_pressure`: Absolute cap preventing any reproduction above threshold
+
 ## Performance Considerations
 
 ### Optimization Strategies
 
 - **Candidate Buffering**: Reuse `candidate_buffer_` to avoid allocations
 - **Preference Network Caching**: MLP weights accessed once per evaluator genome
-- **Spatial Query Optimization**: Consider spatial index for mate finding (future)
+- **Spatial Index for Density**: `CreatureSpatialIndex` provides O(log N) density queries instead of brute-force
+- **Deferred Spawning**: Batch entity creation at CommitEcology barrier amortizes allocation cost
 
 ### Bottlenecks
 
-- **Clustering Scale**: O(N²) for large populations (if species index runs every tick)
+- **Spatial Queries**: O(N × (density_query + mate_query)) per tick; mitigated by spatial index
 - **Neural Network Evaluation**: O(W) per candidate where W = MLP weights
 - **Genome Serialization**: `UnPack()` cost for each parent genome
 
@@ -377,14 +459,20 @@ When enabled and no mate found:
   - Mate selection with known candidate sets
   - Energy cost deduction and clamping
   - Preference evaluation with mock MLP
+  - Density scaling factor computation with known densities
+  - Critical density block threshold
+  - LifecycleComponent gating (reproduction_allowed true/false)
 - **Integration Tests**:
-  - Full reproduction cycle with genome storage
+  - Full reproduction cycle with genome storage and deferred spawn
   - Phenotype building success/failure paths
-  - Telemetry event emission verification
+  - Telemetry typed emit verification
+  - PopulationEventCounters increment on birth
+  - CreatureSpatialIndex density query integration
 - **Determinism Tests**:
   - Same seed → same parent/mate selection
   - Identical offspring genomes from same parents
   - Reproducible energy deduction outcomes
+  - Consistent density scaling given same spatial configuration
 
 ## Related Documentation
 

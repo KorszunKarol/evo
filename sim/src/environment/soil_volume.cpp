@@ -5,6 +5,10 @@
 #include <array>
 #include <cmath>
 
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
+
 #ifdef TRACY_ENABLE
 #include <tracy/Tracy.hpp>
 #endif
@@ -12,10 +16,18 @@
 namespace evolution::sim {
 
 SoilVolume::SoilVolume(const SoilVolumeConfig& config)
-    : config_(config),
-      voxels_(config.width * config.height * config.depth),
-      scratch_(config.width * config.height * config.depth),
-      biome_idx_cache_(static_cast<std::size_t>(config.width * config.depth), 0u) {}
+    : config_(config) {
+    const std::size_t n = static_cast<std::size_t>(config.width) *
+                          static_cast<std::size_t>(config.height) *
+                          static_cast<std::size_t>(config.depth);
+    nitrogen_.resize(n, 0.0F);
+    phosphorus_.resize(n, 0.0F);
+    potassium_.resize(n, 0.0F);
+    ph_.resize(n, 7.0F);
+    water_.resize(n, 0.0F);
+    nitrogen_scratch_.resize(n, 0.0F);
+    biome_idx_cache_.resize(static_cast<std::size_t>(config.width * config.depth), 0u);
+}
 
 void SoilVolume::precompute_biome_indices(const BiomeMap& biome_map) {
     const std::size_t expected = static_cast<std::size_t>(config_.width * config_.depth);
@@ -40,12 +52,24 @@ std::size_t SoilVolume::index(int x, int y, int z) const {
         (y * config_.depth + z) * config_.width + x);
 }
 
-SoilVoxel& SoilVolume::at(int x, int y, int z) {
-    return voxels_[index(x, y, z)];
+SoilVoxelRef SoilVolume::at(int x, int y, int z) {
+    const std::size_t idx = index(x, y, z);
+    return SoilVoxelRef{
+        nitrogen_[idx],
+        phosphorus_[idx],
+        potassium_[idx],
+        ph_[idx],
+        water_[idx]};
 }
 
-const SoilVoxel& SoilVolume::at(int x, int y, int z) const {
-    return voxels_[index(x, y, z)];
+SoilVoxel SoilVolume::at(int x, int y, int z) const {
+    const std::size_t idx = index(x, y, z);
+    return SoilVoxel{
+        nitrogen_[idx],
+        phosphorus_[idx],
+        potassium_[idx],
+        ph_[idx],
+        water_[idx]};
 }
 
 SoilVoxel SoilVolume::sample(const Vec3& pos) const {
@@ -82,14 +106,14 @@ SoilVoxel SoilVolume::sample(const Vec3& pos) const {
         return res;
     };
 
-    const SoilVoxel& c000 = at(x0, y0, z0);
-    const SoilVoxel& c100 = at(x1, y0, z0);
-    const SoilVoxel& c010 = at(x0, y1, z0);
-    const SoilVoxel& c110 = at(x1, y1, z0);
-    const SoilVoxel& c001 = at(x0, y0, z1);
-    const SoilVoxel& c101 = at(x1, y0, z1);
-    const SoilVoxel& c011 = at(x0, y1, z1);
-    const SoilVoxel& c111 = at(x1, y1, z1);
+    const SoilVoxel c000 = at(x0, y0, z0);
+    const SoilVoxel c100 = at(x1, y0, z0);
+    const SoilVoxel c010 = at(x0, y1, z0);
+    const SoilVoxel c110 = at(x1, y1, z0);
+    const SoilVoxel c001 = at(x0, y0, z1);
+    const SoilVoxel c101 = at(x1, y0, z1);
+    const SoilVoxel c011 = at(x0, y1, z1);
+    const SoilVoxel c111 = at(x1, y1, z1);
 
     SoilVoxel c00 = lerp_voxel(c000, c100, tx);
     SoilVoxel c01 = lerp_voxel(c001, c101, tx);
@@ -106,8 +130,8 @@ void SoilVolume::diffuse(double dt) {
 #ifdef TRACY_ENABLE
     ZoneScopedN("SoilVolume::diffuse");
 #endif
-    const double rate = static_cast<double>(config_.diffusion_rate) * dt;
-    if (rate <= 0.0) {
+    const float rate = static_cast<float>(config_.diffusion_rate * dt);
+    if (rate <= 0.0f) {
         return;
     }
 
@@ -122,38 +146,56 @@ void SoilVolume::diffuse(double dt) {
         const std::size_t y_next = y_base + slice_stride;
         for (int z = 1; z < depth - 1; ++z) {
             const std::size_t z_offset = static_cast<std::size_t>(z) * static_cast<std::size_t>(width);
+            const std::size_t base = y_base + z_offset;
             const std::size_t z_prev = z_offset - static_cast<std::size_t>(width);
             const std::size_t z_next = z_offset + static_cast<std::size_t>(width);
-            for (int x = 1; x < width - 1; ++x) {
-                const std::size_t idx = y_base + z_offset + static_cast<std::size_t>(x);
-                const SoilVoxel& center = voxels_[idx];
 
-                const SoilVoxel& xm = voxels_[idx - 1u];
-                const SoilVoxel& xp = voxels_[idx + 1u];
-                const SoilVoxel& ym = voxels_[y_prev + z_offset + static_cast<std::size_t>(x)];
-                const SoilVoxel& yp = voxels_[y_next + z_offset + static_cast<std::size_t>(x)];
-                const SoilVoxel& zm = voxels_[y_base + z_prev + static_cast<std::size_t>(x)];
-                const SoilVoxel& zp = voxels_[y_base + z_next + static_cast<std::size_t>(x)];
+            std::size_t idx = base + 1;
+            const std::size_t idx_end = base + static_cast<std::size_t>(width - 1);
 
-                auto diffuse_comp = [&](float val,
-                                        float vxm, float vxp,
-                                        float vym, float vyp,
-                                        float vzm, float vzp) {
-                    const float sum = vxm + vxp + vym + vyp + vzm + vzp;
-                    const float laplacian = sum - (val * 6.0F);
-                    return static_cast<float>(val + rate * static_cast<double>(laplacian));
-                };
+#ifdef __AVX2__
+            const std::size_t simd_end = idx_end - 7;  // ensure right neighbour valid
+            const __m256 rate_vec = _mm256_set1_ps(rate);
+            const __m256 six_vec = _mm256_set1_ps(6.0f);
 
-                SoilVoxel& next = scratch_[idx];
-                next.nitrogen = diffuse_comp(center.nitrogen, xm.nitrogen, xp.nitrogen, ym.nitrogen, yp.nitrogen, zm.nitrogen, zp.nitrogen);
-                next.phosphorus = diffuse_comp(center.phosphorus, xm.phosphorus, xp.phosphorus, ym.phosphorus, yp.phosphorus, zm.phosphorus, zp.phosphorus);
-                next.potassium = diffuse_comp(center.potassium, xm.potassium, xp.potassium, ym.potassium, yp.potassium, zm.potassium, zp.potassium);
-                next.ph = diffuse_comp(center.ph, xm.ph, xp.ph, ym.ph, yp.ph, zm.ph, zp.ph);
-                next.water = diffuse_comp(center.water, xm.water, xp.water, ym.water, yp.water, zm.water, zp.water);
+            for (; idx < simd_end; idx += 8) {
+                __m256 center = _mm256_loadu_ps(&nitrogen_[idx]);
+                __m256 xm = _mm256_loadu_ps(&nitrogen_[idx - 1]);
+                __m256 xp = _mm256_loadu_ps(&nitrogen_[idx + 1]);
+                __m256 ym = _mm256_loadu_ps(&nitrogen_[y_prev + z_offset + (idx - base)]);
+                __m256 yp = _mm256_loadu_ps(&nitrogen_[y_next + z_offset + (idx - base)]);
+                __m256 zm = _mm256_loadu_ps(&nitrogen_[y_base + z_prev + (idx - base)]);
+                __m256 zp = _mm256_loadu_ps(&nitrogen_[y_base + z_next + (idx - base)]);
+
+                __m256 sum = _mm256_add_ps(xm, xp);
+                sum = _mm256_add_ps(sum, ym);
+                sum = _mm256_add_ps(sum, yp);
+                sum = _mm256_add_ps(sum, zm);
+                sum = _mm256_add_ps(sum, zp);
+
+                __m256 laplacian = _mm256_fnmadd_ps(center, six_vec, sum);
+                __m256 update = _mm256_fmadd_ps(rate_vec, laplacian, center);
+                _mm256_storeu_ps(&nitrogen_scratch_[idx], update);
+            }
+#endif
+            // Scalar tail (or full scalar path when AVX2 unavailable)
+            for (; idx < idx_end; ++idx) {
+                const float center = nitrogen_[idx];
+                const float xm = nitrogen_[idx - 1];
+                const float xp = nitrogen_[idx + 1];
+                const float ym = nitrogen_[idx - slice_stride];
+                const float yp = nitrogen_[idx + slice_stride];
+                const float zm = nitrogen_[idx - width];
+                const float zp = nitrogen_[idx + width];
+
+                const float sum = xm + xp + ym + yp + zm + zp;
+                const float laplacian = sum - center * 6.0f;
+                nitrogen_scratch_[idx] = center + rate * laplacian;
             }
         }
     }
-    voxels_.swap(scratch_);
+    nitrogen_.swap(nitrogen_scratch_);
+    mean_nitrogen_dirty_ = true;
 }
 
 void SoilVolume::regenerate(double dt, const BiomeMap* biome_map, double climate_mult) {
@@ -161,9 +203,9 @@ void SoilVolume::regenerate(double dt, const BiomeMap* biome_map, double climate
     ZoneScopedN("SoilVolume::regenerate");
 #endif
     // Hardcoded baselines for now, similar to SoilGrid
-    constexpr std::array<double, 4> baselines = {4.0, 5.0, 6.0, 3.0}; 
+    constexpr std::array<double, 4> baselines = {4.0, 5.0, 6.0, 3.0};
     constexpr std::array<double, 4> rates = {0.06, 0.08, 0.10, 0.04};
-    
+
     // Default fallback
     const double def_rate = 0.05 * climate_mult;
     const float def_base = 4.0F;
@@ -172,46 +214,62 @@ void SoilVolume::regenerate(double dt, const BiomeMap* biome_map, double climate
         precompute_biome_indices(*biome_map);
     }
 
+    const int width = config_.width;
+    const int height = config_.height;
+
     for (int z = 0; z < config_.depth; ++z) {
-        for (int x = 0; x < config_.width; ++x) {
+        for (int x = 0; x < width; ++x) {
             double rate = def_rate;
             float base = def_base;
 
             if (biome_map && biome_idx_cache_valid_ && !biome_idx_cache_.empty()) {
                 const std::size_t column_idx =
-                    static_cast<std::size_t>(z) * config_.width + static_cast<std::size_t>(x);
+                    static_cast<std::size_t>(z) * width + static_cast<std::size_t>(x);
                 const std::size_t idx = static_cast<std::size_t>(biome_idx_cache_[column_idx]);
                 if (idx < rates.size()) {
                     rate = rates[idx] * climate_mult;
                     base = static_cast<float>(baselines[idx]);
                 }
             }
-            
-            // Apply to full column (y)
+
             const float step = static_cast<float>(rate * dt);
-            for (int y = 0; y < config_.height; ++y) {
-                SoilVoxel& v = at(x, y, z);
-                // Only regenerate nitrogen for now as proxy for general nutrients
-                if (v.nitrogen < base) {
-                    v.nitrogen += step;
-                    if (v.nitrogen > base) {
-                        v.nitrogen = base;
+            const std::size_t col_base =
+                static_cast<std::size_t>(x) +
+                static_cast<std::size_t>(z) * static_cast<std::size_t>(width);
+
+#pragma GCC ivdep
+            for (int y = 0; y < height; ++y) {
+                const std::size_t idx = col_base + static_cast<std::size_t>(y) * static_cast<std::size_t>(width) * static_cast<std::size_t>(config_.depth);
+                float val = nitrogen_[idx];
+                if (val < base) {
+                    val += step;
+                    if (val > base) {
+                        val = base;
                     }
+                    nitrogen_[idx] = val;
                 }
             }
         }
     }
+    mean_nitrogen_dirty_ = true;
 }
 
 double SoilVolume::mean_nitrogen() const noexcept {
-    if (voxels_.empty()) {
+    const std::size_t n = nitrogen_.size();
+    if (n == 0) {
         return 0.0;
     }
-    double sum = 0.0;
-    for (const auto& voxel : voxels_) {
-        sum += voxel.nitrogen;
+    if (!mean_nitrogen_dirty_) {
+        return cached_mean_nitrogen_;
     }
-    return sum / static_cast<double>(voxels_.size());
+    double sum = 0.0;
+#pragma GCC ivdep
+    for (std::size_t i = 0; i < n; ++i) {
+        sum += nitrogen_[i];
+    }
+    cached_mean_nitrogen_ = sum / static_cast<double>(n);
+    mean_nitrogen_dirty_ = false;
+    return cached_mean_nitrogen_;
 }
 
 }  // namespace evolution::sim

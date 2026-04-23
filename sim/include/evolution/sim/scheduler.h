@@ -46,15 +46,7 @@ public:
 ///
 class Scheduler {
 public:
-    enum class SystemStage : std::size_t {
-        Bootstrap = 0,
-        PrePhysics = 1,
-        Ecology = 2,
-        Physics = 3,
-        Metrics = 4,
-        PostTick = 5,
-        Count = 6
-    };
+    using SystemStage = FramePhase;
 
     ///
     /// @brief Adds a system to the execution list in registration order.
@@ -85,7 +77,7 @@ public:
 
 private:
     /// @brief Systems grouped by stage; each stage preserves insertion order.
-    std::array<std::vector<std::unique_ptr<ISystem>>, static_cast<std::size_t>(SystemStage::Count)>
+    std::array<std::vector<std::unique_ptr<ISystem>>, static_cast<std::size_t>(FramePhase::Count)>
         staged_systems_{};
 };
 

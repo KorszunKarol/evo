@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include <entt/entt.hpp>
+
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::genetics {
@@ -11,6 +13,8 @@ class GenomeStorage;
 }
 
 namespace evolution::sim {
+
+class SimulationWorld;
 
 struct PopulationConfig {
     std::size_t min_viable_population{10};
@@ -72,11 +76,27 @@ struct PopulationMonitor {
     std::uint64_t cull_events{0};
 };
 
+void ensure_population_monitor_state(entt::registry& registry, const PopulationConfig& config);
+void refresh_population_snapshot(entt::registry& registry,
+                                 PopulationMonitor& monitor,
+                                 bool advance_ema = true);
+void refresh_population_snapshot(entt::registry& registry,
+                                 SimulationWorld& world,
+                                 PopulationMonitor& monitor,
+                                 bool advance_ema = true);
+
 class PopulationSystem final : public ISystem {
 public:
+    enum class Mode : std::uint8_t {
+        Combined,
+        SnapshotOnly,
+        ControlOnly,
+    };
+
     PopulationSystem(genetics::GenomeStorage& storage,
                      const PopulationConfig& config,
-                     std::uint64_t genome_seed) noexcept;
+                     std::uint64_t genome_seed,
+                     Mode mode = Mode::Combined) noexcept;
 
     void tick(SimulationContext& context) override;
 
@@ -88,8 +108,10 @@ private:
     genetics::GenomeStorage& storage_;
     PopulationConfig config_{};
     std::uint64_t genome_seed_{0};
+    Mode mode_{Mode::Combined};
     std::uint64_t local_tick_{0};
 
+    void ensure_monitor_state(SimulationWorld& world);
     void update_snapshot(SimulationContext& context, PopulationMonitor& monitor);
     void maybe_rescue(SimulationContext& context, PopulationMonitor& monitor);
     void maybe_cull(SimulationContext& context, PopulationMonitor& monitor);

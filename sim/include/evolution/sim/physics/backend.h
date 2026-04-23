@@ -11,6 +11,8 @@
 
 namespace evolution::sim {
 
+class SimulationWorld;
+
 /**
  * @brief Low-level physics backend interface accessed by PhysicsSystem.
  *
@@ -70,7 +72,7 @@ public:
      * @param registry entt::registry& Entity registry containing physics components.
      * @complexity O(N) where N is the number of bodies possessing physics components.
      */
-    virtual void sync_from_registry(entt::registry& registry) = 0;
+    virtual void sync_from_registry(entt::registry& registry, const SimulationWorld& world) = 0;
 
     /**
      * @brief Advances the simulation by a fixed timestep.
@@ -80,7 +82,7 @@ public:
      * @warning Must be called after sync_from_registry within the same tick.
      * @complexity O(N + P) where P is number of contact pairs.
      */
-    virtual void step(entt::registry& registry, double dt) = 0;
+    virtual void step(entt::registry& registry, const SimulationWorld& world, double dt) = 0;
 
     /**
      * @brief Performs a raycast against the current physics scene.
@@ -112,4 +114,3 @@ public:
 };
 
 }  // namespace evolution::sim
-

@@ -13,7 +13,8 @@ namespace {
 
 SimulationScenario MakeScenario() {
     SimulationScenario scenario{};
-    scenario.enable_telemetry = false;
+    scenario.telemetry.enabled = false;
+    scenario.telemetry.profile = TelemetryProfile::Off;
     scenario.enable_species_index = false;
     scenario.enable_population_system = true;
 
@@ -55,7 +56,7 @@ TEST(PopulationDynamicsE2E, PopulationStaysWithinHardCap) {
 
     for (int i = 0; i < 500; ++i) {
         app.tick();
-        const auto* monitor = app.registry().ctx().find<PopulationMonitor>();
+        const auto* monitor = app.world().population_monitor();
         ASSERT_NE(monitor, nullptr);
         EXPECT_LE(monitor->latest.creature_count, scenario.population.hard_cap);
     }
@@ -76,7 +77,7 @@ TEST(PopulationDynamicsE2E, RescueTriggersWhenBelowMinViable) {
         app.tick();
     }
 
-    const auto* counters = app.registry().ctx().find<PopulationEventCounters>();
+    const auto* counters = app.world().population_event_counters();
     ASSERT_NE(counters, nullptr);
     EXPECT_GE(counters->rescues_total, 1u);
 }
@@ -92,7 +93,7 @@ TEST(PopulationDynamicsE2E, DeterministicPopulationTrajectory) {
         trajectory.reserve(240);
         for (int i = 0; i < 240; ++i) {
             app.tick();
-            const auto* monitor = app.registry().ctx().find<PopulationMonitor>();
+            const auto* monitor = app.world().population_monitor();
             trajectory.push_back(monitor != nullptr ? monitor->latest.creature_count : 0u);
         }
         return trajectory;

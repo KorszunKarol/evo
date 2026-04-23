@@ -86,3 +86,21 @@ TEST(CreatureSpatialIndex, RebuildDeterministicForIdenticalPositions) {
     const auto second = run_query();
     EXPECT_EQ(first, second);
 }
+
+TEST(CreatureSpatialIndex, OutOfBoundsQueryReturnsNoResults) {
+    entt::registry registry;
+    CreatureSpatialIndex index(2.0);
+
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e, TransformComponent{Vec3{3.0, 0.0, 4.0}});
+    registry.emplace<MetabolismComponent>(e);
+
+    index.rebuild(registry);
+
+    std::size_t hit_count = 0;
+    index.for_each_in_radius(registry,
+                             Vec3{1.0e9, 0.0, 1.0e9},
+                             10.0,
+                             [&](entt::entity, double) { ++hit_count; });
+    EXPECT_EQ(hit_count, 0u);
+}

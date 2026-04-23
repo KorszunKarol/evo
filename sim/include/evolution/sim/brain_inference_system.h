@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "evolution/genetics/brain_neat.h"
@@ -40,7 +41,8 @@ public:
      * @warning Passing a dangling storage reference results in undefined behaviour.
      * @threadsafe @notthreadsafe.
      */
-    explicit BrainInferenceSystem(genetics::GenomeStorage& storage) noexcept;
+    explicit BrainInferenceSystem(genetics::GenomeStorage& storage,
+                                  bool enable_hardcoded_foraging = true) noexcept;
 
     /**
      * @brief Evaluate brains for entities whose update interval has elapsed.
@@ -67,11 +69,11 @@ public:
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
 private:
-    struct NeatSlot {
-        genetics::GenomeId genome_id{};
-        std::uint32_t module_index{};
-        genetics::BrainNeat runtime;
-    };
+    using NeatKey = std::uint64_t;
+
+    [[nodiscard]] static NeatKey MakeNeatKey(genetics::GenomeId id, std::uint32_t module_index) noexcept {
+        return (static_cast<NeatKey>(id) << 32) | static_cast<NeatKey>(module_index);
+    }
 
     [[nodiscard]] std::span<double> ensure_output_buffer(std::size_t count);
     [[nodiscard]] genetics::BrainNeat& fetch_neat_runtime(genetics::GenomeId id,
@@ -80,7 +82,8 @@ private:
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
-    std::vector<NeatSlot> neat_slots_{};
+    bool enable_hardcoded_foraging_{true};
+    std::unordered_map<NeatKey, genetics::BrainNeat> neat_runtimes_{};
     std::vector<double> input_buffer_{};
     std::vector<double> output_buffer_{};
     std::vector<double> context_buffer_{};

@@ -37,9 +37,8 @@ public:
      */
     static void Evaluate(const evolution::genome::MLP& mlp,
                          std::span<const double> inputs,
-                         std::span<double> outputs) noexcept;
+                         std::span<double> outputs);
 };
 
 }  // namespace evolution::genetics
-
 

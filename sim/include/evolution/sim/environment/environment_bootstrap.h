@@ -5,6 +5,7 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/simulation_world.h"
 
 namespace evolution::sim {
 
@@ -55,6 +56,9 @@ struct EnvironmentConfig {
  * @param config const EnvironmentConfig& Configuration describing environment setup.
  */
 void initialize_environment(entt::registry& registry, const EnvironmentConfig& config);
+void initialize_environment(entt::registry& registry,
+                            SimulationWorld& world,
+                            const EnvironmentConfig& config);
 
 /**
  * @brief Seeds plants across the terrain using deterministic random sampling.
@@ -63,7 +67,9 @@ void initialize_environment(entt::registry& registry, const EnvironmentConfig& c
  * @param config const EnvironmentConfig& Environment configuration used for terrain references.
  */
 void seed_initial_plants(entt::registry& registry, const EnvironmentConfig& config);
+void seed_initial_plants(entt::registry& registry,
+                         SimulationWorld& world,
+                         const EnvironmentConfig& config);
 
 }  // namespace evolution::sim
-
 

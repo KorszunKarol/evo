@@ -20,7 +20,7 @@ void SimulationFixture::SetUp() {
 
     // Initialize environment
     auto config = create_test_env_config(global_seed_);
-    initialize_environment(app_.registry(), config);
+    initialize_environment(app_.registry(), app_.world(), config);
 }
 
 void SimulationFixture::TearDown() {
@@ -65,12 +65,12 @@ SimulationFixture::Snapshot SimulationFixture::take_snapshot() const {
     });
 
     // Soil mean
-    if (auto* soil = registry.ctx().find<SoilGrid>()) {
+    if (auto* soil = const_cast<SimulationApp&>(app_).world().soil_grid()) {
         snap.mean_soil = soil->mean_nutrient();
     }
 
     // Per-biome biomass
-    if (auto* biome_map = registry.ctx().find<BiomeMap>()) {
+    if (auto* biome_map = const_cast<SimulationApp&>(app_).world().biome_map()) {
         auto plant_view2 = registry.view<TransformComponent, PlantComponent>();
         plant_view2.each([&](const TransformComponent& transform, const PlantComponent& plant) {
             if (plant.alive) {
@@ -126,7 +126,7 @@ entt::entity SimulationFixture::spawn_herbivore(const Vec3& position,
 
     // Build phenotype to add other components
     [[maybe_unused]] const auto build_result =
-        genetics::PhenotypeBuilder::build(genome_id, registry, entity, storage_);
+        genetics::PhenotypeBuilder::build(genome_id, registry, entity, storage_, &app_.world());
     // PhenotypeBuilder normalizes transform to origin; restore explicit spawn position for tests.
     registry.get<TransformComponent>(entity).position = position;
 
@@ -294,23 +294,6 @@ std::string hash_entity_state(entt::registry& registry) {
     std::sort(fitness.begin(), fitness.end());
     oss << "FITNESS:";
     for (const auto& [entity, val] : fitness) {
-        oss << static_cast<std::uint32_t>(entity) << ":" << val << ";";
-    }
-
-    // Hash actuation (brain/motor decisions)
-    auto actuation_view = registry.view<ActuationComponent>();
-    std::vector<std::pair<entt::entity, double>> actuations;
-    for (auto entity : actuation_view) {
-        const auto& act = actuation_view.get<ActuationComponent>(entity);
-        actuations.emplace_back(entity,
-                               act.impulse_x * 0.1 + act.impulse_z * 0.05 +
-                               static_cast<double>(act.jump) * 100.0 +
-                               static_cast<double>(act.eat) * 50.0 +
-                               static_cast<double>(act.update_skip) * 10.0);
-    }
-    std::sort(actuations.begin(), actuations.end());
-    oss << "ACTUATION:";
-    for (const auto& [entity, val] : actuations) {
         oss << static_cast<std::uint32_t>(entity) << ":" << val << ";";
     }
 

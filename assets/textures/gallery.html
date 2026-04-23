@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Evolution Asset Forge — Generated Textures</title>
+<style>
+body { font-family: sans-serif; background: #1a1a2e; color: #eee; margin: 20px; }
+h1 { color: #e94560; }
+h2 { color: #0f3460; border-bottom: 2px solid #e94560; padding-bottom: 5px; margin-top: 40px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
+.card { background: #16213e; border-radius: 8px; padding: 15px; text-align: center; }
+.card img { max-width: 100%; border-radius: 4px; border: 1px solid #0f3460; }
+.card h3 { margin: 10px 0 5px; font-size: 14px; color: #eee; }
+.card p { margin: 0; font-size: 12px; color: #aaa; }
+.stats { background: #16213e; padding: 15px; border-radius: 8px; margin-bottom: 30px; }
+.stats code { color: #e94560; }
+</style>
+</head>
+<body>
+<h1>Evolution Asset Forge</h1>
+<p>All textures procedurally generated from mathematical noise functions — no external images, no asset packs.</p>
+
+<div class="stats">
+<strong>Generation Pipeline:</strong><br>
+<code>Perlin noise</code> → organic base layers<br>
+<code>Voronoi / Cellular noise</code> → rock fractures, reptile scales, moss pods<br>
+<code>Domain warping</code> → flowing grass blade patterns<br>
+<code>Wave interference</code> → water normals & caustics<br>
+<code>Reaction-diffusion</code> → alien skin organic patterns<br>
+<code>Fractal Brownian Motion</code> → terrain height-derived detail
+</div>
+
+<h2>Terrain Albedo + Normal Maps</h2>
+<div class="gallery">
+  <div class="card">
+    <img src="../assets/textures/terrain/grass_albedo.png" alt="Grass">
+    <h3>Grass Albedo</h3>
+    <p>Domain-warped blade patterns + moss patches</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/grass_normal.png" alt="Grass Normal">
+    <h3>Grass Normal</h3>
+    <p>Surface displacement for blade detail</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/dirt_albedo.png" alt="Dirt">
+    <h3>Dirt Albedo</h3>
+    <p>Pebbles + crack lines + moisture variation</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/dirt_normal.png" alt="Dirt Normal">
+    <h3>Dirt Normal</h3>
+    <p>Pebble height + crack depth</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/rock_albedo.png" alt="Rock">
+    <h3>Rock Albedo</h3>
+    <p>Strata layers + mineral veins + fractures</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/rock_normal.png" alt="Rock Normal">
+    <h3>Rock Normal</h3>
+    <p>Jagged surface detail</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/sand_albedo.png" alt="Sand">
+    <h3>Sand Albedo</h3>
+    <p>Wind ripples + shell fragments</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/sand_normal.png" alt="Sand Normal">
+    <h3>Sand Normal</h3>
+    <p>Ripple displacement</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/snow_albedo.png" alt="Snow">
+    <h3>Snow Albedo</h3>
+    <p>Wind drifts + ice crystal sparkle</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/snow_normal.png" alt="Snow Normal">
+    <h3>Snow Normal</h3>
+    <p>Soft drift bumps</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/moss_albedo.png" alt="Moss">
+    <h3>Moss Albedo</h3>
+    <p>Spore pods + damp patches</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/terrain/moss_normal.png" alt="Moss Normal">
+    <h3>Moss Normal</h3>
+    <p>Pod height variation</p>
+  </div>
+</div>
+
+<h2>Water</h2>
+<div class="gallery">
+  <div class="card">
+    <img src="../assets/textures/water/water_normal.png" alt="Water Normal">
+    <h3>Water Normal Map</h3>
+    <p>Multi-source wave interference</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/water/water_caustics.png" alt="Caustics">
+    <h3>Water Caustics</h3>
+    <p>Light refraction patterns</p>
+  </div>
+</div>
+
+<h2>Creature Skins</h2>
+<div class="gallery">
+  <div class="card">
+    <img src="../assets/textures/creatures/skin_reptile.png" alt="Reptile">
+    <h3>Reptile Skin</h3>
+    <p>Cellular scale pattern + gradient</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/creatures/skin_mammal.png" alt="Mammal">
+    <h3>Mammal Fur</h3>
+    <p>fBm noise with brown/tan/cream bands</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/creatures/skin_predator.png" alt="Predator">
+    <h3>Predator Skin</h3>
+    <p>Sine-wave stripes on dark base</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/creatures/skin_alien.png" alt="Alien">
+    <h3>Alien Skin</h3>
+    <p>Reaction-diffusion organic pattern</p>
+  </div>
+</div>
+
+<h2>Plants</h2>
+<div class="gallery">
+  <div class="card">
+    <img src="../assets/textures/plants/bark_albedo.png" alt="Bark">
+    <h3>Tree Bark</h3>
+    <p>Vertical grooves + lichen patches</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/plants/bark_normal.png" alt="Bark Normal">
+    <h3>Bark Normal</h3>
+    <p>Deep groove displacement</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/plants/leaf_atlas.png" alt="Leaf Atlas">
+    <h3>Leaf Atlas (4x4)</h3>
+    <p>16 biome-tinted leaf variations with vein patterns</p>
+  </div>
+</div>
+
+<h2>Environment</h2>
+<div class="gallery">
+  <div class="card">
+    <img src="../assets/textures/environment/sky_gradient.png" alt="Sky">
+    <h3>Sky Gradient</h3>
+    <p>Atmospheric horizon-to-zenith color ramp</p>
+  </div>
+  <div class="card">
+    <img src="../assets/textures/environment/particle_glow.png" alt="Particle">
+    <h3>Particle Glow</h3>
+    <p>Soft radial alpha gradient for effects</p>
+  </div>
+</div>
+
+</body>
+</html>

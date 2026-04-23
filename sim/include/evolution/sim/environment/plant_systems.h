@@ -71,19 +71,4 @@ private:
     static constexpr std::string_view name_ = "plant_cleanup";
 };
 
-/**
- * @brief Rebuilds the plant spatial index each tick for neighborhood queries.
- */
-class PlantSpatialSystem final : public ISystem {
-public:
-    PlantSpatialSystem() = default;
-
-    void tick(SimulationContext& context) override;
-
-    [[nodiscard]] std::string_view name() const noexcept override { return name_; }
-
-private:
-    static constexpr std::string_view name_ = "plant_spatial";
-};
-
 }  // namespace evolution::sim

@@ -6,12 +6,14 @@
 #include <tracy/Tracy.hpp>
 #endif
 
+#include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 
 SimulationApp::SimulationApp(SimulationConfig config)
     : fixed_dt_(config.fixed_dt) {
+    world_.bind_registry(registry_);
     spdlog::info("Simulation initialized with fixed dt = {}", fixed_dt_);
 }
 
@@ -20,13 +22,16 @@ void SimulationApp::tick() {
     ZoneScoped;
 #endif
     begin_tick();
-    SimulationContext context{registry_, fixed_dt_, simulation_time_};
+    FrameCommandBuffer frame_commands;
+    SimulationContext context{
+        registry_, fixed_dt_, simulation_time_, tick_count_, FramePhase::Bootstrap, &frame_commands, &world_};
     {
 #ifdef TRACY_ENABLE
-        ZoneScopedN("Scheduler");
+        ZoneScopedN("FramePipeline");
 #endif
         scheduler_.tick_systems(context);
     }
+    frame_commands.apply(registry_);
     end_tick();
 #ifdef TRACY_ENABLE
     FrameMark;

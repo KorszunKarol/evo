@@ -29,7 +29,7 @@ constexpr double kSignalAbsClamp = 1.0e3;
 
 void BrainMlp::Evaluate(const evolution::genome::MLP& mlp,
                         std::span<const double> inputs,
-                        std::span<double> outputs) noexcept {
+                        std::span<double> outputs) {
     const auto* weights = mlp.weights();
     const auto* biases = mlp.biases();
     const auto* hidden_layers = mlp.hidden_layers();
@@ -93,4 +93,3 @@ void BrainMlp::Evaluate(const evolution::genome::MLP& mlp,
 }
 
 }  // namespace evolution::genetics
-

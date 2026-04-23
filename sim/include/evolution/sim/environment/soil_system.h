@@ -53,15 +53,19 @@ public:
      */
     void set_day_length(double day_length) noexcept { day_length_ = day_length; }
 
+    void set_tick_interval(double interval) noexcept { tick_interval_ = interval; }
+
 private:
     [[nodiscard]] double compute_climate_multiplier(double sim_time) const noexcept;
 
     static constexpr std::string_view name_ = "soil";
     double diffusion_scale_{1.0};
     double regeneration_scale_{1.0};
-    double day_length_{600.0};  // 10 minutes default
-    std::array<float, 4> biome_regen_rates_{0.06F, 0.08F, 0.10F, 0.04F};  // [Plains, Forest, Wetland, Alpine]
-    std::array<float, 4> biome_baselines_{4.0F, 5.0F, 6.0F, 3.0F};        // [Plains, Forest, Wetland, Alpine]
+    double day_length_{600.0};
+    double tick_interval_{0.0};
+    double accumulated_dt_{0.0};
+    std::array<float, 4> biome_regen_rates_{0.06F, 0.08F, 0.10F, 0.04F};
+    std::array<float, 4> biome_baselines_{4.0F, 5.0F, 6.0F, 3.0F};
 };
 
 }  // namespace evolution::sim

@@ -33,63 +33,66 @@ void SoilSystem::tick(SimulationContext& context) {
 #ifdef TRACY_ENABLE
     ZoneScopedN("SoilSystem");
 #endif
-    auto& registry = context.registry();
+    auto& world = context.world();
     const double dt = context.fixed_dt();
 
-    const auto* soil_mode = registry.ctx().find<SoilMode>();
-    const bool legacy_2d_enabled = (soil_mode != nullptr) && (*soil_mode == SoilMode::Legacy2D);
+    accumulated_dt_ += dt;
+    if (accumulated_dt_ < tick_interval_) {
+        return;
+    }
+    const double soil_dt = accumulated_dt_;
+    accumulated_dt_ = 0.0;
 
-    // 1. Update Legacy 2D SoilGrid (only when legacy mode is enabled)
-    // This keeps existing tests and logic working until full migration.
-    if (legacy_2d_enabled && registry.ctx().contains<SoilGrid>()) {
-        auto& soil = registry.ctx().get<SoilGrid>();
-        
+    const bool legacy_2d_enabled = world.soil_grid() != nullptr;
+
+    if (legacy_2d_enabled) {
+        auto* soil_ptr = world.soil_grid();
+        if (soil_ptr != nullptr) {
+        auto& soil = *soil_ptr;
+
         if (diffusion_scale_ > 0.0) {
 #ifdef TRACY_ENABLE
             ZoneScopedN("SoilGrid::diffuse");
 #endif
-            soil.diffuse(dt * diffusion_scale_);
+            soil.diffuse(soil_dt * diffusion_scale_);
         }
 
-        // Use biome-based regeneration if BiomeMap is available
         if (regeneration_scale_ > 0.0) {
-            const auto* biome_map = registry.ctx().find<BiomeMap>();
+            const auto* biome_map = world.biome_map();
             if (biome_map != nullptr) {
 #ifdef TRACY_ENABLE
                 ZoneScopedN("SoilGrid::regenerate_by_biome");
 #endif
                 const double climate_mult = compute_climate_multiplier(context.simulation_time());
                 const double effective_mult = climate_mult * regeneration_scale_;
-                
-                // Apply biome-specific regeneration rates
+
                 std::array<float, 4> scaled_regen_rates;
                 for (std::size_t i = 0; i < 4; ++i) {
                     scaled_regen_rates[i] = biome_regen_rates_[i] * static_cast<float>(effective_mult);
                 }
-                
-                soil.regenerate_by_biome(dt, *biome_map, scaled_regen_rates, biome_baselines_, 1.0);
+
+                soil.regenerate_by_biome(soil_dt, *biome_map, scaled_regen_rates, biome_baselines_, 1.0);
             } else {
-                // Fallback to uniform regeneration
 #ifdef TRACY_ENABLE
                 ZoneScopedN("SoilGrid::regenerate");
 #endif
-                soil.regenerate(dt * regeneration_scale_);
+                soil.regenerate(soil_dt * regeneration_scale_);
             }
         }
     }
+    }
 
-    // 2. Update New 3D SoilVolume (if present)
-    if (registry.ctx().contains<SoilVolume>()) {
-        auto& volume = registry.ctx().get<SoilVolume>();
+    if (auto* volume_ptr = world.soil_volume()) {
+        auto& volume = *volume_ptr;
         if (diffusion_scale_ > 0.0) {
-            volume.diffuse(dt * diffusion_scale_);
+            volume.diffuse(soil_dt * diffusion_scale_);
         }
-        
+
         if (regeneration_scale_ > 0.0) {
-            const auto* biome_map = registry.ctx().find<BiomeMap>();
+            const auto* biome_map = world.biome_map();
             const double climate_mult = compute_climate_multiplier(context.simulation_time());
             const double effective_mult = climate_mult * regeneration_scale_;
-            volume.regenerate(dt, biome_map, effective_mult);
+            volume.regenerate(soil_dt, biome_map, effective_mult);
         }
     }
 }

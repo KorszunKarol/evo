@@ -9,20 +9,6 @@
 
 namespace evolution::sim {
 
-struct RunConfig {
-    std::uint64_t seed{2025};
-    double fixed_dt{1.0 / 60.0};
-    bool test_mode{false};
-    std::string scenario_name{"default"};
-};
-
-struct HealthReport {
-    bool build_ok{false};
-    bool tests_ok{false};
-    std::size_t failing_tests{0};
-    std::vector<std::string> failed_test_names{};
-};
-
 class ISoilField {
 public:
     virtual ~ISoilField() = default;

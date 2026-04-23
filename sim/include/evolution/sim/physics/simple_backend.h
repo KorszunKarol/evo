@@ -21,7 +21,7 @@ struct SimplePhysicsConfig {
     double gravity{-9.81};        ///< Constant gravity along Y axis.
     double ground_height{0.0};    ///< Static ground plane height.
     IPhysicsBackend::Config core; ///< Generic backend configuration.
-    bool enable_heightfield{true};///< When true, sample terrain from registry context.
+    bool enable_heightfield{true};///< When true, sample terrain from the bound simulation world.
 };
 
 /**
@@ -39,8 +39,8 @@ public:
     explicit SimplePhysicsBackend(const SimplePhysicsConfig& config);
 
     void configure(const Config& config) override;
-    void sync_from_registry(entt::registry& registry) override;
-    void step(entt::registry& registry, double dt) override;
+    void sync_from_registry(entt::registry& registry, const SimulationWorld& world) override;
+    void step(entt::registry& registry, const SimulationWorld& world, double dt) override;
     [[nodiscard]] std::optional<ContactEvent> raycast(const Vec3& origin,
                                                       const Vec3& direction,
                                                       double max_distance) const override;
@@ -94,5 +94,4 @@ private:
 };
 
 }  // namespace evolution::sim
-
 

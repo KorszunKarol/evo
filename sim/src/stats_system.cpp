@@ -34,6 +34,7 @@ void StatsSystem::tick(SimulationContext& context) {
 
 void StatsSystem::emit_report(SimulationContext& context) {
     auto& registry = context.registry();
+    auto& world = context.world();
 
     const std::size_t alive_entities = registry.storage<entt::entity>().in_use();
 
@@ -76,14 +77,14 @@ void StatsSystem::emit_report(SimulationContext& context) {
                                              : 0.0;
 
     double soil_mean = 0.0;
-    if (auto* soil = registry.ctx().find<SoilGrid>()) {
+    if (auto* soil = world.soil_grid()) {
         soil_mean = soil->mean_nutrient();
-    } else if (auto* volume = registry.ctx().find<SoilVolume>()) {
+    } else if (auto* volume = world.soil_volume()) {
         soil_mean = volume->mean_nitrogen();
     }
 
     double feeding_rate = 0.0;
-    if (auto* stats = registry.ctx().find<FeedingStatistics>()) {
+    if (auto* stats = world.feeding_statistics()) {
         feeding_rate = stats->energy_transferred_last_tick / context.fixed_dt();
     }
 
@@ -91,7 +92,7 @@ void StatsSystem::emit_report(SimulationContext& context) {
     double herbivore_to_plant_ratio = 0.0;
     double carnivore_to_herbivore_ratio = 0.0;
     double population_stability_index = 0.0;
-    if (const auto* monitor = registry.ctx().find<PopulationMonitor>()) {
+    if (const auto* monitor = world.population_monitor()) {
         creature_density = monitor->latest.creature_density;
         herbivore_to_plant_ratio = monitor->latest.herbivore_to_plant_ratio;
         carnivore_to_herbivore_ratio = monitor->latest.carnivore_to_herbivore_ratio;
@@ -102,7 +103,7 @@ void StatsSystem::emit_report(SimulationContext& context) {
     double death_rate = 0.0;
     std::uint64_t rescue_count = 0;
     std::uint64_t cull_count = 0;
-    if (const auto* counters = registry.ctx().find<PopulationEventCounters>()) {
+    if (const auto* counters = world.population_event_counters()) {
         const double dt_window = std::max(1e-6, context.simulation_time() - prev_report_time_);
         const std::uint64_t births_delta = counters->births_total - prev_births_total_;
         const std::uint64_t deaths_delta = counters->deaths_total - prev_deaths_total_;
@@ -118,7 +119,7 @@ void StatsSystem::emit_report(SimulationContext& context) {
     }
     prev_report_time_ = context.simulation_time();
 
-    update_environment_stats(registry);
+    update_environment_stats(registry, world);
 
     spdlog::info("[t={:.2f}s] entities={} metabolism={} mean_energy={:.3f} plants={} mean_plant={:.3f} soil_mean={:.3f} herbivores={} herb_mean={:.3f} feed_rate={:.3f} density={:.6f} h:p={:.3f} c:h={:.3f} repro_rate={:.3f} death_rate={:.3f} stability={:.3f} rescues={} culls={}",
                  context.simulation_time(),

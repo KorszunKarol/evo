@@ -8,8 +8,24 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$buildPath = Join-Path $repoRoot $BuildDir
+$repoRootRaw = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$repoRoot = [System.IO.Path]::GetFullPath(($repoRootRaw -replace '^[^:]+::', ''))
+
+function Resolve-BuildPath {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$BuildDir
+    )
+    if ([System.IO.Path]::IsPathRooted($BuildDir)) {
+        return $BuildDir
+    }
+    if ($RepoRoot -like '\\*') {
+        return (Join-Path (Join-Path $env:LOCALAPPDATA 'evolution-build') $BuildDir)
+    }
+    return (Join-Path $RepoRoot $BuildDir)
+}
+
+$buildPath = Resolve-BuildPath -RepoRoot $repoRoot -BuildDir $BuildDir
 
 function Get-VsInstallPath {
     $pf = [Environment]::GetFolderPath('ProgramFilesX86')
@@ -64,6 +80,25 @@ function Invoke-VsDevCmdCmakeConfigure {
     }
 }
 
+function Get-CachedGenerator {
+    param([Parameter(Mandatory = $true)][string]$BuildPath)
+    $cachePath = Join-Path $BuildPath 'CMakeCache.txt'
+    if (-not (Test-Path $cachePath)) {
+        return $null
+    }
+    $line = Get-Content $cachePath | Where-Object { $_ -like 'CMAKE_GENERATOR:*' } | Select-Object -First 1
+    if (-not $line) {
+        return $null
+    }
+    return ($line -split '=', 2)[1]
+}
+
+function Reset-StaleBuildCache {
+    param([Parameter(Mandatory = $true)][string]$BuildPath)
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $BuildPath 'CMakeCache.txt')
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $BuildPath 'CMakeFiles')
+}
+
 $resolvedGenerator = $Generator
 if ($Generator -eq 'auto') {
     if (Get-Command ninja -ErrorAction SilentlyContinue) {
@@ -79,8 +114,20 @@ if ($Generator -eq 'auto') {
 Write-Host "== Configure (Windows) =="
 Write-Host "Repo: $repoRoot"
 Write-Host "BuildDir: $BuildDir"
+Write-Host "BuildPath: $buildPath"
 Write-Host "BuildType: $BuildType"
+
+if ($repoRoot -like '\\*' -and $resolvedGenerator -eq 'Ninja') {
+    Write-Host "UNC source detected; using a local Windows build path to avoid CMD UNC path issues."
+}
 Write-Host "Generator: $resolvedGenerator"
+
+$cachedGenerator = Get-CachedGenerator -BuildPath $buildPath
+if (-not [string]::IsNullOrWhiteSpace($cachedGenerator) -and $cachedGenerator -ne $resolvedGenerator) {
+    Write-Host "Detected generator mismatch in existing build dir: '$cachedGenerator' -> '$resolvedGenerator'."
+    Write-Host "Resetting stale CMake cache files in: $buildPath"
+    Reset-StaleBuildCache -BuildPath $buildPath
+}
 
 if ($resolvedGenerator -eq 'Ninja') {
     Invoke-Checked -Description 'cmake configure (Ninja)' -CommandArgs @(

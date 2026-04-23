@@ -6,6 +6,7 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/components.h"
+#include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/plant_systems.h"
@@ -25,6 +26,13 @@ double planar_distance_sq(const Vec3& a, const Vec3& b) {
     const double dx = a.x - b.x;
     const double dz = a.z - b.z;
     return dx * dx + dz * dz;
+}
+
+void refresh_derived_state(entt::registry& registry, SimulationWorld* world = nullptr) {
+    DerivedStateRefreshSystem refresh;
+    SimulationContext context(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, world);
+    refresh.tick(context);
 }
 
 }  // namespace
@@ -52,9 +60,9 @@ TEST(ScenarioBootstrapFeeding, HerbivoresSpawnWithReachablePlants) {
     scenario.initial_population = 24;
     scenario.genome_seed = 0xDEADBEEF;
 
-    initialize_environment(app.registry(), scenario.environment);
-    seed_initial_plants(app.registry(), scenario.environment);
-    seed_initial_population(app.registry(), storage, scenario);
+    initialize_environment(app.registry(), app.world(), scenario.environment);
+    seed_initial_plants(app.registry(), app.world(), scenario.environment);
+    seed_initial_population(app.registry(), app.world(), storage, scenario);
 
     auto& registry = app.registry();
 
@@ -126,14 +134,12 @@ TEST(ScenarioBootstrapFeeding, FeedingTransfersEnergyAfterBootstrap) {
     scenario.initial_population = 24;
     scenario.genome_seed = 0xDEADBEEF;
 
-    initialize_environment(app.registry(), scenario.environment);
-    seed_initial_plants(app.registry(), scenario.environment);
-    seed_initial_population(app.registry(), storage, scenario);
+    initialize_environment(app.registry(), app.world(), scenario.environment);
+    seed_initial_plants(app.registry(), app.world(), scenario.environment);
+    seed_initial_population(app.registry(), app.world(), storage, scenario);
 
     auto& registry = app.registry();
-    if (auto* index = registry.ctx().find<PlantSpatialIndex>()) {
-        index->rebuild(registry);
-    }
+    refresh_derived_state(registry, &app.world());
 
     auto hungry_view = registry.view<MetabolismComponent, DietComponent>();
     for (auto entity : hungry_view) {
@@ -145,10 +151,11 @@ TEST(ScenarioBootstrapFeeding, FeedingTransfersEnergyAfterBootstrap) {
     }
 
     FeedingSystem feeding;
-    SimulationContext context(registry, 0.016666666666666666, 0.0);
+    SimulationContext context(
+        registry, 0.016666666666666666, 0.0, 0, FramePhase::ResolveEcology, nullptr, &app.world());
     feeding.tick(context);
 
-    const auto* stats = registry.ctx().find<FeedingStatistics>();
+    const auto* stats = app.world().feeding_statistics();
     ASSERT_NE(stats, nullptr);
     EXPECT_GT(stats->energy_transferred_last_tick, 0.0);
 }

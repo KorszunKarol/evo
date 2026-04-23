@@ -12,6 +12,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/simulation_world.h"
 
 namespace evolution::sim {
 
@@ -294,16 +295,31 @@ double SoilGrid::mean_nutrient() const noexcept {
     return sum / static_cast<double>(nutrients_.size());
 }
 
-PlantSpatialIndex::PlantSpatialIndex(double cell_size) noexcept
-    : cell_size_(std::max(cell_size, 0.1)),
-      inv_cell_size_(1.0 / cell_size_) {}
+PlantSpatialIndex::PlantSpatialIndex(double cell_size, int grid_dim_x, int grid_dim_z) noexcept
+    : cell_size_(cell_size),
+      inv_cell_size_(1.0 / cell_size),
+      grid_dim_x_(grid_dim_x),
+      grid_dim_z_(grid_dim_z),
+      grid_size_(static_cast<std::size_t>(grid_dim_x) * static_cast<std::size_t>(grid_dim_z)) {
+    grid_.resize(grid_size_);
+}
+
+std::size_t PlantSpatialIndex::flat_index(int ix, int iz) const noexcept {
+    const auto ux = static_cast<unsigned>(std::clamp(ix, 0, grid_dim_x_ - 1));
+    const auto uz = static_cast<unsigned>(std::clamp(iz, 0, grid_dim_z_ - 1));
+    return uz * static_cast<unsigned>(grid_dim_x_) + ux;
+}
 
 void PlantSpatialIndex::clear() noexcept {
-    grid_.clear();
+    for (auto& cell : grid_) {
+        cell.clear();
+    }
 }
 
 void PlantSpatialIndex::rebuild(entt::registry& registry) {
-    grid_.clear();
+    for (auto& cell : grid_) {
+        cell.clear();
+    }
     auto view = registry.view<TransformComponent, struct PlantComponent>();
     std::size_t inserted = 0;
     for (auto entity : view) {
@@ -316,15 +332,18 @@ void PlantSpatialIndex::rebuild(entt::registry& registry) {
         ++inserted;
     }
     if (inserted == 0) {
-        spdlog::warn("PlantSpatialIndex rebuild produced zero live plants");
+        spdlog::trace("PlantSpatialIndex rebuild produced zero live plants");
     }
 }
 
 void PlantSpatialIndex::insert(entt::entity entity, const Vec3& position) {
+    if (!std::isfinite(position.x) || !std::isfinite(position.z)) {
+        return;
+    }
     const int ix = static_cast<int>(std::floor(position.x * inv_cell_size_));
     const int iz = static_cast<int>(std::floor(position.z * inv_cell_size_));
-    const CellKey key{ix, iz};
-    grid_[key].push_back(entity);
+    const std::size_t idx = flat_index(ix, iz);
+    grid_[idx].push_back(entity);
 }
 
 namespace {
@@ -874,20 +893,24 @@ bool species_allows_location(const PlantSpecies& species,
 }
 
 void update_environment_stats(entt::registry& registry) {
-    EnvironmentStats* stats_ptr = nullptr;
-    if (registry.ctx().contains<EnvironmentStats>()) {
-        stats_ptr = &registry.ctx().get<EnvironmentStats>();
-    } else {
-        stats_ptr = &registry.ctx().emplace<EnvironmentStats>();
+    SimulationWorld inline_world{registry};
+    update_environment_stats(registry, inline_world);
+}
+
+void update_environment_stats(entt::registry& registry, SimulationWorld& world) {
+    world.ensure_environment_stats();
+    auto* stats_ptr = world.environment_stats();
+    if (stats_ptr == nullptr) {
+        return;
     }
     EnvironmentStats& stats = *stats_ptr;
     stats.reset();
 
-    if (auto* soil = registry.ctx().find<SoilGrid>()) {
+    if (auto* soil = world.soil_grid()) {
         stats.soil_mean = soil->mean_nutrient();
     }
 
-    const auto* biome_map = registry.ctx().find<BiomeMap>();
+    const auto* biome_map = world.biome_map();
     auto plant_view = registry.view<TransformComponent, PlantComponent>();
     for (auto entity : plant_view) {
         const auto& transform = plant_view.get<TransformComponent>(entity);
@@ -911,7 +934,7 @@ void update_environment_stats(entt::registry& registry) {
         stats.biome_biomass[biome_idx] += plant.energy;
     }
 
-    if (const auto* water_map = registry.ctx().find<WaterMap>()) {
+    if (const auto* water_map = world.water_map()) {
         int land_cells = 0;
         int water_cells = 0;
         const double width = static_cast<double>(water_map->width()) * water_map->cell_size();

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "evolution/sim/physics/simple_backend.h"
+#include "evolution/sim/simulation_world.h"
 
 using namespace evolution::sim;
 
@@ -38,12 +39,13 @@ TEST(SimplePhysicsBackend, SphereBouncesFromGround) {
     config.core.penetration_slop = 0.001;
 
     SimplePhysicsBackend backend(config);
+    SimulationWorld world{registry};
 
     const double dt = 1.0 / 120.0;
     double max_height = registry.get<TransformComponent>(entity).position.y;
     for (int step = 0; step < 360; ++step) {
-        backend.sync_from_registry(registry);
-        backend.step(registry, dt);
+        backend.sync_from_registry(registry, world);
+        backend.step(registry, world, dt);
         const double height = registry.get<TransformComponent>(entity).position.y;
         max_height = std::max(max_height, height);
     }
@@ -52,5 +54,4 @@ TEST(SimplePhysicsBackend, SphereBouncesFromGround) {
     (void)final_kinematics;
     EXPECT_GT(max_height, 1.5);
 }
-
 

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/service_adapters.h"
 #include "test_fixtures.h"
 
@@ -12,6 +13,17 @@ class RuntimeContractsFixture final : public SimulationFixture {
 public:
     void Initialize() { SetUp(); }
 };
+
+namespace {
+
+void refresh_derived_state(entt::registry& registry, SimulationWorld* world = nullptr) {
+    DerivedStateRefreshSystem refresh;
+    SimulationContext context(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, world);
+    refresh.tick(context);
+}
+
+}  // namespace
 
 TEST(RuntimeContracts, WorldTimeFromSimulationApp) {
     SimulationApp app;
@@ -60,10 +72,11 @@ TEST(RuntimeContracts, PlantSpatialQueryAdapterFindsNearbyPlant) {
     auto& registry = fixture.app().registry();
 
     const entt::entity plant = fixture.spawn_plant(Vec3{10.0, 0.0, 10.0}, 0, 10.0);
-    auto& index = registry.ctx().get<PlantSpatialIndex>();
-    index.rebuild(registry);
+    refresh_derived_state(registry, &fixture.app().world());
+    auto* index = fixture.app().world().plant_spatial_index();
+    ASSERT_NE(index, nullptr);
 
-    PlantSpatialQueryAdapter adapter(&index, &registry);
+    PlantSpatialQueryAdapter adapter(index, &registry);
     const auto near = adapter.query_radius(10.0, 10.0, 2.0);
     const auto far = adapter.query_radius(100.0, 100.0, 2.0);
 

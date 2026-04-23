@@ -16,12 +16,14 @@ namespace {
 }  // namespace
 
 void AdaptiveControlSystem::tick(SimulationContext& context) {
-    auto& registry = context.registry();
-    if (!registry.ctx().contains<AdaptiveControlState>()) {
-        registry.ctx().emplace<AdaptiveControlState>(AdaptiveControlState{.config = config_});
-    }
+    auto& world = context.world();
+    world.ensure_adaptive_control_state(config_);
 
-    auto& state = registry.ctx().get<AdaptiveControlState>();
+    auto* state_ptr = world.adaptive_control_state();
+    if (state_ptr == nullptr) {
+        return;
+    }
+    auto& state = *state_ptr;
     state.config = config_;
 
     if (!config_.enabled) {
@@ -32,7 +34,7 @@ void AdaptiveControlSystem::tick(SimulationContext& context) {
         return;
     }
 
-    const auto* monitor = registry.ctx().find<PopulationMonitor>();
+    const auto* monitor = world.population_monitor();
     if (monitor == nullptr) {
         return;
     }
@@ -61,7 +63,7 @@ void AdaptiveControlSystem::tick(SimulationContext& context) {
     if (state.rescue_cooldown_remaining > 0.0) {
         state.rescue_cooldown_remaining = std::max(0.0, state.rescue_cooldown_remaining - dt);
     }
-    if (const auto* counters = registry.ctx().find<PopulationEventCounters>()) {
+    if (const auto* counters = world.population_event_counters()) {
         if (counters->rescues_total > state.last_rescues_seen) {
             state.rescue_cooldown_remaining = std::max(0.0, config_.cooldown_after_rescue_s);
             state.last_rescues_seen = counters->rescues_total;

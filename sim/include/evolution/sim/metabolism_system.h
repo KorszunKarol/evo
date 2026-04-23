@@ -7,6 +7,7 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
 
@@ -75,6 +76,8 @@ private:
     static constexpr std::string_view name_ = "metabolism";
     bool destroy_on_zero_{true};
     std::vector<entt::entity> recycle_bin_{};
+    struct PendingDeath { entt::entity entity; DeathCause cause; };
+    std::vector<PendingDeath> recycle_deaths_{};
 };
 
 }  // namespace evolution::sim

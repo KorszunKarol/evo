@@ -10,6 +10,8 @@
 #include "evolution/sim/components.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/population_monitor.h"
+#include "evolution/sim/species_index_system.h"
+#include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
 
@@ -56,13 +58,32 @@ namespace {
     return dir;
 }
 
+[[nodiscard]] double ComputeRelativeBearing(entt::registry& registry,
+                                            entt::entity entity,
+                                            const Vec3& target_pos) noexcept {
+    const auto* heading = registry.try_get<HeadingComponent>(entity);
+    const auto* transform = registry.try_get<TransformComponent>(entity);
+    if (heading == nullptr || transform == nullptr) {
+        return 0.0;
+    }
+    const Vec3 dir = safe_direction(transform->position, target_pos);
+    const double dot = heading->forward.x * dir.x + heading->forward.z * dir.z;
+    const double cross = heading->forward.x * dir.z - heading->forward.z * dir.x;
+    const double angle = std::atan2(cross, dot);
+    return std::clamp(angle / M_PI, -1.0, 1.0);
+}
+
 }  // namespace
 
 void FeedingSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
-    auto* plant_index = registry.ctx().find<PlantSpatialIndex>();
-    auto* creature_index = registry.ctx().find<CreatureSpatialIndex>();
-    auto* stats = registry.ctx().find<FeedingStatistics>();
+    auto& world = context.world();
+    auto* plant_index = world.plant_spatial_index();
+    auto* creature_index = world.creature_spatial_index();
+    auto* stats = world.feeding_statistics();
+    auto* telemetry = world.telemetry_system();
+    const auto* species_index = world.species_index_system();
+    auto* counters = world.population_event_counters();
 
     if (stats != nullptr) {
         stats->energy_transferred_last_tick = 0.0;
@@ -81,7 +102,11 @@ void FeedingSystem::tick(SimulationContext& context) {
             }
         }
         for (const entt::entity prey : stale_threats) {
-            registry.remove<ThreatComponent>(prey);
+            context.commands().queue_registry_mutation([prey](entt::registry& apply_registry) {
+                if (apply_registry.valid(prey)) {
+                    apply_registry.remove<ThreatComponent>(prey);
+                }
+            });
         }
     }
 
@@ -110,6 +135,7 @@ void FeedingSystem::tick(SimulationContext& context) {
         auto& metabolism = view.get<MetabolismComponent>(entity);
         const auto& intent = view.get<FeedingIntent>(entity);
         const auto& diet = view.get<DietComponent>(entity);
+        auto* decision_ptr = context.decisions().try_get(entity);
         if (diet.type == DietType::Herbivore) {
             ++herbivore_actor_count;
         } else if (diet.type == DietType::Carnivore) {
@@ -121,7 +147,14 @@ void FeedingSystem::tick(SimulationContext& context) {
             continue;
         }
 
-        if (!intent.request_eat || metabolism.energy >= metabolism.max_energy) {
+        const bool wants_attack = (decision_ptr != nullptr) && decision_ptr->attack;
+        // Herbivores must have brain eat=true to feed, UNLESS no brain decisions exist yet
+        // (e.g., tests or pre-brain setup). In that case fall back to intent.request_eat.
+        const bool has_brain_decision = (decision_ptr != nullptr) && decision_ptr->fresh_this_tick;
+        const bool wants_feed = (diet.type == DietType::Herbivore)
+            ? (intent.request_eat && (!has_brain_decision || decision_ptr->eat))
+            : (intent.request_eat || wants_attack);
+        if (!wants_feed || metabolism.energy >= metabolism.max_energy) {
             continue;
         }
         ++hungry_count;
@@ -133,25 +166,28 @@ void FeedingSystem::tick(SimulationContext& context) {
         }
 
         if (diet.type == DietType::Herbivore) {
-            herbivore_min_x = std::min(herbivore_min_x, transform.position.x);
-            herbivore_max_x = std::max(herbivore_max_x, transform.position.x);
-            herbivore_min_z = std::min(herbivore_min_z, transform.position.z);
-            herbivore_max_z = std::max(herbivore_max_z, transform.position.z);
-            if (plant_index != nullptr) {
-                constexpr double kDiagnosticRadius = 128.0;
-                double nearest_dist_sq = std::numeric_limits<double>::infinity();
-                plant_index->for_each_in_radius(
-                    registry,
-                    transform.position,
-                    kDiagnosticRadius,
-                    [&](entt::entity, double distance_sq) {
-                        nearest_dist_sq = std::min(nearest_dist_sq, distance_sq);
-                    });
-                if (std::isfinite(nearest_dist_sq)) {
-                    herbivore_nearest_plant_sum += std::sqrt(std::max(nearest_dist_sq, 0.0));
-                    ++herbivore_nearest_plant_samples;
-                } else {
-                    ++herbivore_nearest_plant_miss;
+            // Only gather diagnostic stats when debug logging is enabled
+            if (debug_enabled_) {
+                herbivore_min_x = std::min(herbivore_min_x, transform.position.x);
+                herbivore_max_x = std::max(herbivore_max_x, transform.position.x);
+                herbivore_min_z = std::min(herbivore_min_z, transform.position.z);
+                herbivore_max_z = std::max(herbivore_max_z, transform.position.z);
+                if (plant_index != nullptr) {
+                    constexpr double kDiagnosticRadius = 128.0;
+                    double nearest_dist_sq = std::numeric_limits<double>::infinity();
+                    plant_index->for_each_in_radius(
+                        registry,
+                        transform.position,
+                        kDiagnosticRadius,
+                        [&](entt::entity, double distance_sq) {
+                            nearest_dist_sq = std::min(nearest_dist_sq, distance_sq);
+                        });
+                    if (std::isfinite(nearest_dist_sq)) {
+                        herbivore_nearest_plant_sum += std::sqrt(std::max(nearest_dist_sq, 0.0));
+                        ++herbivore_nearest_plant_samples;
+                    } else {
+                        ++herbivore_nearest_plant_miss;
+                    }
                 }
             }
             if (plant_index == nullptr) {
@@ -192,6 +228,31 @@ void FeedingSystem::tick(SimulationContext& context) {
                     remaining_capacity -= transferable;
                     ++fed_count;
 
+                    if (auto* memory = registry.try_get<MemoryComponent>(entity)) {
+                        memory->last_feed_bearing =
+                            ComputeRelativeBearing(registry, entity, plant_transform->position);
+                        memory->ticks_since_feed = 0;
+                    }
+
+                    if (telemetry != nullptr) {
+                        FeedingEventData fd;
+                        fd.actor_id = static_cast<std::uint32_t>(entity);
+                        fd.target_id = static_cast<std::uint32_t>(plant_entity);
+                        fd.energy_transferred = transferable;
+                        fd.actor_energy_before = static_cast<float>(metabolism.energy - transferable);
+                        fd.target_energy_before = static_cast<float>(plant->energy + transferable);
+                        fd.x = static_cast<float>(transform.position.x);
+                        fd.z = static_cast<float>(transform.position.z);
+                        fd.is_carnivore = false;
+                        if (const auto* g = registry.try_get<GenomeHandleComponent>(entity)) {
+                            fd.actor_genome = g->id;
+                            if (species_index != nullptr) {
+                                fd.actor_species = species_index->get_species(g->id);
+                            }
+                        }
+                        telemetry->emit_feeding(context.simulation_time(), fd);
+                    }
+
                     if (stats != nullptr) {
                         stats->energy_transferred_last_tick += transferable;
                     }
@@ -209,10 +270,9 @@ void FeedingSystem::tick(SimulationContext& context) {
             continue;
         }
 
-        auto* actuation = registry.try_get<ActuationComponent>(entity);
         auto* combat = registry.try_get<CombatComponent>(entity);
         auto* pursuit = registry.try_get<PursuitComponent>(entity);
-        if (actuation == nullptr || combat == nullptr || pursuit == nullptr) {
+        if (combat == nullptr || pursuit == nullptr) {
             continue;
         }
 
@@ -222,7 +282,12 @@ void FeedingSystem::tick(SimulationContext& context) {
 
         auto disengage = [&]() {
             if (registry.valid(pursuit->target_entity)) {
-                registry.remove<ThreatComponent>(pursuit->target_entity);
+                const entt::entity target = pursuit->target_entity;
+                context.commands().queue_registry_mutation([target](entt::registry& apply_registry) {
+                    if (apply_registry.valid(target)) {
+                        apply_registry.remove<ThreatComponent>(target);
+                    }
+                });
             }
             pursuit->target_entity = entt::null;
             pursuit->pursuit_time = 0.0;
@@ -285,9 +350,14 @@ void FeedingSystem::tick(SimulationContext& context) {
         auto& prey_health = registry.get<HealthComponent>(prey);
 
         const Vec3 threat_dir = safe_direction(prey_transform.position, transform.position);
-        registry.emplace_or_replace<ThreatComponent>(
-            prey,
-            ThreatComponent{.attacker_entity = entity, .threat_direction = threat_dir});
+        context.commands().queue_registry_mutation(
+            [prey, entity, threat_dir](entt::registry& apply_registry) {
+                if (apply_registry.valid(prey)) {
+                    apply_registry.emplace_or_replace<ThreatComponent>(
+                        prey,
+                        ThreatComponent{.attacker_entity = entity, .threat_direction = threat_dir});
+                }
+            });
 
         combat->target = prey;
 
@@ -295,12 +365,13 @@ void FeedingSystem::tick(SimulationContext& context) {
         const double attack_reach = std::max(0.1, combat->attack_reach);
         const bool in_attack_range = dist_sq <= (attack_reach * attack_reach);
 
-        if (!actuation->attack || !in_attack_range || combat->attack_timer > 0.0) {
+        if (!wants_attack || !in_attack_range || combat->attack_timer > 0.0) {
             continue;
         }
 
-        const double damage =
-            std::max(0.0, combat->attack_power * std::clamp(tuning_.predation_damage_scale, 0.1, 5.0) * dt);
+        const double damage = std::max(
+            0.0,
+            combat->attack_power * std::clamp(tuning_.predation_damage_scale, 0.1, 5.0) * dt);
         if (damage <= 0.0) {
             continue;
         }
@@ -326,12 +397,38 @@ void FeedingSystem::tick(SimulationContext& context) {
             remaining_capacity -= transferable;
             prey_metabolism.energy = std::max(0.0, prey_metabolism.energy - transferable);
             ++fed_count;
+
+            if (auto* memory = registry.try_get<MemoryComponent>(entity)) {
+                memory->last_feed_bearing =
+                    ComputeRelativeBearing(registry, entity, prey_transform.position);
+                memory->ticks_since_feed = 0;
+            }
+
             if (stats != nullptr) {
                 stats->energy_transferred_last_tick += transferable;
             }
+            if (telemetry != nullptr) {
+                FeedingEventData fd;
+                fd.actor_id = static_cast<std::uint32_t>(entity);
+                fd.target_id = static_cast<std::uint32_t>(prey);
+                fd.energy_transferred = transferable;
+                fd.actor_energy_before = static_cast<float>(metabolism.energy - transferable);
+                fd.target_energy_before = static_cast<float>(prey_metabolism.energy + transferable);
+                fd.is_carnivore = true;
+                if (const auto* transform_ptr = registry.try_get<TransformComponent>(entity)) {
+                    fd.x = static_cast<float>(transform_ptr->position.x);
+                    fd.z = static_cast<float>(transform_ptr->position.z);
+                }
+                if (const auto* g = registry.try_get<GenomeHandleComponent>(entity)) {
+                    fd.actor_genome = g->id;
+                    if (species_index != nullptr) {
+                        fd.actor_species = species_index->get_species(g->id);
+                    }
+                }
+                telemetry->emit_feeding(context.simulation_time(), fd);
+            }
         }
 
-        registry.remove<ThreatComponent>(prey);
         to_destroy.push_back(prey);
         disengage();
     }
@@ -339,12 +436,11 @@ void FeedingSystem::tick(SimulationContext& context) {
     std::sort(to_destroy.begin(), to_destroy.end());
     to_destroy.erase(std::unique(to_destroy.begin(), to_destroy.end()), to_destroy.end());
     for (const entt::entity dead : to_destroy) {
-        if (registry.valid(dead)) {
-            registry.destroy(dead);
-            if (auto* counters = registry.ctx().find<PopulationEventCounters>()) {
+        context.commands().queue_destroy(dead, [counters](entt::registry& apply_registry, entt::entity) {
+            if (counters != nullptr) {
                 ++counters->deaths_total;
             }
-        }
+        });
     }
 
     if (fed_count > 0) {
@@ -389,7 +485,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                      std::isfinite(herbivore_min_z) ? herbivore_min_z : -1.0,
                      std::isfinite(herbivore_max_z) ? herbivore_max_z : -1.0,
                      plant_index != nullptr ? "yes" : "no",
-                     creature_index != nullptr ? "yes" : "no");
+                       creature_index != nullptr ? "yes" : "no");
     }
 }
 

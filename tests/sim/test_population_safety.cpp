@@ -1,14 +1,17 @@
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_context.h"
+#include "evolution/sim/simulation_world.h"
 #include "evolution/sim/telemetry_system.h"
 #include "test_fixtures.h"
 
@@ -21,6 +24,20 @@ std::filesystem::path make_temp_dir() {
     const auto base = std::filesystem::temp_directory_path();
     const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     return base / ("population_safety_test_" + unique);
+}
+
+sqlite3_int64 count_rows(const std::filesystem::path& db_path, const char* sql) {
+    sqlite3* db = nullptr;
+    sqlite3_open(db_path.string().c_str(), &db);
+    sqlite3_stmt* stmt = nullptr;
+    sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+    sqlite3_int64 value = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        value = sqlite3_column_int64(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return value;
 }
 
 class PopulationSafetyFixture : public SimulationFixture {
@@ -44,14 +61,23 @@ TEST(PopulationSafety, ExtinctionRescueSpawnsConfiguredBatch) {
     config.target_cap = 150;
 
     PopulationSystem system(fixture.storage(), config, 1234);
+    auto& world = fixture.app().world();
+    FrameCommandBuffer commands;
 
     for (int i = 0; i < 3; ++i) {
-        SimulationContext ctx(registry, 1.0 / 60.0, i / 60.0);
+        SimulationContext ctx(registry,
+                              1.0 / 60.0,
+                              i / 60.0,
+                              static_cast<std::size_t>(i),
+                              FramePhase::ResolvePopulationControl,
+                              &commands,
+                              &world);
         system.tick(ctx);
+        commands.apply(registry);
     }
 
-    const auto& monitor = registry.ctx().get<PopulationMonitor>();
-    const auto& counters = registry.ctx().get<PopulationEventCounters>();
+    const auto& monitor = *world.population_monitor();
+    const auto& counters = *world.population_event_counters();
 
     EXPECT_GE(monitor.latest.creature_count, 4u);
     EXPECT_EQ(counters.rescues_total, 1u);
@@ -79,7 +105,8 @@ TEST(PopulationSafety, OverpopulationCullRemovesLowestFitnessFirst) {
     config.extinction_grace_ticks = 100;
 
     PopulationSystem system(fixture.storage(), config, 5678);
-    SimulationContext ctx(registry, 1.0 / 60.0, 0.0);
+    auto& world = fixture.app().world();
+    SimulationContext ctx(registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolvePopulationControl, nullptr, &world);
     system.tick(ctx);
 
     auto creatures = registry.view<MetabolismComponent>();
@@ -96,7 +123,7 @@ TEST(PopulationSafety, OverpopulationCullRemovesLowestFitnessFirst) {
     }
     EXPECT_EQ(kept_high, 3);
 
-    const auto& counters = registry.ctx().get<PopulationEventCounters>();
+    const auto& counters = *world.population_event_counters();
     EXPECT_EQ(counters.culls_total, 1u);
     EXPECT_EQ(counters.deaths_total, 3u);
 }
@@ -109,13 +136,13 @@ TEST(PopulationSafety, RescueAndCullEventsAreTelemetryLogged) {
     const auto temp_dir = make_temp_dir();
     std::filesystem::create_directories(temp_dir);
 
-    TelemetryTargeting targeting{};
-    targeting.sampling_rate = 1.0;
-    RollupConfig rollup{};
-    rollup.interval_seconds = 1000.0;
-
-    TelemetrySystem telemetry(temp_dir, "pop_test", targeting, rollup);
-    registry.ctx().emplace<TelemetryContext>(TelemetryContext{.system = &telemetry});
+    TelemetryConfig telemetry_config{};
+    telemetry_config.output_dir = temp_dir;
+    telemetry_config.run_id = "pop_test";
+    telemetry_config.profile = TelemetryProfile::Forensic;
+    TelemetrySystem telemetry(telemetry_config);
+    auto& world = fixture.app().world();
+    world.set_telemetry_system(&telemetry);
 
     PopulationConfig config{};
     config.min_viable_population = 3;
@@ -125,10 +152,13 @@ TEST(PopulationSafety, RescueAndCullEventsAreTelemetryLogged) {
     config.target_cap = 2;
 
     PopulationSystem system(fixture.storage(), config, 7777);
+    FrameCommandBuffer commands;
 
     // Trigger rescue
-    SimulationContext ctx0(registry, 1.0 / 60.0, 0.0);
+    SimulationContext ctx0(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolvePopulationControl, &commands, &world);
     system.tick(ctx0);
+    commands.apply(registry);
 
     // Inflate population to trigger cull
     for (int i = 0; i < 6; ++i) {
@@ -137,26 +167,16 @@ TEST(PopulationSafety, RescueAndCullEventsAreTelemetryLogged) {
         registry.emplace<FitnessComponent>(e, FitnessComponent{.last_fitness = static_cast<double>(i)});
     }
 
-    SimulationContext ctx1(registry, 1.0 / 60.0, 1.0);
+    SimulationContext ctx1(
+        registry, 1.0 / 60.0, 1.0, 1, FramePhase::ResolvePopulationControl, &commands, &world);
     system.tick(ctx1);
+    commands.apply(registry);
 
     telemetry.flush();
 
-    const auto events_path = temp_dir / "telemetry" / "events.jsonl";
-    std::ifstream in(events_path);
-    ASSERT_TRUE(in.good());
-
-    bool saw_rescue = false;
-    bool saw_cull = false;
-    std::string line;
-    while (std::getline(in, line)) {
-        saw_rescue = saw_rescue || line.find("\"type\":\"POPULATION_RESCUE\"") != std::string::npos;
-        saw_cull = saw_cull || line.find("\"type\":\"OVERPOPULATION_CULL\"") != std::string::npos;
-    }
-
-    EXPECT_TRUE(saw_rescue);
-    EXPECT_TRUE(saw_cull);
-
-    in.close();
+    const auto db_path = temp_dir / "pop_test" / "telemetry.sqlite";
+    ASSERT_TRUE(std::filesystem::exists(db_path));
+    EXPECT_EQ(count_rows(db_path, "SELECT COUNT(*) FROM events WHERE type='population_rescue';"), 1);
+    EXPECT_EQ(count_rows(db_path, "SELECT COUNT(*) FROM events WHERE type='overpopulation_cull';"), 1);
     std::filesystem::remove_all(temp_dir);
 }

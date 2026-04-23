@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <limits>
 #include <utility>
 
 #include <spdlog/spdlog.h>
 
+#include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/species_index_system.h"
+#include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
 
@@ -30,6 +32,14 @@ constexpr std::size_t kPursuitFeatureCount = 2;
 
 [[nodiscard]] double SafeFinite(double value, double fallback = 0.0) noexcept {
     return std::isfinite(value) ? value : fallback;
+}
+
+[[nodiscard]] double WorldToHeadingBearing(const Vec3& heading_forward,
+                                            const Vec3& world_dir) noexcept {
+    const double dot = heading_forward.x * world_dir.x + heading_forward.z * world_dir.z;
+    const double cross = heading_forward.x * world_dir.z - heading_forward.z * world_dir.x;
+    const double angle = std::atan2(cross, dot);
+    return std::clamp(angle / M_PI, -1.0, 1.0);
 }
 
 [[nodiscard]] double ComputeSlopeMagnitude(const TransformComponent& transform,
@@ -66,34 +76,6 @@ constexpr std::size_t kPursuitFeatureCount = 2;
     return std::clamp(speed / 12.0, 0.0, 1.0);
 }
 
-void EnsureGateMultipliers(LifecycleComponent& lifecycle, std::size_t module_count) noexcept {
-    if (lifecycle.gate_multipliers.size() != module_count) {
-        lifecycle.gate_multipliers.assign(module_count, 1.0);
-    }
-}
-
-void ApplyLifeStage(const evolution::genome::LifeStage& stage,
-                    LifecycleComponent& lifecycle,
-                    MetabolismComponent& metabolism,
-                    std::size_t module_count) {
-    lifecycle.energy_scale = stage.energy_scale();
-    lifecycle.size_scale = stage.size_scale();
-    lifecycle.reproduction_allowed = stage.reproduction_allowed();
-    lifecycle.gate_multipliers.assign(module_count, 1.0);
-    if (const auto* gates = stage.gate_multipliers()) {
-        const std::size_t count = std::min<std::size_t>(gates->size(), module_count);
-        for (std::size_t i = 0; i < count; ++i) {
-            lifecycle.gate_multipliers[i] = std::clamp(static_cast<double>((*gates)[i]), 0.0, 2.0);
-        }
-    }
-    if (lifecycle.base_max_energy > 0.0) {
-        const double ratio =
-            SafeDivide(metabolism.energy, std::max(1e-6, metabolism.max_energy), 1.0);
-        metabolism.max_energy = std::max(1.0, lifecycle.base_max_energy * lifecycle.energy_scale);
-        metabolism.energy = std::clamp(ratio * metabolism.max_energy, 0.0, metabolism.max_energy);
-    }
-}
-
 [[nodiscard]] std::pair<double, double> ComputePlasticityAdjust(
     const evolution::genome::ModulePlasticity* plasticity,
     const std::array<double, kContextFeatureCount>& features) noexcept {
@@ -120,44 +102,51 @@ void ApplyLifeStage(const evolution::genome::LifeStage& stage,
 
 }  // namespace
 
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage) noexcept
-    : storage_(storage) {}
+BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
+                                             bool enable_hardcoded_foraging) noexcept
+    : storage_(storage), enable_hardcoded_foraging_(enable_hardcoded_foraging) {}
 
 void BrainInferenceSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
+    auto& world = context.world();
+    auto& perception = context.perception();
+    auto& decisions = context.decisions();
     auto view = registry.view<BrainComponent,
-                              ActuationComponent,
                               GenomeHandleComponent,
                               MetabolismComponent,
                               KinematicsComponent,
                               TransformComponent,
                               LifecycleComponent>();
 
-    const Terrain* terrain = registry.ctx().find<Terrain>();
-    const SoilGrid* soil = registry.ctx().find<SoilGrid>();
-    const auto* plant_index = registry.ctx().find<PlantSpatialIndex>();
+    const Terrain* terrain = world.terrain();
+    const SoilGrid* soil = world.soil_grid();
+    const auto* plant_index = world.plant_spatial_index();
     const double global_density =
-        std::clamp(static_cast<double>(registry.alive()) / 250.0, 0.0, 1.0);
+        std::clamp(static_cast<double>(registry.storage<entt::entity>().in_use()) / 250.0, 0.0, 1.0);
     const double dt = context.fixed_dt();
 
     for (auto entity : view) {
         auto& brain = view.get<BrainComponent>(entity);
-        auto& actuation = view.get<ActuationComponent>(entity);
         const auto& handle = view.get<GenomeHandleComponent>(entity);
         auto& metabolism = view.get<MetabolismComponent>(entity);
         const auto& kinematics = view.get<KinematicsComponent>(entity);
         const auto& transform = view.get<TransformComponent>(entity);
         auto& lifecycle = view.get<LifecycleComponent>(entity);
-        auto* reproduction = registry.try_get<ReproductionComponent>(entity);
+        auto* memory = registry.try_get<MemoryComponent>(entity);
+        if (memory != nullptr) {
+            memory->ticks_since_feed++;
+        }
 
         brain.accumulator += dt;
         if (brain.update_interval <= 0.0) {
             brain.update_interval = dt;
         }
         if (brain.accumulator + 1e-9 < brain.update_interval) {
+            if (decisions.try_get(entity) == nullptr) {
+                decisions.get_or_create(entity);
+            }
             continue;
         }
-        const double brain_step_dt = std::max(dt, brain.accumulator);
 
         const auto* genome = storage_.get(handle.id);
         if (genome == nullptr) {
@@ -170,37 +159,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             (modules_fb != nullptr && modules_fb->size() > 0)
                 ? modules_fb->size()
                 : 1;
-
-        // Update lifecycle age and stage selection.
-        lifecycle.age += brain_step_dt;
-        const auto* life_stages = genome->life_stages();
-        if (life_stages != nullptr && life_stages->size() > 0) {
-            std::uint32_t desired_index = lifecycle.stage_index;
-            for (std::uint32_t idx = 0; idx < life_stages->size(); ++idx) {
-                const auto* stage = life_stages->Get(idx);
-                if (stage != nullptr &&
-                    lifecycle.age + 1e-6 >= static_cast<double>(stage->age())) {
-                    desired_index = idx;
-                }
-            }
-            if (desired_index != lifecycle.stage_index || lifecycle.gate_multipliers.empty()) {
-                lifecycle.stage_index = desired_index;
-                const auto* stage = life_stages->Get(desired_index);
-                if (stage != nullptr) {
-                    ApplyLifeStage(*stage, lifecycle, metabolism, module_count);
-                }
-            }
-        } else {
-            EnsureGateMultipliers(lifecycle, module_count);
-        }
-
-        if (reproduction != nullptr) {
-            if (!lifecycle.reproduction_allowed) {
-                reproduction->timer = std::numeric_limits<double>::infinity();
-            } else if (!std::isfinite(reproduction->timer)) {
-                reproduction->timer = std::max(0.0, reproduction->cooldown);
-            }
-        }
 
         const double age_frac =
             lifecycle.max_stage_age > 0.0
@@ -227,40 +185,43 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             on_ground ? 1.0 : 0.0,
         };
 
-        const auto* vision = registry.try_get<VisionResult>(entity);
-        const std::size_t vision_feature_count = vision ? vision->buffer.size() : 0;
-
-        const auto* contact = registry.try_get<ContactSenseComponent>(entity);
+        const auto* perception_snap = perception.try_get(entity);
+        const std::size_t vision_feature_count =
+            perception_snap ? static_cast<std::size_t>(perception_snap->active_ray_count) * 3 : 0;
         const double contact_count_norm =
-            contact ? std::clamp(static_cast<double>(contact->contact_count) / 6.0, 0.0, 1.0) : 0.0;
-        const Vec3 contact_normal = contact ? contact->contact_normal_sum : Vec3{0.0, 0.0, 0.0};
+            perception_snap ? perception_snap->contact_count_norm : 0.0;
+        const Vec3 contact_normal =
+            perception_snap ? perception_snap->contact_normal_sum : Vec3{0.0, 0.0, 0.0};
         const double contact_force_norm =
-            contact ? std::clamp(contact->contact_force_magnitude / 200.0, 0.0, 1.0) : 0.0;
+            perception_snap ? perception_snap->contact_force_norm : 0.0;
+        const double threat_signal =
+            perception_snap ? (perception_snap->threat_present ? 1.0 : 0.0) : 0.0;
+        const double pursuit_distance_norm =
+            perception_snap ? perception_snap->pursuit_distance_norm : 0.0;
+        const double pursuit_bearing =
+            perception_snap ? perception_snap->pursuit_bearing : 0.0;
 
-        const auto* threat = registry.try_get<ThreatComponent>(entity);
-        const double threat_signal = threat ? 1.0 : 0.0;
-
-        double pursuit_distance_norm = 0.0;
-        double pursuit_bearing = 0.0;
-        if (const auto* pursuit = registry.try_get<PursuitComponent>(entity);
-            pursuit != nullptr && pursuit->target_entity != entt::null &&
-            registry.valid(pursuit->target_entity)) {
-            if (const auto* target_transform = registry.try_get<TransformComponent>(pursuit->target_entity)) {
-                const Vec3 delta = target_transform->position - transform.position;
-                const double planar_dist = std::sqrt(delta.x * delta.x + delta.z * delta.z);
-                const double max_dist = std::max(0.1, pursuit->engage_distance);
-                pursuit_distance_norm = std::clamp(planar_dist / max_dist, 0.0, 1.0);
-                pursuit_bearing = std::clamp(std::atan2(delta.z, delta.x) / 3.14159265358979323846,
-                                             -1.0,
-                                             1.0);
+        // Update threat memory when under attack
+        if (memory != nullptr) {
+            if (const auto* threat = registry.try_get<ThreatComponent>(entity);
+                threat != nullptr && threat->attacker_entity != entt::null) {
+                const auto* heading = registry.try_get<HeadingComponent>(entity);
+                if (heading != nullptr) {
+                    memory->last_threat_bearing =
+                        WorldToHeadingBearing(heading->forward, threat->threat_direction);
+                }
             }
         }
 
+        constexpr std::size_t kAggregateFeatureCount = 6;
+        constexpr std::size_t kMemoryFeatureCount = 3;
         const std::size_t required_sensor_count = kCoreProprioFeatureCount +
                                                   kContactFeatureCount +
                                                   kThreatFeatureCount +
                                                   kPursuitFeatureCount +
-                                                  vision_feature_count;
+                                                  vision_feature_count +
+                                                  kAggregateFeatureCount +
+                                                  kMemoryFeatureCount;
         const std::size_t sensor_count = std::max<std::size_t>(static_cast<std::size_t>(brain.input_count),
                                                                 required_sensor_count);
         input_buffer_.assign(sensor_count, 0.0);
@@ -292,17 +253,40 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(pursuit_distance_norm);
         write_feature(pursuit_bearing);
 
-        if (vision != nullptr) {
-            for (const double value : vision->buffer) {
-                write_feature(value);
+        if (perception_snap != nullptr) {
+            const std::size_t active_vision = static_cast<std::size_t>(perception_snap->active_ray_count) * 3;
+            for (std::size_t i = 0; i < active_vision; ++i) {
+                write_feature(perception_snap->vision_buffer[i]);
             }
+            // Aggregate perceptual features (heading-relative, easy to learn)
+            write_feature(perception_snap->nearest_plant_bearing_rel);
+            write_feature(perception_snap->nearest_plant_dist_norm);
+            write_feature(perception_snap->plant_ray_fraction);
+            write_feature(perception_snap->nearest_prey_bearing_rel);
+            write_feature(perception_snap->nearest_prey_dist_norm);
+            write_feature(perception_snap->prey_ray_fraction);
+        } else {
+            // No perception: write neutral values
+            for (int i = 0; i < 6; ++i) write_feature(0.0);
+        }
+
+        // Memory features (last feed bearing, time since feed, last threat bearing)
+        if (memory != nullptr) {
+            write_feature(memory->last_feed_bearing);
+            constexpr std::uint32_t kMaxTicks = 1000;
+            write_feature(std::clamp(static_cast<double>(std::min(memory->ticks_since_feed, kMaxTicks)) /
+                                         static_cast<double>(kMaxTicks),
+                                     0.0,
+                                     1.0));
+            write_feature(memory->last_threat_bearing);
+        } else {
+            for (int i = 0; i < 3; ++i) write_feature(0.0);
         }
 
         const std::size_t output_count = static_cast<std::size_t>(brain.output_count);
         auto outputs = ensure_output_buffer(output_count);
         std::fill(outputs.begin(), outputs.end(), 0.0);
 
-        // Evaluate gating network if available.
         gating_buffer_.assign(module_count, 1.0);
         double gate_epsilon = 0.0;
         if (const auto* gating = genome->gating()) {
@@ -346,7 +330,9 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 }
             }
         } else {
-            EnsureGateMultipliers(lifecycle, module_count);
+            if (lifecycle.gate_multipliers.size() != module_count) {
+                lifecycle.gate_multipliers.assign(module_count, 1.0);
+            }
             for (std::size_t i = 0; i < gating_buffer_.size(); ++i) {
                 gating_buffer_[i] =
                     (i < lifecycle.gate_multipliers.size()) ? lifecycle.gate_multipliers[i] : 1.0;
@@ -452,16 +438,16 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             attack = SafeFinite(outputs[4]) > 0.5;
         }
 
-        if (hunger_signal > 0.15 && plant_index != nullptr) {
+        if (enable_hardcoded_foraging_ && hunger_signal > 0.15 && plant_index != nullptr) {
             const auto* diet = registry.try_get<DietComponent>(entity);
             if (diet != nullptr && diet->type == DietType::Herbivore) {
                 entt::entity nearest_plant = entt::null;
                 double nearest_dist_sq = std::numeric_limits<double>::max();
-                constexpr double kForageRadius = 512.0;
+                const double forage_radius = world.forage_radius();
                 plant_index->for_each_in_radius(
                     registry,
                     transform.position,
-                    kForageRadius,
+                    forage_radius,
                     [&](entt::entity plant_entity, double dist_sq) {
                         if (dist_sq < nearest_dist_sq) {
                             nearest_dist_sq = dist_sq;
@@ -492,12 +478,43 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
-        actuation.impulse_x = impulse_x;
-        actuation.impulse_z = impulse_z;
-        actuation.jump = jump;
-        actuation.eat = eat;
-        actuation.attack = attack;
-        actuation.update_skip = 0;
+        auto& decision = decisions.get_or_create(entity);
+        decision.impulse_x = impulse_x;
+        decision.impulse_z = impulse_z;
+        decision.jump = jump;
+        decision.eat = eat;
+        decision.attack = attack;
+        decision.fresh_this_tick = true;
+
+        if (auto* debug_actuation = registry.try_get<ActuationComponent>(entity)) {
+            debug_actuation->impulse_x = impulse_x;
+            debug_actuation->impulse_z = impulse_z;
+            debug_actuation->jump = jump;
+            debug_actuation->eat = eat;
+            debug_actuation->attack = attack;
+            debug_actuation->update_skip = 0;
+        }
+
+        if (auto* telemetry = world.telemetry_system(); telemetry != nullptr) {
+            BrainOutputData bd;
+            bd.entity_id = static_cast<std::uint32_t>(entity);
+            bd.impulse_x = static_cast<float>(impulse_x);
+            bd.impulse_z = static_cast<float>(impulse_z);
+            bd.jump = jump;
+            bd.eat = eat;
+            bd.attack = attack;
+            bd.hunger = static_cast<float>(hunger_signal);
+            bd.energy_frac = static_cast<float>(metabolism.energy / std::max(1.0, metabolism.max_energy));
+            bd.speed = static_cast<float>(std::sqrt(kinematics.linear_velocity.x * kinematics.linear_velocity.x +
+                                                      kinematics.linear_velocity.z * kinematics.linear_velocity.z));
+            if (const auto* g = registry.try_get<GenomeHandleComponent>(entity)) {
+                bd.genome_id = g->id;
+                if (const auto* species_index = world.species_index_system(); species_index != nullptr) {
+                    bd.species_id = species_index->get_species(g->id);
+                }
+            }
+            telemetry->emit_brain_output(context.simulation_time(), bd);
+        }
 
         brain.accumulator = std::fmod(brain.accumulator, brain.update_interval);
     }
@@ -511,15 +528,14 @@ std::span<double> BrainInferenceSystem::ensure_output_buffer(std::size_t count) 
 genetics::BrainNeat& BrainInferenceSystem::fetch_neat_runtime(genetics::GenomeId id,
                                                               std::uint32_t module_index,
                                                               const evolution::genome::NEAT& neat) {
-    for (auto& slot : neat_slots_) {
-        if (slot.genome_id == id && slot.module_index == module_index) {
-            return slot.runtime;
-        }
+    const NeatKey key = MakeNeatKey(id, module_index);
+    auto it = neat_runtimes_.find(key);
+    if (it != neat_runtimes_.end()) {
+        return it->second;
     }
-    NeatSlot slot{.genome_id = id, .module_index = module_index, .runtime = genetics::BrainNeat(neat)};
-    slot.runtime.reset_state();
-    neat_slots_.push_back(std::move(slot));
-    return neat_slots_.back().runtime;
+    auto [inserted, ok] = neat_runtimes_.emplace(key, genetics::BrainNeat(neat));
+    inserted->second.reset_state();
+    return inserted->second;
 }
 
 }  // namespace evolution::sim

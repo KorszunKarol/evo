@@ -1,10 +1,8 @@
 #include "evolution/sim/reproduction_system.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <span>
-#include <sstream>
 
 #include <entt/entt.hpp>
 #include <flatbuffers/flatbuffers.h>
@@ -14,24 +12,12 @@
 #include "evolution/genetics/trait_extraction.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/population_monitor.h"
+#include "evolution/sim/species_index_system.h"
 #include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
 
 namespace {
-
-std::string TraitsToJson(const std::array<double, 8>& traits) {
-    std::ostringstream oss;
-    oss << "[";
-    for (std::size_t i = 0; i < traits.size(); ++i) {
-        if (i > 0) {
-            oss << ",";
-        }
-        oss << traits[i];
-    }
-    oss << "]";
-    return oss.str();
-}
 
 [[nodiscard]] double ComputeDensityPressure(entt::registry& registry,
                                             const CreatureSpatialIndex* index,
@@ -73,9 +59,11 @@ ReproductionSystem::ReproductionSystem(genetics::GenomeStorage& storage,
 void ReproductionSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
     const double dt = context.fixed_dt();
-    auto* telemetry_ctx = registry.ctx().find<TelemetryContext>();
-    TelemetrySystem* telemetry = telemetry_ctx != nullptr ? telemetry_ctx->system : nullptr;
-    const auto* creature_index = registry.ctx().find<CreatureSpatialIndex>();
+    auto& world = context.world();
+    const auto* creature_index = world.creature_spatial_index();
+    auto* telemetry = world.telemetry_system();
+    const auto* species_index = world.species_index_system();
+    auto* counters = world.population_event_counters();
 
     auto view = registry.view<ReproductionComponent,
                               GenomeHandleComponent,
@@ -105,7 +93,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
         }
     }
 
-        // Process each eligible parent
+    // Process each eligible parent
     for (entt::entity parent_a : ready_parents) {
         auto& repro_a = view.get<ReproductionComponent>(parent_a);
         const auto& transform_a = view.get<TransformComponent>(parent_a);
@@ -117,82 +105,80 @@ void ReproductionSystem::tick(SimulationContext& context) {
         }
 
         // Find candidate mates
-        auto candidates = FindCandidates(registry, parent_a, transform_a.position, repro_a.mate_radius);
+        auto candidates = FindCandidates(registry, parent_a, transform_a.position, repro_a.mate_radius, creature_index);
 
         if (candidates.empty()) {
-            // Asexual fallback if enabled
             if (asexual_fallback_) {
                 const std::uint64_t seed = genetics::derive_seed(
-                    global_seed_, handle_a.id, 0x524550524F, static_cast<std::uint32_t>(parent_a));
-                const auto* genome_ptr = storage_.get(handle_a.id);
-                if (genome_ptr) {
+                    global_seed_, handle_a.id, 0x4550524FU, static_cast<std::uint32_t>(parent_a));
+                if (const auto* genome_ptr = storage_.get(handle_a.id)) {
                     auto genome_obj = genome_ptr->UnPack();
                     auto mutated = genetics::mutate(std::move(*genome_obj), config_, seed);
                     const genetics::GenomeId child_id = storage_.insert(std::move(mutated));
 
-                        auto child_entity = registry.create();
-                        auto result = genetics::PhenotypeBuilder::build(child_id, registry, child_entity, storage_);
-                        if (result.ok) {
-                            auto& child_transform = registry.get<TransformComponent>(child_entity);
-                            child_transform.position = transform_a.position;
-                        auto& child_repro = registry.get<ReproductionComponent>(child_entity);
-                        child_repro.timer = child_repro.cooldown;
-
-                        auto& parent_metabolism = view.get<MetabolismComponent>(parent_a);
-                        parent_metabolism.energy -= repro_a.energy_threshold * 0.5;
-                        repro_a.timer = repro_a.cooldown;
-                        if (auto* counters = registry.ctx().find<PopulationEventCounters>()) {
-                            ++counters->births_total;
-                        }
-
-                        if (telemetry != nullptr) {
-                            const bool force_capture = telemetry->should_capture(parent_a, 0, handle_a.id);
-
-                            std::ostringstream spawn_payload;
-                            spawn_payload << "{"
-                                         << "\"entity_id\":" << static_cast<std::uint32_t>(child_entity)
-                                         << ",\"genome_id\":" << child_id
-                                         << ",\"parent_a\":" << static_cast<std::uint32_t>(parent_a)
-                                         << ",\"asexual\":true"
-                                         << "}";
-
-                            TelemetryEvent spawn_event{
-                                TelemetryEventType::ENTITY_SPAWN,
-                                context.simulation_time(),
-                                spawn_payload.str()
-                            };
-                            telemetry->emit_event(spawn_event, force_capture);
-
-                            std::ostringstream lineage_payload;
-                            lineage_payload << "{"
-                                            << "\"child_genome_id\":" << child_id
-                                            << ",\"parent_a_genome_id\":" << handle_a.id
-                                            << ",\"asexual\":true"
-                                            << "}";
-
-                            TelemetryEvent lineage_event{
-                                TelemetryEventType::LINEAGE_LINK,
-                                context.simulation_time(),
-                                lineage_payload.str()
-                            };
-                            telemetry->emit_event(lineage_event, force_capture);
-
-                            if (const auto* genome_ptr = storage_.get(child_id)) {
-                                const auto traits = genetics::ExtractTraitVector(*genome_ptr);
-                                std::ostringstream traits_payload;
-                                traits_payload << "{"
-                                               << "\"genome_id\":" << child_id
-                                               << ",\"traits\":" << TraitsToJson(traits)
-                                               << "}";
-                                TelemetryEvent traits_event{
-                                    TelemetryEventType::GENOME_TRAITS,
-                                    context.simulation_time(),
-                                    traits_payload.str()
-                                };
-                                telemetry->emit_event(traits_event, force_capture);
-                            }
-                        }
+                    std::vector<float> traits_vec;
+                    if (const auto* inserted_genome = storage_.get(child_id)) {
+                        const auto traits = genetics::ExtractTraitVector(*inserted_genome);
+                        traits_vec.assign(traits.begin(), traits.end());
                     }
+
+                    context.commands().queue_creature_spawn(
+                        [this,
+                         child_id,
+                         position = transform_a.position,
+                         sim_time = context.simulation_time(),
+                         parent_a,
+                         parent_a_genome = handle_a.id,
+                         world = &context.world(),
+                         telemetry,
+                         species_index,
+                         counters,
+                         traits_vec = std::move(traits_vec)](entt::registry& apply_registry,
+                                                             entt::entity child_entity) {
+                            auto result = genetics::PhenotypeBuilder::build(
+                                child_id, apply_registry, child_entity, storage_, world);
+                            if (!result.ok) {
+                                spdlog::warn("ReproductionSystem: failed to build phenotype: {}", result.msg);
+                                return false;
+                            }
+
+                            auto& child_transform = apply_registry.get<TransformComponent>(child_entity);
+                            child_transform.position = position;
+                            auto& child_repro =
+                                apply_registry.get<ReproductionComponent>(child_entity);
+                            child_repro.timer = child_repro.cooldown;
+
+                            if (counters != nullptr) {
+                                ++counters->births_total;
+                            }
+
+                            if (telemetry != nullptr) {
+                                SpawnEventData spawn_d;
+                                spawn_d.entity_id =
+                                    static_cast<std::uint32_t>(child_entity);
+                                spawn_d.genome_id = child_id;
+                                spawn_d.parent_a =
+                                    static_cast<std::uint32_t>(parent_a);
+                                spawn_d.asexual = true;
+                                spawn_d.x = static_cast<float>(position.x);
+                                spawn_d.z = static_cast<float>(position.z);
+                                if (species_index != nullptr) {
+                                    spawn_d.species_id = species_index->get_species(child_id);
+                                }
+                                telemetry->emit_spawn(sim_time, spawn_d);
+                                telemetry->emit_lineage(
+                                    sim_time, child_id, parent_a_genome, 0, true);
+                                if (!traits_vec.empty()) {
+                                    telemetry->emit_traits(
+                                        sim_time, child_id, traits_vec);
+                                }
+                            }
+                            return true;
+                        });
+
+                    auto& parent_metabolism = view.get<MetabolismComponent>(parent_a);
+                    parent_metabolism.energy -= repro_a.energy_threshold * 0.5;
+                    repro_a.timer = repro_a.cooldown;
                 }
             }
             continue;
@@ -209,7 +195,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
         for (const auto& candidate : candidates) {
             if (candidate.acceptance_prob > 0.1 && rng.next_unit() < candidate.acceptance_prob) {
-                if (AttemptReproduction(registry,
+                if (AttemptReproduction(context,
                                         parent_a,
                                         candidate.entity,
                                         rng.next_u64(),
@@ -225,25 +211,32 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     entt::registry& registry,
     entt::entity seeker,
     const Vec3& seeker_pos,
-    double radius) const {
+    double radius,
+    const CreatureSpatialIndex* creature_index) const {
 
     std::vector<CandidateMate> candidates;
     const double radius_sq = radius * radius;
-    const auto* creature_index = registry.ctx().find<CreatureSpatialIndex>();
 
-    auto view = registry.view<ReproductionComponent,
-                              GenomeHandleComponent,
-                              MetabolismComponent,
-                              TransformComponent>();
+    const auto& handle_seeker = registry.get<GenomeHandleComponent>(seeker);
+    const auto* genome_seeker = storage_.get(handle_seeker.id);
+    if (genome_seeker == nullptr) {
+        return candidates;
+    }
 
-    for (auto candidate_entity : view) {
+    auto evaluate_candidate = [&](entt::entity candidate_entity, double dist_sq) {
         if (candidate_entity == seeker) {
-            continue;
+            return;
+        }
+        if (!registry.all_of<ReproductionComponent,
+                             GenomeHandleComponent,
+                             MetabolismComponent,
+                             TransformComponent>(candidate_entity)) {
+            return;
         }
 
-        const auto& repro_candidate = view.get<ReproductionComponent>(candidate_entity);
-        const auto& metabolism_candidate = view.get<MetabolismComponent>(candidate_entity);
-        const auto& transform_candidate = view.get<TransformComponent>(candidate_entity);
+        const auto& repro_candidate = registry.get<ReproductionComponent>(candidate_entity);
+        const auto& metabolism_candidate = registry.get<MetabolismComponent>(candidate_entity);
+        const auto& transform_candidate = registry.get<TransformComponent>(candidate_entity);
 
         // Check cooldown and energy
         const double density_pressure = ComputeDensityPressure(registry,
@@ -252,7 +245,7 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
                                                                transform_candidate.position,
                                                                repro_candidate);
         if (density_pressure >= repro_candidate.critical_density_pressure) {
-            continue;
+            return;
         }
         const double effective_threshold = EffectiveEnergyThreshold(registry,
                                                                     creature_index,
@@ -260,24 +253,13 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
                                                                     transform_candidate.position,
                                                                     repro_candidate);
         if (repro_candidate.timer > 0.0 || metabolism_candidate.energy < effective_threshold) {
-            continue;
+            return;
         }
 
-        // Check distance
-        const Vec3 diff = transform_candidate.position - seeker_pos;
-        const double dist_sq = diff.length_squared();
-        if (dist_sq > radius_sq) {
-            continue;
-        }
-
-        const auto& handle_seeker = view.get<GenomeHandleComponent>(seeker);
-        const auto& handle_candidate = view.get<GenomeHandleComponent>(candidate_entity);
-
-        const auto* genome_seeker = storage_.get(handle_seeker.id);
+        const auto& handle_candidate = registry.get<GenomeHandleComponent>(candidate_entity);
         const auto* genome_candidate = storage_.get(handle_candidate.id);
-
-        if (genome_seeker == nullptr || genome_candidate == nullptr) {
-            continue;
+        if (genome_candidate == nullptr) {
+            return;
         }
 
         double acceptance = EvaluatePreference(*genome_seeker, *genome_candidate);
@@ -291,11 +273,45 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
         const double energy_factor = metabolism_candidate.energy / std::max(1.0, effective_threshold);
         acceptance *= std::min(energy_factor, 1.5);
 
+        // Fitness weighting: higher lifetime fitness = higher acceptance
+        double fitness_factor = 1.0;
+        if (const auto* fitness = registry.try_get<FitnessComponent>(candidate_entity)) {
+            fitness_factor = 1.0 + std::log1p(std::max(0.0, fitness->last_fitness)) * 0.05;
+        }
+        acceptance *= fitness_factor;
+
         candidates.push_back(CandidateMate{
             .entity = candidate_entity,
             .distance = distance,
             .acceptance_prob = std::clamp(acceptance, 0.0, 1.0)
         });
+    };
+
+    // Use spatial index when available — O(N) → O(K)
+    if (creature_index != nullptr) {
+        creature_index->for_each_in_radius(
+            registry, seeker_pos, radius,
+            [&](entt::entity candidate_entity, double dist_sq) {
+                evaluate_candidate(candidate_entity, dist_sq);
+            });
+    } else {
+        // Fallback: scan all eligible entities (used in tests without spatial index)
+        auto view = registry.view<ReproductionComponent,
+                                  GenomeHandleComponent,
+                                  MetabolismComponent,
+                                  TransformComponent>();
+        for (auto candidate_entity : view) {
+            if (candidate_entity == seeker) {
+                continue;
+            }
+            const auto& transform = view.get<TransformComponent>(candidate_entity);
+            const double dx = transform.position.x - seeker_pos.x;
+            const double dz = transform.position.z - seeker_pos.z;
+            const double dist_sq = dx * dx + dz * dz;
+            if (dist_sq <= radius_sq) {
+                evaluate_candidate(candidate_entity, dist_sq);
+            }
+        }
     }
 
     return candidates;
@@ -352,11 +368,13 @@ double ReproductionSystem::EvaluatePreference(
 }
 
 bool ReproductionSystem::AttemptReproduction(
-    entt::registry& registry,
+    SimulationContext& context,
     entt::entity parent_a,
     entt::entity parent_b,
     std::uint64_t seed,
     double sim_time) const {
+
+    auto& registry = context.registry();
 
     auto view = registry.view<ReproductionComponent,
                               GenomeHandleComponent,
@@ -376,10 +394,19 @@ bool ReproductionSystem::AttemptReproduction(
         return false;
     }
 
-    // Crossover
+    // Crossover — pass parent fitness so fitter parent contributes more traits
     auto genome_a_obj = genome_a->UnPack();
     auto genome_b_obj = genome_b->UnPack();
-    auto offspring = genetics::crossover(*genome_a_obj, *genome_b_obj, config_, seed);
+    float fitness_a_val = 0.0f;
+    float fitness_b_val = 0.0f;
+    if (auto* fitness_a_comp = registry.try_get<FitnessComponent>(parent_a)) {
+        fitness_a_val = static_cast<float>(fitness_a_comp->last_fitness);
+    }
+    if (auto* fitness_b_comp = registry.try_get<FitnessComponent>(parent_b)) {
+        fitness_b_val = static_cast<float>(fitness_b_comp->last_fitness);
+    }
+    auto offspring = genetics::crossover(
+        *genome_a_obj, *genome_b_obj, config_, seed, fitness_a_val, fitness_b_val);
 
     // Mutate
     const std::uint64_t mutate_seed = genetics::derive_seed(
@@ -389,23 +416,7 @@ bool ReproductionSystem::AttemptReproduction(
     // Insert into storage
     const genetics::GenomeId child_id = storage_.insert(std::move(offspring));
 
-    // Spawn offspring
-    auto child_entity = registry.create();
-    auto result = genetics::PhenotypeBuilder::build(child_id, registry, child_entity, storage_);
-    if (!result.ok) {
-        spdlog::warn("ReproductionSystem: failed to build phenotype: {}", result.msg);
-        registry.destroy(child_entity);
-        return false;
-    }
-
-    // Position near parents
-    auto& child_transform = registry.get<TransformComponent>(child_entity);
     const Vec3 midpoint = (transform_a.position + view.get<TransformComponent>(parent_b).position) * 0.5;
-    child_transform.position = midpoint;
-
-    // Reset reproduction timers
-    auto& child_repro = registry.get<ReproductionComponent>(child_entity);
-    child_repro.timer = child_repro.cooldown;
 
     auto& repro_a_mut = view.get<ReproductionComponent>(parent_a);
     auto& repro_b_mut = view.get<ReproductionComponent>(parent_b);
@@ -427,61 +438,60 @@ bool ReproductionSystem::AttemptReproduction(
     if (auto* fitness_b = registry.try_get<FitnessComponent>(parent_b)) {
         fitness_b->offspring_count++;
     }
-    if (auto* counters = registry.ctx().find<PopulationEventCounters>()) {
-        ++counters->births_total;
+    std::vector<float> traits_vec;
+    if (const auto* genome_ptr = storage_.get(child_id)) {
+        const auto traits = genetics::ExtractTraitVector(*genome_ptr);
+        traits_vec.assign(traits.begin(), traits.end());
     }
 
-    if (auto* telemetry_ctx = registry.ctx().find<TelemetryContext>()) {
-        TelemetrySystem* telemetry = telemetry_ctx->system;
-        if (telemetry != nullptr) {
-            const bool force_capture = telemetry->should_capture(parent_a, 0, handle_a.id)
-                                       || telemetry->should_capture(parent_b, 0, handle_b.id);
-
-            std::ostringstream spawn_payload;
-            spawn_payload << "{"
-                         << "\"entity_id\":" << static_cast<std::uint32_t>(child_entity)
-                         << ",\"genome_id\":" << child_id
-                         << ",\"parent_a\":" << static_cast<std::uint32_t>(parent_a)
-                         << ",\"parent_b\":" << static_cast<std::uint32_t>(parent_b)
-                         << "}";
-
-            TelemetryEvent spawn_event{
-                TelemetryEventType::ENTITY_SPAWN,
-                sim_time,
-                spawn_payload.str()
-            };
-            telemetry->emit_event(spawn_event, force_capture);
-
-            std::ostringstream lineage_payload;
-            lineage_payload << "{"
-                            << "\"child_genome_id\":" << child_id
-                            << ",\"parent_a_genome_id\":" << handle_a.id
-                            << ",\"parent_b_genome_id\":" << handle_b.id
-                            << "}";
-
-            TelemetryEvent lineage_event{
-                TelemetryEventType::LINEAGE_LINK,
-                sim_time,
-                lineage_payload.str()
-            };
-            telemetry->emit_event(lineage_event, force_capture);
-
-            if (const auto* genome_ptr = storage_.get(child_id)) {
-                const auto traits = genetics::ExtractTraitVector(*genome_ptr);
-                std::ostringstream traits_payload;
-                traits_payload << "{"
-                               << "\"genome_id\":" << child_id
-                               << ",\"traits\":" << TraitsToJson(traits)
-                               << "}";
-                TelemetryEvent traits_event{
-                    TelemetryEventType::GENOME_TRAITS,
-                    sim_time,
-                    traits_payload.str()
-                };
-                telemetry->emit_event(traits_event, force_capture);
+    context.commands().queue_creature_spawn(
+        [this,
+         child_id,
+         midpoint,
+         sim_time,
+         parent_a,
+         parent_b,
+         parent_a_genome = handle_a.id,
+         parent_b_genome = handle_b.id,
+         world = &context.world(),
+         telemetry = context.world().telemetry_system(),
+         species_index = context.world().species_index_system(),
+         counters = context.world().population_event_counters(),
+         traits_vec = std::move(traits_vec)](entt::registry& apply_registry, entt::entity child_entity) {
+            auto result =
+                genetics::PhenotypeBuilder::build(child_id, apply_registry, child_entity, storage_, world);
+            if (!result.ok) {
+                spdlog::warn("ReproductionSystem: failed to build phenotype: {}", result.msg);
+                return false;
             }
-        }
-    }
+
+            auto& child_transform = apply_registry.get<TransformComponent>(child_entity);
+            child_transform.position = midpoint;
+            auto& child_repro = apply_registry.get<ReproductionComponent>(child_entity);
+            child_repro.timer = child_repro.cooldown;
+
+            if (counters != nullptr) {
+                ++counters->births_total;
+            }
+
+            if (telemetry != nullptr) {
+                SpawnEventData spawn_d;
+                spawn_d.entity_id = static_cast<std::uint32_t>(child_entity);
+                spawn_d.genome_id = child_id;
+                spawn_d.parent_a = static_cast<std::uint32_t>(parent_a);
+                spawn_d.parent_b = static_cast<std::uint32_t>(parent_b);
+                spawn_d.asexual = false;
+                if (species_index != nullptr) {
+                    spawn_d.species_id = species_index->get_species(child_id);
+                }
+                telemetry->emit_spawn(sim_time, spawn_d);
+                telemetry->emit_lineage(sim_time, child_id, parent_a_genome, parent_b_genome, false);
+                if (!traits_vec.empty()) {
+                    telemetry->emit_traits(sim_time, child_id, traits_vec);
+                }
+            }
+            return true;
+        });
 
     return true;
 }

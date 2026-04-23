@@ -12,6 +12,7 @@
 #include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/simulation_world.h"
 #include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
@@ -25,11 +26,11 @@ namespace {
     return numerator / denominator;
 }
 
-[[nodiscard]] double derive_world_area(entt::registry& registry, const PopulationConfig& config) {
+[[nodiscard]] double derive_world_area(const Terrain* terrain, const PopulationConfig& config) {
     if (config.world_area_override > 0.0) {
         return config.world_area_override;
     }
-    if (const auto* terrain = registry.ctx().find<Terrain>()) {
+    if (terrain != nullptr) {
         const double width = static_cast<double>(terrain->width()) * terrain->cell_size();
         const double height = static_cast<double>(terrain->height_cells()) * terrain->cell_size();
         return std::max(1.0, width * height);
@@ -53,40 +54,29 @@ namespace {
 
 PopulationSystem::PopulationSystem(genetics::GenomeStorage& storage,
                                    const PopulationConfig& config,
-                                   std::uint64_t genome_seed) noexcept
+                                   std::uint64_t genome_seed,
+                                   Mode mode) noexcept
     : storage_(storage),
       config_(config),
-      genome_seed_(genome_seed) {}
+      genome_seed_(genome_seed),
+      mode_(mode) {}
 
-void PopulationSystem::tick(SimulationContext& context) {
-    auto& registry = context.registry();
-    ++local_tick_;
-
-    if (!registry.ctx().contains<PopulationMonitor>()) {
-        registry.ctx().emplace<PopulationMonitor>(PopulationMonitor{.config = config_});
-    }
-    if (!registry.ctx().contains<PopulationEventCounters>()) {
-        registry.ctx().emplace<PopulationEventCounters>();
-    }
-
-    auto& monitor = registry.ctx().get<PopulationMonitor>();
-    monitor.config = config_;
-    monitor.update_tick = local_tick_;
-
-    update_snapshot(context, monitor);
-
-    if (monitor.latest.below_min_viable) {
-        ++monitor.below_min_streak_ticks;
-    } else {
-        monitor.below_min_streak_ticks = 0;
-    }
-
-    maybe_rescue(context, monitor);
-    maybe_cull(context, monitor);
+void ensure_population_monitor_state(entt::registry& registry, const PopulationConfig& config) {
+    SimulationWorld inline_world{registry};
+    inline_world.ensure_population_state(config);
 }
 
-void PopulationSystem::update_snapshot(SimulationContext& context, PopulationMonitor& monitor) {
-    auto& registry = context.registry();
+void refresh_population_snapshot(entt::registry& registry,
+                                 PopulationMonitor& monitor,
+                                 bool advance_ema) {
+    SimulationWorld inline_world{registry};
+    refresh_population_snapshot(registry, inline_world, monitor, advance_ema);
+}
+
+void refresh_population_snapshot(entt::registry& registry,
+                                 SimulationWorld& world,
+                                 PopulationMonitor& monitor,
+                                 bool advance_ema) {
     PopulationSnapshot snapshot{};
 
     auto creatures = registry.view<MetabolismComponent>();
@@ -112,7 +102,7 @@ void PopulationSystem::update_snapshot(SimulationContext& context, PopulationMon
         }
     });
 
-    const double world_area = derive_world_area(registry, monitor.config);
+    const double world_area = derive_world_area(world.terrain(), monitor.config);
     snapshot.creature_density = static_cast<double>(snapshot.creature_count) / std::max(1.0, world_area);
     snapshot.herbivore_to_plant_ratio = safe_ratio(static_cast<double>(snapshot.herbivore_count),
                                                    static_cast<double>(std::max<std::size_t>(1, snapshot.plant_count)));
@@ -123,26 +113,66 @@ void PopulationSystem::update_snapshot(SimulationContext& context, PopulationMon
     snapshot.above_soft_capacity = snapshot.creature_count > monitor.config.max_carry_capacity;
     snapshot.above_hard_cap = snapshot.creature_count > monitor.config.hard_cap;
 
-    const double alpha = 2.0 / static_cast<double>(std::max<std::size_t>(2, monitor.config.monitor_ema_window) + 1);
-    const double x = static_cast<double>(snapshot.creature_count);
-    if (!monitor.ema_initialized) {
-        monitor.ema_count = x;
-        monitor.ema_count_sq = x * x;
-        monitor.ema_initialized = true;
-    } else {
-        monitor.ema_count = alpha * x + (1.0 - alpha) * monitor.ema_count;
-        monitor.ema_count_sq = alpha * (x * x) + (1.0 - alpha) * monitor.ema_count_sq;
+    if (advance_ema) {
+        const double alpha = 2.0 / static_cast<double>(std::max<std::size_t>(2, monitor.config.monitor_ema_window) + 1);
+        const double x = static_cast<double>(snapshot.creature_count);
+        if (!monitor.ema_initialized) {
+            monitor.ema_count = x;
+            monitor.ema_count_sq = x * x;
+            monitor.ema_initialized = true;
+        } else {
+            monitor.ema_count = alpha * x + (1.0 - alpha) * monitor.ema_count;
+            monitor.ema_count_sq = alpha * (x * x) + (1.0 - alpha) * monitor.ema_count_sq;
+        }
     }
+
     snapshot.ema_creature_count = monitor.ema_count;
     snapshot.population_stability_index = std::max(0.0, monitor.ema_count_sq - monitor.ema_count * monitor.ema_count);
 
     monitor.latest = snapshot;
 }
 
+void PopulationSystem::ensure_monitor_state(SimulationWorld& world) {
+    world.ensure_population_state(config_);
+}
+
+void PopulationSystem::tick(SimulationContext& context) {
+    auto& world = context.world();
+    ensure_monitor_state(world);
+    auto* monitor_ptr = world.population_monitor();
+    if (monitor_ptr == nullptr) {
+        return;
+    }
+    auto& monitor = *monitor_ptr;
+    monitor.config = config_;
+
+    if (mode_ != Mode::ControlOnly) {
+        ++local_tick_;
+        monitor.update_tick = local_tick_;
+        update_snapshot(context, monitor);
+
+        if (monitor.latest.below_min_viable) {
+            ++monitor.below_min_streak_ticks;
+        } else {
+            monitor.below_min_streak_ticks = 0;
+        }
+    }
+
+    if (mode_ != Mode::SnapshotOnly) {
+        maybe_rescue(context, monitor);
+        maybe_cull(context, monitor);
+    }
+}
+
+void PopulationSystem::update_snapshot(SimulationContext& context, PopulationMonitor& monitor) {
+    auto& world = context.world();
+    refresh_population_snapshot(context.registry(), world, monitor, true);
+}
+
 void PopulationSystem::maybe_rescue(SimulationContext& context, PopulationMonitor& monitor) {
-    auto& registry = context.registry();
+    auto& world = context.world();
     double rescue_bias = 0.0;
-    if (const auto* adaptive = registry.ctx().find<AdaptiveControlState>()) {
+    if (const auto* adaptive = world.adaptive_control_state()) {
         rescue_bias = std::clamp(adaptive->rescue_bias, -1.0, 1.0);
     }
 
@@ -155,12 +185,14 @@ void PopulationSystem::maybe_rescue(SimulationContext& context, PopulationMonito
         return;
     }
 
-    const auto* terrain = registry.ctx().find<Terrain>();
+    const auto* terrain = world.terrain();
     if (terrain == nullptr) {
         return;
     }
 
-    std::mt19937_64 rng(genome_seed_ ^ (monitor.rescue_events + 0x9E3779B97F4A7C15ULL) ^ local_tick_);
+    const std::uint64_t tick_nonce =
+        monitor.update_tick != 0 ? monitor.update_tick : (local_tick_ + context.tick_count());
+    std::mt19937_64 rng(genome_seed_ ^ (monitor.rescue_events + 0x9E3779B97F4A7C15ULL) ^ tick_nonce);
 
     std::size_t spawned = 0;
     const std::size_t effective_batch = static_cast<std::size_t>(std::llround(
@@ -168,47 +200,50 @@ void PopulationSystem::maybe_rescue(SimulationContext& context, PopulationMonito
     for (; spawned < effective_batch; ++spawned) {
         const auto genome_seed = rng();
         const genetics::GenomeId genome_id = storage_.create_random(genome_seed);
-        const entt::entity entity = registry.create();
-        const auto result = genetics::PhenotypeBuilder::build(genome_id, registry, entity, storage_);
-        if (!result.ok) {
-            registry.destroy(entity);
-            continue;
-        }
+        const Vec3 position = random_position_on_terrain(*terrain, rng);
+        context.commands().queue_creature_spawn(
+            [this,
+             genome_id,
+             position,
+             world = &world,
+             counters = world.population_event_counters()](entt::registry& apply_registry, entt::entity entity) {
+                const auto result =
+                    genetics::PhenotypeBuilder::build(genome_id, apply_registry, entity, storage_, world);
+                if (!result.ok) {
+                    return false;
+                }
 
-        auto& transform = registry.get<TransformComponent>(entity);
-        transform.position = random_position_on_terrain(*terrain, rng);
-
-        auto& counters = registry.ctx().get<PopulationEventCounters>();
-        ++counters.births_total;
+                auto& transform = apply_registry.get<TransformComponent>(entity);
+                transform.position = position;
+                if (counters != nullptr) {
+                    ++counters->births_total;
+                }
+                return true;
+            });
     }
 
     monitor.below_min_streak_ticks = 0;
     ++monitor.rescue_events;
-    auto& counters = registry.ctx().get<PopulationEventCounters>();
-    ++counters.rescues_total;
+    if (auto* counters = world.population_event_counters()) {
+        ++counters->rescues_total;
+    }
 
-    if (auto* telemetry_ctx = registry.ctx().find<TelemetryContext>();
-        telemetry_ctx != nullptr && telemetry_ctx->system != nullptr) {
-        std::ostringstream payload;
-        payload << "{"
-                << "\"before_count\":" << monitor.latest.creature_count
-                << ",\"spawned\":" << spawned
-                << ",\"after_count\":" << (monitor.latest.creature_count + spawned)
-                << ",\"grace_ticks\":" << effective_grace_ticks
-                << ",\"effective_min_viable\":" << effective_min_viable
-                << "}";
-
-        telemetry_ctx->system->emit_event(TelemetryEvent{.type = TelemetryEventType::POPULATION_RESCUE,
-                                                         .sim_time = context.simulation_time(),
-                                                         .payload = payload.str()},
-                                          true);
+    if (auto* telemetry = world.telemetry_system(); telemetry != nullptr) {
+        RescueEventData d;
+        d.before_count = static_cast<std::uint32_t>(monitor.latest.creature_count);
+        d.spawned = static_cast<std::uint32_t>(spawned);
+        d.after_count = static_cast<std::uint32_t>(monitor.latest.creature_count + spawned);
+        d.grace_ticks = static_cast<std::uint32_t>(effective_grace_ticks);
+        d.effective_min_viable = static_cast<float>(effective_min_viable);
+        telemetry->emit_rescue(context.simulation_time(), d);
     }
 }
 
 void PopulationSystem::maybe_cull(SimulationContext& context, PopulationMonitor& monitor) {
     auto& registry = context.registry();
+    auto& world = context.world();
     double cull_bias = 0.0;
-    if (const auto* adaptive = registry.ctx().find<AdaptiveControlState>()) {
+    if (const auto* adaptive = world.adaptive_control_state()) {
         cull_bias = std::clamp(adaptive->cull_bias, -1.0, 1.0);
     }
     const std::size_t effective_hard_cap = static_cast<std::size_t>(std::llround(
@@ -254,7 +289,11 @@ void PopulationSystem::maybe_cull(SimulationContext& context, PopulationMonitor&
             break;
         }
         if (registry.valid(c.entity)) {
-            registry.destroy(c.entity);
+            context.commands().queue_destroy(c.entity, [counters = world.population_event_counters()](entt::registry& apply_registry, entt::entity) {
+                if (counters != nullptr) {
+                    ++counters->deaths_total;
+                }
+            });
             --current;
             ++culled;
         }
@@ -265,25 +304,18 @@ void PopulationSystem::maybe_cull(SimulationContext& context, PopulationMonitor&
     }
 
     ++monitor.cull_events;
-    auto& counters = registry.ctx().get<PopulationEventCounters>();
-    counters.deaths_total += culled;
-    ++counters.culls_total;
+    if (auto* counters = world.population_event_counters()) {
+        ++counters->culls_total;
+    }
 
-    if (auto* telemetry_ctx = registry.ctx().find<TelemetryContext>();
-        telemetry_ctx != nullptr && telemetry_ctx->system != nullptr) {
-        std::ostringstream payload;
-        payload << "{"
-                << "\"before_count\":" << before_count
-                << ",\"culled\":" << culled
-                << ",\"after_count\":" << current
-                << ",\"hard_cap\":" << effective_hard_cap
-                << ",\"target_cap\":" << effective_target_cap
-                << "}";
-
-        telemetry_ctx->system->emit_event(TelemetryEvent{.type = TelemetryEventType::OVERPOPULATION_CULL,
-                                                         .sim_time = context.simulation_time(),
-                                                         .payload = payload.str()},
-                                          true);
+    if (auto* telemetry = world.telemetry_system(); telemetry != nullptr) {
+        CullEventData d;
+        d.before_count = static_cast<std::uint32_t>(before_count);
+        d.culled = static_cast<std::uint32_t>(culled);
+        d.after_count = static_cast<std::uint32_t>(current);
+        d.hard_cap = static_cast<std::uint32_t>(effective_hard_cap);
+        d.target_cap = static_cast<std::uint32_t>(effective_target_cap);
+        telemetry->emit_cull(context.simulation_time(), d);
     }
 }
 

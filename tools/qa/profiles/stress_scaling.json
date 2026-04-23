@@ -1,0 +1,37 @@
+{
+  "name": "stress_scaling",
+  "description": "Stress test for scaling behavior and telemetry drop protection.",
+  "build_target": "sim_app",
+  "rolling_window_sec": 20.0,
+  "proxy_thresholds": {
+    "near_extinction_fraction_max": 0.65,
+    "population_volatility_max": 1.5,
+    "species_entropy_mean_min": 0.0,
+    "event_drop_rate_max": 0.9,
+    "movement_signal_rate_min": 0.01,
+    "min_movement_events_for_gate": 120
+  },
+  "perf_thresholds": {
+    "min_ticks_per_sec": 20.0,
+    "max_wall_time_s": 1600.0
+  },
+  "runs": [
+    {
+      "name": "high_density_stress",
+      "sim_preset": "stability_high_density",
+      "sim_steps": 14400,
+      "invariants": {
+        "min_pop": 180,
+        "max_pop": 2400,
+        "min_pop_compliance": 0.7,
+        "max_drop_rate": 0.9
+      },
+      "env": {
+        "SIM_TELEMETRY_MOVEMENT_CAPTURE_MODE": "sampled",
+        "SIM_TELEMETRY_SAMPLING_RATE": "0.04",
+        "SIM_TELEMETRY_MAX_EVENTS_PER_SECOND": "6000",
+        "SIM_TELEMETRY_MAX_EVENTS_PER_TYPE_PER_SECOND": "1000"
+      }
+    }
+  ]
+}

@@ -1,11 +1,13 @@
 #include "test_fixtures.h"
 #include "evolution/genetics/genome_storage.h"
+#include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/reproduction_system.h"
+#include "evolution/sim/scenario.h"
 #include <cmath>
 #include <gtest/gtest.h>
 
@@ -17,13 +19,15 @@ public:
     void Initialize() {
         SetUp();
         auto& scheduler = app().scheduler();
-        scheduler.add_system(std::make_unique<SoilSystem>());
-        scheduler.add_system(std::make_unique<PlantSeedingSystem>(2026));
-        scheduler.add_system(std::make_unique<PlantSpatialSystem>());
-        scheduler.add_system(std::make_unique<FeedingSystem>());
-        scheduler.add_system(std::make_unique<PlantCleanupSystem>());
-        scheduler.add_system(std::make_unique<FitnessUpdateSystem>(FitnessWeights{1.0, 1.0, 1.0}));
-        scheduler.add_system(std::make_unique<MetabolismSystem>());
+        scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<SoilSystem>());
+        scheduler.add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantSeedingSystem>(2026));
+        scheduler.add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantCleanupSystem>());
+        scheduler.add_system(Scheduler::SystemStage::RefreshDerivedState,
+                             std::make_unique<DerivedStateRefreshSystem>());
+        scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
+        scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MetabolismSystem>());
+        scheduler.add_system(Scheduler::SystemStage::Accounting,
+                             std::make_unique<FitnessUpdateSystem>(FitnessWeights{1.0, 1.0, 1.0}));
     }
 
     [[nodiscard]] entt::entity spawn_herbivore(const Vec3& position,
@@ -90,9 +94,12 @@ TEST_F(ScenarioTests, BasicReproductionCycle) {
     
     fixture.run_steps(20);
     
-    // Validate offspring produced
+    // Validate offspring produced (count all creatures, not just herbivores,
+    // because asexual reproduction can produce carnivores depending on genome hash)
     auto snap = fixture.take_snapshot();
-    EXPECT_GT(snap.herbivore_count, 2);
+    std::size_t creature_count = 0;
+    for (auto _ : registry.view<GenomeHandleComponent>()) { ++creature_count; }
+    EXPECT_GT(creature_count, 2);
     EXPECT_GT(snap.species_counts.size(), 0);
     
     // Test determinism
@@ -341,4 +348,102 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
     fixture2.run_steps(200);
     auto snap2 = fixture2.take_snapshot();
     EXPECT_EQ(snap.state_hash, snap2.state_hash);
+}
+
+// 6. Ecology Viability: pilot band top point produces births
+TEST(EcologyViability, BirthsOccurInPilotBand) {
+    SimulationApp app;
+    evolution::genetics::GenomeStorage storage;
+    SimulationScenario scenario = make_benchmark_scenario();
+    scenario.basal_rate_scale = 2.0;
+    scenario.starting_energy_fraction = 0.7;
+    scenario.plant_growth_scale = 0.20;
+    scenario.environment.plants.initial_count = 96;
+    scenario.initial_population = 32;
+    scenario.genome_seed = 1000;
+    scenario.reproduction_seed = 1001;
+    scenario.motor_blend = 1.0;
+    scenario.brain_foraging = false;
+    scenario.max_age_seconds = 500.0;
+
+    // Population controls matching the sweep tool
+    const int plant_count = 96;
+    scenario.population.plant_soft_capacity = static_cast<std::size_t>(plant_count * 4);
+    scenario.population.plant_high_pressure_capacity = static_cast<std::size_t>(plant_count * 8);
+    scenario.population.min_plant_seeding_multiplier = 0.01;
+    scenario.population.max_plant_seeding_multiplier = 1.0;
+    scenario.population.plant_pressure_gain = 1.5;
+    scenario.population.density_feedback_gain = 1.0;
+    scenario.population.herbivore_pressure_gain = 0.8;
+    scenario.population.seeding_update_interval_s = 0.5;
+
+    setup_scenario(app, storage, scenario);
+
+    // Cap vision to match sweep tool behavior
+    {
+        auto view = app.registry().view<VisionComponent>();
+        for (auto entity : view) {
+            auto& vision = view.get<VisionComponent>(entity);
+            vision.num_rays = std::min<std::uint32_t>(vision.num_rays, 8);
+            vision.max_range = std::min(vision.max_range, 12.0);
+        }
+    }
+
+    for (int tick = 0; tick < 1500; ++tick) {
+        app.tick();
+    }
+
+    auto* counters = app.world().population_event_counters();
+    ASSERT_NE(counters, nullptr);
+    EXPECT_GT(counters->births_total, 0u);
+
+    auto& registry = app.registry();
+    int final_pop = static_cast<int>(registry.view<MetabolismComponent, GenomeHandleComponent>().size_hint());
+    EXPECT_GT(final_pop, 0);
+}
+
+// 7. Ecology Viability: stagnant edge produces no births
+TEST(EcologyViability, StagnantEdgeNoBirths) {
+    SimulationApp app;
+    evolution::genetics::GenomeStorage storage;
+    SimulationScenario scenario = make_benchmark_scenario();
+    scenario.basal_rate_scale = 3.0;
+    scenario.starting_energy_fraction = 0.5;
+    scenario.plant_growth_scale = 0.20;
+    scenario.environment.plants.initial_count = 96;
+    scenario.initial_population = 32;
+    scenario.genome_seed = 1000;
+    scenario.reproduction_seed = 1001;
+    scenario.motor_blend = 1.0;
+    scenario.brain_foraging = false;
+    scenario.max_age_seconds = 500.0;
+
+    const int plant_count = 96;
+    scenario.population.plant_soft_capacity = static_cast<std::size_t>(plant_count * 4);
+    scenario.population.plant_high_pressure_capacity = static_cast<std::size_t>(plant_count * 8);
+    scenario.population.min_plant_seeding_multiplier = 0.01;
+    scenario.population.max_plant_seeding_multiplier = 1.0;
+    scenario.population.plant_pressure_gain = 1.5;
+    scenario.population.density_feedback_gain = 1.0;
+    scenario.population.herbivore_pressure_gain = 0.8;
+    scenario.population.seeding_update_interval_s = 0.5;
+
+    setup_scenario(app, storage, scenario);
+
+    {
+        auto view = app.registry().view<VisionComponent>();
+        for (auto entity : view) {
+            auto& vision = view.get<VisionComponent>(entity);
+            vision.num_rays = std::min<std::uint32_t>(vision.num_rays, 8);
+            vision.max_range = std::min(vision.max_range, 12.0);
+        }
+    }
+
+    for (int tick = 0; tick < 1500; ++tick) {
+        app.tick();
+    }
+
+    auto* counters = app.world().population_event_counters();
+    ASSERT_NE(counters, nullptr);
+    EXPECT_EQ(counters->births_total, 0u);
 }

@@ -70,7 +70,7 @@ TEST(PerformanceCadence, SpeciesIndexScales) {
 TEST(PerformanceCadence, CadenceWindowDoesNotSpike) {
     SimulationFixture fixture;
     auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), config);
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
 
     // Create moderate population
     constexpr int entity_count = 500;
@@ -123,7 +123,7 @@ TEST(PerformanceCadence, CadenceWindowDoesNotSpike) {
 TEST(PerformanceCadence, LargePopulationHandled) {
     SimulationFixture fixture;
     auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), config);
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
 
     // Create large population
     constexpr int entity_count = 5000;
@@ -169,7 +169,7 @@ TEST(PerformanceCadence, EmptyRegistryFast) {
 TEST(PerformanceCadence, MemoryUsageReasonable) {
     SimulationFixture fixture;
     auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), config);
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
 
     // Create population
     constexpr int entity_count = 1000;

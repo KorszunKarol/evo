@@ -39,16 +39,9 @@ PlantGrowthSystem::PlantGrowthSystem(double nutrient_to_energy) noexcept
 
 void PlantGrowthSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
-    
-    SoilVolume* volume = nullptr;
-    if (registry.ctx().contains<SoilVolume>()) {
-        volume = &registry.ctx().get<SoilVolume>();
-    }
-
-    SoilGrid* soil_grid = nullptr;
-    if (registry.ctx().contains<SoilGrid>()) {
-        soil_grid = &registry.ctx().get<SoilGrid>();
-    }
+    auto& world = context.world();
+    SoilVolume* volume = world.soil_volume();
+    SoilGrid* soil_grid = world.soil_grid();
 
     if (volume == nullptr && soil_grid == nullptr) {
         return;
@@ -95,7 +88,7 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
                 iy = std::clamp(iy, 0, volume->height() - 1);
                 iz = std::clamp(iz, 0, volume->depth() - 1);
                 
-                auto& voxel = volume->at(ix, iy, iz);
+                auto voxel = volume->at(ix, iy, iz);
                 const double current_n = static_cast<double>(voxel.nitrogen);
                 voxel.nitrogen = static_cast<float>(std::max(0.0, current_n - applied));
             } else {
@@ -128,20 +121,13 @@ PlantSeedingSystem::PlantSeedingSystem(unsigned int seed) noexcept
 
 void PlantSeedingSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
-    const auto* terrain_ptr = registry.ctx().find<Terrain>();
+    auto& world = context.world();
+    const auto* terrain_ptr = world.terrain();
     if (terrain_ptr == nullptr) {
         return;
     }
-    
-    SoilVolume* volume = nullptr;
-    if (registry.ctx().contains<SoilVolume>()) {
-        volume = &registry.ctx().get<SoilVolume>();
-    }
-
-    SoilGrid* soil_grid = nullptr;
-    if (registry.ctx().contains<SoilGrid>()) {
-        soil_grid = &registry.ctx().get<SoilGrid>();
-    }
+    SoilVolume* volume = world.soil_volume();
+    SoilGrid* soil_grid = world.soil_grid();
 
     if (volume == nullptr && soil_grid == nullptr) {
         return;
@@ -149,7 +135,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
 
     PopulationConfig population_config{};
     PopulationSnapshot population_snapshot{};
-    if (const auto* monitor = registry.ctx().find<PopulationMonitor>()) {
+    if (const auto* monitor = world.population_monitor()) {
         population_config = monitor->config;
         population_snapshot = monitor->latest;
     }
@@ -173,9 +159,9 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
     const double max_multiplier =
         std::clamp(population_config.max_plant_seeding_multiplier, min_multiplier, 1.0);
 
-    const auto* biome_map = registry.ctx().find<BiomeMap>();
-    const auto* water_map = registry.ctx().find<WaterMap>();
-    const auto* species_registry = registry.ctx().find<PlantSpeciesRegistry>();
+    const auto* biome_map = world.biome_map();
+    const auto* water_map = world.water_map();
+    const auto* species_registry = world.plant_species_registry();
 
     if (species_registry == nullptr) {
         spdlog::warn("PlantSeedingSystem missing PlantSpeciesRegistry");
@@ -228,14 +214,14 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
                                           max_multiplier);
     }
     double seeding_multiplier = pressure_multiplier_;
-    if (const auto* adaptive = registry.ctx().find<AdaptiveControlState>()) {
+    if (const auto* adaptive = world.adaptive_control_state()) {
         if (adaptive->plant_seeding_multiplier_override > 0.0) {
             seeding_multiplier =
                 std::clamp(adaptive->plant_seeding_multiplier_override, min_multiplier, max_multiplier);
         }
     }
 
-    const auto* spatial_index = registry.ctx().find<PlantSpatialIndex>();
+    const auto* spatial_index = world.plant_spatial_index();
 
     auto view = registry.view<TransformComponent, PlantComponent, PlantSeedParams>();
 
@@ -327,9 +313,6 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         child_transform.position = Vec3{world_x, terrain.height(world_x, world_z), world_z};
         const double child_energy = std::clamp(energy_dist(rng_), 3.0, plant.max_energy * 0.6);
 
-        const entt::entity child = registry.create();
-        registry.emplace<TransformComponent>(child, child_transform);
-
         PlantComponent child_component{};
         child_component.species_id = parent_species.id;
         child_component.max_energy = parent_species.max_energy;
@@ -338,21 +321,27 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         child_component.growth_rate = parent_species.growth_rate;
         child_component.seed_interval = parent_species.seed_interval;
         child_component.cleanup_delay = plant.cleanup_delay;
-        registry.emplace<PlantComponent>(child, child_component);
 
         PlantSeedParams child_params{};
         child_params.seed_min_energy = std::max(1.0, parent_species.max_energy * 0.6);
         child_params.seed_cost = std::max(0.5, parent_species.max_energy * 0.25);
         child_params.seed_radius = parent_species.seed_radius;
         child_params.establish_probability = parent_species.establish_prob;
-        registry.emplace<PlantSeedParams>(child, child_params);
-
-        registry.emplace<NameComponent>(child, NameComponent{.value = "plant"});
+        context.commands().queue_plant_spawn(
+            [child_transform,
+             child_component,
+             child_params](entt::registry& apply_registry, entt::entity child) {
+                apply_registry.emplace<TransformComponent>(child, child_transform);
+                apply_registry.emplace<PlantComponent>(child, child_component);
+                apply_registry.emplace<PlantSeedParams>(child, child_params);
+                apply_registry.emplace<NameComponent>(child, NameComponent{.value = "plant"});
+                return true;
+            });
 
         plant.energy = std::max(0.0, plant.energy - params.seed_cost);
     }
 
-    update_environment_stats(registry);
+    update_environment_stats(registry, context.world());
 }
 
 void PlantCleanupSystem::tick(SimulationContext& context) {
@@ -373,17 +362,8 @@ void PlantCleanupSystem::tick(SimulationContext& context) {
     }
 
     for (const entt::entity entity : to_destroy) {
-        registry.destroy(entity);
+        context.commands().queue_destroy(entity);
     }
-}
-
-void PlantSpatialSystem::tick(SimulationContext& context) {
-    auto& registry = context.registry();
-    auto* index = registry.ctx().find<PlantSpatialIndex>();
-    if (index == nullptr) {
-        return;
-    }
-    index->rebuild(registry);
 }
 
 }  // namespace evolution::sim

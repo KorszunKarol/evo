@@ -4,7 +4,7 @@
 
 namespace evolution::sim {
 
-FitnessUpdateSystem::FitnessUpdateSystem(FitnessWeights weights) noexcept
+FitnessUpdateSystem::FitnessUpdateSystem(const FitnessWeights& weights) noexcept
     : weights_(weights) {}
 
 void FitnessUpdateSystem::tick(SimulationContext& context) {
@@ -29,7 +29,6 @@ void FitnessUpdateSystem::tick(SimulationContext& context) {
 }
 
 }  // namespace evolution::sim
-
 
 
 

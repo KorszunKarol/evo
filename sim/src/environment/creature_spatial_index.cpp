@@ -10,10 +10,14 @@ CreatureSpatialIndex::CreatureSpatialIndex(double cell_size) noexcept
 
 void CreatureSpatialIndex::clear() noexcept {
     grid_.clear();
+    min_ix_ = 0;
+    max_ix_ = -1;
+    min_iz_ = 0;
+    max_iz_ = -1;
 }
 
 void CreatureSpatialIndex::rebuild(entt::registry& registry) {
-    grid_.clear();
+    clear();
     auto view = registry.view<TransformComponent, MetabolismComponent>();
     for (auto entity : view) {
         const auto& metabolism = view.get<MetabolismComponent>(entity);
@@ -26,19 +30,22 @@ void CreatureSpatialIndex::rebuild(entt::registry& registry) {
 }
 
 void CreatureSpatialIndex::insert(entt::entity entity, const Vec3& position) {
-    const int ix = static_cast<int>(std::floor(position.x * inv_cell_size_));
-    const int iz = static_cast<int>(std::floor(position.z * inv_cell_size_));
-    const CellKey key{ix, iz};
-    grid_[key].push_back(entity);
-}
-
-void CreatureSpatialSystem::tick(SimulationContext& context) {
-    auto& registry = context.registry();
-    auto* index = registry.ctx().find<CreatureSpatialIndex>();
-    if (index == nullptr) {
+    if (!std::isfinite(position.x) || !std::isfinite(position.z)) {
         return;
     }
-    index->rebuild(registry);
+    const int ix = static_cast<int>(std::floor(position.x * inv_cell_size_));
+    const int iz = static_cast<int>(std::floor(position.z * inv_cell_size_));
+    if (grid_.empty()) {
+        min_ix_ = max_ix_ = ix;
+        min_iz_ = max_iz_ = iz;
+    } else {
+        min_ix_ = std::min(min_ix_, ix);
+        max_ix_ = std::max(max_ix_, ix);
+        min_iz_ = std::min(min_iz_, iz);
+        max_iz_ = std::max(max_iz_, iz);
+    }
+    const CellKey key{ix, iz};
+    grid_[key].push_back(entity);
 }
 
 }  // namespace evolution::sim

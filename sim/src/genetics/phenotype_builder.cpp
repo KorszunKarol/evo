@@ -8,6 +8,8 @@
 
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/sim/components.h"
+#include "evolution/sim/evolution_tuning.h"
+#include "evolution/sim/simulation_world.h"
 
 namespace evolution::genetics {
 
@@ -106,10 +108,10 @@ void ConfigureFeedingIntent(sim::FeedingIntent& feeding, const DerivedTraits& tr
 }
 
 void ConfigureReproduction(sim::ReproductionComponent& reproduction, const DerivedTraits& traits) {
-    reproduction.cooldown = std::max(5.0, traits.mass * 2.0);
+    reproduction.cooldown = std::max(3.0, traits.mass * 1.0);
     reproduction.timer = reproduction.cooldown;
     reproduction.mate_radius = std::clamp(traits.mass * 1.5, 2.0, 8.0);
-    reproduction.energy_threshold = std::max(120.0, traits.mass * 100.0);
+    reproduction.energy_threshold = std::max(60.0, traits.mass * 40.0);
     reproduction.density_sensitivity = std::clamp(0.9 + traits.trait_latent[6] * 0.4, 0.1, 2.0);
     reproduction.ideal_local_density =
         std::clamp(6.0 + traits.trait_latent[1] * 2.0 + traits.mass * 0.15, 2.0, 20.0);
@@ -136,8 +138,8 @@ void ConfigureCombat(sim::CombatComponent& combat, const DerivedTraits& traits) 
     const double latent6 = traits.trait_latent[6];
     combat.attack_cooldown = std::clamp(0.9 - latent6 * 0.2, 0.2, 1.5);
     combat.attack_timer = 0.0;
-    combat.attack_power = std::clamp(10.0 + traits.mass * 2.0 + latent6 * 4.0, 4.0, 40.0);
-    combat.attack_reach = std::clamp(1.2 + latent0 * 0.5 + traits.mass * 0.1, 0.8, 2.5);
+    combat.attack_power = std::clamp(30.0 + traits.mass * 5.0 + latent6 * 10.0, 15.0, 120.0);
+    combat.attack_reach = std::clamp(2.0 + latent0 * 1.0 + traits.mass * 0.2, 1.5, 5.0);
     combat.conversion_efficiency = std::clamp(0.6 + latent6 * 0.15, 0.35, 0.9);
 }
 
@@ -152,7 +154,8 @@ void ConfigureHealth(sim::HealthComponent& health, const DerivedTraits& traits) 
 PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
                                              entt::registry& registry,
                                              entt::entity entity,
-                                             const GenomeStorage& storage) noexcept {
+                                             const GenomeStorage& storage,
+                                             const evolution::sim::SimulationWorld* world) noexcept {
     PhenotypeBuildResult result{};
 
     const auto* genome = storage.get(id);
@@ -191,6 +194,14 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
 
     auto& metabolism = registry.emplace_or_replace<sim::MetabolismComponent>(entity);
     ConfigureMetabolism(metabolism, result.traits);
+
+    if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
+        metabolism.basal_rate *= tuning->basal_rate_scale;
+        metabolism.energy = metabolism.max_energy * tuning->starting_energy_fraction;
+        if (tuning->max_age_seconds > 0.0) {
+            metabolism.max_age = tuning->max_age_seconds;
+        }
+    }
     auto& feeding = registry.emplace_or_replace<sim::FeedingIntent>(entity);
     ConfigureFeedingIntent(feeding, result.traits);
 
@@ -201,6 +212,13 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     ConfigureBrainComponent(brain, *genome);
     auto& vision = registry.emplace_or_replace<sim::VisionComponent>(entity);
     ConfigureVision(vision, result.traits);
+    // Clamp rays so total sensors fit within the genome's input budget.
+    // Total sensors = 8 proprio + 4 contact + 1 threat + 2 pursuit + (rays*3) + 6 aggregates + 3 memory
+    const std::size_t max_rays =
+        (static_cast<std::size_t>(brain.input_count) > 24)
+            ? (static_cast<std::size_t>(brain.input_count) - 24) / 3
+            : 8;
+    vision.num_rays = std::min(vision.num_rays, static_cast<std::uint32_t>(max_rays));
     registry.emplace_or_replace<sim::VisionResult>(entity);
     registry.emplace_or_replace<sim::HeadingComponent>(entity);
     registry.emplace_or_replace<sim::ContactSenseComponent>(entity);
@@ -243,10 +261,17 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         lifecycle.gate_multipliers.assign(1, 1.0);
     }
     metabolism.max_energy = lifecycle.base_max_energy * lifecycle.energy_scale;
-    metabolism.energy = metabolism.max_energy;
+    // Preserve starting_energy_fraction after lifecycle scaling
+    double start_frac = 1.0;
+    if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
+        start_frac = tuning->starting_energy_fraction;
+    }
+    metabolism.energy = metabolism.max_energy * start_frac;
     if (!lifecycle.reproduction_allowed) {
         reproduction.timer = std::numeric_limits<double>::infinity();
     }
+
+    registry.emplace_or_replace<sim::MemoryComponent>(entity);
 
     auto& fitness = registry.emplace_or_replace<sim::FitnessComponent>(entity);
     fitness.age_seconds = 0.0;
@@ -254,7 +279,14 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     fitness.offspring_count = 0;
     fitness.last_fitness = 0.0;
 
-    const bool is_carnivore = ((id & 0x3ULL) == 0ULL);
+    const bool is_carnivore = [&]() {
+        if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
+            tuning && tuning->heritable_diet) {
+            const auto* body = genome->body();
+            return body != nullptr && body->mass_density() > 575.0f;
+        }
+        return (id & 0x3ULL) == 0ULL;
+    }();
     if (is_carnivore) {
         registry.emplace_or_replace<sim::CarnivoreTag>(entity);
         registry.remove<sim::HerbivoreTag>(entity);
@@ -272,9 +304,14 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.remove<sim::PursuitComponent>(entity);
     }
 
-    const std::size_t required_inputs = 8 + 4 + 1 + 2 + (vision.num_rays * 3);
+    // 8 proprio + 4 contact + 1 threat + 2 pursuit + vision + 6 aggregates + 3 memory
+    const std::size_t required_inputs = 8 + 4 + 1 + 2 + (vision.num_rays * 3) + 6 + 3;
     brain.input_count = static_cast<std::uint32_t>(
         std::max<std::size_t>(static_cast<std::size_t>(brain.input_count), required_inputs));
+
+    constexpr std::size_t kMinActionOutputs = 5;
+    brain.output_count = static_cast<std::uint32_t>(
+        std::max<std::size_t>(static_cast<std::size_t>(brain.output_count), kMinActionOutputs));
 
     result.ok = true;
     result.msg = "ok";

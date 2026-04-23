@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
-#include <unordered_map>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -15,6 +14,8 @@
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim {
+
+class SimulationWorld;
 
 /**
  * @brief Configuration parameters used when generating the terrain heightfield.
@@ -271,43 +272,20 @@ private:
  */
 class PlantSpatialIndex {
 public:
-    /**
-     * @brief Constructs the index with a specific cell size.
-     *
-     * @param cell_size double Cell edge length measured in meters.
-     */
-    explicit PlantSpatialIndex(double cell_size = 4.0) noexcept;
+    explicit PlantSpatialIndex(double cell_size = 4.0,
+                               int grid_dim_x = 256,
+                               int grid_dim_z = 256) noexcept;
 
-    /**
-     * @brief Clears all stored entries.
-     */
     void clear() noexcept;
 
-    /**
-     * @brief Rebuilds the hash from the current set of plant entities.
-     *
-     * @param registry entt::registry& ECS registry containing plant data.
-     */
     void rebuild(entt::registry& registry);
 
-    /**
-     * @brief Invokes a callback for each plant located within the supplied radius.
-     *
-     * @tparam Func Callable invoked with (entt::entity, double distance_squared).
-     * @param registry entt::registry& Registry used to obtain component data.
-     * @param position const Vec3& Query position in meters.
-     * @param radius double Search radius in meters.
-     * @param func Func&& Callback invoked for candidate plants that are still alive.
-     */
     template <typename Func>
     void for_each_in_radius(entt::registry& registry,
                             const Vec3& position,
                             double radius,
                             Func&& func) const;
 
-    /**
-     * @brief Cell key used internally by the hash map.
-     */
     struct CellKey {
         int ix{0};
         int iz{0};
@@ -318,19 +296,15 @@ public:
     };
 
 private:
-    struct CellHasher {
-        [[nodiscard]] std::size_t operator()(const CellKey& cell) const noexcept {
-            const std::uint64_t x = static_cast<std::uint64_t>(cell.ix) * 73856093u;
-            const std::uint64_t z = static_cast<std::uint64_t>(cell.iz) * 83492791u;
-            return static_cast<std::size_t>(x ^ z);
-        }
-    };
-
     void insert(entt::entity entity, const Vec3& position);
+    [[nodiscard]] std::size_t flat_index(int ix, int iz) const noexcept;
 
     double cell_size_{4.0};
     double inv_cell_size_{0.25};
-    std::unordered_map<CellKey, std::vector<entt::entity>, CellHasher> grid_{};
+    int grid_dim_x_{256};
+    int grid_dim_z_{256};
+    std::vector<std::vector<entt::entity>> grid_;
+    std::size_t grid_size_{0};
 };
 
 /**
@@ -602,6 +576,7 @@ struct EnvironmentStats {
                                            double depth,
                                            double shore_distance) noexcept;
 void update_environment_stats(entt::registry& registry);
+void update_environment_stats(entt::registry& registry, SimulationWorld& world);
 
 }  // namespace evolution::sim
 
@@ -610,23 +585,35 @@ void evolution::sim::PlantSpatialIndex::for_each_in_radius(entt::registry& regis
                                                            const Vec3& position,
                                                            double radius,
                                                            Func&& func) const {
-    if (grid_.empty()) {
+    if (grid_size_ == 0 || !std::isfinite(position.x) || !std::isfinite(position.z) ||
+        !std::isfinite(radius) || radius < 0.0) {
         return;
     }
     const double radius_sq = radius * radius;
-    const int min_ix = static_cast<int>(std::floor(position.x * inv_cell_size_ - radius * inv_cell_size_));
-    const int max_ix = static_cast<int>(std::floor(position.x * inv_cell_size_ + radius * inv_cell_size_));
-    const int min_iz = static_cast<int>(std::floor(position.z * inv_cell_size_ - radius * inv_cell_size_));
-    const int max_iz = static_cast<int>(std::floor(position.z * inv_cell_size_ + radius * inv_cell_size_));
+    const int min_ix = std::max(0,
+                                static_cast<int>(std::floor(position.x * inv_cell_size_ -
+                                                            radius * inv_cell_size_)));
+    const int max_ix = std::min(grid_dim_x_ - 1,
+                                static_cast<int>(std::floor(position.x * inv_cell_size_ +
+                                                            radius * inv_cell_size_)));
+    const int min_iz = std::max(0,
+                                static_cast<int>(std::floor(position.z * inv_cell_size_ -
+                                                            radius * inv_cell_size_)));
+    const int max_iz = std::min(grid_dim_z_ - 1,
+                                static_cast<int>(std::floor(position.z * inv_cell_size_ +
+                                                            radius * inv_cell_size_)));
+    if (min_ix > max_ix || min_iz > max_iz) {
+        return;
+    }
 
     for (int iz = min_iz; iz <= max_iz; ++iz) {
         for (int ix = min_ix; ix <= max_ix; ++ix) {
-            const CellKey key{ix, iz};
-            const auto it = grid_.find(key);
-            if (it == grid_.end()) {
+            const std::size_t idx = flat_index(ix, iz);
+            const auto& cell = grid_[idx];
+            if (cell.empty()) {
                 continue;
             }
-            for (const entt::entity entity : it->second) {
+            for (const entt::entity entity : cell) {
                 const auto* transform = registry.try_get<TransformComponent>(entity);
                 const auto* plant = registry.try_get<struct PlantComponent>(entity);
                 if (transform == nullptr || plant == nullptr || !plant->alive) {
