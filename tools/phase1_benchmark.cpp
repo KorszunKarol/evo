@@ -89,7 +89,13 @@ int main() {
     
     std::cerr << "=== PHASE 1 BENCHMARK ===\n";
     std::cerr << "Comparing hardcoded vs honest brains (input fix + no steering override)\n";
-    std::cerr << "250 plants, basal=10, growth=0.12, max_age=80s, 3600 ticks\n\n";
+    const SimulationScenario profile = make_profile_scenario();
+    std::cerr << profile.environment.plants.initial_count
+              << " plants, basal=" << profile.basal_rate_scale
+              << ", start=" << profile.starting_energy_fraction
+              << ", growth=" << profile.plant_growth_scale
+              << ", max_age=" << profile.max_age_seconds << "s, "
+              << ticks << " ticks\n\n";
     std::cout << "condition,tick,entities,herb,carn,mean_energy,mean_speed,pct_moving,deaths,births\n";
     
     for (const auto& cond : conditions) {

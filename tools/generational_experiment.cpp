@@ -153,7 +153,10 @@ int main() {
     const int interval = 30;
     
     std::cerr << "=== GENERATIONAL EVOLUTION EXPERIMENT ===\n";
-    std::cerr << "250 plants, basal=10, growth=0.12, max_age=80s, 3600 ticks\n";
+    std::cerr << "250 plants, basal=" << scenario.basal_rate_scale
+              << ", start=" << scenario.starting_energy_fraction
+              << ", growth=" << scenario.plant_growth_scale
+              << ", max_age=" << scenario.max_age_seconds << "s, 3600 ticks\n";
     std::cerr << "Reproduction ENABLED. Tracking generational improvement.\n\n";
     std::cout << "condition,tick,entities,herb,carn,mean_energy,mean_speed,pct_moving,energy_gainers,deaths,births,avg_age,gen0,gen1plus\n";
     

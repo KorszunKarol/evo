@@ -38,10 +38,10 @@ struct SimulationScenario {
     double predation_conversion_efficiency_scale{1.0}; ///< Scalar for carnivore harvest efficiency.
     double pursuit_timeout_scale{1.0}; ///< Scalar for pursuit timeout windows.
     double attack_cooldown_scale{1.0}; ///< Scalar for attack cooldown.
-    double basal_rate_scale{8.0}; ///< Multiplier on basal metabolic drain (higher = faster starvation).
+    double basal_rate_scale{2.0}; ///< Multiplier on basal metabolic drain (higher = faster starvation).
     double plant_growth_scale{0.18}; ///< Multiplier on plant nutrient-to-energy conversion.
     double max_age_seconds{160.0}; ///< Maximum creature age before death (0 = disabled).
-    double starting_energy_fraction{0.40}; ///< Fraction of max_energy at birth.
+    double starting_energy_fraction{0.70}; ///< Fraction of max_energy at birth.
     bool heritable_diet{true}; ///< Use mass_density threshold for diet instead of hash.
     double forage_radius{128.0}; ///< Search radius for herbivore plant foraging (meters).
     double motor_blend{0.0}; ///< 0.0 = full hardcoded foraging, 1.0 = full brain control.

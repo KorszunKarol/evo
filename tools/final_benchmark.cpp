@@ -208,7 +208,11 @@ int main(int argc, char** argv) {
 
     std::cerr << "=== HIGH-PRESSURE LONG BENCHMARK ===\n";
     std::cerr << "Seeds: " << num_seeds << ", Ticks: " << ticks << "\n";
-    std::cerr << "Conditions: 300 plants, NO rescue, basal=7.0, max_age=200s\n";
+    const SimulationScenario benchmark = make_benchmark_scenario();
+    std::cerr << "Conditions: " << benchmark.environment.plants.initial_count
+              << " plants, NO rescue, basal=" << benchmark.basal_rate_scale
+              << ", start=" << benchmark.starting_energy_fraction
+              << ", max_age=" << benchmark.max_age_seconds << "s\n";
     std::cerr << "Comparing hardcoded vs honest brains (fitness-aware crossover + memory)\n\n";
 
     std::cout << "condition,final_pop_mean,final_pop_sd,mean_pop_mean,mean_pop_sd,"

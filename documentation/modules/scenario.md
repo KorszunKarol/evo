@@ -97,7 +97,7 @@ SimulationScenario make_profile_scenario();
 |---|---|---|---|---|---|---|---|
 | **default** | 512×512 | 800 | 24 | on | on | on | `brain_foraging=true`, `motor_blend=0.0` |
 | **benchmark** | 144×144 | 300 | 150 | off | off | off | Caller must set `motor_blend`/`brain_foraging` |
-| **profile** | 144×144 | 250 | 120 | off | off | off | `basal=10.0`, `plant_growth=0.12`, `max_age=80s`, `motor_blend=1.0`, `brain_foraging=false` |
+| **profile** | 144×144 | 250 | 120 | off | off | off | `basal=2.0`, `start=0.70`, `plant_growth=0.12`, `max_age=80s`, `motor_blend=1.0`, `brain_foraging=false` |
 
 ## System Registration
 

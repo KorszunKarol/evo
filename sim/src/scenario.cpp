@@ -370,10 +370,10 @@ SimulationScenario make_benchmark_scenario() {
     s.enable_species_index = false;
 
     s.asexual_fallback = true;
-    s.basal_rate_scale = 7.0;
+    s.basal_rate_scale = 2.0;
     s.plant_growth_scale = 0.20;
     s.max_age_seconds = 200.0;
-    s.starting_energy_fraction = 0.5;
+    s.starting_energy_fraction = 0.70;
 
     // Callers must set motor_blend and brain_foraging after this preset.
     return s;
@@ -383,10 +383,10 @@ SimulationScenario make_profile_scenario() {
     SimulationScenario s = make_benchmark_scenario();
     s.environment.plants.initial_count = 250;
     s.initial_population = 120;
-    s.basal_rate_scale = 10.0;
+    s.basal_rate_scale = 2.0;
     s.plant_growth_scale = 0.12;
     s.max_age_seconds = 80.0;
-    s.starting_energy_fraction = 0.5;
+    s.starting_energy_fraction = 0.70;
     s.motor_blend = 1.0;
     s.brain_foraging = false;
     return s;
