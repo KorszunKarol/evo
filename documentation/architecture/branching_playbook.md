@@ -26,9 +26,9 @@ Protection settings:
 
 ## Branch Debt Cleanup
 - Audit branches:
-  - `./tools/branch_audit.sh master`
+  - `./tools/repo/branch_audit.sh master`
 - Audit stashes:
-  - `./tools/stash_audit.sh`
+  - `./tools/repo/stash_audit.sh`
 - Preserve branch tips before deletion using backup tags:
   - `branch_backup_2026_02_16_*`
 

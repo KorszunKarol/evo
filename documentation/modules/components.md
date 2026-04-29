@@ -16,6 +16,26 @@ The components module defines all Entity Component System (ECS) component types 
 
 ### Spatial & Physics
 
+#### EntityStableIdComponent
+
+Stable product/runtime identity for entities exposed outside the ECS registry. EnTT entity handles are implementation details that can be recycled; product frontends, inspectors, command logs, and replay tooling should use this ID when referring to simulation entities across ticks.
+
+```cpp
+using EntityStableId = std::uint64_t;
+
+struct EntityStableIdComponent {
+    EntityStableId id{0};
+};
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `id` | `EntityStableId` | `0` | Stable runtime identity (survives entity recycling) |
+
+**Data Contract**: Written by spawn systems. Read by inspector, command log, replay, and viewer systems.
+
+---
+
 #### TransformComponent
 
 Stores the world-space position of an entity.
@@ -188,6 +208,22 @@ struct PlantComponent {
 
 **Data Contract**: Read by FeedingSystem, PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem. Written by PlantGrowthSystem (energy), PlantSeedingSystem (energy, timer), FeedingSystem (energy, alive).
 
+#### PlantWaterComponent
+
+Tracks water availability and drought stress for plant-water ecology.
+
+```cpp
+struct PlantWaterComponent {
+    double availability{1.0};
+    double stress{0.0};
+    double growth_multiplier{1.0};
+    double drought_time{0.0};
+    std::uint8_t water_zone{0};
+};
+```
+
+**Data Contract**: Written by `PlantGrowthSystem` when plant-water ecology is enabled; read by telemetry. `growth_multiplier` modulates plant nutrient uptake but does not directly create or remove plants.
+
 ---
 
 #### PlantSeedParams
@@ -231,6 +267,170 @@ struct ForageRadiusConfig {
 ---
 
 ### Feeding & Diet
+
+#### EcologicalTraitComponent
+
+Derived ecological capabilities used by herbivore resource compatibility and local same-niche competition.
+
+```cpp
+struct EcologicalTraitComponent {
+    double reach{1.0};
+    double bite_force{1.0};
+    double gut_efficiency{1.0};
+    double detox_capacity{0.0};
+    double armor{0.0};
+    double water_mobility{0.0};
+    double movement_efficiency{1.0};
+    double sensory_acuity{1.0};
+    double niche_width{1.0};
+};
+```
+
+**Data Contract**: Written by `PhenotypeBuilder`. Read by `FeedingSystem` and `VisionSystem`. Values are derived traits, not behavior labels.
+
+#### EcologySignatureComponent
+
+Passive per-creature ecological observation data.
+
+```cpp
+struct EcologySignatureComponent {
+    double grass_energy{0.0};
+    double toxic_energy{0.0};
+    double hard_plant_energy{0.0};
+    double shoreline_energy{0.0};
+    double aquatic_energy{0.0};
+    double toxin_damage_taken{0.0};
+    double thorn_damage_taken{0.0};
+    double time_near_water{0.0};
+    double time_drinking{0.0};
+    double time_dehydrated{0.0};
+    double time_in_drinkable_water{0.0};
+    double time_by_biome[4]{};
+    double local_competition_accum{0.0};
+    double feeding_access_accum{0.0};
+    std::uint32_t feeding_events{0};
+};
+```
+
+**Data Contract**: Written by `FeedingSystem` and `DerivedStateRefreshSystem`; read by telemetry. Fitness systems must not use this as a direct reward.
+
+#### EcologyResourceBucket
+
+Enum classifying resource niches for ecology tracking.
+
+```cpp
+constexpr std::size_t kMaxEcologyResourceBuckets = 8;
+
+enum class EcologyResourceBucket : std::uint8_t {
+    Grass = 0, MossFungus = 1, Shoreline = 2, Aquatic = 3,
+    TallFruit = 4, HardShrub = 5, ToxicFern = 6, ThornBush = 7,
+};
+```
+
+#### EcologicalSelectionMode
+
+Controls ecological selection pressure behavior.
+
+```cpp
+enum class EcologicalSelectionMode : std::uint8_t {
+    Off, Shadow, Active,
+};
+```
+
+- `Off`: No ecological selection.
+- `Shadow`: Computes scores but does not apply multipliers.
+- `Active`: Computes scores and applies reproduction multipliers.
+
+#### EcologicalSelectionConfig
+
+Configuration for trait-mediated ecological selection pressure. Stored in `SimulationWorld` (not on entities).
+
+```cpp
+struct EcologicalSelectionConfig {
+    EcologicalSelectionMode mode{EcologicalSelectionMode::Active};
+    double alpha{0.30};
+    double offspring_credit_gamma{0.08};
+    double founder_diversity_gamma{1.0};
+    double founder_dominance_target{0.28};
+    double rarity_beta{0.40};
+    double common_niche_penalty{0.0};
+    double alignment_gamma{0.25};
+    double damage_to_energy_weight{0.25};
+    double min_selection_age_s{20.0};
+    std::uint32_t min_feeding_events_for_score{5};
+    double min_net_return_for_rarity{1.0};
+    double max_rarity_score{0.5};
+    double min_multiplier{0.65};
+    double max_multiplier{1.35};
+    double offspring_survival_credit_value{1.0};
+    double max_offspring_survival_credit{10.0};
+    double offspring_credit_decay_per_second{0.001};
+};
+```
+
+#### EcologicalFitnessLedgerComponent
+
+Per-creature ecological fitness tracking for selection pressure computation.
+
+```cpp
+struct EcologicalFitnessLedgerComponent {
+    std::array<double, kMaxEcologyResourceBuckets> gross_resource_energy{};
+    std::array<double, kMaxEcologyResourceBuckets> net_resource_energy{};
+    std::array<double, kMaxEcologyResourceBuckets> resource_attempts{};
+    double prey_energy_gained{0.0};
+    double toxin_damage{0.0};
+    double thorn_damage{0.0};
+    double predation_damage_taken{0.0};
+    double movement_cost{0.0};
+    double starvation_time{0.0};
+    double dehydration_time{0.0};
+    double water_intake{0.0};
+    double competition_integral{0.0};
+    double access_integral{0.0};
+    double offspring_survival_credit{0.0};
+    double ecological_score{0.0};
+    double selection_multiplier{1.0};
+    std::uint32_t feeding_events{0};
+    std::uint32_t successful_feeds{0};
+    std::uint32_t drink_events{0};
+};
+```
+
+**Data Contract**: Written by `FeedingSystem` and `DerivedStateRefreshSystem`. Read by `EvolutionPressureSystem` for selection multipliers. Not used as a direct fitness reward.
+
+#### HydrationComponent
+
+Creature water reserve and dehydration state.
+
+```cpp
+struct HydrationComponent {
+    double water{100.0};
+    double max_water{100.0};
+    double basal_thirst_rate{0.05};
+    double movement_thirst_scale{0.02};
+    double dry_time{0.0};
+    double time_since_drink{0.0};
+    double last_drink_amount{0.0};
+    bool dehydrated{false};
+    std::uint8_t last_water_zone{0};
+};
+```
+
+#### DrinkIntent
+
+Declares that an entity can drink from nearby water.
+
+```cpp
+struct DrinkIntent {
+    bool request_drink{true};
+    double reach{1.5};
+    double rate{10.0};
+    double drink_threshold{0.82};
+    double critical_reflex_threshold{0.35};
+};
+```
+
+**Data Contract**: Written at phenotype construction and by `HydrationSystem`; read by `HydrationSystem`, brain input construction, and telemetry. Hydration should be judged by survival and movement/ecology outcomes under matched seeds, not by component presence alone.
 
 #### FeedingIntent
 
@@ -701,6 +901,72 @@ struct GenomeHandleComponent {
 
 ---
 
+#### LineageComponent
+
+Tracks lineage ancestry and generation information for phylogenetic analysis.
+
+```cpp
+using LineageId = std::uint64_t;
+
+struct LineageComponent {
+    LineageId lineage_id{0};
+    LineageId founder_lineage{0};
+    LineageId parent_lineage_a{0};
+    LineageId parent_lineage_b{0};
+    genetics::GenomeId genome_id{0};
+    genetics::GenomeId parent_genome_a{0};
+    genetics::GenomeId parent_genome_b{0};
+    genetics::GenomeId founder_genome{0};
+    std::uint32_t generation{0};
+    double birth_time{0.0};
+    bool asexual{false};
+};
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `lineage_id` | `LineageId` | `0` | Unique lineage identifier |
+| `founder_lineage` | `LineageId` | `0` | Lineage of the founding ancestor |
+| `parent_lineage_a` | `LineageId` | `0` | Lineage of parent A |
+| `parent_lineage_b` | `LineageId` | `0` | Lineage of parent B |
+| `genome_id` | `GenomeId` | `0` | This creature's genome |
+| `parent_genome_a/b` | `GenomeId` | `0` | Parent genomes |
+| `founder_genome` | `GenomeId` | `0` | Genome of founding ancestor |
+| `generation` | `uint32_t` | `0` | Generations from founder |
+| `birth_time` | `double` | `0.0` | Simulation time of birth |
+| `asexual` | `bool` | `false` | Whether born from asexual reproduction |
+
+**Data Contract**: Written by reproduction and spawn systems. Read by telemetry, lineage analysis, and selection systems.
+
+---
+
+#### ParentageComponent
+
+Tracks immediate parent entities for reproduction bookkeeping.
+
+```cpp
+struct ParentageComponent {
+    entt::entity parent_a{entt::null};
+    entt::entity parent_b{entt::null};
+    LineageId parent_lineage_a{0};
+    LineageId parent_lineage_b{0};
+    double birth_time{0.0};
+    bool survival_credit_applied{false};
+};
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `parent_a` | `entt::entity` | `null` | First parent entity |
+| `parent_b` | `entt::entity` | `null` | Second parent entity (null for asexual) |
+| `parent_lineage_a/b` | `LineageId` | `0` | Lineage IDs of parents |
+| `birth_time` | `double` | `0.0` | Time of birth |
+| `survival_credit_applied` | `bool` | `false` | Whether offspring survival credit was applied |
+
+**Data Contract**: Written by reproduction systems. Read by `EvolutionPressureSystem` for offspring survival credit.
+
+---
+
 #### NameComponent
 
 Optional human-readable name for debug visualization.
@@ -747,7 +1013,7 @@ struct ReproductionComponent {
 | `density_sensitivity` | `double` | `0.8` | How much local density suppresses reproduction |
 | `ideal_local_density` | `double` | `6.0` | Target neighbor count for density regulation |
 | `density_query_radius` | `double` | `4.0` | Radius for local density queries (m) |
-| `critical_density_pressure` | `double` | `3.0` | Density multiplier at which reproduction is fully suppressed |
+| `critical_density_pressure` | `double` | `3.0` | Density pressure ratio (`local_count / ideal_local_density`) at which reproduction is fully suppressed |
 
 **Data Contract**: Read by ReproductionSystem. Written by spawn systems (initialization), ReproductionSystem (timer).
 
@@ -763,12 +1029,12 @@ struct ReproductionComponent {
 | **Collidable Entity** | Physics Entity + `ColliderComponent` + `RigidbodyComponent` |
 | **Plant Entity** | `TransformComponent` + `PlantComponent` + `ColliderComponent` |
 | **Living Creature** | `TransformComponent` + `KinematicsComponent` + `MetabolismComponent` + `GenomeHandleComponent` |
-| **Evolving Creature** | Living Creature + `FitnessComponent` |
+| **Evolving Creature** | Living Creature + `FitnessComponent` + `EcologicalFitnessLedgerComponent` |
 | **Herbivore** | Living Creature + `FeedingIntent` + `DietComponent` + `HerbivoreTag` |
 | **Carnivore** | Living Creature + `FeedingIntent` + `DietComponent` + `CombatComponent` + `CarnivoreTag` |
 | **Perceiving Creature** | Living Creature + `VisionComponent` + `VisionResult` + `HeadingComponent` |
 | **Brain-Driven Creature** | Living Creature + `BrainComponent` + `ActuationComponent` |
-| **Reproducing Creature** | Living Creature + `ReproductionComponent` |
+| **Reproducing Creature** | Living Creature + `ReproductionComponent` + `LineageComponent` + `ParentageComponent` |
 | **Named Entity** | Any + `NameComponent` (optional) |
 
 ### Component Dependencies

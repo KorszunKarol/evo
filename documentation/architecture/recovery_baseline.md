@@ -33,4 +33,4 @@ This document is a historical checkpoint from the 2026-02-16 stabilization effor
 ## Current Status
 - Build: PASS
 - Tests: 101/101 PASS
-- Health check: `tools/project_health.sh` PASS
+- Health check: `tools/health/project_health.sh` PASS

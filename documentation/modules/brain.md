@@ -31,7 +31,7 @@ class BrainMlp {
 public:
     static void Evaluate(const evolution::genome::MLP& mlp,
                          std::span<const double> inputs,
-                         std::span<double> outputs) noexcept;
+                         std::span<double> outputs);
 };
 ```
 
@@ -90,9 +90,9 @@ weights = [
 ```cpp
 class BrainNeat {
 public:
-    explicit BrainNeat(const evolution::genome::NEAT& neat) noexcept;
-    void Evaluate(std::span<const double> inputs, std::span<double> outputs) noexcept;
-    void Reset() noexcept;
+    explicit BrainNeat(const evolution::genome::NEAT& neat);
+    void evaluate(std::span<const double> inputs, std::span<double> outputs) noexcept;
+    void reset_state() noexcept;
 };
 ```
 
@@ -103,13 +103,13 @@ public:
   - **Complexity**: O(N + C) where N = node count, C = connection count
   - **Side Effects**: Builds topological order and execution plan
 
-- `Evaluate(inputs, outputs)`:
+- `evaluate(inputs, outputs)`:
   - **Input**: Sensor values, output span
   - **Returns**: `void` (outputs written)
   - **Complexity**: O(N + C) where N = node count, C = enabled connection count
   - **Side Effects**: Updates recurrent state buffer
 
-- `Reset()`:
+- `reset_state()`:
   - **Input**: None
   - **Returns**: `void`
   - **Complexity**: O(N) where N = node count
@@ -133,7 +133,7 @@ public:
 
 - Recurrent connections use previous-tick node values
 - State buffer stores node activations from last evaluation
-- `Reset()` clears state (used when entity respawns)
+- `reset_state()` clears state (used when entity respawns)
 
 **Activation Functions**:
 
@@ -153,29 +153,42 @@ public:
 ```cpp
 class BrainInferenceSystem final : public ISystem {
 public:
+    struct Timing {
+        std::uint32_t interval_ticks{1};
+        std::uint32_t bucket_salt{0xB0A17U};
+        double max_perception_age_s{0.25};
+    };
+
     explicit BrainInferenceSystem(genetics::GenomeStorage& storage,
                                   bool enable_hardcoded_foraging = true) noexcept;
+    BrainInferenceSystem(genetics::GenomeStorage& storage,
+                         bool enable_hardcoded_foraging,
+                         Timing timing) noexcept;
     void tick(SimulationContext& context) override;
     [[nodiscard]] std::string_view name() const noexcept override;
 };
 ```
 
-**Constructor**:
+**Constructors**:
 
 - `BrainInferenceSystem(storage, enable_hardcoded_foraging)`:
   - `storage`: Reference to `GenomeStorage` (must outlive system)
   - `enable_hardcoded_foraging`: When true, herbivores with high hunger get steering toward nearest plant (default: `true`)
 
+- `BrainInferenceSystem(storage, enable_hardcoded_foraging, timing)`:
+  - Same as above, plus explicit `Timing` configuration for update interval, bucket salt, and perception staleness threshold
+
 **Private Members**:
 
 - `storage_`: Reference to genome storage
 - `enable_hardcoded_foraging_`: Toggle for hardcoded foraging override
-- `neat_runtimes_`: `unordered_map<NeatKey, BrainNeat>` — cached NEAT runtimes keyed by `(genome_id, module_index)`
+- `timing_`: `Timing` struct controlling inference cadence
+- `neat_runtimes_`: `unordered_map<NeatRuntimeKey, BrainNeat, NeatRuntimeKeyHash>` — cached NEAT runtimes keyed by `(entity, genome_id, module_index)`
 - `input_buffer_`, `output_buffer_`, `context_buffer_`, `gating_buffer_`, `module_buffer_`: Reusable scratch buffers
 
 **NEAT Runtime Caching**:
 
-- Key: `(genome_id << 32) | module_index` (uint64_t)
+- Key: `NeatRuntimeKey` struct with fields `(entity: entt::entity, genome_id: GenomeId, module_index: uint32_t)` plus custom `NeatRuntimeKeyHash` hasher
 - Each `BrainNeat` instance maintains recurrent state across ticks
 - Looked up or created on first evaluation via `fetch_neat_runtime()`
 
@@ -204,12 +217,15 @@ Inputs are written sequentially to `input_buffer_` in this order:
 | 3 | Threat | 1 | `threat_signal` (1.0 if threat present, 0.0 otherwise) |
 | 4 | Pursuit | 2 | `pursuit_distance_norm`, `pursuit_bearing` |
 | 5 | Vision | N×3 | Per active ray: `[distance_norm, hit_type_norm, hit_energy_frac]`; count = `active_ray_count × 3` |
-| 6 | Aggregate Context | 6 | `nearest_plant_bearing_rel`, `nearest_plant_dist_norm`, `plant_ray_fraction`, `nearest_prey_bearing_rel`, `nearest_prey_dist_norm`, `prey_ray_fraction` |
-| 7 | Memory | 3 | `last_feed_bearing`, `ticks_since_feed / 1000`, `last_threat_bearing` |
+| 6 | Aggregate Context | 16 | Nearest plant/prey bearings and distances, food affordances, local resource means, and same-niche competition |
+| 7 | Ecological Memory | 15 | World trace-field samples and gradients from traffic, grazing, danger, and corpse-nutrient memory |
+| 8 | Personal Patch Memory | 8 | Best/current remembered patch value, risk, bearing, distance, recency, and dwell age |
+| 9 | Eco-Informational Signals | 8 | Empowerment, information-gain, novelty, homeostatic deviation, depletion cost, health, fatigue, and reproduction readiness |
+| 10 | Memory | 3 | `last_feed_bearing`, `ticks_since_feed / 1000`, `last_threat_bearing` |
 
-**Total fixed inputs**: 8 + 4 + 1 + 2 + 6 + 3 = 24
+**Total fixed inputs**: 8 + 4 + 1 + 2 + 16 + 15 + 8 + 8 + 3 = 65
 
-**Total with vision**: 24 + (`active_ray_count` × 3)
+**Total with vision**: 65 + (`active_ray_count` × 3)
 
 ### Feature Details
 
@@ -241,7 +257,14 @@ Inputs are written sequentially to `input_buffer_` in this order:
 
 **Vision (variable)**: Raw ray-cast data from `PerceptionSnapshot.vision_buffer`. Each active ray contributes 3 values: distance, hit type, and hit energy — all normalized.
 
-**Aggregate Context (6 features)**: Pre-computed nearest-entity bearings and distances (heading-relative for bearings). Sourced from `PerceptionSnapshot`.
+**Aggregate Context (16 features)**: Pre-computed nearest-entity bearings/distances plus ecology affordances. Sourced from `PerceptionSnapshot`.
+
+| Feature Group | Count | Description |
+|---|---:|---|
+| Plant/prey basics | 6 | Nearest plant/prey bearings, distances, and ray fractions |
+| Food affordances | 6 | Nearest easy, high-energy, and toxic food distances and bearings |
+| Local resource means | 3 | Toxicity, hardness, and energy means for nearby food |
+| Competition | 1 | Local same-niche competition pressure |
 
 **Memory (3 features)**: Sourced from `MemoryComponent` attached to the entity.
 
@@ -253,7 +276,7 @@ Inputs are written sequentially to `input_buffer_` in this order:
 
 ## Output Mapping
 
-The network (single brain or combined modular output) produces 5 values:
+The network (single brain or combined modular output) produces 16 values. Outputs 10-15 are prediction heads only; they are logged with delayed actuals and do not directly steer behavior.
 
 | Index | Output | Mapping | Range/Threshold |
 |-------|--------|---------|-----------------|
@@ -262,6 +285,17 @@ The network (single brain or combined modular output) produces 5 values:
 | 2 | `jump` | Threshold | > 0.5 → true |
 | 3 | `eat` | Threshold | > 0.5 → true |
 | 4 | `attack` | Threshold | > 0.5 → true |
+| 5 | `forage_here` | Option logit | sigmoid |
+| 6 | `leave_patch` | Option logit | sigmoid |
+| 7 | `travel_to_memory` | Option logit | sigmoid |
+| 8 | `avoid_danger` | Option logit | sigmoid |
+| 9 | `explore` | Option logit | sigmoid |
+| 10 | `pred_food_gain_32` | Prediction head | sigmoid |
+| 11 | `pred_hazard_32` | Prediction head | sigmoid |
+| 12 | `pred_energy_32` | Prediction head | sigmoid |
+| 13 | `pred_patch_value_256` | Prediction head | sigmoid |
+| 14 | `pred_local_plant_density_256` | Prediction head | sigmoid |
+| 15 | `pred_alive_256` | Prediction head | sigmoid |
 
 ## Modular Brain Architecture
 
@@ -339,7 +373,7 @@ Stores the complete sensory state for one entity:
 - Contact data (count, normal, force)
 - Threat signal
 - Pursuit data (distance, bearing)
-- Aggregate context (nearest plant/prey bearings, distances, ray fractions)
+- Aggregate context (nearest plant/prey bearings, distances, ray fractions, food affordances, local resource means, competition pressure)
 
 ### DecisionSnapshot
 

@@ -1,8 +1,8 @@
 # Project Health Report Template
 
-Use `tools/project_health.sh` to generate current values, then paste summary here for tracked checkpoints.
-Use `tools/branch_audit.sh` and `tools/stash_audit.sh` for branch/stash debt audits.
-Use `tools/salvage_stash.sh --apply` to materialize stashes into salvage branches safely.
+Use `tools/health/project_health.sh` to generate current values, then paste summary here for tracked checkpoints.
+Use `tools/repo/branch_audit.sh` and `tools/repo/stash_audit.sh` for branch/stash debt audits.
+Use `tools/repo/salvage_stash.sh --apply` to materialize stashes into salvage branches safely.
 
 ## Checkpoint
 - Date:

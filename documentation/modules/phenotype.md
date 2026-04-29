@@ -2,7 +2,7 @@
 
 ## Overview
 
-The phenotype builder transforms serialized genomes into runnable ECS entities. It materializes 20+ components (Transform, Kinematics, Collider, Rigidbody, Metabolism, Brain, Vision, Heading, Health, Lifecycle, Reproduction, ContactSense, Memory, Fitness, Diet, Combat, etc.) from genome data and computes derived traits via the `DerivedTraits` system.
+The phenotype builder transforms serialized genomes into runnable ECS entities. It materializes 22+ components (Transform, Kinematics, Collider, Rigidbody, Metabolism, ecological traits/signature, Brain, Vision, Heading, Health, Lifecycle, Reproduction, ContactSense, Memory, Fitness, Diet, Combat, etc.) from genome data and computes derived traits via the `DerivedTraits` system.
 
 ## Files
 
@@ -97,30 +97,35 @@ The builder creates the following components:
    - `reach`: Clamped `[1.0, 3.0]`, derived from mass and trait_latent
    - `rate`: Clamped `[2.0, 14.0]`, derived from mass and trait_latent
 
-7. **BrainComponent**:
+7. **EcologicalTraitComponent** + **EcologySignatureComponent**:
+   - `EcologicalTraitComponent`: Derived from mass, latent morphology/color traits, density, and brain/module complexity.
+   - Useful traits carry costs through basal metabolism or movement efficiency tradeoffs.
+   - `EcologySignatureComponent`: Default-constructed passive observation buffer for resource use, damage, biome time, access, and competition.
+
+8. **BrainComponent**:
    - `kind`: MLP or NEAT (from genome)
    - `input_count`: From genome brain definition, then expanded to minimum required sensor count
    - `output_count`: From genome brain definition, minimum 5
    - `update_interval`: `1.0 / update_rate_hz` (from genome)
    - `accumulator`: `0.0`
 
-8. **ActuationComponent**: Default-constructed
+9. **ActuationComponent**: Default-constructed
 
-9. **GenomeHandleComponent**: Contains genome ID
+10. **GenomeHandleComponent**: Contains genome ID
 
-10. **VisionComponent**:
+11. **VisionComponent**:
     - `fov_degrees`: Clamped `[70.0, 170.0]`, derived from trait_latent
     - `num_rays`: Clamped `[8, 16]`, derived from trait_latent; then clamped to fit brain input budget
     - `max_range`: Clamped `[8.0, 20.0]`, derived from trait_latent
     - `eye_height_offset`: Clamped `[0.2, 1.2]`, derived from mass
 
-11. **VisionResult**: Default-constructed (stores raycast results at runtime)
+12. **VisionResult**: Default-constructed (stores raycast results at runtime)
 
-12. **HeadingComponent**: Default-constructed (from genome heading)
+13. **HeadingComponent**: Default-constructed (from genome heading)
 
-13. **ContactSenseComponent**: Default-constructed (initialized empty)
+14. **ContactSenseComponent**: Default-constructed (initialized empty)
 
-14. **ReproductionComponent**:
+15. **ReproductionComponent**:
     - `cooldown`: `max(3.0, mass * 1.0)`
     - `timer`: Set to cooldown (or infinity if reproduction not allowed by lifecycle)
     - `mate_radius`: Clamped `[2.0, 8.0]`, derived from mass and trait_latent
@@ -130,12 +135,12 @@ The builder creates the following components:
     - `density_query_radius`: Clamped `[2.0, 8.0]`, from trait_latent and mass
     - `critical_density_pressure`: `3.0`
 
-15. **HealthComponent**:
+16. **HealthComponent**:
     - `max_health`: `max(40.0, mass * 80.0)`
     - `health`: Set to `max_health`
     - `regen_rate`: `0.0`
 
-16. **LifecycleComponent** (initialized from genome life stage table):
+17. **LifecycleComponent** (initialized from genome life stage table):
     - `age`: `0.0`
     - `base_max_energy`: From metabolism max_energy (pre-lifecycle scaling)
     - `energy_scale`: From first life stage entry (default `1.0`)
@@ -145,27 +150,27 @@ The builder creates the following components:
     - `reproduction_allowed`: From first life stage entry (default `true`)
     - `gate_multipliers`: From first life stage gate_multipliers (fallback `{1.0}` if empty)
 
-17. **MemoryComponent**: Default-constructed (initialized empty)
+18. **MemoryComponent**: Default-constructed (initialized empty)
 
-18. **FitnessComponent**:
+19. **FitnessComponent**:
     - `age_seconds`: `0.0`
     - `energy_int_accum`: `0.0`
     - `offspring_count`: `0`
     - `last_fitness`: `0.0`
 
-19. **DietComponent** + diet tag:
+20. **DietComponent** + diet tag:
     - If carnivore: `DietType::Carnivore` + `CarnivoreTag` + `CombatComponent` + `PursuitComponent`
     - If herbivore: `DietType::Herbivore` + `HerbivoreTag`
     - Diet determination: When `heritable_diet` is true, `mass_density > 575` → Carnivore; otherwise random (ID-based)
 
-20. **CombatComponent** (carnivores only):
+21. **CombatComponent** (carnivores only):
     - `attack_cooldown`: Clamped `[0.2, 1.5]`, derived from trait_latent
     - `attack_timer`: `0.0`
     - `attack_power`: Clamped `[15.0, 120.0]`, derived from mass and trait_latent
     - `attack_reach`: Clamped `[1.5, 5.0]`, derived from trait_latent and mass
     - `conversion_efficiency`: Clamped `[0.35, 0.9]`, derived from trait_latent
 
-21. **PursuitComponent** (carnivores only): Default-constructed
+22. **PursuitComponent** (carnivores only): Default-constructed
 
 **Validation**:
 
@@ -236,7 +241,7 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::GenomeT& genome) noe
 
 **Data Flow**:
 - Input: Genome ID, entity handle, optional SimulationWorld
-- Output: 20+ components attached to entity
+- Output: 22+ components attached to entity
 
 **Guarantees**:
 - All required components created (or error returned)

@@ -86,12 +86,14 @@ void set_asexual_fallback(bool enabled) noexcept;
 For each eligible parent entity:
     1. Check LifecycleComponent::reproduction_allowed is true
     2. Check energy >= energy_threshold and cooldown <= 0
-    3. Query local density via context.world().creature_spatial_index()
-       within density_query_radius of parent position
-    4. Compute density scaling factor:
-       - If local_density >= critical_density_pressure: skip (blocked)
-       - Otherwise: scale probability by density_sensitivity factor
-         based on distance from ideal_local_density
+     3. Query local density via context.world().creature_spatial_index()
+        within density_query_radius of parent position
+        → local_count = number of creatures in radius
+     4. Compute density pressure ratio:
+        density_pressure = local_count / ideal_local_density
+        - If density_pressure >= critical_density_pressure: skip (blocked)
+        - Otherwise: scale probability by density_sensitivity factor
+          based on distance from ideal_local_density
     5. Find candidates within mate_radius:
         - Exclude self
         - Filter by cooldown and energy
@@ -153,22 +155,23 @@ Reproduction probability is scaled by local population density to prevent runawa
 **Mechanism**:
 
 1. Query `CreatureSpatialIndex` (accessed via `context.world().creature_spatial_index()`) for all creatures within `density_query_radius` meters of the parent.
-2. Count the number of creatures in that radius as `local_density`.
-3. If `local_density >= critical_density_pressure`, reproduction is **fully blocked** for this parent this tick.
-4. Otherwise, compute a density scaling factor:
-   - When `local_density <= ideal_local_density`: factor = 1.0 (no penalty)
-   - When `local_density > ideal_local_density`: factor decreases proportionally, scaled by `density_sensitivity`
-   - Formula: `factor = max(0.0, 1.0 - density_sensitivity × (local_density - ideal_local_density) / (critical_density_pressure - ideal_local_density))`
-5. This factor multiplies the final acceptance probability before the stochastic roll.
+2. Count the number of creatures in that radius as `local_count`.
+3. Compute the **density pressure ratio**: `density_pressure = local_count / ideal_local_density`.
+4. If `density_pressure >= critical_density_pressure`, reproduction is **fully blocked** for this parent this tick. With defaults (`ideal_local_density=6.0`, `critical_density_pressure=3.0`), this blocks at `local_count >= 18`.
+5. Otherwise, compute a density scaling factor:
+   - When `density_pressure <= 1.0` (i.e., `local_count <= ideal_local_density`): factor = 1.0 (no penalty)
+   - When `density_pressure > 1.0`: factor decreases proportionally, scaled by `density_sensitivity`
+   - Formula: `factor = max(0.0, 1.0 - density_sensitivity × (density_pressure - 1.0) / (critical_density_pressure - 1.0))`
+6. This factor multiplies the final acceptance probability before the stochastic roll.
 
 **ReproductionComponent Density Fields**:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `density_sensitivity` | `double` | 0.8 | Multiplicative sensitivity to local density. Higher values cause steeper probability decline. |
-| `ideal_local_density` | `double` | 6.0 | Ideal creature count in the query area before penalties apply. |
+| `density_sensitivity` | `double` | 0.8 | Multiplicative sensitivity to density pressure. Higher values cause steeper probability decline. |
+| `ideal_local_density` | `double` | 6.0 | Creature count considered ideal before density penalties apply. |
 | `density_query_radius` | `double` | 4.0 | Radius in meters for the spatial density query. |
-| `critical_density_pressure` | `double` | 3.0 | Pressure threshold above which reproduction is fully blocked. Note: this is a scaling parameter applied relative to `ideal_local_density`. |
+| `critical_density_pressure` | `double` | 3.0 | Density pressure ratio threshold above which reproduction is fully blocked. This is a ratio (`local_count / ideal_local_density`), not an absolute count. |
 
 ### Mate Selection Algorithm
 
@@ -436,7 +439,7 @@ When enabled and no mate found:
 - `density_sensitivity`: Higher values cause sharper decline in reproduction under crowding
 - `ideal_local_density`: Set lower for territorial species, higher for pack species
 - `density_query_radius`: Larger radius for wide-ranging species
-- `critical_density_pressure`: Absolute cap preventing any reproduction above threshold
+- `critical_density_pressure`: Density pressure ratio (`local_count / ideal_local_density`) at which reproduction is fully blocked; not an absolute count
 
 ## Performance Considerations
 

@@ -33,16 +33,16 @@ The simulation tick is divided into 13 ordered phases. Systems are registered in
 ```
 FramePhase::Bootstrap                (0)  — One-time environment setup
 FramePhase::WorldUpdate              (1)  — Soil, plant growth
-FramePhase::ResolveWorld             (2)  — Plant seeding, cleanup [BARRIER]
-FramePhase::CommitWorld              (3)  — Apply pending world commands [BARRIER]
+FramePhase::ResolveWorld             (2)  — Plant seeding, cleanup [APPLY COMMANDS before phase]
+FramePhase::CommitWorld              (3)  — Apply pending world commands [APPLY COMMANDS before phase]
 FramePhase::RefreshDerivedState      (4)  — Spatial indexes, vision
 FramePhase::Decide                   (5)  — Brain inference, lifecycle
-FramePhase::ResolveEcology           (6)  — Motor, feeding, metabolism, reproduction [BARRIER]
-FramePhase::CommitEcology            (7)  — Apply ecology commands [BARRIER]
+FramePhase::ResolveEcology           (6)  — Motor, feeding, metabolism, reproduction [APPLY COMMANDS before phase]
+FramePhase::CommitEcology            (7)  — Apply ecology commands [APPLY COMMANDS before phase]
 FramePhase::Physics                  (8)  — Physics integration
 FramePhase::RefreshPopulationState   (9)  — Population snapshot
-FramePhase::ResolvePopulationControl (10) — Population control actions [BARRIER]
-FramePhase::CommitPopulationControl  (11) — Apply population commands [BARRIER]
+FramePhase::ResolvePopulationControl (10) — Population control actions [APPLY COMMANDS before phase]
+FramePhase::CommitPopulationControl  (11) — Apply population commands [APPLY COMMANDS before phase]
 FramePhase::Accounting               (12) — Fitness, stats, telemetry, species index
 ```
 
@@ -98,7 +98,7 @@ Systems queue structural mutations through `context.commands()` instead of modif
 - `queue_plant_spawn(materialize)` — create and configure a plant entity
 - `queue_creature_spawn(materialize)` — create and configure a creature entity
 
-**Immediate Mode**: When a `FrameCommandBuffer` is constructed with an `immediate_registry` pointer (default in `SimulationContext`), commands execute immediately on the calling thread. This is used for unit tests.
+**Immediate Mode**: When a `FrameCommandBuffer` is constructed with an `immediate_registry` pointer, commands execute immediately on the calling thread. This is used for unit tests and standalone `SimulationContext` instances, **not** for `SimulationApp::tick()` contexts (which always use deferred mode).
 
 **Deferred Mode**: When `immediate_registry` is `nullptr`, commands are queued and applied at barrier phases.
 
@@ -113,17 +113,27 @@ When `apply(registry)` is called, commands are processed in strict order:
 
 ### Barrier Phases
 
-The scheduler applies commands at commit barriers:
+`commands().apply(registry)` runs **before** each resolve/commit barrier phase so queued mutations are visible to systems in that phase. A final apply runs after all phases complete.
 
 ```
 for each FramePhase:
-    if is_commit_stage(phase):
+    if is_resolve_or_commit_stage(phase):
         context.commands().apply(registry)
     execute systems in phase
 final: context.commands().apply(registry)
 ```
 
-Commit stages: `CommitWorld`, `CommitEcology`, `CommitPopulationControl`, plus a final apply after all phases.
+| Before Phase | Flushes Commands Queued During |
+|---|---|
+| ResolveWorld (2) | WorldUpdate |
+| CommitWorld (3) | ResolveWorld |
+| ResolveEcology (6) | Decide |
+| CommitEcology (7) | ResolveEcology |
+| ResolvePopulationControl (10) | RefreshPopulationState |
+| CommitPopulationControl (11) | ResolvePopulationControl |
+| Final (after Accounting) | Accounting |
+
+**Example**: A plant spawn queued during `WorldUpdate` is applied before `ResolveWorld` begins, so `PlantSeedingSystem` and `PlantCleanupSystem` can see the new entity.
 
 ---
 
@@ -753,7 +763,7 @@ struct GenomeHandleComponent {
 5. context.decisions().mark_all_stale()
 6. For each FramePhase [0..12]:
    a. context.set_phase(phase)
-   b. If phase is CommitWorld/CommitEcology/CommitPopulationControl:
+   b. If phase is a resolve/commit barrier (ResolveWorld, CommitWorld, ResolveEcology, CommitEcology, ResolvePopulationControl, CommitPopulationControl):
       context.commands().apply(registry)
    c. For each system in phase bucket:
       system->tick(context)
@@ -777,15 +787,15 @@ struct GenomeHandleComponent {
 | **Bootstrap** | `EnvironmentBootstrapSystem` (first tick only) |
 | **WorldUpdate** | `SoilSystem`, `PlantGrowthSystem` |
 | **ResolveWorld** | `PlantSeedingSystem`, `PlantCleanupSystem` |
-| **CommitWorld** | *(barrier — applies commands)* |
+| **CommitWorld** | *(barrier — applies commands before phase)* |
 | **RefreshDerivedState** | `DerivedStateRefreshSystem`, `VisionSystem` |
 | **Decide** | `LifecycleUpdateSystem`, `BrainInferenceSystem` |
 | **ResolveEcology** | `MotorSystem`, `FeedingSystem`, `MetabolismSystem`, `ReproductionSystem` |
-| **CommitEcology** | *(barrier — applies commands)* |
+| **CommitEcology** | *(barrier — applies commands before phase)* |
 | **Physics** | `PhysicsSystem` |
 | **RefreshPopulationState** | `PopulationSystem` (SnapshotOnly mode) |
 | **ResolvePopulationControl** | `PopulationSystem` (ControlOnly mode) |
-| **CommitPopulationControl** | *(barrier — applies commands)* |
+| **CommitPopulationControl** | *(barrier — applies commands before phase)* |
 | **Accounting** | `DerivedStateRefreshSystem` (SpatialAndPopulation), `SpeciesIndexSystem`, `FitnessUpdateSystem`, `StatsSystem`, `AdaptiveControlSystem`, `TelemetrySystem` |
 
 **Conditional Systems**:
@@ -894,18 +904,18 @@ SimulationApp::tick()
     │
     └─> Scheduler::tick_systems(context)
             │
-            ├─> [Bootstrap]         EnvironmentBootstrapSystem
+            ├─> [Bootstrap]         (reserved)
             ├─> [WorldUpdate]       SoilSystem → PlantGrowthSystem
-            ├─> [ResolveWorld]      PlantSeedingSystem → PlantCleanupSystem
-            ├─> [CommitWorld]       APPLY COMMANDS
+            ├─> APPLY COMMANDS → [ResolveWorld]      PlantSeedingSystem → PlantCleanupSystem
+            ├─> APPLY COMMANDS → [CommitWorld]
             ├─> [RefreshDerived]    DerivedStateRefreshSystem → VisionSystem
             ├─> [Decide]            LifecycleUpdateSystem → BrainInferenceSystem
-            ├─> [ResolveEcology]    MotorSystem → FeedingSystem → MetabolismSystem → ReproductionSystem
-            ├─> [CommitEcology]     APPLY COMMANDS
+            ├─> APPLY COMMANDS → [ResolveEcology]    MotorSystem → FeedingSystem → MetabolismSystem → ReproductionSystem
+            ├─> APPLY COMMANDS → [CommitEcology]
             ├─> [Physics]           PhysicsSystem
             ├─> [RefreshPopState]   PopulationSystem (SnapshotOnly)
-            ├─> [ResolvePopCtrl]    PopulationSystem (ControlOnly)
-            ├─> [CommitPopCtrl]     APPLY COMMANDS
+            ├─> APPLY COMMANDS → [ResolvePopCtrl]    PopulationSystem (ControlOnly)
+            ├─> APPLY COMMANDS → [CommitPopCtrl]
             └─> [Accounting]        DerivedStateRefreshSystem → SpeciesIndexSystem →
                                      FitnessUpdateSystem → StatsSystem → AdaptiveControlSystem →
                                      TelemetrySystem

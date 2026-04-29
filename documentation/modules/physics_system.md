@@ -51,7 +51,7 @@ The physics module now exposes a pluggable backend architecture. `PhysicsSystem`
 ### SimplePhysicsBackend
 - Deterministic CPU backend used by default.
 - Configuration struct `SimplePhysicsConfig` extends backend `Config` with gravity and ground plane height.
-- **Terrain Integration**: If `Terrain` service exists in `registry.ctx()`, ground collisions use heightfield queries instead of flat plane.
+- **Terrain Integration**: If `Terrain` service is available via `context.world().terrain()`, ground collisions use heightfield queries instead of flat plane.
 - Pipeline per tick:
   1. **Sync** – rebuild body records from registry, compute world AABBs, populate spatial hash.
   2. **Broad-phase** – generate candidate pairs from the hash.
@@ -134,9 +134,9 @@ Events persist until the next `step` call (span returned by `contact_events()`).
 The physics backend automatically detects and uses terrain heightfields when available:
 
 **Detection**:
-- Checks `registry.ctx().find<Terrain>()` during narrow-phase
-- If terrain exists: uses heightfield collision
-- If terrain absent: falls back to flat `ground_height` plane
+- Queries `context.world().terrain()` during narrow-phase
+- If terrain pointer is non-null: uses heightfield collision
+- If terrain is null: falls back to flat `ground_height` plane
 
 **Heightfield Collision**:
 - Queries `terrain->height(x, z)` for ground elevation
@@ -145,8 +145,8 @@ The physics backend automatically detects and uses terrain heightfields when ava
 - Prevents tunneling on steep slopes
 
 **Data Contract**:
-- Physics reads: `registry.ctx<Terrain>()` (read-only)
-- Terrain lifetime: Created by `EnvironmentBootstrapSystem`, persists for simulation
+- Physics reads: `context.world().terrain()` (read-only, nullable)
+- Terrain lifetime: Created during `setup_scenario()` via `initialize_environment()`, persists for simulation
 - Thread safety: Terrain queries are thread-safe (read-only)
 
 ## Future Extensions

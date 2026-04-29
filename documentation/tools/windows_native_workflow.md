@@ -1,6 +1,6 @@
 # Windows Native Runtime Workflow
 
-This project uses a Windows-first runtime path for interactive simulation and rendering.
+This project uses a Windows-first runtime path for the Godot product frontend and deterministic simulation validation.
 WSL remains the preferred environment for coding agents and Linux tooling.
 
 ## Canonical Layout
@@ -37,10 +37,11 @@ WSL remains the preferred environment for coding agents and Linux tooling.
 .\tools\windows\test.ps1 -BuildDir build-win
 ```
 
-## Run Render Client
+## Run Godot Product Frontend
 
 ```powershell
-.\tools\windows\run_render_client.ps1 -BuildDir build-win
+.\tools\windows\build.ps1 -BuildDir build-win -Targets evolution_sim_gdextension
+godot4 --path game
 ```
 
 ## WSL Usage (Secondary)
@@ -54,4 +55,4 @@ Before merging to `master`, run local gates:
 
 1. WSL gate: build + test (`build/`)
 2. Windows gate: configure + build + test (`build-win/`)
-3. Runtime gate: launch `render_client.exe` and verify controls + responsiveness
+3. Runtime gate: launch Godot with `--path game`, verify the extension loads, then reset/tick/fetch a snapshot.

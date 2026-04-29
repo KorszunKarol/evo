@@ -1,8 +1,17 @@
-# Evolution Simulation - Architecture Overview
+# Evolution Product Runtime - Architecture Overview
 
 ## System Architecture
 
-The Evolution Simulation is a **headless simulation server** built on an **Entity Component System (ECS)** pattern with a 13-stage pipeline, a service facade (`SimulationWorld`), and deferred command semantics. Every tick is deterministic and reproducible.
+Evolution is an **interactive evolution sandbox product** with a deterministic C++ simulation core. The product runtime is shaped around:
+
+- a Godot 4.x frontend as the product shell,
+- the existing C++ deterministic simulation core,
+- an explicit bridge API,
+- immutable snapshot data for rendering and inspection,
+- deterministic command submission for product tools,
+- optional headless mode for validation, telemetry, batch runs, and regression checks.
+
+The simulation core is still built on an **Entity Component System (ECS)** pattern with a 13-stage pipeline, a service facade (`SimulationWorld`), and deferred command semantics. Every scientific simulation tick remains deterministic and reproducible by default. Headless execution is a validation/runtime mode, not the product identity.
 
 ### Core Design Principles
 
@@ -11,6 +20,34 @@ The Evolution Simulation is a **headless simulation server** built on an **Entit
 3. **Deferred Mutation** — Systems queue entity changes into a `FrameCommandBuffer`; mutations are only applied at resolve/commit barriers, preventing iterator invalidation.
 4. **Service Facade** — `SimulationWorld` owns all global services behind typed accessors; systems never reach into `registry.ctx<T>()`.
 5. **Modular Builds** — Focused CMake targets allow linking only what a consumer needs.
+6. **Product Boundary** — Engine frontends use `sim_api` snapshots, commands, and inspection APIs instead of direct registry access.
+
+## Product Runtime Boundary
+
+```
+Godot frontend / product shell
+  camera, UI, input, terrain/water visuals, creature visuals, god tools
+        |
+        v
+game/native/evolution_sim / GDExtension layer
+  translates Godot arrays/resources/commands to native C++ API
+        |
+        v
+sim_api
+  EvolutionSim, WorldSnapshot, SimCommand, EntityInspection
+        |
+        v
+sim core
+  SimulationApp, Scheduler, SimulationWorld, EnTT registry, systems
+```
+
+Rules:
+
+- Godot must not directly mutate the EnTT registry.
+- Rendering consumes immutable `WorldSnapshot` data or stable inspection APIs.
+- Product interactions are submitted as `SimCommand` values and applied at deterministic tick boundaries.
+- Stable product IDs (`EntityStableIdComponent`) are the public identity for creatures, plants, and future lineage/genome/species UI.
+- The old OpenGL client is removed. Product rendering lives in Godot; headless validation remains separate.
 
 ## High-Level Architecture
 
@@ -71,77 +108,83 @@ Pipeline (13 FramePhase stages):
 | `physics/narrow_phase.*` | Narrow-phase collision detection |
 | `physics/solver.*` | Sequential impulse constraint solver |
 
-### 3. sim/environment — Terrain, SoilGrid, SoilVolume, BiomeMap, WaterMap, PlantSpeciesRegistry, EnvironmentBootstrapSystem, SoilSystem, PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem, FeedingSystem, PlantSpatialIndex, CreatureSpatialIndex
+### 3. sim/environment — Terrain, SoilGrid, SoilVolume, BiomeMap, WaterMap, PlantSpeciesRegistry, FeedingStatistics, EnvironmentStats, PlantSpatialIndex, CreatureSpatialIndex, EcologicalMemoryField
 
 | File | Responsibility |
 |------|---------------|
-| `environment/terrain.*` | Deterministic Perlin noise heightfield |
-| `environment/soil_grid.*` | 2D nutrient grid with diffusion and regeneration |
-| `environment/soil_volume.*` | 3D volumetric nutrient sampling |
-| `environment/biome_map.*` | Biome classification grid |
-| `environment/water_map.*` | Water availability map |
-| `environment/plant_species_registry.*` | Plant species definitions and parameters |
-| `environment/environment_bootstrap.*` | One-time terrain/soil initialization system |
-| `environment/soil_system.*` | Nutrient diffusion and regeneration per tick |
-| `environment/plant_systems.*` | Plant growth, seeding, and cleanup systems |
-| `environment/feeding_system.*` | Herbivore plant consumption and carnivore predation |
-| `environment/plant_spatial_index.*` | Spatial hash for plant lookups |
-| `environment/creature_spatial_index.*` | Spatial hash for creature lookups |
+| `environment/environment.h/.cpp` | Terrain, SoilGrid, BiomeMap, WaterMap, PlantSpatialIndex, CreatureSpatialIndex, PlantSpeciesRegistry, FeedingStatistics, EnvironmentStats (all declared in one header) |
+| `environment/environment_bootstrap.h/.cpp` | One-time terrain/soil/biome/water initialization and initial plant seeding |
+| `environment/soil_system.h/.cpp` | Nutrient diffusion and regeneration per tick |
+| `environment/soil_volume.h/.cpp` | 3D volumetric nutrient sampling (SoA storage) |
+| `environment/plant_systems.h/.cpp` | PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem |
+| `environment/feeding_system.h/.cpp` | Herbivore trait-mediated feeding and carnivore predation |
+| `environment/ecology.h` | Trait-mediated feeding compatibility, competition multipliers |
+| `environment/ecological_memory.h/.cpp` | World-scale ecological trace field (traffic, grazing, danger, corpse nutrients) |
+| `environment/creature_spatial_index.h/.cpp` | Spatial hash for creature radius queries |
+| `environment/service_adapters.h` | Adapters: SoilGridField, SoilVolumeField, PlantSpatialQueryAdapter |
 
-### 4. sim/ecology — BrainInferenceSystem, MotorSystem, MetabolismSystem, FitnessUpdateSystem, LifecycleUpdateSystem, ReproductionSystem, SpeciesIndexSystem
+### 4. sim/ecology (CMake target `sim_ecology`) — BrainInferenceSystem, MotorSystem, MetabolismSystem, FitnessUpdateSystem, LifecycleUpdateSystem, ReproductionSystem, SpeciesIndexSystem, EvolutionPressureSystem, DerivedStateRefreshSystem, PopulationMonitor
 
-| File | Responsibility |
-|------|---------------|
-| `brain_inference_system.*` | Neural network inference for creature decisions |
-| `motor_system.*` | Translates actuation/decisions into movement |
-| `metabolism_system.*` | Energy expenditure, aging, starvation |
-| `fitness_update_system.*` | Fitness score computation per creature |
-| `lifecycle_update_system.*` | Creature aging and natural death |
-| `reproduction_system.*` | Mate selection, genome crossover/mutation, offspring spawning |
-| `species_index_system.*` | Genome clustering into species via compatibility distance |
-
-### 5. sim/perception — VisionSystem, PerceptionCache, DecisionBuffer, DerivedStateRefreshSystem
+Sources live in `sim/src/` (flat, no ecology subdirectory). Linked as CMake target `sim_ecology`.
 
 | File | Responsibility |
 |------|---------------|
-| `vision_system.*` | Ray-cast vision per creature, populates `PerceptionCache` |
-| `perception_cache.*` | Frame-scoped cache of vision results and spatial queries |
-| `decision_buffer.*` | Frame-scoped buffer for brain output decisions |
-| `derived_state_refresh_system.*` | Recomputes derived components (heading, spatial indices, population snapshots) |
+| `brain_inference_system.h/.cpp` | Neural network inference for creature decisions |
+| `motor_system.h/.cpp` | Translates actuation/decisions into movement |
+| `metabolism_system.h/.cpp` | Energy expenditure, aging, starvation |
+| `fitness_update_system.h/.cpp` | Fitness score computation per creature |
+| `lifecycle_update_system.h/.cpp` | Creature aging and natural death |
+| `reproduction_system.h/.cpp` | Mate selection, genome crossover/mutation, offspring spawning |
+| `species_index_system.h/.cpp` | Genome clustering into species via compatibility distance |
+| `evolution_pressure_system.h/.cpp` | Ecological selection pressure (shadow/active modes) |
+| `derived_state_refresh_system.h/.cpp` | Recomputes derived components (heading, spatial indices, population snapshots) |
+| `population_monitor.h/.cpp` | Population counting, rescue spawning, culling |
 
-### 6. sim/population — PopulationSystem, PopulationMonitor, AdaptiveControlSystem
-
-| File | Responsibility |
-|------|---------------|
-| `population_system.*` | Runs in two modes: SnapshotOnly (RefreshPopulationState) and ControlOnly (ResolvePopulationControl) |
-| `population_monitor.*` | Tracks population counts, species distribution |
-| `adaptive_control_system.*` | Adjusts simulation parameters to maintain target population ranges |
-
-### 7. sim/telemetry — TelemetrySystem, SQLite observability store
+### 5. sim/perception — VisionSystem
 
 | File | Responsibility |
 |------|---------------|
-| `telemetry_system.*` | Writes per-run SQLite metrics, events, snapshots, timings, and anomalies |
-| `scripts/telemetry/*` | Inspects SQLite runs and produces reports/quality gates |
+| `perception/vision_system.h/.cpp` | Ray-cast vision per creature, populates `PerceptionCache` |
+| `frame_ai_state.h` | Frame-scoped PerceptionCache, DecisionBuffer, RuntimeAiState |
 
-### 8. sim/genetics — GenomeStorage, PhenotypeBuilder, BrainMlp, BrainNeat, GenomeOps
+### 6. sim/population — PopulationMonitor, AdaptiveControlSystem
+
+PopulationMonitor is in `sim/src/population_monitor.cpp`. AdaptiveControlSystem is in `sim/src/adaptive_control_system.cpp`.
 
 | File | Responsibility |
 |------|---------------|
-| `genome_storage.*` | Genome data container |
-| `phenotype_builder.*` | Maps genome to creature phenotype (brain, body parameters) |
-| `brain_mlp.*` | Multi-layer perceptron brain implementation |
-| `brain_neat.*` | NEAT neuro-evolution brain implementation |
-| `genome_ops.*` | Crossover, mutation, compatibility distance |
+| `population_monitor.h/.cpp` | Tracks population counts, rescue spawning, culling |
+| `adaptive_control_system.h/.cpp` | Adjusts simulation parameters to maintain target population ranges |
+
+### 7. sim/telemetry — TelemetrySystem, StatsSystem, SQLite observability store
+
+| File | Responsibility |
+|------|---------------|
+| `telemetry_system.h` | TelemetrySystem header |
+| `telemetry/telemetry_system.cpp` | Writes per-run SQLite metrics, events, snapshots, timings, and anomalies |
+| `stats_system.h/.cpp` | Periodic population/energy stats logging |
+| `analysis/telemetry/evolution_telemetry/` | Python package: inspects SQLite runs and produces reports/quality gates |
+
+### 8. sim/genetics — GenomeStorage, PhenotypeBuilder, BrainMlp, BrainNeat, GenomeOps, DerivedTraits, TraitExtraction, RNG
+
+| File | Responsibility |
+|------|---------------|
+| `genome_storage.h/.cpp` | Genome data container (FlatBuffers, FNV-1a hashing) |
+| `genome_ops.h/.cpp` | Crossover, mutation, compatibility distance |
+| `phenotype_builder.h/.cpp` | Maps genome to creature phenotype (22+ ECS components) |
+| `derived_traits.h/.cpp` | Compute phenotype traits from genomes |
+| `trait_extraction.h/.cpp` | Trait vector extraction for preference/mating |
+| `brain_mlp.h/.cpp` | Multi-layer perceptron brain implementation |
+| `brain_neat.h/.cpp` | NEAT neuro-evolution brain implementation (recurrent) |
+| `genome_types.h` | Core type aliases (GenomeId, DerivedTraits, PhenotypeBuildResult) |
+| `rng.h/.cpp` | PCG32 deterministic RNG with jump-ahead and derive_seed |
 
 ### 9. sim/scenario — SimulationScenario, setup_scenario(), seed_initial_population(), preset functions
 
 | File | Responsibility |
 |------|---------------|
-| `simulation_scenario.*` | High-level experiment configuration |
-| `setup_scenario()` | Registers all systems into the 13-stage pipeline and bootstraps services |
-| `seed_initial_population()` | Spawns initial creatures from randomly generated genomes |
-| preset functions | Named parameter presets for experiments |
+| `scenario.h` | `SimulationScenario` struct, public API declarations |
+| `scenario.cpp` | `setup_scenario()`, `seed_initial_population()`, preset functions |
 
 ## Build-Time Modular Targets
 
@@ -152,11 +195,12 @@ Pipeline (13 FramePhase stages):
 | `sim_physics` | Physics system and backend pipeline |
 | `sim_ecology` | Brain, motor, metabolism, fitness, reproduction, species, scenario |
 | `sim_telemetry` | Runtime stats + telemetry outputs |
+| `sim_api` | Product-facing embeddable facade, snapshots, commands, inspection, stable IDs |
 | `sim_core` | Compatibility aggregation target linking all modules above |
 
 ## Tick Execution Flow
 
-`SimulationApp::tick()` constructs a `SimulationContext` spanning all 13 phases and iterates each one. The `FrameCommandBuffer` is flushed at resolve and commit barriers.
+`SimulationApp::tick()` constructs a `SimulationContext` spanning all 13 phases and iterates each one. The `FrameCommandBuffer` is applied **before** each resolve/commit barrier phase (so spawned entities are visible to systems in that phase) and once more after all phases complete.
 
 ```
 FramePhase::Bootstrap (0)
@@ -166,11 +210,13 @@ FramePhase::WorldUpdate (1)
   SoilSystem
   PlantGrowthSystem
 
-FramePhase::ResolveWorld (2)        ← command buffer apply()
+[apply command buffer] ← flushes commands queued during WorldUpdate
+FramePhase::ResolveWorld (2)
   PlantSeedingSystem
   PlantCleanupSystem
 
-FramePhase::CommitWorld (3)         ← command buffer apply()
+[apply command buffer] ← flushes commands queued during ResolveWorld
+FramePhase::CommitWorld (3)
 
 FramePhase::RefreshDerivedState (4)
   DerivedStateRefreshSystem
@@ -180,13 +226,15 @@ FramePhase::Decide (5)
   LifecycleUpdateSystem
   BrainInferenceSystem
 
-FramePhase::ResolveEcology (6)      ← command buffer apply()
+[apply command buffer] ← flushes commands queued during Decide
+FramePhase::ResolveEcology (6)
   MotorSystem
   FeedingSystem
   MetabolismSystem
   ReproductionSystem
 
-FramePhase::CommitEcology (7)       ← command buffer apply()
+[apply command buffer] ← flushes commands queued during ResolveEcology
+FramePhase::CommitEcology (7)
 
 FramePhase::Physics (8)
   PhysicsSystem
@@ -194,10 +242,12 @@ FramePhase::Physics (8)
 FramePhase::RefreshPopulationState (9)
   PopulationSystem (SnapshotOnly)
 
-FramePhase::ResolvePopulationControl (10)  ← command buffer apply()
+[apply command buffer] ← flushes commands queued during RefreshPopulationState
+FramePhase::ResolvePopulationControl (10)
   PopulationSystem (ControlOnly)
 
-FramePhase::CommitPopulationControl (11)   ← command buffer apply()
+[apply command buffer] ← flushes commands queued during ResolvePopulationControl
+FramePhase::CommitPopulationControl (11)
 
 FramePhase::Accounting (12)
   DerivedStateRefreshSystem (SpatialAndPopulation)
@@ -206,6 +256,8 @@ FramePhase::Accounting (12)
   StatsSystem
   AdaptiveControlSystem
   TelemetrySystem
+
+[apply command buffer] ← final flush for any remaining commands
 ```
 
 ## Service Access Pattern
@@ -246,11 +298,23 @@ Systems do **not** use `registry.ctx<T>()` for service access.
 | `queue_plant_spawn()` | Queue new plant entity creation |
 | `queue_creature_spawn()` | Queue new creature entity creation |
 
-Apply order within `apply()`: mutations → destroys → plant spawns → creature spawns.
+Apply order within `apply()` is **category order** (not global FIFO): mutations (enqueue order) → destroys (sorted by entity ID) → plant spawns (enqueue order) → creature spawns (enqueue order).
 
-The buffer supports **immediate mode** (tests) where commands execute synchronously, and **deferred mode** (production) where commands accumulate until the next resolve/commit barrier.
+The buffer supports **immediate mode** (tests) where commands execute synchronously, and **deferred mode** (production) where commands accumulate until the next barrier apply.
 
-Resolve/commit barriers occur at phases `ResolveWorld`, `CommitWorld`, `ResolveEcology`, `CommitEcology`, `ResolvePopulationControl`, and `CommitPopulationControl`.
+Barrier applies occur **before** resolve/commit phases so that spawned/destroyed entities are visible to systems running in that phase:
+
+| Before Phase | Flushes Commands Queued During |
+|---|---|
+| ResolveWorld (2) | WorldUpdate |
+| CommitWorld (3) | ResolveWorld |
+| ResolveEcology (6) | Decide |
+| CommitEcology (7) | ResolveEcology |
+| ResolvePopulationControl (10) | RefreshPopulationState |
+| CommitPopulationControl (11) | ResolvePopulationControl |
+| Final (after Accounting) | Accounting |
+
+**Example**: A plant spawn queued during `WorldUpdate` is applied before `ResolveWorld` begins, so `PlantSeedingSystem` and `PlantCleanupSystem` can see the new entity.
 
 ## Thread Safety Model
 
@@ -369,6 +433,125 @@ EnTT uses **Structure of Arrays (SoA)** layout. Components are stored contiguous
 
 ## File Organization
 
+```
+sim/
+├── include/evolution/
+│   ├── sim/
+│   │   ├── components.h
+│   │   ├── math_types.h
+│   │   ├── scheduler.h
+│   │   ├── simulation_app.h
+│   │   ├── simulation_context.h
+│   │   ├── simulation_world.h
+│   │   ├── frame_command_buffer.h
+│   │   ├── frame_ai_state.h
+│   │   ├── runtime_contracts.h
+│   │   ├── brain_inference_system.h
+│   │   ├── motor_system.h
+│   │   ├── metabolism_system.h
+│   │   ├── fitness_update_system.h
+│   │   ├── lifecycle_update_system.h
+│   │   ├── reproduction_system.h
+│   │   ├── species_index_system.h
+│   │   ├── evolution_pressure_system.h
+│   │   ├── evolution_tuning.h
+│   │   ├── derived_state_refresh_system.h
+│   │   ├── population_monitor.h
+│   │   ├── adaptive_control_system.h
+│   │   ├── lineage_registry.h
+│   │   ├── temporal_bucketer.h
+│   │   ├── scenario.h
+│   │   ├── stats_system.h
+│   │   ├── telemetry_system.h
+│   │   ├── physics_system.h
+│   │   ├── environment/
+│   │   │   ├── environment.h
+│   │   │   ├── environment_bootstrap.h
+│   │   │   ├── soil_system.h
+│   │   │   ├── soil_volume.h
+│   │   │   ├── plant_systems.h
+│   │   │   ├── feeding_system.h
+│   │   │   ├── ecology.h
+│   │   │   ├── ecological_memory.h
+│   │   │   ├── creature_spatial_index.h
+│   │   │   └── service_adapters.h
+│   │   ├── physics/
+│   │   │   ├── backend.h
+│   │   │   ├── simple_backend.h
+│   │   │   ├── broad_phase.h
+│   │   │   ├── narrow_phase.h
+│   │   │   ├── solver.h
+│   │   │   └── physics_types.h
+│   │   └── perception/
+│   │       └── vision_system.h
+│   ├── genetics/
+│   │   ├── genome_storage.h
+│   │   ├── genome_ops.h
+│   │   ├── genome_types.h
+│   │   ├── phenotype_builder.h
+│   │   ├── derived_traits.h
+│   │   ├── trait_extraction.h
+│   │   ├── brain_mlp.h
+│   │   ├── brain_neat.h
+│   │   └── rng.h
+│   └── sim_api/
+│       ├── evolution_sim.h
+│       ├── sim_command.h
+│       ├── sim_config.h
+│       ├── sim_inspection.h
+│       ├── sim_result.h
+│       └── sim_snapshot.h
+├── src/
+│   ├── main.cpp
+│   ├── simulation_app.cpp
+│   ├── scheduler.cpp
+│   ├── simulation_world.cpp
+│   ├── brain_inference_system.cpp
+│   ├── motor_system.cpp
+│   ├── metabolism_system.cpp
+│   ├── fitness_update_system.cpp
+│   ├── lifecycle_update_system.cpp
+│   ├── reproduction_system.cpp
+│   ├── species_index_system.cpp
+│   ├── evolution_pressure_system.cpp
+│   ├── derived_state_refresh_system.cpp
+│   ├── population_monitor.cpp
+│   ├── adaptive_control_system.cpp
+│   ├── lineage_registry.cpp
+│   ├── scenario.cpp
+│   ├── stats_system.cpp
+│   ├── job_system.cpp
+│   ├── physics_system.cpp
+│   ├── environment/
+│   │   ├── environment.cpp
+│   │   ├── environment_bootstrap.cpp
+│   │   ├── soil_system.cpp
+│   │   ├── soil_volume.cpp
+│   │   ├── plant_systems.cpp
+│   │   ├── feeding_system.cpp
+│   │   ├── creature_spatial_index.cpp
+│   │   └── ecological_memory.cpp
+│   ├── physics/
+│   │   ├── simple_backend.cpp
+│   │   ├── broad_phase.cpp
+│   │   ├── narrow_phase.cpp
+│   │   └── solver.cpp
+│   ├── perception/
+│   │   └── vision_system.cpp
+│   ├── telemetry/
+│   │   └── telemetry_system.cpp
+│   ├── genetics/
+│   │   ├── genome_storage.cpp
+│   │   ├── genome_ops.cpp
+│   │   ├── phenotype_builder.cpp
+│   │   ├── derived_traits.cpp
+│   │   ├── trait_extraction.cpp
+│   │   ├── brain_mlp.cpp
+│   │   ├── brain_neat.cpp
+│   │   └── rng.cpp
+│   └── sim_api/
+│       └── evolution_sim.cpp
+└── (no CMakeLists.txt — build is from repo root CMakeLists.txt)
 ```
 sim/
 ├── include/evolution/sim/

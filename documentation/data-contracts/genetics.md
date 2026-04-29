@@ -291,7 +291,7 @@ Dispatch: modular (modules+gating) or single brain (MLP/NEAT)
 - **Write Frequency**: When `accum >= update_interval`
 - **Thread Safety**: Not thread-safe
 
-### Sensor Input Contract (24+ inputs)
+### Sensor Input Contract (34+ inputs)
 
 BrainInferenceSystem assembles sensor inputs from 7 input groups, written sequentially into `input_buffer_`:
 
@@ -333,7 +333,7 @@ BrainInferenceSystem assembles sensor inputs from 7 input groups, written sequen
 
 Where N = `PerceptionSnapshot.active_ray_count`. Each ray contributes 3 features: `[distance_normalized, hit_type_normalized, hit_energy_fraction]`.
 
-**Group 6: Aggregate Context (6 inputs)**:
+**Group 6: Aggregate Context (16 inputs)**:
 | Index | Field | Source | Range |
 |-------|-------|--------|-------|
 | offset+0 | `nearest_plant_bearing_rel` | `PerceptionSnapshot.nearest_plant_bearing_rel` | `[-1, 1]` |
@@ -342,6 +342,16 @@ Where N = `PerceptionSnapshot.active_ray_count`. Each ray contributes 3 features
 | offset+3 | `nearest_prey_bearing_rel` | `PerceptionSnapshot.nearest_prey_bearing_rel` | `[-1, 1]` |
 | offset+4 | `nearest_prey_dist_norm` | `PerceptionSnapshot.nearest_prey_dist_norm` | `[0, 1]` |
 | offset+5 | `prey_ray_fraction` | `PerceptionSnapshot.prey_ray_fraction` | `[0, 1]` |
+| offset+6 | `nearest_easy_food_distance` | Food affordance input | `[0, 1]` |
+| offset+7 | `nearest_easy_food_bearing` | Food affordance input | `[-1, 1]` |
+| offset+8 | `nearest_high_energy_food_distance` | Food affordance input | `[0, 1]` |
+| offset+9 | `nearest_high_energy_food_bearing` | Food affordance input | `[-1, 1]` |
+| offset+10 | `nearest_toxic_food_distance` | Food affordance input | `[0, 1]` |
+| offset+11 | `nearest_toxic_food_bearing` | Food affordance input | `[-1, 1]` |
+| offset+12 | `local_food_toxicity_mean` | Local resource toxicity mean | `[0, 1]` |
+| offset+13 | `local_food_hardness_mean` | Local resource hardness mean | `[0, 1]` |
+| offset+14 | `local_food_energy_mean` | Local resource energy mean | `[0, 1]` |
+| offset+15 | `local_competition_pressure` | Same-niche competition pressure | `[0, 1]` |
 
 **Group 7: Memory (3 inputs)**:
 | Index | Field | Source | Range |
@@ -350,7 +360,7 @@ Where N = `PerceptionSnapshot.active_ray_count`. Each ray contributes 3 features
 | offset+1 | `ticks_since_feed_norm` | `min(ticks_since_feed, 1000) / 1000.0` | `[0, 1]` |
 | offset+2 | `last_threat_bearing` | `MemoryComponent.last_threat_bearing` | `[-1, 1]` |
 
-**Total Input Count**: `8 + 4 + 1 + 2 + (N*3) + 6 + 3 = 24 + N*3` where N = `active_ray_count`.
+**Total Input Count**: `8 + 4 + 1 + 2 + (N*3) + 16 + 3 = 34 + N*3` where N = `active_ray_count`.
 
 **Input Sizing Contract**:
 - `input_buffer_` is sized to `max(brain.input_count, required_sensor_count)`

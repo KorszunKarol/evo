@@ -14,42 +14,13 @@ The core simulation module provides the foundational infrastructure for the evol
 - `sim/include/evolution/sim/frame_command_buffer.h`
 - `sim/include/evolution/sim/frame_ai_state.h`
 - `sim/include/evolution/sim/simulation_world.h`
-- `sim/include/evolution/sim/metabolism_system.h`
-- `sim/include/evolution/sim/fitness_update_system.h`
-- `sim/include/evolution/sim/stats_system.h`
-- `sim/include/evolution/sim/brain_inference_system.h`
-- `sim/include/evolution/sim/motor_system.h`
-- `sim/include/evolution/sim/environment/soil_system.h`
-- `sim/include/evolution/sim/environment/feeding_system.h`
-- `sim/include/evolution/sim/perception/vision_system.h`
-- `sim/include/evolution/sim/lifecycle_update_system.h`
-- `sim/include/evolution/sim/reproduction_system.h`
-- `sim/include/evolution/sim/physics_system.h`
-- `sim/include/evolution/sim/derived_state_refresh_system.h`
-- `sim/include/evolution/sim/species_index_system.h`
-- `sim/include/evolution/sim/adaptive_control_system.h`
-- `sim/include/evolution/sim/telemetry_system.h`
 
 ### Sources
 
 - `sim/src/simulation_app.cpp`
 - `sim/src/scheduler.cpp`
 - `sim/src/simulation_world.cpp`
-- `sim/src/metabolism_system.cpp`
-- `sim/src/fitness_update_system.cpp`
-- `sim/src/stats_system.cpp`
-- `sim/src/brain_inference_system.cpp`
-- `sim/src/motor_system.cpp`
-- `sim/src/environment/soil_system.cpp`
-- `sim/src/environment/feeding_system.cpp`
-- `sim/src/perception/vision_system.cpp`
-- `sim/src/lifecycle_update_system.cpp`
-- `sim/src/reproduction_system.cpp`
-- `sim/src/physics_system.cpp`
-- `sim/src/derived_state_refresh_system.cpp`
-- `sim/src/species_index_system.cpp`
-- `sim/src/adaptive_control_system.cpp`
-- `sim/src/telemetry/telemetry_system.cpp`
+- `sim/src/job_system.cpp`
 
 ## Classes
 
@@ -135,28 +106,31 @@ enum class FramePhase : std::size_t {
 |---|---|---|
 | **Bootstrap** (0) | *(none currently)* | One-time or per-tick bootstrap hooks |
 | **WorldUpdate** (1) | SoilSystem, PlantGrowthSystem | Advance world state (soil, plant growth) |
-| **ResolveWorld** (2) | PlantSeedingSystem, PlantCleanupSystem | Resolve pending world changes; **barrier**: apply deferred commands queued during WorldUpdate |
-| **CommitWorld** (3) | *(none currently)* | Finalize world mutations; **barrier**: apply remaining deferred commands |
+| **ResolveWorld** (2) | PlantSeedingSystem, PlantCleanupSystem | Resolve pending world changes; commands from WorldUpdate applied **before** this phase |
+| **CommitWorld** (3) | *(none currently)* | Finalize world mutations; commands from ResolveWorld applied **before** this phase |
 | **RefreshDerivedState** (4) | DerivedStateRefreshSystem, VisionSystem | Recompute derived/cached state and perception data |
 | **Decide** (5) | LifecycleUpdateSystem, BrainInferenceSystem | AI decision-making and neural inference |
-| **ResolveEcology** (6) | MotorSystem, FeedingSystem, MetabolismSystem, ReproductionSystem | Execute ecological interactions; **barrier**: apply deferred ecology commands |
-| **CommitEcology** (7) | *(none currently)* | Finalize ecology mutations; **barrier**: apply deferred ecology commands |
+| **ResolveEcology** (6) | MotorSystem, FeedingSystem, MetabolismSystem, ReproductionSystem | Execute ecological interactions; commands from Decide applied **before** this phase |
+| **CommitEcology** (7) | *(none currently)* | Finalize ecology mutations; commands from ResolveEcology applied **before** this phase |
 | **Physics** (8) | PhysicsSystem | Physics simulation step |
 | **RefreshPopulationState** (9) | PopulationSystem (SnapshotOnly) | Snapshot current population metrics |
-| **ResolvePopulationControl** (10) | PopulationSystem (ControlOnly) | Apply population control decisions; **barrier**: apply population control commands |
-| **CommitPopulationControl** (11) | *(none currently)* | Finalize population control; **barrier**: apply final population commands |
+| **ResolvePopulationControl** (10) | PopulationSystem (ControlOnly) | Apply population control decisions; commands from RefreshPopulationState applied **before** this phase |
+| **CommitPopulationControl** (11) | *(none currently)* | Finalize population control; commands from ResolvePopulationControl applied **before** this phase |
 | **Accounting** (12) | DerivedStateRefreshSystem (SpatialAndPopulation), SpeciesIndexSystem, FitnessUpdateSystem, StatsSystem, AdaptiveControlSystem, TelemetrySystem | Telemetry, fitness, stats, and adaptive control |
 
 **Deferred Command Barriers**:
 
-Commands queued into `FrameCommandBuffer` during a phase are applied at the next barrier phase:
+`commands().apply(registry)` runs **before** each resolve/commit barrier phase, making queued mutations visible to systems in that phase. A final apply runs after all phases complete.
 
-- **ResolveWorld** (2): flush commands from WorldUpdate
-- **CommitWorld** (3): flush remaining deferred commands
-- **ResolveEcology** (6): flush deferred ecology commands
-- **CommitEcology** (7): flush deferred ecology commands
-- **ResolvePopulationControl** (10): flush population control commands
-- **CommitPopulationControl** (11): flush final population commands
+| Before Phase | Flushes Commands Queued During |
+|---|---|
+| ResolveWorld (2) | WorldUpdate |
+| CommitWorld (3) | ResolveWorld |
+| ResolveEcology (6) | Decide |
+| CommitEcology (7) | ResolveEcology |
+| ResolvePopulationControl (10) | RefreshPopulationState |
+| CommitPopulationControl (11) | ResolvePopulationControl |
+| Final (after Accounting) | Accounting |
 
 ### Scheduler
 
@@ -291,10 +265,14 @@ public:
 
 **Deferred vs Immediate Mode**:
 
-- **Deferred** (`immediate_registry == nullptr`): Commands are queued and only applied when `apply()` is called. This is the normal mode during simulation ticks.
-- **Immediate** (`immediate_registry != nullptr`): Commands execute directly against the registry. Useful for tests or non-phased contexts.
+- **Deferred** (`immediate_registry == nullptr`): Commands are queued and only applied when `apply()` is called. This is the normal mode during simulation ticks — `SimulationApp::tick()` creates a deferred `FrameCommandBuffer`.
+- **Immediate** (`immediate_registry != nullptr`): Commands execute directly against the registry. Used for unit tests or standalone `SimulationContext` instances that are not part of a phased tick loop.
 
 `deferred()` returns `true` when in deferred mode.
+
+**Default by context**:
+- `SimulationApp::tick()` contexts: always deferred
+- Standalone/test `SimulationContext`: immediate unless explicitly constructed with a deferred buffer
 
 **Command Types**:
 
@@ -307,7 +285,14 @@ public:
 
 **Apply Order**:
 
-`apply(registry)` flushes queued commands in the order they were enqueued, then calls `clear()`. Systems should not assume a specific interleaving of mutation types — only FIFO ordering within each category.
+`apply(registry)` processes queued commands in strict **category order** (not global FIFO):
+
+1. **Registry mutations** — all queued `RegistryMutation` lambdas, in enqueue order
+2. **Destroys** — sorted by entity ID (stable), with optional pre-destroy callback
+3. **Plant spawns** — each materializer creates and configures a plant entity, in enqueue order
+4. **Creature spawns** — each materializer creates and configures a creature entity, in enqueue order
+
+Within each category, commands are applied in the order they were enqueued (FIFO). Across categories, the order above is always respected. After processing, `clear()` is called.
 
 ### PerceptionCache and DecisionBuffer
 

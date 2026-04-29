@@ -1138,13 +1138,15 @@ void tick(SimulationContext& context) override;
 ### Mode enum
 
 ```cpp
-enum class Mode {
+enum class Mode : std::uint8_t {
+    Combined,
     SnapshotOnly,
     ControlOnly
 };
 ```
 
 **Values**:
+- `Combined`: Both records population snapshots and performs population control
 - `SnapshotOnly`: Only records population snapshots
 - `ControlOnly`: Only performs population control actions
 
@@ -1154,16 +1156,16 @@ enum class Mode {
 
 ```cpp
 PopulationSystem(genetics::GenomeStorage& storage,
-                 PopulationConfig config,
-                 uint64_t seed,
-                 Mode mode);
+                 const PopulationConfig& config,
+                 std::uint64_t genome_seed,
+                 Mode mode = Mode::Combined) noexcept;
 ```
 
 **Parameters**:
 - `storage`: `genetics::GenomeStorage&` - Reference to genome storage (must outlive system)
-- `config`: `PopulationConfig` - Population control parameters
-- `seed`: `uint64_t` - Seed for deterministic operations
-- `mode`: `Mode` - Operating mode (SnapshotOnly or ControlOnly)
+- `config`: `const PopulationConfig&` - Population control parameters
+- `genome_seed`: `std::uint64_t` - Seed for deterministic rescue spawn genomes
+- `mode`: `Mode` - Operating mode (default: `Combined`)
 
 **Returns**: `PopulationSystem` instance
 
@@ -1361,15 +1363,21 @@ void apply(entt::registry& registry);
 ### Accessors
 
 ```cpp
-[[nodiscard]] Terrain& terrain() noexcept;
-[[nodiscard]] SoilGrid& soil_grid() noexcept;
-[[nodiscard]] SpatialIndex& plant_spatial_index() noexcept;
-[[nodiscard]] SpatialIndex& creature_spatial_index() noexcept;
-[[nodiscard]] TelemetrySystem& telemetry_system() noexcept;
-[[nodiscard]] SpeciesIndexSystem& species_index_system() noexcept;
+[[nodiscard]] Terrain* terrain() noexcept;
+[[nodiscard]] const Terrain* terrain() const noexcept;
+[[nodiscard]] SoilGrid* soil_grid() noexcept;
+[[nodiscard]] const SoilGrid* soil_grid() const noexcept;
+[[nodiscard]] PlantSpatialIndex* plant_spatial_index() noexcept;
+[[nodiscard]] const PlantSpatialIndex* plant_spatial_index() const noexcept;
+[[nodiscard]] CreatureSpatialIndex* creature_spatial_index() noexcept;
+[[nodiscard]] const CreatureSpatialIndex* creature_spatial_index() const noexcept;
+[[nodiscard]] TelemetrySystem* telemetry_system() noexcept;
+[[nodiscard]] const TelemetrySystem* telemetry_system() const noexcept;
+[[nodiscard]] SpeciesIndexSystem* species_index_system() noexcept;
+[[nodiscard]] const SpeciesIndexSystem* species_index_system() const noexcept;
 ```
 
-**Returns**: Mutable references to internal world subsystems
+**Returns**: Nullable pointers to internal world subsystems. Callers must check for `nullptr` before dereferencing. Subsystems may not be available until after bootstrap.
 
 **Exceptions**: None
 
@@ -2031,27 +2039,49 @@ void regenerate(double dt, const BiomeMap* biome_map, double climate_mult);
 
 ---
 
-## EnvironmentBootstrapSystem
+## Environment Bootstrap Functions
 
-### Constructor
+### initialize_environment()
 
 ```cpp
-explicit EnvironmentBootstrapSystem(const TerrainConfig& terrain_config, const SoilConfig& soil_config);
+void initialize_environment(entt::registry& registry, const EnvironmentConfig& config);
+void initialize_environment(entt::registry& registry,
+                            SimulationWorld& world,
+                            const EnvironmentConfig& config);
 ```
 
 **Parameters**:
-- `terrain_config`: `TerrainConfig` - Terrain generation parameters
-- `soil_config`: `SoilConfig` - Soil grid parameters
+- `registry`: `entt::registry&` - ECS registry
+- `world`: `SimulationWorld&` - World to populate with services
+- `config`: `const EnvironmentConfig&` - Terrain/soil/biome/water/plants configuration
 
-**Returns**: `EnvironmentBootstrapSystem` instance
-
-**Exceptions**: May propagate exceptions from terrain/soil construction
+**Returns**: `void`
 
 **Complexity**: O(W×H) for terrain + soil initialization
 
-**Side Effects**: Creates terrain and soil grid, stores in `registry.ctx()`
+**Side Effects**: Creates terrain, soil, biome map, water map, plant species registry, spatial indexes, and stores them in `SimulationWorld`
 
-**Note**: Runs once on first tick, then disables itself
+---
+
+### seed_initial_plants()
+
+```cpp
+void seed_initial_plants(entt::registry& registry, const EnvironmentConfig& config);
+void seed_initial_plants(entt::registry& registry,
+                         SimulationWorld& world,
+                         const EnvironmentConfig& config);
+```
+
+**Parameters**:
+- `registry`: `entt::registry&` - ECS registry
+- `world`: `SimulationWorld&` - World providing spatial index and terrain
+- `config`: `const EnvironmentConfig&` - Plant bootstrap parameters
+
+**Returns**: `void`
+
+**Complexity**: O(N) where N = number of initial plants
+
+**Side Effects**: Spawns initial plant entities across the terrain
 
 ---
 
@@ -2131,10 +2161,11 @@ void tick(SimulationContext& context) override;
 ### Constructor
 
 ```cpp
-PlantGrowthSystem() = default;
+explicit PlantGrowthSystem(double nutrient_to_energy = 1.0) noexcept;
 ```
 
-**Parameters**: None
+**Parameters**:
+- `nutrient_to_energy`: `double` - Conversion factor from soil nutrients to plant energy (default: 1.0)
 
 **Returns**: `PlantGrowthSystem` instance
 
@@ -2167,13 +2198,18 @@ void tick(SimulationContext& context) override;
 
 ## PlantSeedingSystem
 
-### Constructor
+### Constructors
 
 ```cpp
-PlantSeedingSystem() = default;
+PlantSeedingSystem() noexcept;
+explicit PlantSeedingSystem(Tuning tuning) noexcept;
+explicit PlantSeedingSystem(unsigned int seed) noexcept;
 ```
 
-**Parameters**: None
+**Parameters**:
+- Default: Uses default seed and interval
+- `tuning`: `Tuning` struct with `seed`, `update_interval_s` fields
+- `seed`: `unsigned int` - Explicit random seed
 
 **Returns**: `PlantSeedingSystem` instance
 
@@ -2248,15 +2284,19 @@ void tick(SimulationContext& context) override;
 ### Constructor
 
 ```cpp
-explicit SoilSystem(double diffusion_interval = 0.1) noexcept;
+explicit SoilSystem(double diffusion_scale = 1.0,
+                    double regeneration_scale = 1.0,
+                    double day_length = 600.0) noexcept;
 ```
 
 **Parameters**:
-- `diffusion_interval`: `double` - Time between diffusion updates (default: 0.1s)
+- `diffusion_scale`: `double` - Multiplier applied to the configured diffusion rate (default: 1.0)
+- `regeneration_scale`: `double` - Multiplier applied to the configured regeneration rate (default: 1.0)
+- `day_length`: `double` - Day length in seconds for day/night climate cycle (default: 600.0)
 
 **Returns**: `SoilSystem` instance
 
-**Exceptions**: None (noexcept)
+**Exceptions**: None
 
 **Complexity**: O(1)
 
@@ -2279,7 +2319,7 @@ void tick(SimulationContext& context) override;
 
 **Side Effects**: Updates soil nutrient diffusion and regeneration
 
-**Service Requirements**: `SoilGrid` in `registry.ctx()`
+**Service Requirements**: `SoilGrid` and/or `SoilVolume` via `context.world()` (nullable); optional `BiomeMap` for biome-specific regen
 ---
 
 ## TelemetrySystem
@@ -2327,74 +2367,233 @@ void tick(SimulationContext& context);
 
 ---
 
-### emit_event()
+### emit_spawn()
 
 ```cpp
-bool emit_event(const TelemetryEvent& event, bool force_capture = false);
+void emit_spawn(double sim_time, const SpawnEventData& data);
 ```
 
 **Parameters**:
-- `event`: `TelemetryEvent` - Event record to buffer
-- `force_capture`: `bool` - If true, bypass sampling/targeting filters
+- `sim_time`: `double` - Current simulation time
+- `data`: `const SpawnEventData&` - Spawn event details
 
-**Returns**: `bool` - True when event is captured
-
-**Exceptions**: None
+**Returns**: `void`
 
 **Complexity**: O(1) amortized
 
 ---
 
-### flush()
+### emit_death()
 
 ```cpp
-void flush();
-```
-
-**Parameters**: None
-
-**Returns**: `void`
-
-**Exceptions**: `std::filesystem::filesystem_error` on write failure
-
-**Complexity**: O(N) where N = buffered events
-
----
-
-### should_capture()
-
-```cpp
-[[nodiscard]] bool should_capture(entt::entity entity,
-                                  SpeciesId species_id = 0,
-                                  genetics::GenomeId genome_id = 0) const noexcept;
+void emit_death(double sim_time, const DeathEventData& data);
 ```
 
 **Parameters**:
-- `entity`: `entt::entity` - Entity identifier
-- `species_id`: `SpeciesId` - Species identifier (optional)
-- `genome_id`: `genetics::GenomeId` - Genome identifier (optional)
+- `sim_time`: `double` - Current simulation time
+- `data`: `const DeathEventData&` - Death event details
 
-**Returns**: `bool` - True when entity matches targeting rules
+**Returns**: `void`
 
-**Exceptions**: None
-
-**Complexity**: O(1)
+**Complexity**: O(1) amortized
 
 ---
 
-### should_sample()
+### emit_feeding()
 
 ```cpp
-[[nodiscard]] bool should_sample() const noexcept;
+void emit_feeding(double sim_time, const FeedingEventData& data);
 ```
 
-**Parameters**: None
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `data`: `const FeedingEventData&` - Feeding event details including ecology fields
 
-**Returns**: `bool` - True when non-targeted sampling should occur
+**Returns**: `void`
 
-**Exceptions**: None
+**Complexity**: O(1) amortized
 
-**Complexity**: O(1)
+---
+
+### emit_brain_output()
+
+```cpp
+void emit_brain_output(double sim_time, const BrainOutputData& data);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `data`: `const BrainOutputData&` - Brain inference output for an entity
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### emit_species_created()
+
+```cpp
+void emit_species_created(double sim_time, const SpeciesCreatedData& data);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `data`: `const SpeciesCreatedData&` - Species creation event (species_id, founding_genome, threshold)
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### emit_species_extinct()
+
+```cpp
+void emit_species_extinct(double sim_time, const SpeciesExtinctData& data);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `data`: `const SpeciesExtinctData&` - Species extinction event (species_id, last_population, lifetime_ticks)
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### emit_actuation()
+
+```cpp
+void emit_actuation(double sim_time, const ActuationData& data);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `data`: `const ActuationData&` - Actuation event details
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### emit_rescue()
+
+```cpp
+void emit_rescue(double sim_time, const RescueEventData& data);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `data`: `const RescueEventData&` - Population rescue event details
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### emit_cull()
+
+```cpp
+void emit_cull(double sim_time, const CullEventData& data);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `data`: `const CullEventData&` - Population cull event details
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### emit_lineage()
+
+```cpp
+void emit_lineage(double sim_time,
+                  genetics::GenomeId child,
+                  genetics::GenomeId parent_a,
+                  genetics::GenomeId parent_b,
+                  bool asexual);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `child`: `GenomeId` - Offspring genome
+- `parent_a`: `GenomeId` - First parent genome
+- `parent_b`: `GenomeId` - Second parent genome (same as parent_a for asexual)
+- `asexual`: `bool` - Whether reproduction was asexual
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### emit_traits()
+
+```cpp
+void emit_traits(double sim_time, genetics::GenomeId genome_id, const std::vector<float>& traits);
+```
+
+**Parameters**:
+- `sim_time`: `double` - Current simulation time
+- `genome_id`: `GenomeId` - Genome identifier
+- `traits`: `const std::vector<float>&` - Trait vector snapshot
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### record_event()
+
+```cpp
+void record_event(TelemetryEventType type,
+                  std::uint64_t tick,
+                  double sim_time,
+                  std::uint32_t entity_id,
+                  std::uint32_t related_entity_id,
+                  genetics::GenomeId genome_id,
+                  SpeciesId species_id,
+                  std::string_view severity,
+                  std::string payload_json);
+```
+
+**Parameters**:
+- `type`: `TelemetryEventType` - Event type enum
+- `tick`: `uint64_t` - Tick number
+- `sim_time`: `double` - Simulation time
+- `entity_id`: `uint32_t` - Primary entity
+- `related_entity_id`: `uint32_t` - Secondary entity (0 if none)
+- `genome_id`: `GenomeId` - Genome identifier
+- `species_id`: `SpeciesId` - Species identifier
+- `severity`: `string_view` - Log severity
+- `payload_json`: `string` - JSON payload
+
+**Returns**: `void`
+
+**Complexity**: O(1) amortized
+
+---
+
+### force_snapshot()
+
+```cpp
+void force_snapshot(std::string reason);
+```
+
+**Parameters**:
+- `reason`: `std::string` - Reason string stored with the snapshot
+
+**Returns**: `void`
+
+**Complexity**: O(E) where E = entity count
 
 ---
 
@@ -2410,7 +2609,47 @@ void flush();
 
 **Exceptions**: Handles SQLite commit failures according to `TelemetryConfig::fail_on_db_error`
 
-**Complexity**: O(1)
+**Complexity**: O(N) where N = buffered events
+
+---
+
+### config()
+
+```cpp
+[[nodiscard]] const TelemetryConfig& config() const noexcept;
+```
+
+**Returns**: Const reference to the telemetry configuration
+
+---
+
+### database_path()
+
+```cpp
+[[nodiscard]] const std::filesystem::path& database_path() const noexcept;
+```
+
+**Returns**: Path to the SQLite database file
+
+---
+
+### events_written_total()
+
+```cpp
+[[nodiscard]] std::uint64_t events_written_total() const noexcept;
+```
+
+**Returns**: Total number of events written since start
+
+---
+
+### events_dropped_total()
+
+```cpp
+[[nodiscard]] std::uint64_t events_dropped_total() const noexcept;
+```
+
+**Returns**: Total number of events dropped due to buffer overflow or errors
 
 ---
 
@@ -2658,21 +2897,6 @@ using SpeciesId = std::uint32_t;
 
 ---
 
-## SpeciesIndexContext
-
-```cpp
-struct SpeciesIndexContext {
-    SpeciesIndexSystem* system{nullptr};
-};
-```
-
-**Fields**:
-- `system`: `SpeciesIndexSystem*` - Pointer to the species index system (default: nullptr)
-
-**Purpose**: Registry context wrapper providing access to the species index system
-
----
-
 ## SimulationScenario
 
 ```cpp
@@ -2683,20 +2907,74 @@ struct SimulationScenario {
     std::uint64_t genome_seed{2025};
     std::uint64_t reproduction_seed{0xBEEFu};
     bool enable_species_index{true};
+    bool enable_population_system{true};
+    PopulationConfig population{};
     TelemetryConfig telemetry{};
+    double species_index_interval_s{5.0};
+    double stats_interval_s{2.0};
+    bool enable_feeding_debug{false};
+    double feeding_debug_interval_s{5.0};
+    bool enable_species_info_logs{false};
+    AdaptiveControlConfig adaptive_control{};
+    EcologicalSelectionConfig ecological_selection{};
+    double predation_damage_scale{1.0};
+    double predation_conversion_efficiency_scale{1.0};
+    double pursuit_timeout_scale{1.0};
+    double attack_cooldown_scale{1.0};
+    double basal_rate_scale{2.0};
+    double plant_growth_scale{0.18};
+    double max_age_seconds{160.0};
+    double starting_energy_fraction{0.70};
+    bool heritable_diet{true};
+    double forage_radius{128.0};
+    double niche_competition_alpha{0.08};
+    double motor_blend{0.0};
+    bool brain_foraging{true};
+    bool asexual_fallback{true};
+    std::uint32_t vision_interval_ticks{1};
+    std::uint32_t brain_interval_ticks{1};
+    double max_perception_age_s{0.25};
+    EcologicalMemoryConfig ecological_memory{};
 };
 ```
 
 **Purpose**: High-level configuration for running an evolution experiment
 
 **Fields**:
-- `environment`: `EnvironmentConfig` - Terrain/soil/plants configuration (default: {})
+- `environment`: `EnvironmentConfig` - Terrain/soil/biome/water/plants configuration (default: {})
 - `reproduction`: `genetics::ReproConfig` - Reproduction and mutation parameters (default: {})
 - `initial_population`: `std::size_t` - Number of randomly generated creatures at start (default: 24)
 - `genome_seed`: `std::uint64_t` - Seed for initial genome generation (default: 2025)
 - `reproduction_seed`: `std::uint64_t` - Global reproduction system seed (default: 0xBEEFu)
 - `enable_species_index`: `bool` - Run species clustering system (default: true)
-- `telemetry`: `TelemetryConfig` - SQLite telemetry configuration
+- `enable_population_system`: `bool` - Enable population management system (default: true)
+- `population`: `PopulationConfig` - Population system configuration (default: {})
+- `telemetry`: `TelemetryConfig` - SQLite telemetry configuration (default: {})
+- `species_index_interval_s`: `double` - Seconds between species index recomputation (default: 5.0)
+- `stats_interval_s`: `double` - Seconds between stats system logs (default: 2.0)
+- `enable_feeding_debug`: `bool` - Enable feeding debug logging (default: false)
+- `feeding_debug_interval_s`: `double` - Seconds between feeding debug reports (default: 5.0)
+- `enable_species_info_logs`: `bool` - Enable species info logs (default: false)
+- `adaptive_control`: `AdaptiveControlConfig` - Adaptive control configuration (default: {})
+- `ecological_selection`: `EcologicalSelectionConfig` - Shadow/active ecological selection tuning (default: {})
+- `predation_damage_scale`: `double` - Multiplier for predation damage (default: 1.0)
+- `predation_conversion_efficiency_scale`: `double` - Multiplier for predation energy gain (default: 1.0)
+- `pursuit_timeout_scale`: `double` - Multiplier for pursuit timeout (default: 1.0)
+- `attack_cooldown_scale`: `double` - Multiplier for attack cooldown (default: 1.0)
+- `basal_rate_scale`: `double` - Multiplier for basal metabolic cost (default: 2.0)
+- `plant_growth_scale`: `double` - Multiplier for plant growth rate (default: 0.18)
+- `max_age_seconds`: `double` - Maximum creature lifespan in seconds (default: 160.0)
+- `starting_energy_fraction`: `double` - Fraction of max energy at spawn (default: 0.70)
+- `heritable_diet`: `bool` - Whether diet preference is genetically inherited (default: true)
+- `forage_radius`: `double` - Radius for foraging behavior (default: 128.0)
+- `niche_competition_alpha`: `double` - Strength of same-niche feeding competition (default: 0.08)
+- `motor_blend`: `double` - Blend factor for motor output (default: 0.0)
+- `brain_foraging`: `bool` - Whether brain drives foraging decisions (default: true)
+- `asexual_fallback`: `bool` - Allow asexual reproduction when no mates available (default: true)
+- `vision_interval_ticks`: `std::uint32_t` - Vision update bucket interval (default: 1)
+- `brain_interval_ticks`: `std::uint32_t` - Brain update bucket interval (default: 1)
+- `max_perception_age_s`: `double` - Max cached perception age for brain consumers (default: 0.25)
+- `ecological_memory`: `EcologicalMemoryConfig` - World-scale ecological trace field config (default: {})
 
 ---
 
@@ -2721,10 +2999,11 @@ void setup_scenario(SimulationApp& app,
 **Complexity**: O(1) for system registration + O(N) for initial environment setup
 
 **Side Effects**:
-- Registers environment bootstrap systems
-- Registers telemetry system if enabled
-- Registers species index system if enabled
-- Registers reproduction system
+- Calls `initialize_environment()` to set up terrain, soil, biomes, spatial indexes
+- Calls `seed_initial_plants()` to place initial plant population
+- Calls `seed_initial_population()` to spawn initial creatures
+- Registers all systems in staged order via `Scheduler::add_system(stage, system)`
+- Post-registration world setup (population state, adaptive control, telemetry, species index, ecological memory, lineage registry, ecological selection config)
 
 **Note**: Initializes the simulation app according to the supplied scenario
 
@@ -2736,10 +3015,15 @@ void setup_scenario(SimulationApp& app,
 void seed_initial_population(entt::registry& registry,
                              genetics::GenomeStorage& storage,
                              const SimulationScenario& scenario);
+void seed_initial_population(entt::registry& registry,
+                             SimulationWorld& world,
+                             genetics::GenomeStorage& storage,
+                             const SimulationScenario& scenario);
 ```
 
 **Parameters**:
 - `registry`: `entt::registry&` - Registry receiving the entities
+- `world`: `SimulationWorld&` - World for service access (overload 2)
 - `storage`: `genetics::GenomeStorage&` - Genome storage used to create genomes
   - Precondition: Storage must remain valid for entity lifetimes
 - `scenario`: `const SimulationScenario&` - Scenario configuration for spawn counts

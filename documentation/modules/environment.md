@@ -18,6 +18,7 @@ All environment services (terrain, soil, biomes, water, spatial indexes) are own
 - `sim/src/environment/soil_volume.cpp`
 - `sim/include/evolution/sim/environment/plant_systems.h`
 - `sim/src/environment/plant_systems.cpp`
+- `sim/include/evolution/sim/environment/ecology.h`
 - `sim/include/evolution/sim/environment/feeding_system.h`
 - `sim/src/environment/feeding_system.cpp`
 - `sim/include/evolution/sim/environment/creature_spatial_index.h`
@@ -28,29 +29,41 @@ All environment services (terrain, soil, biomes, water, spatial indexes) are own
 
 ### SimulationWorld
 
-**Purpose**: Typed facade over runtime world services and derived-state access. Systems should prefer this over reaching into `registry.ctx()` directly.
+**Purpose**: Typed facade over runtime world services and derived-state access. Systems access services exclusively through `context.world()`, never through `registry.ctx<T>()`.
 
-**Service Access**:
+**Service Access** (all return nullable pointers unless marked guaranteed):
 ```cpp
-context.world().terrain()
-context.world().soil_grid()
-context.world().soil_volume()
-context.world().biome_map()
-context.world().water_map()
-context.world().plant_spatial_index()
-context.world().creature_spatial_index()
-context.world().plant_species_registry()
-context.world().evolution_tuning()
-context.world().feeding_statistics()
-context.world().environment_stats()
+Terrain* terrain() noexcept;                  // nullable — absent before environment setup
+SoilGrid* soil_grid() noexcept;               // nullable — depends on SoilMode
+SoilVolume* soil_volume() noexcept;            // nullable — depends on SoilMode
+BiomeMap* biome_map() noexcept;                // nullable — absent before environment setup
+WaterMap* water_map() noexcept;                // nullable — absent before environment setup
+PlantSpatialIndex* plant_spatial_index() noexcept;      // nullable — absent before environment setup
+CreatureSpatialIndex* creature_spatial_index() noexcept; // nullable — absent before environment setup
+PlantSpeciesRegistry* plant_species_registry() noexcept; // nullable — absent before environment setup
+EvolutionTuning& evolution_tuning() noexcept;           // guaranteed — always present
+FeedingStatistics& feeding_statistics() noexcept;        // guaranteed — always present
+EnvironmentStats* environment_stats() noexcept;          // nullable — created on demand
+TelemetrySystem* telemetry_system() noexcept;            // nullable — disabled when not configured
+const SpeciesIndexSystem* species_index_system() const noexcept; // nullable — disabled when not configured
+PopulationMonitor* population_monitor() noexcept;        // nullable — disabled when not configured
+EcologicalMemoryField* ecological_memory() noexcept;     // nullable — created on demand
+LineageRegistry* lineage_registry() noexcept;            // nullable — created on demand
+const EcologicalSelectionConfig& ecological_selection_config() const noexcept; // guaranteed — always present
+AdaptiveControlState* adaptive_control_state() noexcept; // nullable — disabled when not configured
 ```
 
 **Ownership**: All services are stored as `unique_ptr<>` members. `SimulationWorld` is accessed via `SimulationContext::world()`.
 
+**Nullability Rules**:
+- **Guaranteed after `setup_scenario()`**: `terrain()`, `plant_spatial_index()`, `creature_spatial_index()`, `evolution_tuning()`, `feeding_statistics()`, `ecological_selection_config()`
+- **Conditionally present**: `soil_grid()` or `soil_volume()` (depends on `SoilMode`), `biome_map()`, `water_map()`
+- **Nullable — check before use**: `telemetry_system()`, `species_index_system()`, `population_monitor()`, `adaptive_control_state()`, `environment_stats()`, `ecological_memory()`, `lineage_registry()`
+
 **EvolutionTuning**: Stored in `SimulationWorld` and provides runtime tuning parameters to downstream systems:
-- `basal_rate_scale` (default 8.0): Multiplier on basal metabolic drain
+- `basal_rate_scale` (default 2.0): Multiplier on basal metabolic drain
 - `max_age_seconds` (default 160.0): Maximum creature lifespan
-- `starting_energy_fraction` (default 0.40): Fraction of max energy at spawn
+- `starting_energy_fraction` (default 0.70): Fraction of max energy at spawn
 - `heritable_diet` (default true): Whether diet type is inherited from parents
 - `forage_radius` (default 128.0): Maximum forage search radius
 
@@ -185,6 +198,29 @@ double voxel_size() const;
 
 **Storage**: Owned by `SimulationWorld` as `unique_ptr<SoilVolume>`, accessed via `context.world().soil_volume()`.
 
+### Hydration And Plant-Water Ecology
+
+**Purpose**: Optional water-pressure loop that makes water spatially meaningful for both creatures and plants.
+
+**Files**:
+- `sim/include/evolution/sim/environment/water_ecology_system.h`
+- `sim/src/environment/water_ecology_system.cpp`
+- `sim/include/evolution/sim/scenario.h`
+
+**Systems**:
+- `SoilWaterSystem`: Updates `SoilVolume::water` from `WaterMap` proximity, rain regeneration, and evaporation. It runs during `WorldUpdate` before plant growth when plant-water ecology is enabled.
+- `HydrationSystem`: Drains creature hydration from basal thirst and movement, refills when a creature is in or near drinkable water, emits drink events, records dehydration pressure, and can kill entities with `DeathCause::DEHYDRATION`.
+- `PlantGrowthSystem`: When plant-water ecology is enabled, multiplies plant nutrient uptake by a species water-affinity match and deducts soil water in addition to nitrogen.
+
+**Scenario Controls**:
+- Preset: `SIM_PRESET=water_ecology`
+- Master toggle: `EVOL_WATER_ECOLOGY=1`
+- Per-loop toggles: `EVOL_HYDRATION_ENABLED=1`, `EVOL_PLANT_WATER_ENABLED=1`
+- Creature stress tuning: `EVOL_THIRST_RATE`, `EVOL_DRINK_RATE`, `EVOL_DRINK_REACH`, `EVOL_DRINK_THRESHOLD`, `EVOL_CRITICAL_THIRST_THRESHOLD`, `EVOL_DEHYDRATION_ENERGY_DRAIN`, `EVOL_DEHYDRATION_DAMAGE_RATE`, `EVOL_LETHAL_DRY_TIME`
+- Plant/soil tuning: `EVOL_SOIL_WATER_REGEN`, `EVOL_SOIL_WATER_EVAPORATION`, `EVOL_PLANT_WATER_UPTAKE`
+
+**Validation Contract**: Do not treat nonzero hydration or plant-water telemetry as success. A water-ecology change should be judged with matched seeds and downstream effects: drink events, dehydration pressure, plant drought stress, births/deaths, final population, plant biomass, and performance cost.
+
 ### BiomeMap
 
 **Purpose**: Deterministic biome classification sampled by environment and gameplay systems.
@@ -278,9 +314,9 @@ index->for_each_in_radius(registry, position, 2.0, [](entt::entity plant, double
 - `rebuild()`: O(N) where N = plant count
 - `for_each_in_radius()`: O(K) where K = plants in radius (amortized O(1) per plant)
 
-**Thread Safety**: Not thread-safe; rebuilds occur during `DerivedStateRefreshSystem` in Accounting stage.
+**Thread Safety**: Not thread-safe; primary rebuild occurs during `DerivedStateRefreshSystem` in RefreshDerivedState phase (before ecology systems run).
 
-**Rebuild**: Index is rebuilt by `DerivedStateRefreshSystem` each tick before feeding queries run.
+**Rebuild**: Index is rebuilt by `DerivedStateRefreshSystem` in `RefreshDerivedState` phase each tick, **before** `VisionSystem` and `ResolveEcology` systems run. A secondary rebuild occurs in Accounting phase for population summaries and HUD stats.
 
 **Seeding Safeguards**:
 - Plant seeding uses density checks via `PlantSpatialIndex` before spawning.
@@ -352,8 +388,26 @@ struct PlantSpecies {
     double shoreline_depth_max{1.2};
     double shoreline_distance_min{0.0};
     double shoreline_distance_max{8.0};
+    PlantSpeciesTraits traits{};
 };
 ```
+
+**PlantSpeciesTraits**:
+```cpp
+struct PlantSpeciesTraits {
+    double energy_density{1.0};
+    double digestibility{1.0};
+    double hardness{0.0};
+    double toxicity{0.0};
+    double height{0.5};
+    double water_affinity{0.0};
+    double handling_time{1.0};
+    double thorn_damage{0.0};
+    double regrowth_efficiency{1.0};
+};
+```
+
+The default registry contains eight deterministic resource niches: grass, reed, lily, fruiting shrub/tree, alpine moss, hard shrub, toxic fern, and thorn bush. Traits are stored on species definitions, not individual plant entities, so hot feeding paths avoid per-entity trait duplication.
 
 **Storage**: Owned by `SimulationWorld` as `unique_ptr<PlantSpeciesRegistry>`, accessed via `context.world().plant_species_registry()`.
 
@@ -365,7 +419,7 @@ struct PlantSpecies {
 ```cpp
 struct EnvironmentStats {
     std::array<double, 4> biome_biomass;
-    std::array<std::uint32_t, 5> species_counts;
+    std::array<std::uint32_t, 8> species_counts;
     double total_biomass;
     double soil_mean;
     double land_fraction;
@@ -532,7 +586,8 @@ std::string_view name() const override;
 **Responsibilities**:
 - Access `PlantSpatialIndex` and `CreatureSpatialIndex` via `context.world()`
 - For herbivores: query `PlantSpatialIndex` for plants near each herbivore
-- If distance <= `reach + plant.radius`: transfer energy from plants
+- If distance <= `reach + plant.radius`: compute trait-mediated access, damage, and net gain
+- Apply same-niche local competition to herbivore plant-feeding gain
 - For carnivores: use `CreatureSpatialIndex` to find prey within `engage_distance`
 - Manage pursuit state via `PursuitComponent` (target selection, timeout, disengage)
 - Apply predation damage via `CombatComponent::attack_power` scaled by `Tuning::predation_damage_scale`
@@ -542,6 +597,7 @@ std::string_view name() const override;
 - Apply attack cooldowns via `CombatComponent::attack_timer`
 - Clear stale `ThreatComponent` markers from invalid attackers each tick
 - Update `MemoryComponent::last_feed_bearing` and `ticks_since_feed` on successful feeds
+- Update passive `EcologySignatureComponent` on successful herbivore feeds
 - Emit feeding telemetry via `TelemetrySystem` when available
 
 **Decision Integration**:
@@ -555,12 +611,23 @@ std::string_view name() const override;
 - Carnivore: `TransformComponent`, `MetabolismComponent`, `FeedingIntent`, `DietComponent`, `CombatComponent`, `PursuitComponent`
 - Prey: `TransformComponent`, `MetabolismComponent`, `HealthComponent`
 - Optional: `MemoryComponent`, `HeadingComponent`, `GenomeHandleComponent`, `ThreatComponent`
+- Herbivore ecology: `EcologicalTraitComponent`, `EcologySignatureComponent`
 
 **Data Flow**:
-- Reads: `PlantSpatialIndex`, `CreatureSpatialIndex`, positions, plant energy, prey energy/health, feeding intent, diet type, `DecisionSnapshot`, `CombatComponent`, `PursuitComponent`
-- Writes: `MetabolismComponent::energy`, `PlantComponent::energy`, `PlantComponent::alive`, `PlantComponent::time_since_depleted`, `HealthComponent::health`, `CombatComponent`, `PursuitComponent`, `ThreatComponent`, `MemoryComponent`
+- Reads: `PlantSpatialIndex`, `CreatureSpatialIndex`, `PlantSpeciesRegistry`, positions, plant energy, prey energy/health, feeding intent, diet type, `DecisionSnapshot`, `EcologicalTraitComponent`, `CombatComponent`, `PursuitComponent`
+- Writes: `MetabolismComponent::energy`, `PlantComponent::energy`, `PlantComponent::alive`, `PlantComponent::time_since_depleted`, `HealthComponent::health`, `EcologySignatureComponent`, `CombatComponent`, `PursuitComponent`, `ThreatComponent`, `MemoryComponent`
 
-**Performance**: O(H x P_avg + C x N) where H = herbivores, C = carnivores, N = prey candidates.
+**Trait-Mediated Herbivore Feeding**:
+- Access is a sigmoid of reach, bite force, detox, water mobility, and gut compatibility.
+- Gross gain is scaled by species `energy_density`, `digestibility`, access, and creature `gut_efficiency`.
+- Toxicity, thorns, and hardness are soft penalties; weak creatures can still attempt risky resources.
+- Local competition is `sum(similarity * spatial_kernel)` over nearby creatures and scales net gain by `1 / (1 + alpha * pressure)`.
+
+**FeedingStatistics Ecology Fields**:
+- Tick-level totals: `ecology_access_sum_last_tick`, `ecology_competition_sum_last_tick`, `toxin_damage_last_tick`, `thorn_damage_last_tick`, `ecology_feeding_events_last_tick`.
+- Per-resource arrays indexed by plant species id: consumed energy, access sum, toxin damage, competition pressure sum, and feeding event counts.
+
+**Performance**: O(H x (P_avg + N_local) + C x N) where H = herbivores, P_avg = nearby plant candidates, N_local = nearby creature candidates for same-niche pressure, C = carnivores, and N = prey candidates. All queries use spatial indexes; the feeding loop performs no heap allocations.
 
 ## Components
 
@@ -791,7 +858,8 @@ struct CarnivoreTag {};
 **Contract**: Indexes rebuilt each tick from current entity state.
 
 **Data Flow**:
-- `DerivedStateRefreshSystem` (Accounting stage) rebuilds `PlantSpatialIndex` and `CreatureSpatialIndex` each tick via `context.world()`
+- **Primary rebuild**: `DerivedStateRefreshSystem` (RefreshDerivedState phase) rebuilds `PlantSpatialIndex` and `CreatureSpatialIndex` each tick via `context.world()`. This occurs before `VisionSystem` and all `ResolveEcology` systems (feeding, reproduction), ensuring ecology-critical spatial queries see current entity positions.
+- **Secondary rebuild**: `DerivedStateRefreshSystem` (Accounting phase, `SpatialAndPopulation` mode) updates indexes again for population summaries, HUD stats, and telemetry. This is not ecology-critical.
 - Indexes store entity IDs, queries positions and components from registry
 - `PlantSpatialIndex` filters to alive plants; `CreatureSpatialIndex` filters to entities with positive energy
 
@@ -815,7 +883,7 @@ These adapters decouple phenotype and brain systems from concrete environment ty
 - **SoilVolume::diffuse()**: O(WxHxD) - 6-neighbor stencil
 - **PlantGrowthSystem::tick()**: O(N) where N = plant count
 - **PlantSeedingSystem::tick()**: O(N) with occasional spawns
-- **FeedingSystem::tick()**: O(H x P_avg + C x N) where H = herbivores, C = carnivores, N = prey candidates
+- **FeedingSystem::tick()**: O(H x (P_avg + N_local) + C x N) where local candidates come from spatial indexes
 
 ### Space Complexity
 
