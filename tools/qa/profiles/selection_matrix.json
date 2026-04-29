@@ -1,0 +1,28 @@
+{
+  "name": "selection_matrix",
+  "description": "Replicated Active-vs-Shadow ecological selection matrix across default, density, toxic, thorn, and shoreline worlds.",
+  "command": "PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry selection-matrix --steps 10000 --seeds 3 --worlds default high_density toxic thorn shoreline",
+  "env": {
+    "EVOL_SELECTION_MIN_AGE": "8",
+    "EVOL_SELECTION_MIN_FEEDING_EVENTS": "2",
+    "EVOL_SELECTION_OFFSPRING_CREDIT_AGE": "8",
+    "SIM_TELEMETRY_PROFILE": "sampled",
+    "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE": "0.10",
+    "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE": "0.10",
+    "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE": "0.04",
+    "SIM_TELEMETRY_BRAIN_SAMPLE_RATE": "0.02",
+    "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS": "30"
+  },
+  "acceptance": {
+    "dominant_founder_share_max": 0.35,
+    "resource_entropy_loss_max": 0.15,
+    "active_trait_clusters_min": 2,
+    "trait_cluster_loss_max": 2,
+    "positive_covariance_lift_fraction_min": 0.30,
+    "selection_multiplier_mean": [0.9, 1.1],
+    "selection_multiplier_p05_min": 0.75,
+    "selection_multiplier_p95_max": 1.35,
+    "population_ratio_min": 0.75,
+    "lineage_persistence_ratio_min": 0.55
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "active_shadow",
+  "description": "Paired shadow/active ecological selection comparison. Shadow should prove signal first; this profile checks that active remains bounded and does not collapse diversity.",
+  "command": "PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry active-shadow --steps 2400 --min-covariance-lift 0.0",
+  "env": {
+    "EVOL_SELECTION_MIN_AGE": "8",
+    "EVOL_SELECTION_MIN_FEEDING_EVENTS": "2",
+    "EVOL_SELECTION_OFFSPRING_CREDIT_AGE": "8",
+    "SIM_TELEMETRY_PROFILE": "sampled",
+    "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE": "0.10",
+    "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE": "0.10",
+    "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE": "0.04",
+    "SIM_TELEMETRY_BRAIN_SAMPLE_RATE": "0.02",
+    "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS": "30"
+  },
+  "acceptance": {
+    "selection_multiplier_mean": [0.9, 1.1],
+    "selection_multiplier_p05_min": 0.65,
+    "selection_multiplier_p95_max": 1.45,
+    "dominant_founder_share_max": 0.6,
+    "resource_entropy_normalized_min": 0.35,
+    "active_resource_buckets_min": 5,
+    "active_trait_clusters_min": 3,
+    "trait_environment_covariance_lift_min": 0.0
+  }
+}

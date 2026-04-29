@@ -8,8 +8,8 @@ from pathlib import Path
 if __package__ is None or __package__ == "":
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from telemetry.common import ensure_out_dir, load_species_rollups, save_summary_json
-from telemetry.species import analyze_species
+from evolution_telemetry.common import ensure_out_dir, load_species_rollups, save_summary_json
+from evolution_telemetry.species import analyze_species
 
 
 def main() -> int:

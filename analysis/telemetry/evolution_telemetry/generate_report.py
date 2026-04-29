@@ -11,16 +11,16 @@ import pandas as pd
 if __package__ is None or __package__ == "":
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from telemetry.common import (
+from evolution_telemetry.common import (
     ensure_out_dir,
     load_metrics,
     load_species_rollups,
     maybe_load_events,
     save_summary_json,
 )
-from telemetry.energy import analyze_energy
-from telemetry.population import analyze_population
-from telemetry.species import analyze_species
+from evolution_telemetry.energy import analyze_energy
+from evolution_telemetry.population import analyze_population
+from evolution_telemetry.species import analyze_species
 
 
 def _render_section(title: str, charts: list[str], chart_root: str) -> str:

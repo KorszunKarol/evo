@@ -10,8 +10,8 @@ import pandas as pd
 if __package__ is None or __package__ == "":
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from telemetry.common import ensure_out_dir, load_metrics, maybe_load_events, save_summary_json
-from telemetry.energy import analyze_energy
+from evolution_telemetry.common import ensure_out_dir, load_metrics, maybe_load_events, save_summary_json
+from evolution_telemetry.energy import analyze_energy
 
 
 def main() -> int:

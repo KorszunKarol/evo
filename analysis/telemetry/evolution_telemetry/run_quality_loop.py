@@ -96,6 +96,8 @@ def _write_report_md(path: Path, payload: dict[str, Any]) -> None:
     lines.append("- `*/sim.log`")
     lines.append("- `*/invariants.json`")
     lines.append("- `*/quality_proxies.json`")
+    lines.append("- `*/ecology_atlas.json`")
+    lines.append("- `*/ecology_atlas.md`")
     lines.append("- `*/perf_summary.json`")
     lines.append("- `*/report/index.html`")
     lines.append("")
@@ -111,6 +113,10 @@ def _build_sim_app(build_dir: Path, target: str, log_path: Path) -> int:
 def _run_tracy_export(trace_file: Path, out_dir: Path, log_path: Path) -> int:
     cmd = ["./tools/tracy_export.sh", str(trace_file), str(out_dir)]
     return _run(cmd, log_path=log_path)
+
+
+def _module_cmd(command: str) -> list[str]:
+    return [sys.executable, "-m", "evolution_telemetry", command]
 
 
 def _make_perf_summary(run_name: str,
@@ -237,8 +243,7 @@ def main() -> int:
             report_log = run_dir / "report_generation.log"
             report_dir = run_dir / "report"
             report_cmd = [
-                "python3",
-                "scripts/telemetry/generate_report.py",
+                *_module_cmd("generate-report"),
                 "--telemetry-dir",
                 str(run_dir),
                 "--out-dir",
@@ -258,8 +263,7 @@ def main() -> int:
             invariants_json = run_dir / "invariants.json"
             proxy_json = run_dir / "quality_proxies.json"
             inv_cmd = [
-                "python3",
-                "scripts/telemetry/check_invariants.py",
+                *_module_cmd("check-invariants"),
                 "--telemetry-dir",
                 str(run_dir),
                 "--preset",
@@ -282,6 +286,21 @@ def main() -> int:
             ]
             inv_rc = _run(inv_cmd, log_path=run_dir / "invariants.log")
 
+            atlas_json = run_dir / "ecology_atlas.json"
+            atlas_md = run_dir / "ecology_atlas.md"
+            atlas_cmd = [
+                *_module_cmd("ecology-atlas"),
+                "--telemetry-dir",
+                str(run_dir),
+                "--run-id",
+                run_name,
+                "--out-json",
+                str(atlas_json),
+                "--out-md",
+                str(atlas_md),
+            ]
+            atlas_rc = _run(atlas_cmd, log_path=run_dir / "ecology_atlas.log")
+
             perf_summary = _make_perf_summary(run_name, wall_time, sim_steps, perf_thresholds)
             _save_json(run_dir / "perf_summary.json", perf_summary)
 
@@ -301,7 +320,8 @@ def main() -> int:
             inv_pass = bool(inv_payload.get("passed", False))
             proxy_pass = bool(inv_payload.get("proxies", {}).get("passed", False))
             perf_pass = bool(perf_summary.get("passed", False))
-            run_pass = sim_rc == 0 and report_rc == 0 and inv_rc == 0 and inv_pass and proxy_pass and perf_pass
+            atlas_pass = atlas_rc == 0
+            run_pass = sim_rc == 0 and report_rc == 0 and inv_rc == 0 and atlas_pass and inv_pass and proxy_pass and perf_pass
 
             run_result = {
                 "name": run_name,
@@ -310,10 +330,12 @@ def main() -> int:
                 "sim_exit_code": sim_rc,
                 "report_exit_code": report_rc,
                 "invariants_exit_code": inv_rc,
+                "ecology_atlas_exit_code": atlas_rc,
                 "tracy_exit_code": tracy_rc if args.with_tracy else None,
                 "tracy_exported": tracy_done,
                 "invariants_passed": inv_pass,
                 "proxies_passed": proxy_pass,
+                "ecology_atlas_passed": atlas_pass,
                 "perf_passed": perf_pass,
                 "passed": run_pass,
                 "wall_time_s": wall_time,
@@ -323,6 +345,7 @@ def main() -> int:
                     "sim_log": str((run_dir / "sim.log").relative_to(out_dir)),
                     "invariants": str((run_dir / "invariants.json").relative_to(out_dir)),
                     "proxies": str((run_dir / "quality_proxies.json").relative_to(out_dir)),
+                    "ecology_atlas": str((run_dir / "ecology_atlas.json").relative_to(out_dir)),
                     "perf": str((run_dir / "perf_summary.json").relative_to(out_dir)),
                 },
             }
@@ -338,8 +361,7 @@ def main() -> int:
 
     matrix_rc = _run(
         [
-            "python3",
-            "scripts/telemetry/summarize_matrix.py",
+            *_module_cmd("summarize-matrix"),
             "--matrix-dir",
             str(out_dir),
             "--out-json",

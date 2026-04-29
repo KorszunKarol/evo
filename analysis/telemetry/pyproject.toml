@@ -1,0 +1,14 @@
+[project]
+name = "evolution-telemetry"
+version = "0.1.0"
+description = "Telemetry analysis and quality gates for the evolution sandbox."
+requires-python = ">=3.10"
+dependencies = [
+  "matplotlib",
+  "numpy",
+  "pandas",
+  "seaborn",
+]
+
+[project.scripts]
+evolution-telemetry = "evolution_telemetry.__main__:main"

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
 import sys
@@ -13,7 +15,7 @@ import pandas as pd
 if __package__ is None or __package__ == "":
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from telemetry.common import load_metrics, load_species_rollups, maybe_load_events
+from evolution_telemetry.common import load_metrics, load_species_rollups, maybe_load_events, resolve_database_path
 
 
 @dataclass
@@ -52,6 +54,143 @@ def _compute_species_entropy(species_rollups: pd.DataFrame) -> tuple[float, int]
     if not entropies:
         return 0.0, 0
     return float(np.mean(entropies)), len(entropies)
+
+
+def _entropy_from_weights(weights: np.ndarray, available_count: int | None = None) -> tuple[float, float, int]:
+    clean = np.asarray(weights, dtype=float)
+    clean = clean[np.isfinite(clean) & (clean > 0.0)]
+    active = int(clean.size)
+    if active == 0:
+        return 0.0, 0.0, 0
+    probabilities = clean / float(np.sum(clean))
+    entropy = float(-np.sum(probabilities * np.log(probabilities)))
+    denom_count = int(available_count or active)
+    normalized = entropy / math.log(max(2, denom_count))
+    return entropy, float(min(1.0, normalized)), active
+
+
+def _trait_cluster_label(traits: dict) -> str:
+    def bit(name: str, threshold: float) -> str:
+        try:
+            return "1" if float(traits.get(name, 0.0)) >= threshold else "0"
+        except (TypeError, ValueError):
+            return "0"
+
+    return "".join(
+        [
+            bit("reach", 1.25),
+            bit("bite_force", 1.0),
+            bit("detox_capacity", 0.7),
+            bit("armor", 0.25),
+            bit("water_mobility", 0.7),
+            bit("gut_efficiency", 1.0),
+        ]
+    )
+
+
+def _compute_biodiversity_proxies(args: argparse.Namespace) -> dict:
+    db_path = resolve_database_path(args.telemetry_dir, args.preset)
+    db_size_mb = db_path.stat().st_size / (1024.0 * 1024.0)
+
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        feeding = pd.read_sql_query(
+            """
+            SELECT payload_json
+            FROM events
+            WHERE type = 'feeding_event'
+              AND CAST(json_extract(payload_json, '$.is_carnivore') AS INTEGER) = 0
+            """,
+            conn,
+        )
+        available_resource_count = int(
+            conn.execute(
+                "SELECT COUNT(DISTINCT species_id) FROM entity_snapshots WHERE kind = 'plant'"
+            ).fetchone()[0]
+            or 0
+        )
+        latest_tick_row = conn.execute(
+            "SELECT MAX(tick) FROM entity_snapshots WHERE kind = 'creature'"
+        ).fetchone()
+        latest_tick = int(latest_tick_row[0]) if latest_tick_row is not None and latest_tick_row[0] is not None else -1
+        snapshots = pd.read_sql_query(
+            "SELECT payload_json FROM entity_snapshots WHERE kind = 'creature' AND tick = ?",
+            conn,
+            params=(latest_tick,),
+        )
+    finally:
+        conn.close()
+
+    resource_energy: dict[int, float] = {}
+    competition_values: list[float] = []
+    toxin_damage = 0.0
+    thorn_damage = 0.0
+    feeding_events_total = 0
+    if not feeding.empty:
+        for payload_text in feeding["payload_json"]:
+            try:
+                payload = json.loads(payload_text or "{}")
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            feeding_events_total += 1
+            try:
+                species_id = int(payload.get("plant_species_id", 0))
+                energy = max(0.0, float(payload.get("energy_transferred", 0.0)))
+                competition_values.append(max(0.0, float(payload.get("local_competition_pressure", 0.0))))
+                toxin_damage += max(0.0, float(payload.get("toxin_damage", 0.0)))
+                thorn_damage += max(0.0, float(payload.get("thorn_damage", 0.0)))
+            except (TypeError, ValueError):
+                continue
+            resource_energy[species_id] = resource_energy.get(species_id, 0.0) + energy
+
+    resource_entropy, resource_entropy_normalized, active_resource_buckets = _entropy_from_weights(
+        np.asarray(list(resource_energy.values()), dtype=float),
+        available_count=max(available_resource_count, len(resource_energy), 1),
+    )
+    total_resource_energy = float(sum(resource_energy.values()))
+    competition_array = np.asarray(competition_values, dtype=float)
+    competition_mean = float(np.mean(competition_array)) if competition_array.size else 0.0
+    competition_p95 = float(np.percentile(competition_array, 95)) if competition_array.size else 0.0
+
+    cluster_counts: dict[str, int] = {}
+    trait_snapshot_count = 0
+    if not snapshots.empty:
+        for payload_text in snapshots["payload_json"]:
+            try:
+                payload = json.loads(payload_text or "{}")
+            except json.JSONDecodeError:
+                continue
+            traits = payload.get("ecology_traits") if isinstance(payload, dict) else None
+            if not isinstance(traits, dict):
+                continue
+            trait_snapshot_count += 1
+            label = _trait_cluster_label(traits)
+            cluster_counts[label] = cluster_counts.get(label, 0) + 1
+
+    _, trait_cluster_entropy_normalized, active_trait_clusters = _entropy_from_weights(
+        np.asarray(list(cluster_counts.values()), dtype=float),
+        available_count=max(len(cluster_counts), 1),
+    )
+
+    return {
+        "telemetry_db_size_mb": db_size_mb,
+        "feeding_events_total": feeding_events_total,
+        "total_resource_energy": total_resource_energy,
+        "resource_usage_entropy": resource_entropy,
+        "resource_usage_entropy_normalized": resource_entropy_normalized,
+        "active_resource_buckets": active_resource_buckets,
+        "available_resource_buckets": available_resource_count,
+        "competition_pressure_mean": competition_mean,
+        "competition_pressure_p95": competition_p95,
+        "toxin_damage_per_energy": toxin_damage / max(total_resource_energy, 1e-9),
+        "thorn_damage_per_energy": thorn_damage / max(total_resource_energy, 1e-9),
+        "trait_snapshot_count": trait_snapshot_count,
+        "active_ecological_trait_clusters": active_trait_clusters,
+        "ecological_trait_cluster_entropy_normalized": trait_cluster_entropy_normalized,
+    }
 
 
 def _load_proxy_thresholds(path: Path | None) -> dict:
@@ -116,6 +255,28 @@ def _compute_quality_proxies(args: argparse.Namespace,
         "movement_events_total": movement_events_total,
         "movement_signal_rate": movement_signal_rate,
     }
+    try:
+        proxies.update(_compute_biodiversity_proxies(args))
+    except Exception as exc:
+        proxies.update(
+            {
+                "biodiversity_proxy_error": str(exc),
+                "telemetry_db_size_mb": 0.0,
+                "feeding_events_total": 0,
+                "total_resource_energy": 0.0,
+                "resource_usage_entropy": 0.0,
+                "resource_usage_entropy_normalized": 0.0,
+                "active_resource_buckets": 0,
+                "available_resource_buckets": 0,
+                "competition_pressure_mean": 0.0,
+                "competition_pressure_p95": 0.0,
+                "toxin_damage_per_energy": 0.0,
+                "thorn_damage_per_energy": 0.0,
+                "trait_snapshot_count": 0,
+                "active_ecological_trait_clusters": 0,
+                "ecological_trait_cluster_entropy_normalized": 0.0,
+            }
+        )
 
     checks: list[dict] = []
     near_extinction_max = float(thresholds.get("near_extinction_fraction_max", 1.0))
@@ -159,6 +320,66 @@ def _compute_quality_proxies(args: argparse.Namespace,
             "name": "movement_signal_rate_min",
             "passed": True,
             "details": f"skipped (samples={movement_events_total}, required={min_events_for_motion})",
+        })
+
+    min_resource_events = int(thresholds.get("min_resource_events_for_gate", 20))
+    feeding_events_total = int(proxies.get("feeding_events_total", 0))
+    if feeding_events_total >= min_resource_events:
+        resource_bucket_min = int(thresholds.get("active_resource_buckets_min", 0))
+        checks.append({
+            "name": "active_resource_buckets_min",
+            "passed": int(proxies.get("active_resource_buckets", 0)) >= resource_bucket_min,
+            "details": (
+                f"value={int(proxies.get('active_resource_buckets', 0))}, "
+                f"limit>={resource_bucket_min}, samples={feeding_events_total}"
+            ),
+        })
+
+        resource_entropy_min = float(thresholds.get("resource_usage_entropy_normalized_min", -1.0))
+        checks.append({
+            "name": "resource_usage_entropy_normalized_min",
+            "passed": float(proxies.get("resource_usage_entropy_normalized", 0.0)) >= resource_entropy_min,
+            "details": (
+                f"value={float(proxies.get('resource_usage_entropy_normalized', 0.0)):.3f}, "
+                f"limit>={resource_entropy_min:.3f}, samples={feeding_events_total}"
+            ),
+        })
+    else:
+        checks.append({
+            "name": "resource_usage_gates",
+            "passed": True,
+            "details": f"skipped (feeding_events={feeding_events_total}, required={min_resource_events})",
+        })
+
+    min_trait_snapshots = int(thresholds.get("min_trait_snapshots_for_gate", 5))
+    trait_snapshot_count = int(proxies.get("trait_snapshot_count", 0))
+    if trait_snapshot_count >= min_trait_snapshots:
+        trait_cluster_min = int(thresholds.get("active_ecological_trait_clusters_min", 0))
+        checks.append({
+            "name": "active_ecological_trait_clusters_min",
+            "passed": int(proxies.get("active_ecological_trait_clusters", 0)) >= trait_cluster_min,
+            "details": (
+                f"value={int(proxies.get('active_ecological_trait_clusters', 0))}, "
+                f"limit>={trait_cluster_min}, samples={trait_snapshot_count}"
+            ),
+        })
+    else:
+        checks.append({
+            "name": "ecological_trait_cluster_gate",
+            "passed": True,
+            "details": f"skipped (snapshots={trait_snapshot_count}, required={min_trait_snapshots})",
+        })
+
+    db_size_max = thresholds.get("telemetry_db_size_mb_max")
+    if db_size_max is not None:
+        db_size_max_float = float(db_size_max)
+        checks.append({
+            "name": "telemetry_db_size_mb_max",
+            "passed": float(proxies.get("telemetry_db_size_mb", 0.0)) <= db_size_max_float,
+            "details": (
+                f"value={float(proxies.get('telemetry_db_size_mb', 0.0)):.2f}MB, "
+                f"limit<={db_size_max_float:.2f}MB"
+            ),
         })
 
     return proxies, checks

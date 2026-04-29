@@ -1,0 +1,26 @@
+{
+  "name": "shadow_prediction",
+  "description": "Shadow-mode ecological selection validation profile for rechecking the active-by-default pressure signal.",
+  "command": "PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry shadow-prediction --run-id shadow_prediction --steps 2400 --min-samples 20 --min-corr-lift 0.02",
+  "env": {
+    "EVOL_SELECTION_MODE": "shadow",
+    "EVOL_SELECTION_MIN_AGE": "8",
+    "EVOL_SELECTION_MIN_FEEDING_EVENTS": "2",
+    "EVOL_SELECTION_OFFSPRING_CREDIT_AGE": "8",
+    "SIM_TELEMETRY_PROFILE": "sampled",
+    "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE": "0.10",
+    "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE": "0.10",
+    "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE": "0.04",
+    "SIM_TELEMETRY_BRAIN_SAMPLE_RATE": "0.02",
+    "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS": "30"
+  },
+  "acceptance": {
+    "min_samples": 20,
+    "min_corr_lift_vs_shuffle_mean": 0.02,
+    "required": [
+      "future reproduction or survival-credit signal exists",
+      "ecological score has nonzero variance",
+      "early ecological score beats shuffled future reproduction baseline"
+    ]
+  }
+}

@@ -184,11 +184,16 @@ previous_chats/
 # Runtime and telemetry outputs
 output/
 output.csv
+experiments/
 *.pid
 *_pid.txt
 trace.tracy
 *.tracy
 
+# Generated documentation bundles
+documentation/documentation_bundle.md
+
 # AI planning scratch space
 .codex
 .sisyphus/
+.local/

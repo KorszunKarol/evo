@@ -1,0 +1,65 @@
+{
+  "name": "competition_ablation",
+  "description": "Same scenario with niche competition enabled and disabled for biodiversity comparison.",
+  "build_target": "sim_app",
+  "rolling_window_sec": 20.0,
+  "proxy_thresholds": {
+    "near_extinction_fraction_max": 0.8,
+    "population_volatility_max": 2.0,
+    "event_drop_rate_max": 0.95,
+    "min_resource_events_for_gate": 50,
+    "active_resource_buckets_min": 2,
+    "resource_usage_entropy_normalized_min": 0.2,
+    "min_trait_snapshots_for_gate": 8,
+    "active_ecological_trait_clusters_min": 1,
+    "telemetry_db_size_mb_max": 160.0
+  },
+  "perf_thresholds": {
+    "min_ticks_per_sec": 25.0,
+    "max_wall_time_s": 600.0
+  },
+  "runs": [
+    {
+      "name": "competition_on",
+      "sim_preset": "stability_high_density",
+      "sim_steps": 1200,
+      "invariants": {
+        "min_pop": 40,
+        "max_pop": 2600,
+        "min_pop_compliance": 0.7,
+        "max_drop_rate": 0.95
+      },
+      "env": {
+        "EVOL_NICHE_COMPETITION_ALPHA": "0.08",
+        "SIM_TELEMETRY_PROFILE": "sampled",
+        "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE": "0.08",
+        "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE": "0.02",
+        "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE": "0.02",
+        "SIM_TELEMETRY_BRAIN_SAMPLE_RATE": "0.01",
+        "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD": "0.9",
+        "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD": "0.2"
+      }
+    },
+    {
+      "name": "competition_off",
+      "sim_preset": "stability_high_density",
+      "sim_steps": 1200,
+      "invariants": {
+        "min_pop": 40,
+        "max_pop": 2600,
+        "min_pop_compliance": 0.7,
+        "max_drop_rate": 0.95
+      },
+      "env": {
+        "EVOL_NICHE_COMPETITION_ALPHA": "0.0",
+        "SIM_TELEMETRY_PROFILE": "sampled",
+        "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE": "0.08",
+        "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE": "0.02",
+        "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE": "0.02",
+        "SIM_TELEMETRY_BRAIN_SAMPLE_RATE": "0.01",
+        "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD": "0.9",
+        "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD": "0.2"
+      }
+    }
+  ]
+}
