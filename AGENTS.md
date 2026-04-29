@@ -262,6 +262,57 @@ Examples:
 
 If a check cannot be run, state that clearly and explain the residual risk.
 
+## Worktrees and Git Hygiene
+
+This repository is expected to use multiple Git worktrees for parallel product lanes:
+
+- `/home/karolito/evolution-sim` on `work/sim` for simulation, ecology, telemetry, determinism, scenarios, and core C++ performance work
+- `/home/karolito/evolution-graphics` on `work/graphics` for Godot, rendering, camera, UI, overlays, inspection tools, and viewer polish
+- `/home/karolito/evolution` on `cleanup/tooling-architecture` or `dev` as the integration/reference checkout unless the user says otherwise
+
+Treat worktrees as separate checkouts of the same repository, not as independent copies. Commits made in one worktree are visible to the others through the shared Git object database, but each worktree has its own checked-out branch and working directory.
+
+At the start of any non-trivial task, check:
+
+- `pwd`
+- `git branch --show-current`
+- `git status --short`
+
+Use the worktree whose branch matches the work:
+
+- Simulation changes should happen in `/home/karolito/evolution-sim` on `work/sim`.
+- Graphics/viewer changes should happen in `/home/karolito/evolution-graphics` on `work/graphics`.
+- Cross-cutting integration, release preparation, and final merges should happen through `dev`.
+
+Keep Git history understandable:
+
+- prefer small, coherent commits grouped by subsystem or contract
+- do not leave large mixed dirty states unless the user explicitly asks for a throwaway exploration
+- do not commit local editor caches, downloaded binaries, build outputs, telemetry DBs, generated docs bundles, or runtime output directories
+- if a generated/local artifact appears in `git status`, add or update `.gitignore` instead of committing it, unless the artifact is intentionally part of the product
+- never run destructive cleanup commands like `git reset --hard`, `git clean -fd`, or branch deletion unless the user explicitly asks and the target has been inspected
+- when the worktree is already dirty, assume the changes may belong to the user or another agent; inspect and preserve them rather than reverting
+
+Shared contracts require extra care because they affect both worktrees:
+
+- `sim/include/evolution/sim_api/`
+- `sim/src/sim_api/`
+- `game/addons/evolution_sim/evolution_sim.gdextension`
+- `CMakeLists.txt`
+- `CMakePresets.json`
+- scenario registry/resolution files
+- render snapshot and command data contracts
+
+When changing these shared contracts, update or at least test both sides when feasible: core simulation tests plus the Godot extension build or viewer smoke path.
+
+Recommended integration flow:
+
+1. commit simulation work on `work/sim`
+2. commit graphics work on `work/graphics`
+3. merge both branches into `dev`
+4. run the relevant build, tests, telemetry checks, and viewer smoke checks from `dev`
+5. merge `dev` to `master` only when the integrated state is intentionally releasable
+
 ## Change Management
 
 Prefer incremental, reviewable changes, but do not let reviewability become an excuse for preserving slow architecture.
