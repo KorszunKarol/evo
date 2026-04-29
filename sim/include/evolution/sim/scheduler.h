@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -39,6 +40,20 @@ public:
     virtual std::string_view name() const = 0;
 };
 
+enum class CadenceMode {
+    EveryTick,
+    FixedIntervalTicks,
+    StaggeredEntityBuckets,
+};
+
+struct SystemTimingPolicy {
+    CadenceMode mode{CadenceMode::EveryTick};
+    std::uint32_t interval_ticks{1};
+    std::uint32_t phase_offset{0};
+    bool accumulate_dt{true};
+    double max_effective_dt_s{0.25};
+};
+
 ///
 /// @brief Manages ordered execution of registered systems.
 ///
@@ -66,6 +81,10 @@ public:
     ///
     void add_system(SystemStage stage, std::unique_ptr<ISystem> system);
 
+    void add_system(SystemStage stage,
+                    std::unique_ptr<ISystem> system,
+                    SystemTimingPolicy policy);
+
     ///
     /// @brief Invokes all registered systems using the supplied context.
     ///
@@ -76,8 +95,15 @@ public:
     void tick_systems(SimulationContext& context);
 
 private:
+    struct ScheduledSystem {
+        std::unique_ptr<ISystem> system{};
+        SystemTimingPolicy policy{};
+        bool has_run{false};
+        std::size_t last_run_tick{0};
+    };
+
     /// @brief Systems grouped by stage; each stage preserves insertion order.
-    std::array<std::vector<std::unique_ptr<ISystem>>, static_cast<std::size_t>(FramePhase::Count)>
+    std::array<std::vector<ScheduledSystem>, static_cast<std::size_t>(FramePhase::Count)>
         staged_systems_{};
 };
 

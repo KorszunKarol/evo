@@ -6,6 +6,7 @@
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/frame_command_buffer.h"
+#include "evolution/sim/motor_system.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/simulation_world.h"
 
@@ -16,6 +17,7 @@ namespace {
 entt::entity spawn_predator(entt::registry& registry, const Vec3& pos) {
     const entt::entity e = registry.create();
     registry.emplace<TransformComponent>(e, TransformComponent{pos});
+    registry.emplace<KinematicsComponent>(e, KinematicsComponent{});
     registry.emplace<MetabolismComponent>(e, MetabolismComponent{.energy = 40.0, .max_energy = 100.0, .basal_rate = 1.0});
     registry.emplace<FeedingIntent>(e, FeedingIntent{.request_eat = true, .reach = 1.6, .rate = 20.0});
     registry.emplace<DietComponent>(e, DietComponent{DietType::Carnivore});
@@ -122,4 +124,30 @@ TEST(AdvancedPredation, CarnivoreDoesNotAttackCarnivore) {
 
     const auto& other_health = registry.try_get<HealthComponent>(other_carnivore);
     EXPECT_EQ(other_health, nullptr);
+}
+
+TEST(AdvancedPredation, ScaffoldedPursuitPropagatesAttackIntent) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+    const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+    const entt::entity prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 20.0);
+    registry.get<PursuitComponent>(predator).target_entity = prey;
+
+    refresh_spatial_state(registry, &world);
+
+    MotorSystem motor{35.0, 90.0, 0.0};
+    FeedingSystem feeding;
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+
+    motor.tick(context);
+    feeding.tick(context);
+
+    const auto& prey_health = registry.get<HealthComponent>(prey);
+    const auto& combat = registry.get<CombatComponent>(predator);
+
+    EXPECT_TRUE(context.decisions().try_get(predator)->attack);
+    EXPECT_LT(prey_health.health, 20.0);
+    EXPECT_GT(combat.attack_timer, 0.0);
 }

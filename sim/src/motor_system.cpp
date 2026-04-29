@@ -3,183 +3,639 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
+#include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
 
 namespace {
 
-[[nodiscard]] double EstimateOnGround(const TransformComponent& transform) noexcept {
-    return (transform.position.y < 0.1) ? 1.0 : 0.0;
+constexpr double kPi = 3.14159265358979323846;
+
+[[nodiscard]] double
+EstimateOnGround(const TransformComponent &transform) noexcept {
+  return (transform.position.y < 0.1) ? 1.0 : 0.0;
 }
 
 [[nodiscard]] double ClampEnergy(double value, double max_value) noexcept {
-    return std::clamp(value, 0.0, max_value);
+  return std::clamp(value, 0.0, max_value);
 }
 
-[[nodiscard]] double planar_length_sq(const Vec3& v) noexcept {
-    return v.x * v.x + v.z * v.z;
+[[nodiscard]] double planar_length_sq(const Vec3 &v) noexcept {
+  return v.x * v.x + v.z * v.z;
 }
 
-}  // namespace
+[[nodiscard]] double clamp01(double value) noexcept {
+  return std::clamp(value, 0.0, 1.0);
+}
 
-MotorSystem::MotorSystem(double impulse_scale, double jump_impulse, double brain_blend) noexcept
-    : impulse_scale_(impulse_scale), jump_impulse_(jump_impulse), brain_blend_(std::clamp(brain_blend, 0.0, 1.0)) {}
+[[nodiscard]] Vec3 normalize_xz(const Vec3 &v, const Vec3 &fallback = Vec3{
+                                                   1.0, 0.0, 0.0}) noexcept {
+  const double len_sq = v.x * v.x + v.z * v.z;
+  if (len_sq <= 1e-12 || !std::isfinite(len_sq)) {
+    return fallback;
+  }
+  const double inv_len = 1.0 / std::sqrt(len_sq);
+  return Vec3{v.x * inv_len, 0.0, v.z * inv_len};
+}
 
-void MotorSystem::tick(SimulationContext& context) {
-    auto& registry = context.registry();
-    auto& world = context.world();
-    auto& decisions = context.decisions();
-    auto view = registry.view<KinematicsComponent,
-                               MetabolismComponent,
-                               TransformComponent>();
+[[nodiscard]] Vec3 rotate_xz(const Vec3 &forward, double angle) noexcept {
+  const double c = std::cos(angle);
+  const double s = std::sin(angle);
+  return normalize_xz(
+      Vec3{forward.x * c - forward.z * s, 0.0, forward.x * s + forward.z * c},
+      forward);
+}
 
-    for (auto entity : view) {
-        auto& kinematics = view.get<KinematicsComponent>(entity);
-        auto& metabolism = view.get<MetabolismComponent>(entity);
-        const auto& transform = view.get<TransformComponent>(entity);
+[[nodiscard]] double dot_xz(const Vec3 &a, const Vec3 &b) noexcept {
+  return a.x * b.x + a.z * b.z;
+}
 
-        const auto* decision = decisions.try_get(entity);
-        double impulse_x = decision ? decision->impulse_x : 0.0;
-        double impulse_z = decision ? decision->impulse_z : 0.0;
-        bool want_jump = decision ? decision->jump : false;
-        bool want_eat = decision ? decision->eat : false;
-        bool want_attack = decision ? decision->attack : false;
+[[nodiscard]] double signed_alignment_to_bearing(const Vec3 &forward,
+                                                 const Vec3 &velocity,
+                                                 double bearing_norm) noexcept {
+  const Vec3 target =
+      rotate_xz(forward, std::clamp(bearing_norm, -1.0, 1.0) * kPi);
+  const Vec3 move_dir = normalize_xz(velocity, Vec3{0.0, 0.0, 0.0});
+  const double len_sq = move_dir.x * move_dir.x + move_dir.z * move_dir.z;
+  if (len_sq <= 1e-12) {
+    return 0.0;
+  }
+  return std::clamp(dot_xz(target, move_dir), -1.0, 1.0);
+}
 
-        if (const auto* diet = registry.try_get<DietComponent>(entity);
-            diet != nullptr && diet->type == DietType::Herbivore) {
-            // In honest mode (brain_blend == 1.0) the brain fully controls steering and eat.
-            // Skip the hardcoded foraging query — it would be blended away anyway.
-            auto* feeding = registry.try_get<FeedingIntent>(entity);
-            if (brain_blend_ < 1.0 - 1e-9 &&
-                feeding != nullptr && metabolism.energy + 1e-6 < metabolism.max_energy) {
-                if (const auto* plant_index = world.plant_spatial_index();
-                    plant_index != nullptr) {
-                    entt::entity nearest_plant = entt::null;
-                    double nearest_dist_sq = std::numeric_limits<double>::max();
-                    constexpr double kForageRadius = 96.0;
-                    plant_index->for_each_in_radius(
-                        registry,
-                        transform.position,
-                        kForageRadius,
-                        [&](entt::entity plant_entity, double dist_sq) {
-                            auto* plant = registry.try_get<PlantComponent>(plant_entity);
-                            if (plant == nullptr || !plant->alive) {
-                                return;
-                            }
-                            if (dist_sq < nearest_dist_sq) {
-                                nearest_dist_sq = dist_sq;
-                                nearest_plant = plant_entity;
-                            }
-                        });
+struct MotorWorkItem {
+  entt::entity entity{entt::null};
+  TransformComponent transform{};
+  KinematicsComponent kinematics{};
+  MetabolismComponent metabolism{};
+  DecisionSnapshot decision{};
+  bool has_decision{false};
+  bool has_diet{false};
+  DietComponent diet{};
+  bool has_feeding{false};
+  FeedingIntent feeding{};
+  bool has_pursuit{false};
+  PursuitComponent pursuit{};
+  bool has_combat{false};
+  CombatComponent combat{};
+  bool has_heading{false};
+  HeadingComponent heading{};
+  bool has_locomotion_intent{false};
+  LocomotionIntentComponent locomotion_intent{};
+  bool has_locomotion_state{false};
+  LocomotionStateComponent locomotion_state{};
+  bool has_locomotion_traits{false};
+  LocomotionTraitsComponent locomotion_traits{};
+  bool has_perception{false};
+  PerceptionSnapshot perception{};
+  bool has_genome{false};
+  GenomeHandleComponent genome{};
+  bool has_debug_actuation{false};
+};
 
-                    if (nearest_plant != entt::null) {
-                        const auto* plant_transform = registry.try_get<TransformComponent>(nearest_plant);
-                        const auto* plant = registry.try_get<PlantComponent>(nearest_plant);
-                        if (plant_transform != nullptr && plant != nullptr) {
-                            const Vec3 delta = plant_transform->position - transform.position;
-                            const double len_sq = planar_length_sq(delta);
-                            const double len = std::sqrt(std::max(0.0, len_sq));
-                            const double contact_distance = feeding->reach + plant->radius + 0.2;
-                            if (len <= contact_distance) {
-                                impulse_x = 0.0;
-                                impulse_z = 0.0;
-                                kinematics.linear_velocity.x *= 0.55;
-                                kinematics.linear_velocity.z *= 0.55;
-                            } else if (len_sq > 1e-9) {
-                                const double inv_len = 1.0 / std::sqrt(len_sq);
-                                const double forage_x = delta.x * inv_len;
-                                const double forage_z = delta.z * inv_len;
-                                const double blend = brain_blend_;
-                                impulse_x = impulse_x * blend + forage_x * (1.0 - blend);
-                                impulse_z = impulse_z * blend + forage_z * (1.0 - blend);
-                            }
-                            want_eat = true;
-                        }
-                    }
+struct MotorWorkResult {
+  entt::entity entity{entt::null};
+  Vec3 force_delta{0.0, 0.0, 0.0};
+  Vec3 linear_velocity{};
+  double energy{0.0};
+  bool apply_heading{false};
+  HeadingComponent heading{};
+  bool apply_locomotion_intent{false};
+  LocomotionIntentComponent locomotion_intent{};
+  bool apply_locomotion_state{false};
+  LocomotionStateComponent locomotion_state{};
+  bool request_eat{false};
+  bool request_attack{false};
+  bool reset_debug_actuation{false};
+  bool jumped{false};
+  double traffic_deposit{0.0};
+  ActuationData actuation{};
+};
+
+void warm_motor_component_pools(entt::registry &registry) {
+  (void)registry.storage<ActuationComponent>();
+  (void)registry.storage<CombatComponent>();
+  (void)registry.storage<DietComponent>();
+  (void)registry.storage<FeedingIntent>();
+  (void)registry.storage<GenomeHandleComponent>();
+  (void)registry.storage<HeadingComponent>();
+  (void)registry.storage<KinematicsComponent>();
+  (void)registry.storage<LocomotionIntentComponent>();
+  (void)registry.storage<LocomotionStateComponent>();
+  (void)registry.storage<LocomotionTraitsComponent>();
+  (void)registry.storage<MetabolismComponent>();
+  (void)registry.storage<PlantComponent>();
+  (void)registry.storage<PursuitComponent>();
+  (void)registry.storage<TransformComponent>();
+}
+
+[[nodiscard]] MotorWorkResult
+compute_motor_item(entt::registry &registry, const SimulationWorld &world,
+                   const MotorWorkItem &item, double fixed_dt,
+                   double impulse_scale, double jump_impulse,
+                   double brain_blend, MovementModel movement_model) {
+  MotorWorkResult result{
+      .entity = item.entity,
+      .force_delta = Vec3{0.0, 0.0, 0.0},
+      .linear_velocity = item.kinematics.linear_velocity,
+      .energy = item.metabolism.energy,
+      .actuation =
+          ActuationData{.entity_id = static_cast<std::uint32_t>(item.entity)},
+  };
+
+  double impulse_x = item.has_decision ? item.decision.impulse_x : 0.0;
+  double impulse_z = item.has_decision ? item.decision.impulse_z : 0.0;
+  double turn = item.has_decision ? item.decision.turn : 0.0;
+  double throttle = item.has_decision ? item.decision.throttle : 0.0;
+  double brake = item.has_decision ? item.decision.brake : 0.0;
+  double strafe = item.has_decision ? item.decision.strafe : 0.0;
+  double desired_speed = item.has_decision ? item.decision.desired_speed : 0.0;
+  const bool want_jump = item.has_decision ? item.decision.jump : false;
+  bool want_eat = item.has_decision ? item.decision.eat : false;
+  bool want_attack = item.has_decision ? item.decision.attack : false;
+
+  if (movement_model == MovementModel::LegacyImpulse && item.has_diet) {
+    if (item.diet.type == DietType::Herbivore) {
+      if (brain_blend < 1.0 - 1e-9 && item.has_feeding &&
+          item.metabolism.energy + 1e-6 < item.metabolism.max_energy) {
+        if (const auto *plant_index = world.plant_spatial_index();
+            plant_index != nullptr) {
+          entt::entity nearest_plant = entt::null;
+          double nearest_dist_sq = std::numeric_limits<double>::max();
+          constexpr double kForageRadius = 96.0;
+          plant_index->for_each_in_radius(
+              registry, item.transform.position, kForageRadius,
+              [&](entt::entity plant_entity, double dist_sq) {
+                const auto *plant =
+                    registry.try_get<PlantComponent>(plant_entity);
+                if (plant == nullptr || !plant->alive) {
+                  return;
                 }
-            }
-        } else if (diet != nullptr && diet->type == DietType::Carnivore) {
-            if (metabolism.energy + 1e-6 < metabolism.max_energy) {
-                if (const auto* pursuit = registry.try_get<PursuitComponent>(entity);
-                    pursuit != nullptr && pursuit->target_entity != entt::null &&
-                    registry.valid(pursuit->target_entity)) {
-                    if (const auto* combat = registry.try_get<CombatComponent>(entity)) {
-                        if (const auto* target_transform = registry.try_get<TransformComponent>(pursuit->target_entity)) {
-                            const Vec3 delta = target_transform->position - transform.position;
-                            const double len_sq = planar_length_sq(delta);
-                            const double len = std::sqrt(std::max(0.0, len_sq));
-                            const double attack_dist = std::max(0.1, combat->attack_reach);
-                            if (len <= attack_dist) {
-                                impulse_x = 0.0;
-                                impulse_z = 0.0;
-                                kinematics.linear_velocity.x *= 0.55;
-                                kinematics.linear_velocity.z *= 0.55;
-                            } else if (len_sq > 1e-9) {
-                                const double inv_len = 1.0 / std::sqrt(len_sq);
-                                const double prey_x = delta.x * inv_len;
-                                const double prey_z = delta.z * inv_len;
-                                const double blend = brain_blend_;
-                                impulse_x = impulse_x * blend + prey_x * (1.0 - blend);
-                                impulse_z = impulse_z * blend + prey_z * (1.0 - blend);
-                            }
-                            want_attack = true;
-                        }
-                    }
+                if (dist_sq < nearest_dist_sq) {
+                  nearest_dist_sq = dist_sq;
+                  nearest_plant = plant_entity;
                 }
+              });
+
+          if (nearest_plant != entt::null) {
+            const auto *plant_transform =
+                registry.try_get<TransformComponent>(nearest_plant);
+            const auto *plant = registry.try_get<PlantComponent>(nearest_plant);
+            if (plant_transform != nullptr && plant != nullptr) {
+              const Vec3 delta =
+                  plant_transform->position - item.transform.position;
+              const double len_sq = planar_length_sq(delta);
+              const double len = std::sqrt(std::max(0.0, len_sq));
+              const double contact_distance =
+                  item.feeding.reach + plant->radius + 0.2;
+              if (len <= contact_distance) {
+                impulse_x = 0.0;
+                impulse_z = 0.0;
+                result.linear_velocity.x *= 0.55;
+                result.linear_velocity.z *= 0.55;
+              } else if (len_sq > 1e-9) {
+                const double inv_len = 1.0 / std::sqrt(len_sq);
+                const double forage_x = delta.x * inv_len;
+                const double forage_z = delta.z * inv_len;
+                impulse_x =
+                    impulse_x * brain_blend + forage_x * (1.0 - brain_blend);
+                impulse_z =
+                    impulse_z * brain_blend + forage_z * (1.0 - brain_blend);
+              }
+              want_eat = true;
             }
+          }
         }
-
-        const double inverse_mass = kinematics.inverse_mass;
-        const double mass = (inverse_mass > 1e-8) ? 1.0 / inverse_mass : 0.0;
-
-        sim::Vec3 planar_force{impulse_x * impulse_scale_ * mass, 0.0,
-                               impulse_z * impulse_scale_ * mass};
-        kinematics.accumulated_force += planar_force;
-
-        bool jump_applied = false;
-        if (want_jump && EstimateOnGround(transform) > 0.5) {
-            const double jump_force = jump_impulse_ * mass;
-            kinematics.accumulated_force += sim::Vec3{0.0, jump_force, 0.0};
-            jump_applied = true;
+      }
+    } else if (item.diet.type == DietType::Carnivore &&
+               item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
+               item.has_pursuit && item.has_combat &&
+               item.pursuit.target_entity != entt::null &&
+               registry.valid(item.pursuit.target_entity)) {
+      if (const auto *target_transform = registry.try_get<TransformComponent>(
+              item.pursuit.target_entity)) {
+        const Vec3 delta = target_transform->position - item.transform.position;
+        const double len_sq = planar_length_sq(delta);
+        const double len = std::sqrt(std::max(0.0, len_sq));
+        const double attack_dist = std::max(0.1, item.combat.attack_reach);
+        if (len <= attack_dist) {
+          impulse_x = 0.0;
+          impulse_z = 0.0;
+          result.linear_velocity.x *= 0.55;
+          result.linear_velocity.z *= 0.55;
+        } else if (len_sq > 1e-9) {
+          const double inv_len = 1.0 / std::sqrt(len_sq);
+          const double prey_x = delta.x * inv_len;
+          const double prey_z = delta.z * inv_len;
+          impulse_x = impulse_x * brain_blend + prey_x * (1.0 - brain_blend);
+          impulse_z = impulse_z * brain_blend + prey_z * (1.0 - brain_blend);
         }
-
-        const double planar_magnitude = std::sqrt(planar_force.x * planar_force.x +
-                                                  planar_force.z * planar_force.z);
-        const double move_cost = planar_magnitude * 0.01;
-        const double jump_cost = jump_applied ? 5.0 : 0.0;
-        const double total_cost = (move_cost + jump_cost) * context.fixed_dt();
-
-        metabolism.energy = ClampEnergy(metabolism.energy - total_cost, metabolism.max_energy);
-
-        if (auto* telemetry = world.telemetry_system(); telemetry != nullptr) {
-            ActuationData ad;
-            ad.entity_id = static_cast<std::uint32_t>(entity);
-            ad.force_x = static_cast<float>(planar_force.x);
-            ad.force_z = static_cast<float>(planar_force.z);
-            ad.movement_cost = static_cast<float>(total_cost);
-            ad.jumped = jump_applied;
-            if (const auto* g = registry.try_get<GenomeHandleComponent>(entity)) {
-                ad.genome_id = g->id;
-            }
-            telemetry->emit_actuation(context.simulation_time(), ad);
-        }
-
-        if (auto* feeding = registry.try_get<FeedingIntent>(entity)) {
-            feeding->request_eat = feeding->request_eat || want_eat;
-        }
-
-        if (auto* debug_actuation = registry.try_get<ActuationComponent>(entity)) {
-            debug_actuation->impulse_x = 0.0;
-            debug_actuation->impulse_z = 0.0;
-            debug_actuation->jump = false;
-            debug_actuation->eat = false;
-            debug_actuation->attack = false;
-            debug_actuation->update_skip = 0;
-        }
+        want_attack = true;
+      }
     }
+  }
+
+  const double inverse_mass = item.kinematics.inverse_mass;
+  const double mass = (inverse_mass > 1e-8) ? 1.0 / inverse_mass : 0.0;
+
+  Vec3 planar_force{0.0, 0.0, 0.0};
+  double total_cost = 0.0;
+  float speed_fraction = 0.0F;
+  float water_alignment = 0.0F;
+  std::uint8_t locomotion_mode =
+      static_cast<std::uint8_t>(LocomotionMode::Ground);
+
+  if (movement_model == MovementModel::LocomotionV1) {
+    HeadingComponent heading =
+        item.has_heading ? item.heading : HeadingComponent{};
+    LocomotionIntentComponent intent = item.has_locomotion_intent
+                                           ? item.locomotion_intent
+                                           : LocomotionIntentComponent{};
+    LocomotionStateComponent state = item.has_locomotion_state
+                                         ? item.locomotion_state
+                                         : LocomotionStateComponent{};
+    const LocomotionTraitsComponent locomotion =
+        item.has_locomotion_traits ? item.locomotion_traits
+                                   : LocomotionTraitsComponent{};
+
+    turn = std::clamp(turn, -1.0, 1.0);
+    throttle = clamp01(throttle);
+    brake = clamp01(brake);
+    strafe = std::clamp(strafe, -1.0, 1.0);
+    desired_speed = clamp01(std::max(desired_speed, throttle));
+
+    intent.turn = turn;
+    intent.throttle = throttle;
+    intent.brake = brake;
+    intent.strafe = strafe;
+    intent.desired_speed = desired_speed;
+    intent.jump = want_jump;
+
+    const auto *terrain = world.terrain();
+    const auto *water_map = world.water_map();
+    const double ground_y = terrain != nullptr
+                                ? terrain->height(item.transform.position.x,
+                                                  item.transform.position.z)
+                                : 0.0;
+    const bool grounded = item.transform.position.y - ground_y <= 0.25;
+    double water_depth = 0.0;
+    if (water_map != nullptr) {
+      water_depth = water_map->depth(item.transform.position.x,
+                                     item.transform.position.z);
+    }
+    const bool swimming = water_depth > 0.20;
+    state.mode = swimming   ? LocomotionMode::Swimming
+                 : grounded ? LocomotionMode::Ground
+                            : LocomotionMode::Airborne;
+    locomotion_mode = static_cast<std::uint8_t>(state.mode);
+
+    heading.forward = normalize_xz(heading.forward);
+    const double max_turn = std::max(0.0, locomotion.turn_rate) * fixed_dt;
+    heading.forward = rotate_xz(
+        heading.forward, std::clamp(turn * max_turn, -max_turn, max_turn));
+
+    const Vec3 right{heading.forward.z, 0.0, -heading.forward.x};
+    Vec3 wish_dir = heading.forward * throttle +
+                    right * (strafe * locomotion.lateral_power);
+    wish_dir = normalize_xz(wish_dir, heading.forward);
+
+    double water_factor = 1.0;
+    if (swimming) {
+      water_factor =
+          std::clamp(0.42 + 0.46 * locomotion.aquatic_mobility, 0.25, 1.15);
+    } else if (water_depth > 0.0) {
+      water_factor =
+          std::clamp(0.72 + 0.18 * locomotion.aquatic_mobility, 0.45, 1.05);
+    }
+
+    double slope_factor = 1.0;
+    if (terrain != nullptr) {
+      const Vec3 normal =
+          terrain->normal(item.transform.position.x, item.transform.position.z);
+      const Vec3 uphill{-normal.x, 0.0, -normal.z};
+      const double uphill_alignment = std::max(
+          0.0, dot_xz(normalize_xz(uphill, Vec3{0.0, 0.0, 0.0}), wish_dir));
+      const double slope_mag = std::clamp(
+          std::sqrt(std::max(0.0, 1.0 - normal.y * normal.y)), 0.0, 1.0);
+      slope_factor = std::clamp(1.0 - uphill_alignment * slope_mag *
+                                          locomotion.slope_penalty,
+                                0.35, 1.0);
+    }
+
+    const double traction = std::clamp(
+        locomotion.traction * (swimming ? water_factor : 1.0), 0.05, 1.6);
+    const double max_speed =
+        std::max(0.1, locomotion.max_speed * water_factor * slope_factor);
+    const double target_speed = max_speed * desired_speed;
+    const Vec3 planar_velocity{result.linear_velocity.x, 0.0,
+                               result.linear_velocity.z};
+    const double current_forward_speed = dot_xz(planar_velocity, wish_dir);
+    const double speed_error = target_speed - current_forward_speed;
+    const double accel =
+        speed_error >= 0.0 ? locomotion.acceleration : locomotion.braking;
+    const double drive = std::clamp(speed_error / std::max(1e-6, fixed_dt),
+                                    -locomotion.braking, accel) *
+                         traction;
+    planar_force += wish_dir * (drive * mass);
+    if (brake > 1e-6) {
+      planar_force += planar_velocity * (-std::clamp(brake, 0.0, 1.0) *
+                                         locomotion.braking * mass);
+    }
+
+    const double effort =
+        std::abs(drive) * (throttle + 0.45 * std::abs(strafe)) +
+        brake * locomotion.braking;
+    const double efficiency =
+        std::clamp(locomotion.movement_efficiency, 0.25, 2.0);
+    const double water_cost =
+        swimming
+            ? 1.35 - 0.35 * std::clamp(locomotion.aquatic_mobility, 0.0, 1.55)
+            : 1.0;
+    const double move_cost = effort * 0.012 * water_cost / efficiency;
+    total_cost = move_cost * fixed_dt;
+
+    const double speed = std::sqrt(planar_velocity.x * planar_velocity.x +
+                                   planar_velocity.z * planar_velocity.z);
+    state.speed_fraction = std::clamp(speed / max_speed, 0.0, 1.0);
+    speed_fraction = static_cast<float>(state.speed_fraction);
+    if ((throttle + std::abs(strafe)) > 0.25 && speed < 0.08) {
+      state.stuck_time_s += fixed_dt;
+    } else {
+      state.stuck_time_s = std::max(0.0, state.stuck_time_s - fixed_dt * 2.0);
+    }
+    const double displacement = std::sqrt(
+        planar_length_sq(item.transform.position - state.last_position));
+    if (target_speed > 1e-6) {
+      state.path_efficiency_accum += std::clamp(
+          displacement / std::max(1e-6, target_speed * fixed_dt), 0.0, 1.0);
+    }
+    if (item.has_perception &&
+        item.perception.nearest_drinkable_water_confidence > 0.0) {
+      water_alignment = static_cast<float>(signed_alignment_to_bearing(
+          heading.forward, planar_velocity,
+          item.perception.nearest_drinkable_water_bearing_rel));
+      state.water_alignment_accum += water_alignment;
+      ++state.water_alignment_samples;
+    }
+    state.last_position = item.transform.position;
+    state.movement_cost_last = total_cost;
+
+    result.apply_heading = true;
+    result.heading = heading;
+    result.apply_locomotion_intent = true;
+    result.locomotion_intent = intent;
+    result.apply_locomotion_state = true;
+    result.locomotion_state = state;
+  } else {
+    planar_force = Vec3{impulse_x * impulse_scale * mass, 0.0,
+                        impulse_z * impulse_scale * mass};
+    const double planar_magnitude = std::sqrt(planar_force.x * planar_force.x +
+                                              planar_force.z * planar_force.z);
+    total_cost = planar_magnitude * 0.01 * fixed_dt;
+  }
+
+  result.force_delta += planar_force;
+
+  bool jump_applied = false;
+  if (want_jump && EstimateOnGround(item.transform) > 0.5) {
+    const double jump_force = jump_impulse * mass;
+    result.force_delta += Vec3{0.0, jump_force, 0.0};
+    jump_applied = true;
+  }
+
+  const double jump_cost = jump_applied ? 5.0 : 0.0;
+  total_cost += jump_cost * fixed_dt;
+  result.energy = ClampEnergy(item.metabolism.energy - total_cost,
+                              item.metabolism.max_energy);
+
+  const double speed =
+      std::sqrt(result.linear_velocity.x * result.linear_velocity.x +
+                result.linear_velocity.z * result.linear_velocity.z);
+  result.traffic_deposit = std::min(0.08, speed * fixed_dt * 0.025);
+  result.request_eat = want_eat;
+  result.request_attack = want_attack;
+  result.reset_debug_actuation = item.has_debug_actuation;
+  result.jumped = jump_applied;
+
+  result.actuation.force_x = static_cast<float>(planar_force.x);
+  result.actuation.force_z = static_cast<float>(planar_force.z);
+  result.actuation.turn = static_cast<float>(turn);
+  result.actuation.throttle = static_cast<float>(throttle);
+  result.actuation.brake = static_cast<float>(brake);
+  result.actuation.strafe = static_cast<float>(strafe);
+  result.actuation.desired_speed = static_cast<float>(desired_speed);
+  result.actuation.speed_fraction = speed_fraction;
+  result.actuation.stuck_time_s =
+      result.apply_locomotion_state
+          ? static_cast<float>(result.locomotion_state.stuck_time_s)
+          : 0.0F;
+  result.actuation.water_alignment = water_alignment;
+  result.actuation.movement_model =
+      movement_model == MovementModel::LocomotionV1 ? 1U : 0U;
+  result.actuation.locomotion_mode = locomotion_mode;
+  result.actuation.movement_cost = static_cast<float>(total_cost);
+  result.actuation.jumped = jump_applied;
+  if (item.has_genome) {
+    result.actuation.genome_id = item.genome.id;
+  }
+  return result;
 }
 
-}  // namespace evolution::sim
+} // namespace
+
+MotorSystem::MotorSystem(double impulse_scale, double jump_impulse,
+                         double brain_blend,
+                         MovementModel movement_model) noexcept
+    : impulse_scale_(impulse_scale), jump_impulse_(jump_impulse),
+      brain_blend_(std::clamp(brain_blend, 0.0, 1.0)),
+      movement_model_(movement_model) {}
+
+void MotorSystem::tick(SimulationContext &context) {
+  auto &registry = context.registry();
+  auto &world = context.world();
+  auto &decisions = context.decisions();
+  warm_motor_component_pools(registry);
+  std::vector<MotorWorkItem> items;
+  if (const auto *creature_table = world.creature_frame_table()) {
+    items.reserve(creature_table->size());
+  } else {
+    auto view = registry.view<KinematicsComponent, MetabolismComponent,
+                              TransformComponent>();
+    items.reserve(view.size_hint());
+  }
+
+  auto append_item = [&](entt::entity entity) {
+    const auto *kinematics = registry.try_get<KinematicsComponent>(entity);
+    const auto *metabolism = registry.try_get<MetabolismComponent>(entity);
+    const auto *transform = registry.try_get<TransformComponent>(entity);
+    if (kinematics == nullptr || metabolism == nullptr || transform == nullptr) {
+      return;
+    }
+    const auto *decision = decisions.try_get(entity);
+    const auto *diet = registry.try_get<DietComponent>(entity);
+    const auto *feeding = registry.try_get<FeedingIntent>(entity);
+    const auto *pursuit = registry.try_get<PursuitComponent>(entity);
+    const auto *combat = registry.try_get<CombatComponent>(entity);
+    const auto *genome = registry.try_get<GenomeHandleComponent>(entity);
+    const auto *perception = context.perception().try_get(entity);
+
+    MotorWorkItem item{
+        .entity = entity,
+        .transform = *transform,
+        .kinematics = *kinematics,
+        .metabolism = *metabolism,
+        .decision = decision != nullptr ? *decision : DecisionSnapshot{},
+        .has_decision = decision != nullptr,
+        .has_diet = diet != nullptr,
+        .diet = diet != nullptr ? *diet : DietComponent{},
+        .has_feeding = feeding != nullptr,
+        .feeding = feeding != nullptr ? *feeding : FeedingIntent{},
+        .has_pursuit = pursuit != nullptr,
+        .pursuit = pursuit != nullptr ? *pursuit : PursuitComponent{},
+        .has_combat = combat != nullptr,
+        .combat = combat != nullptr ? *combat : CombatComponent{},
+        .has_perception = perception != nullptr,
+        .perception =
+            perception != nullptr ? *perception : PerceptionSnapshot{},
+        .has_genome = genome != nullptr,
+        .genome = genome != nullptr ? *genome : GenomeHandleComponent{},
+        .has_debug_actuation = registry.all_of<ActuationComponent>(entity),
+    };
+    if (movement_model_ == MovementModel::LocomotionV1) {
+      item.has_heading = true;
+      item.heading = registry.get_or_emplace<HeadingComponent>(entity);
+      item.has_locomotion_intent = true;
+      item.locomotion_intent =
+          registry.get_or_emplace<LocomotionIntentComponent>(entity);
+      item.has_locomotion_state = true;
+      item.locomotion_state =
+          registry.get_or_emplace<LocomotionStateComponent>(entity);
+      if (const auto *traits =
+              registry.try_get<LocomotionTraitsComponent>(entity)) {
+        item.has_locomotion_traits = true;
+        item.locomotion_traits = *traits;
+      }
+    }
+    items.push_back(item);
+  };
+
+  if (const auto *creature_table = world.creature_frame_table();
+      creature_table != nullptr && !creature_table->entity.empty()) {
+    for (const entt::entity entity : creature_table->entity) {
+      append_item(entity);
+    }
+  } else {
+    auto view = registry.view<KinematicsComponent, MetabolismComponent,
+                              TransformComponent>();
+    for (auto entity : view) {
+      append_item(entity);
+    }
+  }
+
+  if (items.empty()) {
+    return;
+  }
+
+  std::vector<MotorWorkResult> results(items.size());
+  auto compute = [&](std::size_t i) {
+    results[i] = compute_motor_item(
+        registry, world, items[i], context.fixed_dt(), impulse_scale_,
+        jump_impulse_, brain_blend_, movement_model_);
+  };
+
+  JobSystem *jobs = context.jobs();
+  constexpr std::size_t kParallelMinEntities = 96;
+  constexpr std::size_t kParallelGrainSize = 24;
+  if (jobs != nullptr && jobs->worker_count() > 0 &&
+      items.size() >= kParallelMinEntities) {
+    jobs->parallel_for(items.size(), kParallelGrainSize, compute);
+  } else {
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      compute(i);
+    }
+  }
+
+  for (const auto &result : results) {
+    if (!registry.valid(result.entity)) {
+      continue;
+    }
+    auto *kinematics = registry.try_get<KinematicsComponent>(result.entity);
+    auto *metabolism = registry.try_get<MetabolismComponent>(result.entity);
+    if (kinematics == nullptr || metabolism == nullptr) {
+      continue;
+    }
+    kinematics->linear_velocity = result.linear_velocity;
+    kinematics->accumulated_force += result.force_delta;
+    metabolism->energy = result.energy;
+
+    if (result.apply_heading) {
+      registry.emplace_or_replace<HeadingComponent>(result.entity,
+                                                    result.heading);
+    }
+    if (result.apply_locomotion_intent) {
+      registry.emplace_or_replace<LocomotionIntentComponent>(
+          result.entity, result.locomotion_intent);
+    }
+    if (result.apply_locomotion_state) {
+      registry.emplace_or_replace<LocomotionStateComponent>(
+          result.entity, result.locomotion_state);
+    }
+
+    if (auto *memory = world.ecological_memory();
+        memory != nullptr && memory->enabled() &&
+        result.traffic_deposit > 0.0) {
+      if (const auto *transform =
+              registry.try_get<TransformComponent>(result.entity)) {
+        memory->deposit(EcologicalMemoryTrace::Traffic, transform->position,
+                        result.traffic_deposit);
+      }
+    }
+
+    if (auto *telemetry = world.telemetry_system(); telemetry != nullptr) {
+      telemetry->emit_actuation(context.simulation_time(), result.actuation);
+    }
+
+    if (result.request_eat) {
+      if (auto *feeding = registry.try_get<FeedingIntent>(result.entity)) {
+        feeding->request_eat = true;
+      }
+    }
+
+    if (result.request_attack) {
+      auto &attack_decision = decisions.get_or_create(result.entity);
+      attack_decision.attack = true;
+      attack_decision.valid = true;
+      attack_decision.fresh_this_tick = true;
+      attack_decision.last_update_tick = context.tick_count();
+      attack_decision.age_s = 0.0;
+      attack_decision.meta.valid = true;
+      attack_decision.meta.fresh_this_tick = true;
+      attack_decision.meta.last_update_tick = context.tick_count();
+      attack_decision.meta.age_s = 0.0;
+    }
+
+    if (result.reset_debug_actuation) {
+      if (auto *debug_actuation =
+              registry.try_get<ActuationComponent>(result.entity)) {
+        debug_actuation->impulse_x = 0.0;
+        debug_actuation->impulse_z = 0.0;
+        debug_actuation->turn = 0.0;
+        debug_actuation->throttle = 0.0;
+        debug_actuation->brake = 0.0;
+        debug_actuation->strafe = 0.0;
+        debug_actuation->desired_speed = 0.0;
+        debug_actuation->jump = false;
+        debug_actuation->eat = false;
+        debug_actuation->attack = false;
+        debug_actuation->update_skip = 0;
+      }
+    }
+  }
+}
+
+} // namespace evolution::sim

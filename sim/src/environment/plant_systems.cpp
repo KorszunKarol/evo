@@ -9,8 +9,10 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/adaptive_control_system.h"
+#include "evolution/sim/job_system.h"
 #include "evolution/sim/population_monitor.h"
 
 namespace evolution::sim {
@@ -32,34 +34,228 @@ namespace {
     return t * t * (3.0 - 2.0 * t);
 }
 
+struct PlantGrowthRecord {
+    entt::entity entity{entt::null};
+    Vec3 position{};
+    std::uint8_t species_id{0};
+    double energy{0.0};
+    double max_energy{0.0};
+    double growth_rate{0.0};
+    bool alive{false};
+    double time_since_depleted{0.0};
+};
+
+struct PlantGrowthDelta {
+    double uptake{0.0};
+    int soil_x{0};
+    int soil_y{0};
+    int soil_z{0};
+};
+
 }  // namespace
 
 PlantGrowthSystem::PlantGrowthSystem(double nutrient_to_energy) noexcept
     : nutrient_to_energy_(nutrient_to_energy) {}
+
+PlantGrowthSystem::PlantGrowthSystem(double nutrient_to_energy, PlantWaterEcologyConfig water_config) noexcept
+    : nutrient_to_energy_(nutrient_to_energy), water_config_(water_config) {}
+
+namespace {
+
+[[nodiscard]] double clamp01_local(double v) noexcept {
+    return std::clamp(v, 0.0, 1.0);
+}
+
+[[nodiscard]] double plant_water_availability(const SimulationWorld& world,
+                                             const Vec3& position,
+                                             const PlantWaterEcologyConfig& config) noexcept {
+    double soil_water = 0.0;
+    if (const auto* volume = world.soil_volume()) {
+        soil_water = clamp01_local(static_cast<double>(volume->sample(position).water) /
+                                   std::max(0.1, config.soil_water_max));
+    }
+    double map_water = 1.0;
+    if (const auto* water_map = world.water_map()) {
+        const WaterZone zone = classify_water_zone(*water_map, position.x, position.z);
+        if (zone == WaterZone::Aquatic) {
+            map_water = 1.0;
+        } else if (zone == WaterZone::Shoreline) {
+            map_water = 0.9;
+        } else {
+            map_water = clamp01_local(1.0 - water_map->shore_distance(position.x, position.z) /
+                                             std::max(0.1, config.shore_recharge_radius));
+        }
+    }
+    return std::max(soil_water, map_water);
+}
+
+[[nodiscard]] double plant_water_multiplier(double availability,
+                                            double water_affinity,
+                                            const PlantWaterEcologyConfig& config) noexcept {
+    const double tolerance = 0.42;
+    const double stress = clamp01_local(std::abs(availability - std::clamp(water_affinity, 0.0, 1.0)) / tolerance);
+    const double multiplier = config.max_growth_multiplier -
+                              stress * (config.max_growth_multiplier - config.min_growth_multiplier);
+    return std::clamp(multiplier, config.min_growth_multiplier, config.max_growth_multiplier);
+}
+
+void update_plant_water_component(entt::registry& registry,
+                                  entt::entity entity,
+                                  const SimulationWorld& world,
+                                  const Vec3& position,
+                                  std::uint8_t species_id,
+                                  double dt,
+                                  const PlantWaterEcologyConfig& config,
+                                  double multiplier) {
+    auto& water = registry.get_or_emplace<PlantWaterComponent>(entity);
+    const auto* water_map = world.water_map();
+    water.water_zone = water_map != nullptr
+                           ? static_cast<std::uint8_t>(classify_water_zone(*water_map, position.x, position.z))
+                           : static_cast<std::uint8_t>(WaterZone::Terrestrial);
+    water.availability = plant_water_availability(world, position, config);
+    double affinity = 0.0;
+    if (const auto* species = world.plant_species_registry()) {
+        affinity = species->get(species_id).traits.water_affinity;
+    }
+    water.stress = clamp01_local(std::abs(water.availability - affinity) / 0.42);
+    water.growth_multiplier = multiplier;
+    if (water.stress >= config.drought_stress_threshold) {
+        water.drought_time += dt;
+    } else {
+        water.drought_time = 0.0;
+    }
+}
+
+}  // namespace
 
 void PlantGrowthSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
     auto& world = context.world();
     SoilVolume* volume = world.soil_volume();
     SoilGrid* soil_grid = world.soil_grid();
+    auto* ecological_memory = world.ecological_memory();
 
     if (volume == nullptr && soil_grid == nullptr) {
         return;
     }
 
-    const double dt = context.fixed_dt();
+    const double dt = context.effective_dt();
 
     auto view = registry.view<TransformComponent, PlantComponent>();
+    auto* jobs = context.jobs();
+    constexpr std::size_t kParallelPlantThreshold = 4096;
+
+    if (!water_config_.enabled &&
+        jobs != nullptr && jobs->worker_count() >= 2 && view.size_hint() >= kParallelPlantThreshold) {
+        std::vector<PlantGrowthRecord> records;
+        records.reserve(view.size_hint());
+        for (auto entity : view) {
+            const auto& transform = view.get<TransformComponent>(entity);
+            const auto& plant = view.get<PlantComponent>(entity);
+            records.push_back(PlantGrowthRecord{
+                .entity = entity,
+                .position = transform.position,
+                .species_id = plant.species_id,
+                .energy = plant.energy,
+                .max_energy = plant.max_energy,
+                .growth_rate = plant.growth_rate,
+                .alive = plant.alive,
+                .time_since_depleted = plant.time_since_depleted,
+            });
+        }
+
+        std::vector<PlantGrowthDelta> deltas(records.size());
+        const auto* species_registry = world.plant_species_registry();
+
+        jobs->parallel_for(records.size(), 256, [&](std::size_t index) {
+            const auto& record = records[index];
+            auto& delta = deltas[index];
+            double soil_value = 0.0;
+            if (volume != nullptr) {
+                soil_value = static_cast<double>(volume->sample(record.position).nitrogen);
+
+                delta.soil_x = static_cast<int>(record.position.x / volume->voxel_size());
+                delta.soil_y = static_cast<int>(record.position.y / volume->voxel_size());
+                delta.soil_z = static_cast<int>(record.position.z / volume->voxel_size());
+                delta.soil_x = std::clamp(delta.soil_x, 0, volume->width() - 1);
+                delta.soil_y = std::clamp(delta.soil_y, 0, volume->height() - 1);
+                delta.soil_z = std::clamp(delta.soil_z, 0, volume->depth() - 1);
+            } else {
+                soil_value = static_cast<double>(soil_grid->sample(record.position.x, record.position.z));
+
+                const double cell_size = soil_grid->cell_size();
+                delta.soil_x = std::clamp(static_cast<int>(record.position.x / cell_size), 0, soil_grid->width() - 1);
+                delta.soil_z = std::clamp(static_cast<int>(record.position.z / cell_size), 0, soil_grid->height() - 1);
+            }
+
+            double regrowth_efficiency = 1.0;
+            if (species_registry != nullptr) {
+                regrowth_efficiency = species_registry->get(record.species_id).traits.regrowth_efficiency;
+            }
+            const double dormant_multiplier = record.alive ? 1.0 : 0.65;
+            const double uptake_capacity =
+                record.growth_rate * regrowth_efficiency * dt * nutrient_to_energy_ * dormant_multiplier;
+            delta.uptake = std::min(soil_value, uptake_capacity);
+        });
+
+        for (std::size_t index = 0; index < records.size(); ++index) {
+            const auto& record = records[index];
+            auto& plant = registry.get<PlantComponent>(record.entity);
+
+            if (!plant.alive) {
+                plant.time_since_depleted += dt;
+            }
+
+            if (plant.alive) {
+                plant.seed_timer += dt;
+            }
+
+            const auto& delta = deltas[index];
+            if (delta.uptake > 0.0) {
+                const double new_energy = std::min(plant.max_energy, plant.energy + delta.uptake);
+                const double applied = new_energy - plant.energy;
+                plant.energy = new_energy;
+
+                if (volume != nullptr) {
+                    auto voxel = volume->at(delta.soil_x, delta.soil_y, delta.soil_z);
+                    const double current_n = static_cast<double>(voxel.nitrogen);
+                    voxel.nitrogen = static_cast<float>(std::max(0.0, current_n - applied));
+                    if (water_config_.enabled) {
+                        volume->mark_soil_water_active_region(record.position);
+                    }
+                } else {
+                    auto& cell = soil_grid->at(delta.soil_x, delta.soil_z);
+                    cell = std::max(0.0F, cell - static_cast<float>(applied));
+                }
+            }
+
+            if (!plant.alive && plant.energy >= std::min(1.5, plant.max_energy * 0.08)) {
+                plant.alive = true;
+                plant.seed_timer = 0.0;
+                plant.time_since_depleted = 0.0;
+            } else if (plant.energy <= 0.0) {
+                plant.energy = 0.0;
+                const bool was_alive = plant.alive;
+                plant.alive = false;
+                if (was_alive) {
+                    plant.time_since_depleted = 0.0;
+                }
+            } else if (plant.alive) {
+                plant.time_since_depleted = 0.0;
+            }
+        }
+        return;
+    }
+
     for (auto entity : view) {
         auto& transform = view.get<TransformComponent>(entity);
         auto& plant = view.get<PlantComponent>(entity);
 
         if (!plant.alive) {
             plant.time_since_depleted += dt;
-            continue;
+        } else {
+            plant.seed_timer += dt;
         }
-
-        plant.seed_timer += dt;
 
         double soil_value = 0.0;
         if (volume) {
@@ -69,7 +265,40 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             soil_value = static_cast<double>(soil_grid->sample(transform.position.x, transform.position.z));
         }
 
-        const double uptake_capacity = plant.growth_rate * dt * nutrient_to_energy_;
+        double regrowth_efficiency = 1.0;
+        double water_multiplier = 1.0;
+        if (const auto* species_registry = world.plant_species_registry()) {
+            const auto& traits = species_registry->get(plant.species_id).traits;
+            regrowth_efficiency = traits.regrowth_efficiency;
+            if (water_config_.enabled) {
+                const double availability = plant_water_availability(world, transform.position, water_config_);
+                water_multiplier = plant_water_multiplier(availability, traits.water_affinity, water_config_);
+            }
+        }
+        if (water_config_.enabled) {
+            update_plant_water_component(registry,
+                                         entity,
+                                         world,
+                                         transform.position,
+                                         plant.species_id,
+                                         dt,
+                                         water_config_,
+                                         water_multiplier);
+        }
+        double memory_multiplier = 1.0;
+        if (ecological_memory != nullptr && ecological_memory->enabled()) {
+            const double corpse = ecological_memory->sample(EcologicalMemoryTrace::CorpseNutrients, transform.position) /
+                                  ecological_memory->config().max_value[static_cast<std::size_t>(EcologicalMemoryTrace::CorpseNutrients)];
+            const double grazing = ecological_memory->sample(EcologicalMemoryTrace::Grazing, transform.position) /
+                                   ecological_memory->config().max_value[static_cast<std::size_t>(EcologicalMemoryTrace::Grazing)];
+            const double influence = std::clamp(ecological_memory->config().plant_growth_influence, 0.0, 1.0);
+            memory_multiplier = std::clamp(1.0 + corpse * influence - grazing * influence * 0.55, 0.55, 1.35);
+            ecological_memory->record_plant_sample();
+        }
+        const double dormant_multiplier = plant.alive ? 1.0 : 0.65;
+        const double uptake_capacity =
+            plant.growth_rate * regrowth_efficiency * dt * nutrient_to_energy_ * memory_multiplier *
+            water_multiplier * dormant_multiplier;
         const double uptake = std::min(soil_value, uptake_capacity);
 
         if (uptake > 0.0) {
@@ -91,6 +320,13 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
                 auto voxel = volume->at(ix, iy, iz);
                 const double current_n = static_cast<double>(voxel.nitrogen);
                 voxel.nitrogen = static_cast<float>(std::max(0.0, current_n - applied));
+                if (water_config_.enabled) {
+                    const double water_used = applied * std::max(0.0, water_config_.plant_uptake_per_growth);
+                    voxel.water = static_cast<float>(std::max(0.0, static_cast<double>(voxel.water) - water_used));
+                }
+                if (water_config_.enabled) {
+                    volume->mark_soil_water_active_region(transform.position);
+                }
             } else {
                 const double cell_size = soil_grid->cell_size();
                 const int ix = std::clamp(static_cast<int>(transform.position.x / cell_size), 0, soil_grid->width() - 1);
@@ -100,11 +336,18 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             }
         }
 
-        if (plant.energy <= 0.0) {
-            plant.energy = 0.0;
-            plant.alive = false;
+        if (!plant.alive && plant.energy >= std::min(1.5, plant.max_energy * 0.08)) {
+            plant.alive = true;
+            plant.seed_timer = 0.0;
             plant.time_since_depleted = 0.0;
-        } else {
+        } else if (plant.energy <= 0.0) {
+            plant.energy = 0.0;
+            const bool was_alive = plant.alive;
+            plant.alive = false;
+            if (was_alive) {
+                plant.time_since_depleted = 0.0;
+            }
+        } else if (plant.alive) {
             plant.time_since_depleted = 0.0;
         }
     }
@@ -174,7 +417,15 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
     std::uniform_real_distribution<double> energy_dist(3.0, 8.0);
     std::uniform_real_distribution<double> probability(0.0, 1.0);
 
-    const auto active_plants = registry.view<PlantComponent>().size();
+    std::size_t active_plants = 0;
+    {
+        auto plants = registry.view<PlantComponent>();
+        plants.each([&](const PlantComponent& plant) {
+            if (plant.alive) {
+                ++active_plants;
+            }
+        });
+    }
     const auto herbivore_count = population_snapshot.herbivore_count > 0
                                      ? population_snapshot.herbivore_count
                                      : registry.view<MetabolismComponent, HerbivoreTag>().size_hint();
@@ -208,10 +459,11 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
                        1.0);
         const double soil_term =
             std::clamp(soil_fraction / std::max(1e-6, depletion_threshold), 0.0, 1.0);
-        pressure_multiplier_ = std::clamp((1.0 - plant_pressure - density_feedback + grazing_relief) *
-                                              soil_term,
-                                          min_multiplier,
-                                          max_multiplier);
+        const double raw_multiplier =
+            (1.0 - plant_pressure - density_feedback + grazing_relief) * soil_term;
+        pressure_multiplier_ = active_plants >= population_config.plant_high_pressure_capacity
+                                   ? 0.0
+                                   : std::clamp(raw_multiplier, min_multiplier, max_multiplier);
     }
     double seeding_multiplier = pressure_multiplier_;
     if (const auto* adaptive = world.adaptive_control_state()) {
@@ -219,6 +471,18 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
             seeding_multiplier =
                 std::clamp(adaptive->plant_seeding_multiplier_override, min_multiplier, max_multiplier);
         }
+    }
+    if (active_plants >= population_config.plant_high_pressure_capacity) {
+        seeding_multiplier = 0.0;
+    }
+
+    const std::size_t plant_capacity = std::max(population_config.plant_soft_capacity,
+                                                population_config.plant_high_pressure_capacity);
+    std::size_t spawn_budget =
+        active_plants < plant_capacity ? (plant_capacity - active_plants) : 0;
+    if (seeding_multiplier <= 0.0 || spawn_budget == 0) {
+        update_environment_stats(registry, context.world());
+        return;
     }
 
     const auto* spatial_index = world.plant_spatial_index();
@@ -241,10 +505,9 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         }
 
         plant.seed_timer = 0.0;
-        
-        // Probabilistic early exit to reduce checking cost at high counts
-        if (active_plants > 10000 && probability(rng_) > 0.1) {
-             continue; // Throttle seeding as we approach cap
+
+        if (spawn_budget == 0) {
+            continue;
         }
 
         const double angle = angle_dist(rng_);
@@ -263,8 +526,13 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         if (spatial_index != nullptr) {
             bool too_crowded = false;
             // Increase spacing requirements as pressure rises to discourage local runaway patches.
-            const double pressure = 1.0 - seeding_multiplier;
-            const double check_radius = plant.radius * (0.8 + pressure * 0.7);
+            const double global_capacity_pressure =
+                std::clamp(safe_ratio(static_cast<double>(active_plants),
+                                      static_cast<double>(std::max<std::size_t>(1, plant_capacity))),
+                           0.0,
+                           1.0);
+            const double pressure = std::max(1.0 - seeding_multiplier, global_capacity_pressure);
+            const double check_radius = plant.radius * (0.8 + pressure * 1.4);
             spatial_index->for_each_in_radius(registry, Vec3{world_x, 0.0, world_z}, check_radius, 
                 [&too_crowded](entt::entity, double) {
                     too_crowded = true;
@@ -315,6 +583,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
 
         PlantComponent child_component{};
         child_component.species_id = parent_species.id;
+        child_component.patch_id = plant.patch_id;
         child_component.max_energy = parent_species.max_energy;
         child_component.energy = std::clamp(child_energy, 2.0, parent_species.max_energy);
         child_component.radius = parent_species.radius;
@@ -330,15 +599,22 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         context.commands().queue_plant_spawn(
             [child_transform,
              child_component,
-             child_params](entt::registry& apply_registry, entt::entity child) {
+             child_params,
+             inherit_water = registry.all_of<PlantWaterComponent>(entity)](entt::registry& apply_registry,
+                                                                           entt::entity child) {
                 apply_registry.emplace<TransformComponent>(child, child_transform);
                 apply_registry.emplace<PlantComponent>(child, child_component);
                 apply_registry.emplace<PlantSeedParams>(child, child_params);
+                if (inherit_water) {
+                    apply_registry.emplace<PlantWaterComponent>(child);
+                }
                 apply_registry.emplace<NameComponent>(child, NameComponent{.value = "plant"});
                 return true;
             });
 
         plant.energy = std::max(0.0, plant.energy - params.seed_cost);
+        --spawn_budget;
+        ++active_plants;
     }
 
     update_environment_stats(registry, context.world());
@@ -346,7 +622,6 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
 
 void PlantCleanupSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
-    const double dt = context.fixed_dt();
 
     auto view = registry.view<PlantComponent>();
     std::vector<entt::entity> to_destroy;
@@ -355,7 +630,6 @@ void PlantCleanupSystem::tick(SimulationContext& context) {
         if (plant.alive) {
             continue;
         }
-        plant.time_since_depleted += dt;
         if (plant.time_since_depleted >= plant.cleanup_delay) {
             to_destroy.push_back(entity);
         }

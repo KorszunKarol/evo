@@ -12,6 +12,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/job_system.h"
 #include "evolution/sim/simulation_world.h"
 
 namespace evolution::sim {
@@ -234,6 +235,44 @@ void SoilGrid::diffuse(double dt) noexcept {
     nutrients_.swap(scratch_);
 }
 
+void SoilGrid::diffuse(double dt, JobSystem& jobs) noexcept {
+#ifdef TRACY_ENABLE
+    ZoneScopedN("SoilGrid::diffuse_parallel");
+#endif
+    const float rate = config_.diffusion_rate * static_cast<float>(dt);
+    if (rate <= 0.0F) {
+        return;
+    }
+
+    const int max_x = width_ - 1;
+    const int max_z = height_ - 1;
+    const std::size_t cell_count = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_);
+
+    if (jobs.worker_count() < 2 || cell_count < 262'144ULL) {
+        diffuse(dt);
+        return;
+    }
+
+    jobs.parallel_for(static_cast<std::size_t>(height_), 16, [&](std::size_t row) {
+        const int z = static_cast<int>(row);
+        for (int x = 0; x < width_; ++x) {
+            const int left = std::clamp(x - 1, 0, max_x);
+            const int right = std::clamp(x + 1, 0, max_x);
+            const int down = std::clamp(z - 1, 0, max_z);
+            const int up = std::clamp(z + 1, 0, max_z);
+
+            const float center = at(x, z);
+            const float sum_neighbors = at(left, z) + at(right, z) + at(x, down) + at(x, up);
+            const float laplacian = sum_neighbors - 4.0F * center;
+            const float diffused = center + rate * laplacian;
+            scratch_[static_cast<std::size_t>(z) * width_ + static_cast<std::size_t>(x)] =
+                std::clamp(diffused, 0.0F, config_.max_nutrient);
+        }
+    });
+
+    nutrients_.swap(scratch_);
+}
+
 void SoilGrid::regenerate(double dt) noexcept {
 #ifdef TRACY_ENABLE
     ZoneScopedN("SoilGrid::regenerate");
@@ -251,10 +290,32 @@ void SoilGrid::regenerate(double dt) noexcept {
     }
 }
 
+void SoilGrid::regenerate(double dt, JobSystem& jobs) noexcept {
+#ifdef TRACY_ENABLE
+    ZoneScopedN("SoilGrid::regenerate_parallel");
+#endif
+    const float regen = config_.regeneration_rate * static_cast<float>(dt);
+    if (regen <= 0.0F) {
+        return;
+    }
+    if (jobs.worker_count() < 2 || nutrients_.size() < 262'144ULL) {
+        regenerate(dt);
+        return;
+    }
+
+    jobs.parallel_for(nutrients_.size(), 4096, [&](std::size_t idx) {
+        auto& cell = nutrients_[idx];
+        cell = std::min(config_.max_nutrient, cell + regen);
+        if (cell < config_.baseline_nutrient) {
+            cell = std::min(config_.baseline_nutrient, cell + regen);
+        }
+    });
+}
+
 void SoilGrid::regenerate_by_biome(double dt,
                                    const BiomeMap& biome_map,
                                    const std::array<float, 4>& regen_rates,
-                                    const std::array<float, 4>& baselines,
+                                   const std::array<float, 4>& baselines,
                                    double climate_mult) noexcept {
 #ifdef TRACY_ENABLE
     ZoneScopedN("SoilGrid::regenerate_by_biome");
@@ -285,6 +346,44 @@ void SoilGrid::regenerate_by_biome(double dt,
             }
         }
     }
+}
+
+void SoilGrid::regenerate_by_biome(double dt,
+                                   const BiomeMap& biome_map,
+                                   const std::array<float, 4>& regen_rates,
+                                   const std::array<float, 4>& baselines,
+                                   double climate_mult,
+                                   JobSystem& jobs) noexcept {
+#ifdef TRACY_ENABLE
+    ZoneScopedN("SoilGrid::regenerate_by_biome_parallel");
+#endif
+    const float climate_mult_f = static_cast<float>(climate_mult);
+    if (climate_mult_f <= 0.0F || dt <= 0.0) {
+        return;
+    }
+
+    if (!biome_idx_cache_valid_) {
+        precompute_biome_indices(biome_map);
+    }
+    if (jobs.worker_count() < 2 || nutrients_.size() < 262'144ULL) {
+        regenerate_by_biome(dt, biome_map, regen_rates, baselines, climate_mult);
+        return;
+    }
+
+    jobs.parallel_for(nutrients_.size(), 4096, [&](std::size_t idx) {
+        const std::size_t biome_idx = biome_idx_cache_.empty()
+                                          ? 0u
+                                          : static_cast<std::size_t>(biome_idx_cache_[idx]);
+        const float regen_rate = (biome_idx < regen_rates.size()) ? regen_rates[biome_idx] : regen_rates[0];
+        const float baseline = (biome_idx < baselines.size()) ? baselines[biome_idx] : baselines[0];
+
+        float& cell = nutrients_[idx];
+        const float regen = regen_rate * climate_mult_f * static_cast<float>(dt);
+        cell = std::min(config_.max_nutrient, cell + regen);
+        if (cell < baseline) {
+            cell = std::min(baseline, cell + regen);
+        }
+    });
 }
 
 double SoilGrid::mean_nutrient() const noexcept {
@@ -747,18 +846,27 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 0: Grass (plains/forest terrestrial)
     species_[0] = PlantSpecies{
         .id = 0,
-        .growth_rate = 2.5,
+        .growth_rate = 2.9,
         .max_energy = 15.0,
         .radius = 0.5,
-        .seed_interval = 18.0,
+        .seed_interval = 16.0,
         .seed_radius = 5.0,
-        .establish_prob = 0.7,
+        .establish_prob = 0.72,
         .biome_mask = 0x03,  // Plains (0) and Forest (1)
         .zone_mask = 0x04,   // Terrestrial (bit 2)
         .aquatic_depth_min = 0.5,
         .shoreline_depth_max = 1.2,
         .shoreline_distance_min = 0.0,
-        .shoreline_distance_max = 8.0
+        .shoreline_distance_max = 8.0,
+        .traits = PlantSpeciesTraits{.energy_density = 0.82,
+                                     .digestibility = 1.18,
+                                     .hardness = 0.15,
+                                     .toxicity = 0.0,
+                                     .height = 0.25,
+                                     .water_affinity = 0.0,
+                                     .handling_time = 0.6,
+                                     .thorn_damage = 0.0,
+                                     .regrowth_efficiency = 1.35}
     };
 
     // Species 1: Reed (wetland/shoreline)
@@ -775,7 +883,16 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
         .aquatic_depth_min = 0.5,
         .shoreline_depth_max = 1.5,
         .shoreline_distance_min = 0.0,
-        .shoreline_distance_max = 10.0
+        .shoreline_distance_max = 10.0,
+        .traits = PlantSpeciesTraits{.energy_density = 1.02,
+                                     .digestibility = 0.92,
+                                     .hardness = 0.45,
+                                     .toxicity = 0.02,
+                                     .height = 0.8,
+                                     .water_affinity = 0.55,
+                                     .handling_time = 1.1,
+                                     .thorn_damage = 0.0,
+                                     .regrowth_efficiency = 1.05}
     };
 
     // Species 2: Lily (aquatic)
@@ -792,24 +909,42 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
         .aquatic_depth_min = 0.6,
         .shoreline_depth_max = 1.2,
         .shoreline_distance_min = 0.0,
-        .shoreline_distance_max = 8.0
+        .shoreline_distance_max = 8.0,
+        .traits = PlantSpeciesTraits{.energy_density = 1.08,
+                                     .digestibility = 1.05,
+                                     .hardness = 0.08,
+                                     .toxicity = 0.03,
+                                     .height = 0.18,
+                                     .water_affinity = 0.95,
+                                     .handling_time = 0.8,
+                                     .thorn_damage = 0.0,
+                                     .regrowth_efficiency = 0.85}
     };
 
-    // Species 3: Shrub (forest/plains terrestrial)
+    // Species 3: Fruiting shrub/tree (forest/plains terrestrial)
     species_[3] = PlantSpecies{
         .id = 3,
-        .growth_rate = 1.8,
-        .max_energy = 22.0,
+        .growth_rate = 1.45,
+        .max_energy = 30.0,
         .radius = 0.7,
-        .seed_interval = 25.0,
+        .seed_interval = 32.0,
         .seed_radius = 7.0,
-        .establish_prob = 0.65,
+        .establish_prob = 0.52,
         .biome_mask = 0x03,  // Plains (0) and Forest (1)
         .zone_mask = 0x04,   // Terrestrial (bit 2)
         .aquatic_depth_min = 0.5,
         .shoreline_depth_max = 1.2,
         .shoreline_distance_min = 0.0,
-        .shoreline_distance_max = 8.0
+        .shoreline_distance_max = 8.0,
+        .traits = PlantSpeciesTraits{.energy_density = 1.55,
+                                     .digestibility = 0.82,
+                                     .hardness = 0.3,
+                                     .toxicity = 0.02,
+                                     .height = 1.65,
+                                     .water_affinity = 0.05,
+                                     .handling_time = 1.4,
+                                     .thorn_damage = 0.0,
+                                     .regrowth_efficiency = 0.65}
     };
 
     // Species 4: Alpine Moss (alpine terrestrial)
@@ -826,7 +961,94 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
         .aquatic_depth_min = 0.5,
         .shoreline_depth_max = 1.2,
         .shoreline_distance_min = 0.0,
-        .shoreline_distance_max = 8.0
+        .shoreline_distance_max = 8.0,
+        .traits = PlantSpeciesTraits{.energy_density = 0.68,
+                                     .digestibility = 1.3,
+                                     .hardness = 0.04,
+                                     .toxicity = 0.0,
+                                     .height = 0.08,
+                                     .water_affinity = 0.05,
+                                     .handling_time = 0.5,
+                                     .thorn_damage = 0.0,
+                                     .regrowth_efficiency = 0.75}
+    };
+
+    // Species 5: Hard shrub (forest/alpine terrestrial)
+    species_[5] = PlantSpecies{
+        .id = 5,
+        .growth_rate = 1.6,
+        .max_energy = 24.0,
+        .radius = 0.65,
+        .seed_interval = 27.0,
+        .seed_radius = 6.0,
+        .establish_prob = 0.55,
+        .biome_mask = 0x0A,  // Forest (1) and Alpine (3)
+        .zone_mask = 0x04,
+        .aquatic_depth_min = 0.5,
+        .shoreline_depth_max = 1.2,
+        .shoreline_distance_min = 0.0,
+        .shoreline_distance_max = 8.0,
+        .traits = PlantSpeciesTraits{.energy_density = 1.12,
+                                     .digestibility = 0.72,
+                                     .hardness = 1.35,
+                                     .toxicity = 0.0,
+                                     .height = 0.7,
+                                     .water_affinity = 0.0,
+                                     .handling_time = 1.65,
+                                     .thorn_damage = 0.0,
+                                     .regrowth_efficiency = 0.95}
+    };
+
+    // Species 6: Toxic fern (forest/wetland terrestrial and shoreline)
+    species_[6] = PlantSpecies{
+        .id = 6,
+        .growth_rate = 1.9,
+        .max_energy = 21.0,
+        .radius = 0.55,
+        .seed_interval = 24.0,
+        .seed_radius = 6.5,
+        .establish_prob = 0.62,
+        .biome_mask = 0x06,  // Forest (1) and Wetland (2)
+        .zone_mask = 0x06,
+        .aquatic_depth_min = 0.5,
+        .shoreline_depth_max = 1.2,
+        .shoreline_distance_min = 0.0,
+        .shoreline_distance_max = 9.0,
+        .traits = PlantSpeciesTraits{.energy_density = 1.38,
+                                     .digestibility = 0.88,
+                                     .hardness = 0.25,
+                                     .toxicity = 1.2,
+                                     .height = 0.45,
+                                     .water_affinity = 0.18,
+                                     .handling_time = 1.0,
+                                     .thorn_damage = 0.0,
+                                     .regrowth_efficiency = 1.05}
+    };
+
+    // Species 7: Thorn bush (plains/forest terrestrial)
+    species_[7] = PlantSpecies{
+        .id = 7,
+        .growth_rate = 1.7,
+        .max_energy = 26.0,
+        .radius = 0.75,
+        .seed_interval = 28.0,
+        .seed_radius = 6.0,
+        .establish_prob = 0.58,
+        .biome_mask = 0x03,
+        .zone_mask = 0x04,
+        .aquatic_depth_min = 0.5,
+        .shoreline_depth_max = 1.2,
+        .shoreline_distance_min = 0.0,
+        .shoreline_distance_max = 8.0,
+        .traits = PlantSpeciesTraits{.energy_density = 1.18,
+                                     .digestibility = 0.82,
+                                     .hardness = 0.65,
+                                     .toxicity = 0.05,
+                                     .height = 0.95,
+                                     .water_affinity = 0.0,
+                                     .handling_time = 1.35,
+                                     .thorn_damage = 1.15,
+                                     .regrowth_efficiency = 0.9}
     };
 }
 

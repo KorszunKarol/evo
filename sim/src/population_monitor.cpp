@@ -172,16 +172,31 @@ void PopulationSystem::update_snapshot(SimulationContext& context, PopulationMon
 void PopulationSystem::maybe_rescue(SimulationContext& context, PopulationMonitor& monitor) {
     auto& world = context.world();
     double rescue_bias = 0.0;
+    std::size_t adaptive_target_min = monitor.config.min_viable_population;
     if (const auto* adaptive = world.adaptive_control_state()) {
         rescue_bias = std::clamp(adaptive->rescue_bias, -1.0, 1.0);
+        if (adaptive->config.enabled) {
+            adaptive_target_min = std::max(adaptive_target_min, adaptive->config.target_population_min);
+        }
     }
 
+    const double rescue_pressure = std::clamp(rescue_bias, 0.0, 1.0);
+    const double adaptive_min =
+        static_cast<double>(monitor.config.min_viable_population) +
+        (static_cast<double>(adaptive_target_min) -
+         static_cast<double>(monitor.config.min_viable_population)) *
+            rescue_pressure;
     const std::size_t effective_min_viable = static_cast<std::size_t>(std::llround(
-        static_cast<double>(monitor.config.min_viable_population) * std::clamp(1.0 + 0.5 * rescue_bias, 0.5, 2.0)));
+        adaptive_min * std::clamp(1.0 + 0.25 * rescue_bias, 0.75, 1.25)));
     const std::size_t effective_grace_ticks = static_cast<std::size_t>(std::llround(
         static_cast<double>(monitor.config.extinction_grace_ticks) / std::clamp(1.0 + 0.8 * rescue_bias, 0.4, 2.0)));
     const bool below_viable = monitor.latest.creature_count < effective_min_viable;
-    if (!below_viable || monitor.below_min_streak_ticks < effective_grace_ticks) {
+    if (!below_viable) {
+        monitor.rescue_eligible_streak_ticks = 0;
+        return;
+    }
+    ++monitor.rescue_eligible_streak_ticks;
+    if (monitor.rescue_eligible_streak_ticks < effective_grace_ticks) {
         return;
     }
 
@@ -223,6 +238,7 @@ void PopulationSystem::maybe_rescue(SimulationContext& context, PopulationMonito
     }
 
     monitor.below_min_streak_ticks = 0;
+    monitor.rescue_eligible_streak_ticks = 0;
     ++monitor.rescue_events;
     if (auto* counters = world.population_event_counters()) {
         ++counters->rescues_total;
@@ -284,8 +300,12 @@ void PopulationSystem::maybe_cull(SimulationContext& context, PopulationMonitor&
     const std::size_t before_count = monitor.latest.creature_count;
     std::size_t current = before_count;
     std::size_t culled = 0;
+    const std::size_t max_culls_this_tick = std::max<std::size_t>(1, monitor.config.max_culls_per_tick);
     for (const auto& c : candidates) {
         if (current <= effective_target_cap) {
+            break;
+        }
+        if (culled >= max_culls_this_tick) {
             break;
         }
         if (registry.valid(c.entity)) {

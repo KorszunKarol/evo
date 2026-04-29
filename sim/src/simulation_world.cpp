@@ -4,8 +4,12 @@
 #include "evolution/sim/components.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/hot/plant_frame_table.h"
+#include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 
 namespace evolution::sim {
@@ -56,6 +60,10 @@ void SimulationWorld::set_evolution_tuning(std::unique_ptr<EvolutionTuning> evol
     evolution_tuning_ = std::move(evolution_tuning);
 }
 
+void SimulationWorld::set_ecological_memory(std::unique_ptr<EcologicalMemoryField> ecological_memory) noexcept {
+    ecological_memory_ = std::move(ecological_memory);
+}
+
 double SimulationWorld::forage_radius() const noexcept {
     return forage_radius_;
 }
@@ -97,6 +105,15 @@ void SimulationWorld::ensure_feeding_statistics() {
 void SimulationWorld::ensure_environment_stats() {
     if (!environment_stats_) {
         environment_stats_ = std::make_unique<EnvironmentStats>();
+    }
+}
+
+void SimulationWorld::ensure_hot_frame_tables() {
+    if (!creature_frame_table_) {
+        creature_frame_table_ = std::make_unique<CreatureFrameTable>();
+    }
+    if (!plant_frame_table_) {
+        plant_frame_table_ = std::make_unique<PlantFrameTable>();
     }
 }
 
@@ -164,6 +181,22 @@ const CreatureSpatialIndex* SimulationWorld::creature_spatial_index() const noex
     return creature_spatial_index_.get();
 }
 
+CreatureFrameTable* SimulationWorld::creature_frame_table() noexcept {
+    return creature_frame_table_.get();
+}
+
+const CreatureFrameTable* SimulationWorld::creature_frame_table() const noexcept {
+    return creature_frame_table_.get();
+}
+
+PlantFrameTable* SimulationWorld::plant_frame_table() noexcept {
+    return plant_frame_table_.get();
+}
+
+const PlantFrameTable* SimulationWorld::plant_frame_table() const noexcept {
+    return plant_frame_table_.get();
+}
+
 FeedingStatistics* SimulationWorld::feeding_statistics() noexcept {
     return feeding_statistics_.get();
 }
@@ -210,6 +243,28 @@ EvolutionTuning* SimulationWorld::evolution_tuning() noexcept {
 
 const EvolutionTuning* SimulationWorld::evolution_tuning() const noexcept {
     return evolution_tuning_.get();
+}
+
+EcologicalMemoryField* SimulationWorld::ecological_memory() noexcept {
+    return ecological_memory_.get();
+}
+
+const EcologicalMemoryField* SimulationWorld::ecological_memory() const noexcept {
+    return ecological_memory_.get();
+}
+
+void SimulationWorld::ensure_lineage_registry() {
+    if (!lineage_registry_) {
+        lineage_registry_ = std::make_unique<LineageRegistry>();
+    }
+}
+
+LineageRegistry* SimulationWorld::lineage_registry() noexcept {
+    return lineage_registry_.get();
+}
+
+const LineageRegistry* SimulationWorld::lineage_registry() const noexcept {
+    return lineage_registry_.get();
 }
 
 }  // namespace evolution::sim

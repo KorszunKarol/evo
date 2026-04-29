@@ -21,6 +21,17 @@ private:
     std::vector<int>* out_{nullptr};
 };
 
+class RecordingDtSystem final : public ISystem {
+public:
+    explicit RecordingDtSystem(std::vector<double>* out) : out_(out) {}
+
+    void tick(SimulationContext& context) override { out_->push_back(context.effective_dt()); }
+    [[nodiscard]] std::string_view name() const override { return "recording_dt"; }
+
+private:
+    std::vector<double>* out_{nullptr};
+};
+
 class DestroyAtResolveSystem final : public ISystem {
 public:
     explicit DestroyAtResolveSystem(entt::entity target) : target_(target) {}
@@ -96,6 +107,40 @@ TEST(SchedulerStages, ResolveStageFlushesAtCommitBarrier) {
                          std::make_unique<AssertEntityStateSystem>(target, false));
 
     scheduler.tick_systems(context);
+}
+
+TEST(SchedulerStages, FixedIntervalSkipsUntilDueAndAccumulatesEffectiveDt) {
+    entt::registry registry;
+    FrameCommandBuffer deferred_commands;
+    SimulationContext context{
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::Bootstrap, &deferred_commands};
+    Scheduler scheduler;
+    std::vector<double> effective_dts;
+
+    scheduler.add_system(Scheduler::SystemStage::WorldUpdate,
+                         std::make_unique<RecordingDtSystem>(&effective_dts),
+                         SystemTimingPolicy{
+                             .mode = CadenceMode::FixedIntervalTicks,
+                             .interval_ticks = 3,
+                             .phase_offset = 0,
+                             .accumulate_dt = true,
+                             .max_effective_dt_s = 1.0,
+                         });
+
+    scheduler.tick_systems(context);
+    EXPECT_EQ(effective_dts.size(), 1U);
+    EXPECT_NEAR(effective_dts.back(), 1.0 / 60.0, 1e-12);
+
+    SimulationContext skipped{
+        registry, 1.0 / 60.0, 1.0 / 60.0, 1, FramePhase::Bootstrap, &deferred_commands};
+    scheduler.tick_systems(skipped);
+    EXPECT_EQ(effective_dts.size(), 1U);
+
+    SimulationContext due{
+        registry, 1.0 / 60.0, 3.0 / 60.0, 3, FramePhase::Bootstrap, &deferred_commands};
+    scheduler.tick_systems(due);
+    ASSERT_EQ(effective_dts.size(), 2U);
+    EXPECT_NEAR(effective_dts.back(), 3.0 / 60.0, 1e-12);
 }
 
 }  // namespace evolution::sim

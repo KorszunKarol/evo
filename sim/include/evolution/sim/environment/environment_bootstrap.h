@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 
 #include <entt/entt.hpp>
 
@@ -34,6 +36,10 @@ struct PlantBootstrapConfig {
     double min_initial_energy{8.0};   ///< Minimum initial plant energy.
     double max_initial_energy{18.0};  ///< Maximum initial plant energy.
     unsigned int seed{2025};          ///< Random seed for deterministic placement.
+    std::uint32_t patch_count{0};     ///< Optional deterministic patch count; 0 means uniform terrain scatter.
+    double patch_radius{12.0};        ///< Spawn radius around each patch center when patch_count > 0.
+    double patch_margin_fraction{0.15}; ///< Fractional border margin used when choosing patch centers.
+    std::vector<std::uint8_t> patch_species_ids{}; ///< Optional per-patch species roles for controlled microcosms.
 };
 
 /**
@@ -72,4 +78,3 @@ void seed_initial_plants(entt::registry& registry,
                          const EnvironmentConfig& config);
 
 }  // namespace evolution::sim
-

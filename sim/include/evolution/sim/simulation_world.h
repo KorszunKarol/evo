@@ -4,6 +4,8 @@
 
 #include <entt/entt.hpp>
 
+#include "evolution/sim/components.h"
+
 namespace evolution::sim {
 
 struct AdaptiveControlConfig;
@@ -12,6 +14,9 @@ struct BiomeMap;
 struct EnvironmentStats;
 struct EvolutionTuning;
 struct FeedingStatistics;
+struct EcologicalMemoryConfig;
+struct CreatureFrameTable;
+struct PlantFrameTable;
 struct PlantSpeciesRegistry;
 struct PopulationConfig;
 struct PopulationEventCounters;
@@ -20,10 +25,12 @@ struct SoilGrid;
 struct Terrain;
 struct WaterMap;
 class CreatureSpatialIndex;
+class EcologicalMemoryField;
 class PlantSpatialIndex;
 class SoilVolume;
 class SpeciesIndexSystem;
 class TelemetrySystem;
+class LineageRegistry;
 
 ///
 /// @brief Typed facade over runtime world services and derived-state access.
@@ -59,6 +66,7 @@ public:
     void set_water_map(std::unique_ptr<WaterMap> water_map) noexcept;
     void set_plant_species_registry(std::unique_ptr<PlantSpeciesRegistry> plant_species_registry) noexcept;
     void set_evolution_tuning(std::unique_ptr<EvolutionTuning> evolution_tuning) noexcept;
+    void set_ecological_memory(std::unique_ptr<EcologicalMemoryField> ecological_memory) noexcept;
 
     void set_forage_radius(double radius) noexcept { forage_radius_ = radius; }
     [[nodiscard]] double forage_radius() const noexcept;
@@ -71,6 +79,7 @@ public:
                                     double creature_cell_size);
     void ensure_feeding_statistics();
     void ensure_environment_stats();
+    void ensure_hot_frame_tables();
 
     [[nodiscard]] Terrain* terrain() noexcept;
     [[nodiscard]] const Terrain* terrain() const noexcept;
@@ -96,6 +105,12 @@ public:
     [[nodiscard]] CreatureSpatialIndex* creature_spatial_index() noexcept;
     [[nodiscard]] const CreatureSpatialIndex* creature_spatial_index() const noexcept;
 
+    [[nodiscard]] CreatureFrameTable* creature_frame_table() noexcept;
+    [[nodiscard]] const CreatureFrameTable* creature_frame_table() const noexcept;
+
+    [[nodiscard]] PlantFrameTable* plant_frame_table() noexcept;
+    [[nodiscard]] const PlantFrameTable* plant_frame_table() const noexcept;
+
     [[nodiscard]] FeedingStatistics* feeding_statistics() noexcept;
     [[nodiscard]] const FeedingStatistics* feeding_statistics() const noexcept;
 
@@ -112,6 +127,17 @@ public:
     [[nodiscard]] const AdaptiveControlState* adaptive_control_state() const noexcept;
     [[nodiscard]] EvolutionTuning* evolution_tuning() noexcept;
     [[nodiscard]] const EvolutionTuning* evolution_tuning() const noexcept;
+    [[nodiscard]] EcologicalMemoryField* ecological_memory() noexcept;
+    [[nodiscard]] const EcologicalMemoryField* ecological_memory() const noexcept;
+    void ensure_lineage_registry();
+    [[nodiscard]] LineageRegistry* lineage_registry() noexcept;
+    [[nodiscard]] const LineageRegistry* lineage_registry() const noexcept;
+    void set_ecological_selection_config(EcologicalSelectionConfig config) noexcept {
+        ecological_selection_config_ = config;
+    }
+    [[nodiscard]] const EcologicalSelectionConfig& ecological_selection_config() const noexcept {
+        return ecological_selection_config_;
+    }
 
 private:
     entt::registry* registry_{nullptr};
@@ -125,13 +151,18 @@ private:
     std::unique_ptr<WaterMap> water_map_{};
     std::unique_ptr<PlantSpeciesRegistry> plant_species_registry_{};
     std::unique_ptr<EvolutionTuning> evolution_tuning_{};
+    std::unique_ptr<EcologicalMemoryField> ecological_memory_{};
     std::unique_ptr<PlantSpatialIndex> plant_spatial_index_{};
     std::unique_ptr<CreatureSpatialIndex> creature_spatial_index_{};
+    std::unique_ptr<CreatureFrameTable> creature_frame_table_{};
+    std::unique_ptr<PlantFrameTable> plant_frame_table_{};
     std::unique_ptr<FeedingStatistics> feeding_statistics_{};
     std::unique_ptr<EnvironmentStats> environment_stats_{};
     std::unique_ptr<PopulationMonitor> population_monitor_{};
     std::unique_ptr<PopulationEventCounters> population_event_counters_{};
     std::unique_ptr<AdaptiveControlState> adaptive_control_state_{};
+    std::unique_ptr<LineageRegistry> lineage_registry_{};
+    EcologicalSelectionConfig ecological_selection_config_{};
 };
 
 }  // namespace evolution::sim

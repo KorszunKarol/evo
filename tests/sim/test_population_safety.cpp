@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
+#include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/population_monitor.h"
@@ -82,6 +83,46 @@ TEST(PopulationSafety, ExtinctionRescueSpawnsConfiguredBatch) {
     EXPECT_GE(monitor.latest.creature_count, 4u);
     EXPECT_EQ(counters.rescues_total, 1u);
     EXPECT_GE(counters.births_total, 4u);
+}
+
+TEST(PopulationSafety, AdaptiveTargetRaisesRescueEligibilityAboveBareMinimum) {
+    PopulationSafetyFixture fixture;
+    fixture.Initialize();
+
+    auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+
+    PopulationConfig config{};
+    config.min_viable_population = 5;
+    config.extinction_grace_ticks = 1;
+    config.rescue_batch_size = 3;
+    config.hard_cap = 200;
+    config.target_cap = 150;
+
+    AdaptiveControlConfig adaptive_config{};
+    adaptive_config.enabled = true;
+    adaptive_config.target_population_min = 60;
+    adaptive_config.target_population_max = 120;
+    world.ensure_adaptive_control_state(adaptive_config);
+    ASSERT_NE(world.adaptive_control_state(), nullptr);
+    world.adaptive_control_state()->rescue_bias = 1.0;
+
+    PopulationSystem system(fixture.storage(), config, 2468);
+    FrameCommandBuffer commands;
+
+    SimulationContext ctx(registry,
+                          1.0 / 60.0,
+                          0.0,
+                          0,
+                          FramePhase::ResolvePopulationControl,
+                          &commands,
+                          &world);
+    system.tick(ctx);
+    commands.apply(registry);
+
+    const auto& counters = *world.population_event_counters();
+    EXPECT_EQ(counters.rescues_total, 1u);
+    EXPECT_GE(counters.births_total, config.rescue_batch_size);
 }
 
 TEST(PopulationSafety, OverpopulationCullRemovesLowestFitnessFirst) {

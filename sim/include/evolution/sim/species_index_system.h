@@ -51,7 +51,8 @@ public:
                                  std::size_t target_species_count = 10,
                                  double initial_threshold = 3.0,
                                  double update_interval_s = 0.0,
-                                 bool verbose_logs = false) noexcept;
+                                 bool verbose_logs = false,
+                                 std::size_t max_genomes_per_tick = 0) noexcept;
 
     /**
      * @brief Update species assignments for all genomes.
@@ -115,6 +116,12 @@ public:
 
 private:
     void UpdateClustering();
+    void StartIncrementalPass();
+    void ContinueIncrementalPass(SimulationContext& context);
+    void PublishPendingMap(SimulationContext& context);
+    [[nodiscard]] SpeciesId AssignGenome(genetics::GenomeId genome_id,
+                                         std::vector<std::pair<genetics::GenomeId, SpeciesId>>& representatives,
+                                         SpeciesId& next_species_id) const;
     void AdjustThreshold(std::size_t current_species_count);
 
     static constexpr std::string_view name_ = "species_index";
@@ -125,9 +132,15 @@ private:
     double update_interval_s_{0.0};
     double accumulator_{0.0};
     bool verbose_logs_{false};
+    std::size_t max_genomes_per_tick_{0};
     std::size_t species_count_{0};
     std::unordered_map<genetics::GenomeId, SpeciesId> species_map_{};
     std::vector<genetics::GenomeId> genome_list_{};
+    std::unordered_map<genetics::GenomeId, SpeciesId> pending_species_map_{};
+    std::vector<std::pair<genetics::GenomeId, SpeciesId>> pending_representatives_{};
+    SpeciesId pending_next_species_id_{1};
+    std::size_t pending_cursor_{0};
+    bool rebuild_in_progress_{false};
 };
 
 }  // namespace evolution::sim

@@ -8,181 +8,551 @@
 #include <sqlite3.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/job_system.h"
+#include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/telemetry_system.h"
 
 namespace {
 
 std::filesystem::path make_temp_dir() {
-    const auto base = std::filesystem::temp_directory_path();
-    const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    return base / ("telemetry_test_" + unique);
+  const auto base = std::filesystem::temp_directory_path();
+  const auto unique = std::to_string(
+      std::chrono::steady_clock::now().time_since_epoch().count());
+  return base / ("telemetry_test_" + unique);
 }
 
 class SqliteDb {
 public:
-    explicit SqliteDb(const std::filesystem::path& path) {
-        const int rc = sqlite3_open(path.string().c_str(), &db_);
-        if (rc != SQLITE_OK) {
-            throw std::runtime_error(sqlite3_errmsg(db_));
-        }
+  explicit SqliteDb(const std::filesystem::path &path) {
+    const int rc = sqlite3_open(path.string().c_str(), &db_);
+    if (rc != SQLITE_OK) {
+      throw std::runtime_error(sqlite3_errmsg(db_));
     }
+  }
 
-    ~SqliteDb() {
-        if (db_ != nullptr) {
-            sqlite3_close(db_);
-        }
+  ~SqliteDb() {
+    if (db_ != nullptr) {
+      sqlite3_close(db_);
     }
+  }
 
-    [[nodiscard]] sqlite3_int64 scalar_int(const char* sql) const {
-        sqlite3_stmt* stmt = nullptr;
-        sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
-        sqlite3_int64 value = 0;
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            value = sqlite3_column_int64(stmt, 0);
-        }
-        sqlite3_finalize(stmt);
-        return value;
+  [[nodiscard]] sqlite3_int64 scalar_int(const char *sql) const {
+    sqlite3_stmt *stmt = nullptr;
+    sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
+    sqlite3_int64 value = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+      value = sqlite3_column_int64(stmt, 0);
     }
+    sqlite3_finalize(stmt);
+    return value;
+  }
 
-    [[nodiscard]] std::string scalar_text(const char* sql) const {
-        sqlite3_stmt* stmt = nullptr;
-        sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
-        std::string value;
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const auto* text = sqlite3_column_text(stmt, 0);
-            if (text != nullptr) {
-                value = reinterpret_cast<const char*>(text);
-            }
-        }
-        sqlite3_finalize(stmt);
-        return value;
+  [[nodiscard]] double scalar_real(const char *sql) const {
+    sqlite3_stmt *stmt = nullptr;
+    sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
+    double value = 0.0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+      value = sqlite3_column_double(stmt, 0);
     }
+    sqlite3_finalize(stmt);
+    return value;
+  }
+
+  [[nodiscard]] std::string scalar_text(const char *sql) const {
+    sqlite3_stmt *stmt = nullptr;
+    sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
+    std::string value;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+      const auto *text = sqlite3_column_text(stmt, 0);
+      if (text != nullptr) {
+        value = reinterpret_cast<const char *>(text);
+      }
+    }
+    sqlite3_finalize(stmt);
+    return value;
+  }
 
 private:
-    sqlite3* db_{nullptr};
+  sqlite3 *db_{nullptr};
 };
 
-}  // namespace
+} // namespace
 
 TEST(TelemetrySystem, CreatesSqliteDatabaseAndWritesEvents) {
-    const auto temp_dir = make_temp_dir();
+  const auto temp_dir = make_temp_dir();
 
-    evolution::sim::TelemetryConfig config{};
-    config.output_dir = temp_dir;
-    config.run_id = "test_run";
-    config.profile = evolution::sim::TelemetryProfile::Standard;
-    evolution::sim::TelemetrySystem telemetry(config);
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "test_run";
+  config.profile = evolution::sim::TelemetryProfile::Standard;
+  evolution::sim::TelemetrySystem telemetry(config);
 
-    evolution::sim::SpawnEventData spawn{};
-    spawn.entity_id = 1;
-    spawn.genome_id = 42;
-    telemetry.emit_spawn(1.5, spawn);
-    telemetry.flush();
+  evolution::sim::SpawnEventData spawn{};
+  spawn.entity_id = 1;
+  spawn.genome_id = 42;
+  telemetry.emit_spawn(1.5, spawn);
+  telemetry.flush();
 
-    const auto db_path = temp_dir / "test_run" / "telemetry.sqlite";
-    ASSERT_TRUE(std::filesystem::exists(db_path));
+  const auto db_path = temp_dir / "test_run" / "telemetry.sqlite";
+  ASSERT_TRUE(std::filesystem::exists(db_path));
 
-    const SqliteDb db(db_path);
-    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM runs;"), 1);
-    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE type='entity_spawn';"), 1);
+  const SqliteDb db(db_path);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM runs;"), 1);
+  EXPECT_EQ(
+      db.scalar_int("SELECT COUNT(*) FROM events WHERE type='entity_spawn';"),
+      1);
 
-    std::filesystem::remove_all(temp_dir);
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, WritesResolvedScenarioProvenance) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::ScenarioRequest request{};
+  request.scenario_name = "water_food_tradeoff";
+  evolution::sim::ResolvedScenario resolved = evolution::sim::resolve_scenario(request);
+  resolved.scenario.telemetry.output_dir = temp_dir;
+  resolved.scenario.telemetry.run_id = "resolved_run";
+  resolved.provenance.json = evolution::sim::scenario_provenance_json(resolved.scenario, resolved.provenance);
+  resolved.scenario.telemetry.resolved_scenario_json = resolved.provenance.json;
+
+  evolution::sim::TelemetrySystem telemetry(resolved.scenario.telemetry);
+  telemetry.flush();
+
+  const auto db_path = temp_dir / "resolved_run" / "telemetry.sqlite";
+  const auto json_path = temp_dir / "resolved_run" / "resolved_scenario.json";
+  ASSERT_TRUE(std::filesystem::exists(db_path));
+  ASSERT_TRUE(std::filesystem::exists(json_path));
+
+  const SqliteDb db(db_path);
+  const std::string scenario_json = db.scalar_text("SELECT scenario_json FROM runs WHERE run_id='resolved_run';");
+  EXPECT_NE(scenario_json.find("\"scenario_name\":\"water_food_tradeoff\""), std::string::npos);
+  EXPECT_NE(scenario_json.find("\"seeds\""), std::string::npos);
+  EXPECT_NE(scenario_json.find("\"profile\""), std::string::npos);
+
+  std::filesystem::remove_all(temp_dir);
 }
 
 TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
-    const auto temp_dir = make_temp_dir();
+  const auto temp_dir = make_temp_dir();
 
-    evolution::sim::TelemetryConfig config{};
-    config.output_dir = temp_dir;
-    config.run_id = "tick_run";
-    config.profile = evolution::sim::TelemetryProfile::Custom;
-    config.entity_snapshot_interval_ticks = 1;
-    config.brain_trace_sample_rate = 1.0;
-    config.movement_trace_sample_rate = 1.0;
-    evolution::sim::TelemetrySystem telemetry(config);
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "tick_run";
+  config.profile = evolution::sim::TelemetryProfile::Custom;
+  config.entity_snapshot_interval_ticks = 1;
+  config.brain_trace_sample_rate = 1.0;
+  config.movement_trace_sample_rate = 1.0;
+  evolution::sim::TelemetrySystem telemetry(config);
 
-    entt::registry registry;
-    const entt::entity creature = registry.create();
-    registry.emplace<evolution::sim::TransformComponent>(
-        creature, evolution::sim::TransformComponent{.position = {1.0, 2.0, 3.0}});
-    registry.emplace<evolution::sim::KinematicsComponent>(
-        creature, evolution::sim::KinematicsComponent{.linear_velocity = {0.5, 0.0, 0.25}});
-    registry.emplace<evolution::sim::MetabolismComponent>(creature);
-    registry.emplace<evolution::sim::GenomeHandleComponent>(creature, evolution::sim::GenomeHandleComponent{.id = 99});
+  entt::registry registry;
+  const entt::entity creature = registry.create();
+  registry.emplace<evolution::sim::TransformComponent>(
+      creature,
+      evolution::sim::TransformComponent{.position = {1.0, 2.0, 3.0}});
+  registry.emplace<evolution::sim::KinematicsComponent>(
+      creature,
+      evolution::sim::KinematicsComponent{.linear_velocity = {0.5, 0.0, 0.25}});
+  registry.emplace<evolution::sim::MetabolismComponent>(creature);
+  registry.emplace<evolution::sim::GenomeHandleComponent>(
+      creature, evolution::sim::GenomeHandleComponent{.id = 99});
+  const entt::entity plant = registry.create();
+  registry.emplace<evolution::sim::TransformComponent>(
+      plant, evolution::sim::TransformComponent{.position = {2.0, 0.0, 4.0}});
+  evolution::sim::PlantComponent plant_component{};
+  plant_component.patch_id = 2;
+  plant_component.energy = 3.0;
+  registry.emplace<evolution::sim::PlantComponent>(plant, plant_component);
+  const entt::entity dormant_plant = registry.create();
+  evolution::sim::PlantComponent dormant_component{};
+  dormant_component.patch_id = 2;
+  dormant_component.alive = false;
+  dormant_component.energy = 1.0;
+  registry.emplace<evolution::sim::PlantComponent>(dormant_plant,
+                                                   dormant_component);
 
-    evolution::sim::SimulationContext context(registry, 1.0 / 60.0, 0.0);
-    context.telemetry().record_system_timing(evolution::sim::FramePhase::Decide, "brain", 0.125);
-    telemetry.tick(context);
-    telemetry.flush();
+  evolution::sim::JobSystem jobs(
+      evolution::sim::JobSystemConfig{.worker_count = 1});
+  jobs.parallel_for(4, 1, [](std::size_t) {});
+  evolution::sim::SimulationContext context(
+      registry, 1.0 / 60.0, 0.0, 0, evolution::sim::FramePhase::Accounting,
+      nullptr, nullptr, nullptr, &jobs);
+  const evolution::sim::JobSystemStats brain_job_delta{
+      .worker_count = 1,
+      .parallel_for_jobs = 1,
+      .parallel_for_chunks = 4,
+      .parallel_for_items = 4,
+      .main_thread_wait_ns = 1'000'000,
+      .worker_busy_ns = 2'000'000,
+      .worker_idle_ns = 0,
+      .queue_depth_max = 4,
+  };
+  context.telemetry().record_system_timing(evolution::sim::FramePhase::Decide,
+                                           "brain", 0.125, &brain_job_delta);
+  telemetry.tick(context);
+  telemetry.flush();
 
-    const SqliteDb db(temp_dir / "tick_run" / "telemetry.sqlite");
-    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM ticks;"), 1);
-    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM system_timings WHERE system_name='brain';"), 1);
-    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM entity_snapshots WHERE kind='creature';"), 1);
+  const SqliteDb db(temp_dir / "tick_run" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM ticks;"), 1);
+  EXPECT_EQ(
+      db.scalar_int(
+          "SELECT COUNT(*) FROM system_timings WHERE system_name='brain';"),
+      1);
+  EXPECT_EQ(
+      db.scalar_int(
+          "SELECT COUNT(*) FROM system_job_metrics WHERE system_name='brain';"),
+      1);
+  EXPECT_EQ(db.scalar_int("SELECT parallel_for_items FROM system_job_metrics "
+                          "WHERE system_name='brain';"),
+            4);
+  EXPECT_EQ(db.scalar_int(
+                "SELECT COUNT(*) FROM runtime_metrics WHERE worker_count=1;"),
+            1);
+  EXPECT_EQ(db.scalar_int(
+                "SELECT COUNT(*) FROM entity_snapshots WHERE kind='creature';"),
+            1);
+  EXPECT_EQ(
+      db.scalar_int(
+          "SELECT live_plants FROM plant_patch_summaries WHERE patch_id=2;"),
+      1);
+  EXPECT_EQ(
+      db.scalar_int(
+          "SELECT dormant_plants FROM plant_patch_summaries WHERE patch_id=2;"),
+      1);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real(
+          "SELECT total_energy FROM plant_patch_summaries WHERE patch_id=2;"),
+      4.0);
 
-    std::filesystem::remove_all(temp_dir);
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, WritesBrainPredictionSamples) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "prediction_run";
+  config.profile = evolution::sim::TelemetryProfile::Custom;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  evolution::sim::BrainPredictionSampleData sample{};
+  sample.entity_id = 11;
+  sample.genome_id = 42;
+  sample.species_id = 7;
+  sample.patch_id = 3;
+  sample.hidden_state_hash0 = 0.125f;
+  sample.hidden_state_hash1 = -0.25f;
+  sample.pred_food_gain_32 = 0.25f;
+  sample.actual_food_gain_32 = 0.50f;
+  sample.abs_error_sum = 1.25f;
+  sample.squared_error_sum = 0.75f;
+  sample.empowerment_estimate = 0.60f;
+  sample.information_gain_proxy = 0.40f;
+  sample.homeostatic_deviation = 0.20f;
+  telemetry.emit_brain_prediction_sample(0.5, sample);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "prediction_run" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM brain_prediction_samples;"), 1);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT pred_food_gain_32 FROM brain_prediction_samples;"),
+      0.25);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real(
+          "SELECT hidden_state_hash0 FROM brain_prediction_samples;"),
+      0.125);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real(
+          "SELECT hidden_state_hash1 FROM brain_prediction_samples;"),
+      -0.25);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT abs_error_sum FROM brain_prediction_samples;"),
+      1.25);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, WritesBrainOptionEvents) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "option_run";
+  config.profile = evolution::sim::TelemetryProfile::Custom;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  evolution::sim::BrainOptionEventData event{};
+  event.entity_id = 11;
+  event.genome_id = 42;
+  event.species_id = 7;
+  event.old_option = 0;
+  event.new_option = 2;
+  event.option_age_s = 1.5f;
+  event.option_strength = 0.75f;
+  event.option_margin = 0.12f;
+  event.patch_id = 3;
+  event.energy_frac = 0.8f;
+  event.hunger = 0.25f;
+  event.local_grazing = 0.4f;
+  event.local_danger = 0.1f;
+  event.local_food_density = 0.6f;
+  event.reason_code = 2;
+  telemetry.emit_brain_option_event(0.5, event);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "option_run" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM brain_option_events;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT new_option FROM brain_option_events;"), 2);
+  EXPECT_NEAR(db.scalar_real("SELECT option_margin FROM brain_option_events;"),
+              0.12, 1e-6);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, WritesPatchMemoryEvents) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "patch_memory_run";
+  config.profile = evolution::sim::TelemetryProfile::Custom;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  evolution::sim::PatchMemoryEventData event{};
+  event.entity_id = 11;
+  event.genome_id = 42;
+  event.species_id = 7;
+  event.event_type = 2;
+  event.slot_index = 3;
+  event.patch_id = 99;
+  event.old_expected_food = 0.2f;
+  event.new_expected_food = 0.7f;
+  event.old_expected_risk = 0.1f;
+  event.new_expected_risk = 0.4f;
+  event.visit_count = 5;
+  event.time_since_last_visit = 240;
+  event.food_gain_since_entry = 1.25f;
+  event.hazard_since_entry = 0.05f;
+  event.grazing_at_entry = 0.3f;
+  event.grazing_at_exit = 0.6f;
+  event.plant_density_at_entry = 0.8f;
+  event.plant_density_at_exit = 0.5f;
+  telemetry.emit_patch_memory_event(0.5, event);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "patch_memory_run" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM patch_memory_events;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT patch_id FROM patch_memory_events;"), 99);
+  EXPECT_EQ(db.scalar_int("SELECT visit_count FROM patch_memory_events;"), 5);
+  EXPECT_NEAR(
+      db.scalar_real("SELECT new_expected_food FROM patch_memory_events;"), 0.7,
+      1e-6);
+
+  std::filesystem::remove_all(temp_dir);
 }
 
 TEST(TelemetrySystem, ProfileResolutionControlsCaptureDetail) {
-    evolution::sim::TelemetryConfig lean{};
-    lean.profile = evolution::sim::TelemetryProfile::Lean;
-    lean.brain_trace_sample_rate = 1.0;
-    lean.entity_snapshot_interval_ticks = 100;
-    lean = evolution::sim::resolve_telemetry_config(lean);
-    EXPECT_EQ(lean.entity_snapshot_interval_ticks, 0u);
-    EXPECT_DOUBLE_EQ(lean.brain_trace_sample_rate, 0.0);
+  evolution::sim::TelemetryConfig lean{};
+  lean.profile = evolution::sim::TelemetryProfile::Lean;
+  lean.brain_trace_sample_rate = 1.0;
+  lean.entity_snapshot_interval_ticks = 100;
+  lean = evolution::sim::resolve_telemetry_config(lean);
+  EXPECT_EQ(lean.entity_snapshot_interval_ticks, 0u);
+  EXPECT_DOUBLE_EQ(lean.brain_trace_sample_rate, 0.0);
+  EXPECT_EQ(lean.event_mode, evolution::sim::TelemetryCaptureMode::Important);
 
-    evolution::sim::TelemetryConfig forensic{};
-    forensic.profile = evolution::sim::TelemetryProfile::Forensic;
-    forensic = evolution::sim::resolve_telemetry_config(forensic);
-    EXPECT_EQ(forensic.entity_snapshot_interval_ticks, 10u);
-    EXPECT_DOUBLE_EQ(forensic.brain_trace_sample_rate, 1.0);
+  evolution::sim::TelemetryConfig sampled{};
+  sampled.profile = evolution::sim::TelemetryProfile::Sampled;
+  sampled = evolution::sim::resolve_telemetry_config(sampled);
+  EXPECT_EQ(sampled.event_mode, evolution::sim::TelemetryCaptureMode::Sampled);
+  EXPECT_GT(sampled.feeding_event_sample_rate, 0.0);
+  EXPECT_LT(sampled.feeding_event_sample_rate, 1.0);
 
-    evolution::sim::TelemetryConfig off{};
-    off.profile = evolution::sim::TelemetryProfile::Off;
-    off = evolution::sim::resolve_telemetry_config(off);
-    EXPECT_FALSE(off.enabled);
+  evolution::sim::TelemetryConfig forensic{};
+  forensic.profile = evolution::sim::TelemetryProfile::Forensic;
+  forensic = evolution::sim::resolve_telemetry_config(forensic);
+  EXPECT_EQ(forensic.entity_snapshot_interval_ticks, 10u);
+  EXPECT_DOUBLE_EQ(forensic.brain_trace_sample_rate, 1.0);
+
+  evolution::sim::TelemetryConfig off{};
+  off.profile = evolution::sim::TelemetryProfile::Off;
+  off = evolution::sim::resolve_telemetry_config(off);
+  EXPECT_FALSE(off.enabled);
 }
 
 TEST(TelemetrySystem, DisabledTelemetryCreatesNoDatabase) {
-    const auto temp_dir = make_temp_dir();
+  const auto temp_dir = make_temp_dir();
 
-    evolution::sim::TelemetryConfig config{};
-    config.output_dir = temp_dir;
-    config.run_id = "disabled";
-    config.enabled = false;
-    evolution::sim::TelemetrySystem telemetry(config);
-    telemetry.flush();
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "disabled";
+  config.enabled = false;
+  evolution::sim::TelemetrySystem telemetry(config);
+  telemetry.flush();
 
-    EXPECT_FALSE(std::filesystem::exists(temp_dir / "disabled" / "telemetry.sqlite"));
+  EXPECT_FALSE(
+      std::filesystem::exists(temp_dir / "disabled" / "telemetry.sqlite"));
 
-    std::filesystem::remove_all(temp_dir);
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, ImportantProfileDropsDebugFeedingEvents) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "important_filter";
+  config.profile = evolution::sim::TelemetryProfile::Summary;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  evolution::sim::FeedingEventData feeding{};
+  feeding.actor_id = 7;
+  feeding.energy_transferred = 1.0;
+  telemetry.emit_feeding(0.5, feeding);
+
+  evolution::sim::SpawnEventData spawn{};
+  spawn.entity_id = 1;
+  telemetry.emit_spawn(0.5, spawn);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "important_filter" / "telemetry.sqlite");
+  EXPECT_EQ(
+      db.scalar_int("SELECT COUNT(*) FROM events WHERE type='feeding_event';"),
+      0);
+  EXPECT_EQ(
+      db.scalar_int("SELECT COUNT(*) FROM events WHERE type='entity_spawn';"),
+      1);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, SampledProfileKeepsRareFeedingEvents) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "sampled_rare";
+  config.profile = evolution::sim::TelemetryProfile::Sampled;
+  config.feeding_event_sample_rate = 0.0;
+  config.debug_event_sample_rate = 0.0;
+  config.rare_event_damage_threshold = 0.25;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  evolution::sim::FeedingEventData routine{};
+  routine.actor_id = 7;
+  routine.energy_transferred = 1.0;
+  telemetry.emit_feeding(0.5, routine);
+
+  evolution::sim::FeedingEventData rare{};
+  rare.actor_id = 8;
+  rare.energy_transferred = 1.0;
+  rare.thorn_damage = 0.5;
+  telemetry.emit_feeding(0.5, rare);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "sampled_rare" / "telemetry.sqlite");
+  EXPECT_EQ(
+      db.scalar_int("SELECT COUNT(*) FROM events WHERE type='feeding_event';"),
+      1);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, WritesMemoryGridSummaries) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "memory_grid";
+  config.profile = evolution::sim::TelemetryProfile::Custom;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  evolution::sim::EcologicalMemoryConfig memory_config{};
+  memory_config.width_cells = 10;
+  memory_config.height_cells = 5;
+  memory_config.cell_size = 2.0;
+
+  evolution::sim::EcologicalMemoryTelemetry grid{};
+  grid.update_ms = 0.25;
+  grid.perception_samples = 17;
+  grid.plant_samples = 9;
+  auto &danger = grid.traces[static_cast<std::size_t>(
+      evolution::sim::EcologicalMemoryTrace::Danger)];
+  danger.mean = 0.5;
+  danger.max = 3.0;
+  danger.p95 = 2.0;
+  danger.deposited = 7.0;
+  danger.active_cells = 10;
+  danger.hotspot = evolution::sim::Vec3{12.0, 0.0, 8.0};
+
+  telemetry.record_memory_grid(42, 0.7, grid, memory_config);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "memory_grid" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM memory_grid_summaries;"), 4);
+  EXPECT_EQ(
+      db.scalar_text("SELECT trace FROM memory_grid_summaries WHERE max=3.0;"),
+      "danger");
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT active_cell_fraction FROM memory_grid_summaries "
+                     "WHERE trace='danger';"),
+      0.2);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT p95_over_mean FROM memory_grid_summaries WHERE "
+                     "trace='danger';"),
+      4.0);
+  EXPECT_EQ(db.scalar_int("SELECT perception_samples FROM "
+                          "memory_grid_summaries WHERE trace='danger';"),
+            17);
+
+  std::filesystem::remove_all(temp_dir);
 }
 
 TEST(TelemetrySystem, NonFiniteEventTimeDoesNotBreakPersistence) {
-    const auto temp_dir = make_temp_dir();
+  const auto temp_dir = make_temp_dir();
 
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "nonfinite";
+  config.profile = evolution::sim::TelemetryProfile::Custom;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  telemetry.record_event(evolution::sim::TelemetryEventType::ANOMALY, 7,
+                         std::numeric_limits<double>::quiet_NaN(), 0, 0, 0, 0,
+                         "warn", "{\"source\":\"test\"}");
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "nonfinite" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE type='anomaly';"),
+            1);
+  EXPECT_EQ(
+      db.scalar_int("SELECT COUNT(*) FROM events WHERE sim_time IS NULL;"), 0);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, AsyncEventsPersistOnDestructionWithoutExplicitFlush) {
+  const auto temp_dir = make_temp_dir();
+
+  {
     evolution::sim::TelemetryConfig config{};
     config.output_dir = temp_dir;
-    config.run_id = "nonfinite";
+    config.run_id = "async_destructor";
     config.profile = evolution::sim::TelemetryProfile::Custom;
     evolution::sim::TelemetrySystem telemetry(config);
 
-    telemetry.record_event(evolution::sim::TelemetryEventType::ANOMALY,
-                           7,
-                           std::numeric_limits<double>::quiet_NaN(),
-                           0,
-                           0,
-                           0,
-                           0,
-                           "warn",
-                           "{\"source\":\"test\"}");
-    telemetry.flush();
+    for (std::uint64_t tick = 0; tick < 64; ++tick) {
+      telemetry.record_event(evolution::sim::TelemetryEventType::ANOMALY, tick,
+                             static_cast<double>(tick), 0, 0, 0, 0, "warn",
+                             "{\"source\":\"async_destructor\"}");
+    }
+  }
 
-    const SqliteDb db(temp_dir / "nonfinite" / "telemetry.sqlite");
-    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE type='anomaly';"), 1);
-    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE sim_time IS NULL;"), 0);
+  const SqliteDb db(temp_dir / "async_destructor" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE type='anomaly';"),
+            64);
 
-    std::filesystem::remove_all(temp_dir);
+  std::filesystem::remove_all(temp_dir);
 }

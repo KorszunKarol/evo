@@ -4,7 +4,7 @@
 namespace evolution.genome;
 
 enum ShapeType : ubyte { Sphere = 0, CapsuleY = 1, Box = 2 }
-enum BrainKind : ubyte { MLP = 0, NEAT = 1 }
+enum BrainKind : ubyte { MLP = 0, NEAT = 1, EvoRnn = 2 }
 enum NodeType : ubyte { Input = 0, Hidden = 1, Output = 2 }
 enum Activation : ubyte { Linear = 0, Tanh = 1, Relu = 2, Sigmoid = 3 }
 
@@ -54,6 +54,21 @@ table NEAT {
   update_rate_hz: float;
 }
 
+table EvoRnn {
+  input_count: uint32;
+  output_count: uint32;
+  hidden_count: uint32 = 16;
+  input_weights: [float];       // hidden_count x input_count
+  recurrent_weights: [float];   // hidden_count x hidden_count
+  gate_input_weights: [float];  // hidden_count x input_count
+  gate_hidden_weights: [float]; // hidden_count x hidden_count
+  hidden_biases: [float];       // hidden_count
+  gate_biases: [float];         // hidden_count
+  output_weights: [float];      // output_count x (input_count + hidden_count)
+  output_biases: [float];       // output_count
+  update_rate_hz: float;
+}
+
 table ModulePlasticity {
   bias_coeffs: [float];
   scale_coeffs: [float];
@@ -65,6 +80,7 @@ table BrainModule {
   kind: BrainKind;
   mlp: MLP;
   neat: NEAT;
+  evornn: EvoRnn;
   plasticity: ModulePlasticity;
 }
 
@@ -124,6 +140,7 @@ table Genome {
   brain_kind: BrainKind;
   mlp: MLP;
   neat: NEAT;
+  evornn: EvoRnn;
   modules: [BrainModule];
   gating: BrainGating;
   preference: PreferenceNet;
@@ -134,5 +151,4 @@ table Genome {
 }
 
 root_type Genome;
-
 

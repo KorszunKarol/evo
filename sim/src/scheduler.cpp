@@ -1,7 +1,10 @@
 #include "evolution/sim/scheduler.h"
 
+#include <algorithm>
 #include <chrono>
 #include <spdlog/spdlog.h>
+
+#include "evolution/sim/job_system.h"
 
 #ifdef TRACY_ENABLE
 #include <tracy/Tracy.hpp>
@@ -12,58 +15,129 @@ namespace evolution::sim {
 namespace {
 
 [[nodiscard]] bool is_commit_stage(Scheduler::SystemStage stage) noexcept {
-    return stage == Scheduler::SystemStage::CommitWorld ||
-           stage == Scheduler::SystemStage::CommitEcology ||
-           stage == Scheduler::SystemStage::CommitPopulationControl;
+  return stage == Scheduler::SystemStage::CommitWorld ||
+         stage == Scheduler::SystemStage::CommitEcology ||
+         stage == Scheduler::SystemStage::CommitPopulationControl;
 }
 
-}  // namespace
+[[nodiscard]] JobSystemStats
+job_stats_delta(const JobSystemStats &before,
+                const JobSystemStats &after) noexcept {
+  return JobSystemStats{
+      .worker_count = after.worker_count,
+      .parallel_for_jobs = after.parallel_for_jobs - before.parallel_for_jobs,
+      .parallel_for_chunks =
+          after.parallel_for_chunks - before.parallel_for_chunks,
+      .parallel_for_items =
+          after.parallel_for_items - before.parallel_for_items,
+      .main_thread_wait_ns =
+          after.main_thread_wait_ns - before.main_thread_wait_ns,
+      .worker_busy_ns = after.worker_busy_ns - before.worker_busy_ns,
+      .worker_idle_ns = after.worker_idle_ns - before.worker_idle_ns,
+      .queue_depth_max = after.queue_depth_max,
+  };
+}
+
+} // namespace
 
 void Scheduler::add_system(std::unique_ptr<ISystem> system) {
-    add_system(SystemStage::ResolveEcology, std::move(system));
+  add_system(SystemStage::ResolveEcology, std::move(system));
 }
 
 void Scheduler::add_system(SystemStage stage, std::unique_ptr<ISystem> system) {
-    if (!system) {
-        return;
-    }
-    const auto idx = static_cast<std::size_t>(stage);
-    staged_systems_[idx].emplace_back(std::move(system));
+  add_system(stage, std::move(system), SystemTimingPolicy{});
 }
 
-void Scheduler::tick_systems(SimulationContext& context) {
-    using Clock = std::chrono::high_resolution_clock;
-    using Ms = std::chrono::duration<double, std::milli>;
+void Scheduler::add_system(SystemStage stage, std::unique_ptr<ISystem> system,
+                           SystemTimingPolicy policy) {
+  if (!system) {
+    return;
+  }
+  if (policy.interval_ticks == 0) {
+    policy.interval_ticks = 1;
+  }
+  const auto idx = static_cast<std::size_t>(stage);
+  staged_systems_[idx].push_back(ScheduledSystem{
+      .system = std::move(system),
+      .policy = policy,
+      .has_run = false,
+      .last_run_tick = 0,
+  });
+}
 
-    context.prepare_caches();
-    context.decisions().mark_all_stale();
+void Scheduler::tick_systems(SimulationContext &context) {
+  using Clock = std::chrono::high_resolution_clock;
+  using Ms = std::chrono::duration<double, std::milli>;
 
-    for (std::size_t idx = 0; idx < staged_systems_.size(); ++idx) {
-        const auto phase = static_cast<SystemStage>(idx);
-        context.set_phase(phase);
+  context.prepare_caches();
+  context.begin_ai_tick();
 
-        if (is_commit_stage(phase)) {
-            context.commands().apply(context.registry());
-        }
+  for (std::size_t idx = 0; idx < staged_systems_.size(); ++idx) {
+    const auto phase = static_cast<SystemStage>(idx);
+    context.set_phase(phase);
 
-        for (const auto& system : staged_systems_[idx]) {
+    if (is_commit_stage(phase)) {
+      context.commands().apply(context.registry());
+    }
+
+    for (auto &entry : staged_systems_[idx]) {
+      auto &system = entry.system;
+      const auto &policy = entry.policy;
+      const std::uint32_t interval_ticks =
+          std::max<std::uint32_t>(1, policy.interval_ticks);
+      const bool due =
+          policy.mode == CadenceMode::EveryTick || interval_ticks <= 1 ||
+          ((context.tick_count() + policy.phase_offset) % interval_ticks) == 0;
+
+      if (!due) {
+        context.telemetry().record_system_skip(phase, system->name());
+        continue;
+      }
+
+      const std::uint32_t elapsed_ticks =
+          entry.has_run ? static_cast<std::uint32_t>(std::max<std::size_t>(
+                              1, context.tick_count() - entry.last_run_tick))
+                        : 1U;
+      const double raw_effective_dt =
+          policy.accumulate_dt
+              ? static_cast<double>(elapsed_ticks) * context.fixed_dt()
+              : context.fixed_dt();
+      const double effective_dt =
+          std::min(raw_effective_dt, policy.max_effective_dt_s);
+      context.set_elapsed_ticks_for_system(elapsed_ticks);
+      context.set_effective_dt(effective_dt);
+
 #ifdef TRACY_ENABLE
-            ZoneScoped;
-            ZoneText(system->name().data(), system->name().size());
+      ZoneScoped;
+      ZoneText(system->name().data(), system->name().size());
 #endif
-            const auto t0 = Clock::now();
-            system->tick(context);
-            const auto t1 = Clock::now();
-            const double ms = Ms(t1 - t0).count();
-            context.telemetry().record_system_timing(phase, system->name(), ms);
-            // Log abnormally slow systems for profiling; threshold avoids spam.
-            if (ms > 5.0) {
-                spdlog::warn("[SLOW SYSTEM] {} took {:.2f} ms", system->name(), ms);
-            }
-        }
+      const JobSystemStats jobs_before = context.jobs() != nullptr
+                                             ? context.jobs()->stats()
+                                             : JobSystemStats{};
+      const auto t0 = Clock::now();
+      system->tick(context);
+      const auto t1 = Clock::now();
+      const JobSystemStats jobs_after = context.jobs() != nullptr
+                                            ? context.jobs()->stats()
+                                            : JobSystemStats{};
+      entry.has_run = true;
+      entry.last_run_tick = context.tick_count();
+      const double ms = Ms(t1 - t0).count();
+      const JobSystemStats jobs_delta =
+          job_stats_delta(jobs_before, jobs_after);
+      context.telemetry().record_system_timing(
+          phase, system->name(), ms,
+          context.jobs() != nullptr ? &jobs_delta : nullptr);
+      // Log abnormally slow systems for profiling; threshold avoids spam.
+      if (ms > 5.0) {
+        spdlog::warn("[SLOW SYSTEM] {} took {:.2f} ms", system->name(), ms);
+      }
     }
+  }
 
-    context.commands().apply(context.registry());
+  context.set_effective_dt(context.fixed_dt());
+  context.set_elapsed_ticks_for_system(1);
+  context.commands().apply(context.registry());
 }
 
-}  // namespace evolution::sim
+} // namespace evolution::sim

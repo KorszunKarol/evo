@@ -16,6 +16,7 @@
 namespace evolution::sim {
 
 class SimulationWorld;
+class JobSystem;
 
 /**
  * @brief Configuration parameters used when generating the terrain heightfield.
@@ -213,6 +214,7 @@ public:
      * @note Diffusion conserves mass except for regeneration and clamping.
      */
     void diffuse(double dt) noexcept;
+    void diffuse(double dt, JobSystem& jobs) noexcept;
 
     /**
      * @brief Regenerates nutrients toward the configured baseline.
@@ -220,6 +222,7 @@ public:
      * @param dt double Simulation timestep in seconds.
      */
     void regenerate(double dt) noexcept;
+    void regenerate(double dt, JobSystem& jobs) noexcept;
 
     /**
      * @brief Regenerates nutrients with biome-specific rates and climate multiplier.
@@ -235,6 +238,12 @@ public:
                               const std::array<float, 4>& regen_rates,
                               const std::array<float, 4>& baselines,
                               double climate_mult) noexcept;
+    void regenerate_by_biome(double dt,
+                              const BiomeMap& biome_map,
+                              const std::array<float, 4>& regen_rates,
+                              const std::array<float, 4>& baselines,
+                              double climate_mult,
+                              JobSystem& jobs) noexcept;
 
     /**
      * @brief Precomputes a per-cell biome index cache for hot regeneration loops.
@@ -312,6 +321,16 @@ private:
  */
 struct FeedingStatistics {
     double energy_transferred_last_tick{0.0}; ///< Total herbivore energy gained during the last update step.
+    double ecology_access_sum_last_tick{0.0};
+    double ecology_competition_sum_last_tick{0.0};
+    double toxin_damage_last_tick{0.0};
+    double thorn_damage_last_tick{0.0};
+    std::uint32_t ecology_feeding_events_last_tick{0};
+    std::array<double, 8> resource_energy_consumed_last_tick{};
+    std::array<double, 8> resource_access_sum_last_tick{};
+    std::array<double, 8> resource_toxin_damage_last_tick{};
+    std::array<double, 8> resource_competition_pressure_sum_last_tick{};
+    std::array<std::uint32_t, 8> resource_feeding_events_last_tick{};
 };
 
 /**
@@ -324,10 +343,25 @@ enum class WaterZone : std::uint8_t {
 };
 
 /**
- * @brief Plant species definition with biome and water zone preferences.
+ * @brief Ecological resource traits shared by all plants of a species.
+ */
+struct PlantSpeciesTraits {
+    double energy_density{1.0};
+    double digestibility{1.0};
+    double hardness{0.0};
+    double toxicity{0.0};
+    double height{0.5};
+    double water_affinity{0.0};
+    double handling_time{1.0};
+    double thorn_damage{0.0};
+    double regrowth_efficiency{1.0};
+};
+
+/**
+ * @brief Plant species definition with biome, water zone, and ecological resource traits.
  */
 struct PlantSpecies {
-    std::uint8_t id{0};                    ///< Unique species ID (0-4).
+    std::uint8_t id{0};                    ///< Unique species ID.
     double growth_rate{2.0};               ///< Energy/sec from soil.
     double max_energy{20.0};                ///< Maximum energy capacity.
     double radius{0.6};                     ///< Edible/contact radius (m).
@@ -340,6 +374,7 @@ struct PlantSpecies {
     double shoreline_depth_max{1.2};        ///< Maximum depth for shoreline zone (m).
     double shoreline_distance_min{0.0};     ///< Minimum shore distance for shoreline zone (m).
     double shoreline_distance_max{8.0};     ///< Maximum shore distance for shoreline zone (m).
+    PlantSpeciesTraits traits{};
 };
 
 /**
@@ -369,7 +404,7 @@ public:
     [[nodiscard]] std::size_t count() const noexcept { return species_.size(); }
 
 private:
-    std::array<PlantSpecies, 5> species_{};
+    std::array<PlantSpecies, 8> species_{};
 };
 
 /**
@@ -561,7 +596,7 @@ private:
  */
 struct EnvironmentStats {
     std::array<double, 4> biome_biomass{};
-    std::array<std::uint32_t, 5> species_counts{};
+    std::array<std::uint32_t, 8> species_counts{};
     double total_biomass{0.0};
     double soil_mean{0.0};
     double land_fraction{1.0};

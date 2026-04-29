@@ -1,6 +1,9 @@
 #include "evolution/sim/metabolism_system.h"
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/species_index_system.h"
 #include "evolution/sim/telemetry_system.h"
@@ -31,6 +34,11 @@ void MetabolismSystem::tick(SimulationContext& context) {
         } else if (metabolism.energy < 0.0) {
             metabolism.energy = 0.0;
         }
+        if (metabolism.energy <= 1e-6) {
+            if (auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+                ledger->starvation_time += dt;
+            }
+        }
 
         if (destroy_on_zero_ && metabolism.energy <= 0.0) {
             recycle_bin_.push_back(entity);
@@ -48,9 +56,34 @@ void MetabolismSystem::tick(SimulationContext& context) {
     TelemetrySystem* telemetry = world.telemetry_system();
     const SpeciesIndexSystem* species_cluster = world.species_index_system();
     PopulationEventCounters* counters = world.population_event_counters();
+    LineageRegistry* lineage_registry = world.lineage_registry();
+    EcologicalMemoryField* ecological_memory = world.ecological_memory();
 
     for (std::size_t i = 0; i < recycle_bin_.size(); ++i) {
         const auto entity = recycle_bin_[i];
+        if (ecological_memory != nullptr && ecological_memory->enabled()) {
+            if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+                const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
+                const double energy = metabolism != nullptr ? metabolism->energy : 0.0;
+                ecological_memory->deposit(EcologicalMemoryTrace::CorpseNutrients,
+                                           transform->position,
+                                           std::max(0.2, energy * 0.15));
+                if (recycle_deaths_[i].cause == DeathCause::PREDATION) {
+                    ecological_memory->deposit(EcologicalMemoryTrace::Danger, transform->position, 1.5);
+                }
+                if (auto* soil = world.soil_volume()) {
+                    soil->mark_soil_water_active_region(transform->position, 2);
+                }
+            }
+        }
+        if (lineage_registry != nullptr) {
+            if (const auto* lineage = registry.try_get<LineageComponent>(entity);
+                lineage != nullptr) {
+                if (const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+                    lineage_registry->record_death(lineage->lineage_id, *ledger);
+                }
+            }
+        }
         context.commands().queue_destroy(
             entity,
             [cause = recycle_deaths_[i].cause,

@@ -10,6 +10,14 @@ using namespace evolution::sim::test;
 using namespace evolution::sim;
 using namespace evolution::genetics;
 
+namespace {
+
+void mark_reproductively_mature(entt::registry& registry, entt::entity entity) {
+    registry.get_or_emplace<LifecycleComponent>(entity).reproduction_allowed = true;
+}
+
+}  // namespace
+
 TEST(ReproductionDeterminism, SameSeedSameOffspring) {
     SimulationFixture fixture1, fixture2;
     auto& registry1 = fixture1.app().registry();
@@ -28,6 +36,10 @@ TEST(ReproductionDeterminism, SameSeedSameOffspring) {
     const entt::entity parent_b1 = fixture1.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id1);
     const entt::entity parent_a2 = fixture2.spawn_herbivore(Vec3{0, 0, 0}, parent_a_id2);
     const entt::entity parent_b2 = fixture2.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id2);
+    mark_reproductively_mature(registry1, parent_a1);
+    mark_reproductively_mature(registry1, parent_b1);
+    mark_reproductively_mature(registry2, parent_a2);
+    mark_reproductively_mature(registry2, parent_b2);
 
     // Set up reproduction components
     auto& repro_a1 = registry1.get<ReproductionComponent>(parent_a1);
@@ -93,10 +105,12 @@ TEST(ReproductionDeterminism, EnergyCostDeducted) {
     ReproConfig config{};
 
     const GenomeId parent_a_id = fixture.create_test_genome(11111);
-    const GenomeId parent_b_id = fixture.create_test_genome(22222);
+    const GenomeId parent_b_id = parent_a_id;
 
     const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_a_id);
     const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
 
     auto& repro_a = registry.get<ReproductionComponent>(parent_a);
     auto& repro_b = registry.get<ReproductionComponent>(parent_b);
@@ -135,10 +149,12 @@ TEST(ReproductionDeterminism, CooldownRespected) {
     ReproConfig config{};
 
     const GenomeId parent_a_id = fixture.create_test_genome(11111);
-    const GenomeId parent_b_id = fixture.create_test_genome(22222);
+    const GenomeId parent_b_id = parent_a_id;
 
     const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_a_id);
     const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
 
     auto& repro_a = registry.get<ReproductionComponent>(parent_a);
     auto& repro_b = registry.get<ReproductionComponent>(parent_b);
@@ -179,10 +195,12 @@ TEST(ReproductionDeterminism, InsufficientEnergyBlocks) {
     ReproConfig config{};
 
     const GenomeId parent_a_id = fixture.create_test_genome(11111);
-    const GenomeId parent_b_id = fixture.create_test_genome(22222);
+    const GenomeId parent_b_id = parent_a_id;
 
     const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_a_id);
     const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
 
     auto& repro_a = registry.get<ReproductionComponent>(parent_a);
     auto& repro_b = registry.get<ReproductionComponent>(parent_b);
@@ -215,10 +233,12 @@ TEST(ReproductionDeterminism, OffspringHasGenomeHandle) {
     ReproConfig config{};
 
     const GenomeId parent_a_id = fixture.create_test_genome(11111);
-    const GenomeId parent_b_id = fixture.create_test_genome(22222);
+    const GenomeId parent_b_id = parent_a_id;
 
     const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_a_id);
     const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
 
     auto& repro_a = registry.get<ReproductionComponent>(parent_a);
     auto& repro_b = registry.get<ReproductionComponent>(parent_b);
@@ -257,10 +277,12 @@ TEST(ReproductionDeterminism, OffspringCountIncremented) {
     ReproConfig config{};
 
     const GenomeId parent_a_id = fixture.create_test_genome(11111);
-    const GenomeId parent_b_id = fixture.create_test_genome(22222);
+    const GenomeId parent_b_id = parent_a_id;
 
     const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_a_id);
     const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
 
     auto& fitness_a = registry.get<FitnessComponent>(parent_a);
     auto& fitness_b = registry.get<FitnessComponent>(parent_b);
@@ -287,6 +309,3 @@ TEST(ReproductionDeterminism, OffspringCountIncremented) {
     EXPECT_GT(fitness_a.offspring_count, initial_offspring_a);
     EXPECT_GT(fitness_b.offspring_count, initial_offspring_b);
 }
-
-
-

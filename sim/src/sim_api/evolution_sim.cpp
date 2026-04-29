@@ -1,0 +1,629 @@
+#include "evolution/sim_api/evolution_sim.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <utility>
+
+#include <entt/entt.hpp>
+
+#include "evolution/genetics/genome_storage.h"
+#include "evolution/sim/environment/environment.h"
+#include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/hot/plant_frame_table.h"
+#include "evolution/sim/scenario.h"
+#include "evolution/sim/scenario_resolution.h"
+#include "evolution/sim/simulation_app.h"
+#include "evolution/sim/species_index_system.h"
+
+namespace evolution::sim_api {
+
+namespace {
+
+[[nodiscard]] std::string_view scenario_name_from_legacy_preset(ScenarioPreset preset) {
+    switch (preset) {
+        case ScenarioPreset::Benchmark: return "benchmark";
+        case ScenarioPreset::Profile: return "profile";
+        case ScenarioPreset::MemoryAblation: return "memory_ablation";
+        case ScenarioPreset::MemoryShowcase: return "memory_showcase";
+        case ScenarioPreset::Default: return "default";
+    }
+    return "default";
+}
+
+[[nodiscard]] sim::ResolvedScenario resolve_api_scenario(const SimConfig& config) {
+    sim::ScenarioRequest request{};
+    request.scenario_name = config.scenario_name.empty()
+                                ? std::string(scenario_name_from_legacy_preset(config.preset))
+                                : config.scenario_name;
+    request.overrides = config.overrides;
+    sim::ResolvedScenario resolved = sim::resolve_scenario(request);
+    if (config.telemetry_profile.has_value()) {
+        resolved.scenario.telemetry.profile = *config.telemetry_profile;
+        if (*config.telemetry_profile == sim::TelemetryProfile::Off) {
+            resolved.scenario.telemetry.enabled = false;
+        }
+    }
+    if (config.telemetry_enabled.has_value()) {
+        resolved.scenario.telemetry.enabled = *config.telemetry_enabled;
+    }
+    resolved.scenario.telemetry.resolved_runtime_fixed_dt = config.fixed_dt;
+    resolved.scenario.telemetry.resolved_runtime_worker_count = config.worker_count;
+    resolved.scenario.telemetry.resolved_runtime_serial_jobs = config.serial_jobs;
+    resolved.scenario.telemetry.resolved_runtime_deterministic_parallel = config.deterministic_parallel;
+    resolved.provenance.json = sim::scenario_provenance_json(resolved.scenario, resolved.provenance);
+    resolved.scenario.telemetry.resolved_scenario_json = resolved.provenance.json;
+    return resolved;
+}
+
+[[nodiscard]] sim::SimulationConfig make_runtime_config(const SimConfig& config) {
+    sim::SimulationConfig runtime{};
+    runtime.fixed_dt = config.fixed_dt;
+    runtime.jobs.worker_count = config.worker_count;
+    runtime.jobs.serial_mode = config.serial_jobs;
+    runtime.jobs.deterministic_parallel = config.deterministic_parallel;
+    runtime.deterministic_parallel = config.deterministic_parallel;
+    return runtime;
+}
+
+[[nodiscard]] double fraction(double value, double max_value, double fallback = 0.0) noexcept {
+    if (!std::isfinite(value) || !std::isfinite(max_value) || max_value <= 0.0) {
+        return fallback;
+    }
+    return std::clamp(value / max_value, 0.0, 1.0);
+}
+
+[[nodiscard]] float fraction_f(double value, double max_value, double fallback = 0.0) noexcept {
+    return static_cast<float>(fraction(value, max_value, fallback));
+}
+
+[[nodiscard]] double distance_sq_xz(const sim::Vec3& a, const sim::Vec3& b) noexcept {
+    const double dx = a.x - b.x;
+    const double dz = a.z - b.z;
+    return dx * dx + dz * dz;
+}
+
+[[nodiscard]] sim::Vec3 normalized_or(const sim::Vec3& v, const sim::Vec3& fallback) noexcept {
+    const double len = v.length();
+    if (!std::isfinite(len) || len <= 0.0) {
+        return fallback;
+    }
+    return sim::Vec3{v.x / len, v.y / len, v.z / len};
+}
+
+}  // namespace
+
+struct EvolutionSim::Impl {
+    explicit Impl(SimConfig initial_config) { reset(initial_config); }
+
+    void reset(SimConfig new_config) {
+        config = new_config;
+        app = std::make_unique<sim::SimulationApp>(make_runtime_config(config));
+        genome_storage = std::make_unique<genetics::GenomeStorage>();
+        sim::setup_scenario(*app, *genome_storage, resolve_api_scenario(config).scenario);
+        next_stable_id = 1;
+        pending_commands.clear();
+        selected_entity = 0;
+        time_scale_value = 1.0;
+        ensure_stable_ids();
+    }
+
+    void ensure_stable_ids() {
+        auto& registry = app->registry();
+        for (const auto [entity] : registry.storage<entt::entity>().each()) {
+            if (!registry.all_of<sim::EntityStableIdComponent>(entity)) {
+                registry.emplace<sim::EntityStableIdComponent>(
+                    entity, sim::EntityStableIdComponent{.id = next_stable_id++});
+            }
+        }
+    }
+
+    [[nodiscard]] entt::entity find_entity(sim::EntityStableId id) const {
+        if (id == 0) {
+            return entt::null;
+        }
+        const auto& registry = app->registry();
+        auto view = registry.view<sim::EntityStableIdComponent>();
+        for (const entt::entity entity : view) {
+            if (view.get<sim::EntityStableIdComponent>(entity).id == id) {
+                return entity;
+            }
+        }
+        return entt::null;
+    }
+
+    [[nodiscard]] std::optional<EntityInspection> inspect(entt::entity entity) const {
+        const auto& registry = app->registry();
+        if (entity == entt::null || !registry.valid(entity)) {
+            return std::nullopt;
+        }
+        const auto* stable = registry.try_get<sim::EntityStableIdComponent>(entity);
+        if (stable == nullptr) {
+            return std::nullopt;
+        }
+
+        EntityInspection out{};
+        out.id = stable->id;
+        if (const auto* transform = registry.try_get<sim::TransformComponent>(entity)) {
+            out.position = transform->position;
+        }
+        if (const auto* kinematics = registry.try_get<sim::KinematicsComponent>(entity)) {
+            out.velocity = kinematics->linear_velocity;
+        }
+        if (const auto* plant = registry.try_get<sim::PlantComponent>(entity)) {
+            out.kind = EntityKind::Plant;
+            out.energy = plant->energy;
+            out.max_energy = plant->max_energy;
+            out.species_id = plant->species_id;
+        }
+        if (const auto* metabolism = registry.try_get<sim::MetabolismComponent>(entity)) {
+            out.kind = EntityKind::Creature;
+            out.energy = metabolism->energy;
+            out.max_energy = metabolism->max_energy;
+            out.age = metabolism->age;
+        }
+        if (const auto* health = registry.try_get<sim::HealthComponent>(entity)) {
+            out.health = health->health;
+            out.max_health = health->max_health;
+        }
+        if (const auto* genome = registry.try_get<sim::GenomeHandleComponent>(entity)) {
+            out.genome_id = genome->id;
+            if (const auto* species = app->world().species_index_system()) {
+                out.species_id = species->get_species(genome->id);
+            }
+        }
+        if (const auto* lineage = registry.try_get<sim::LineageComponent>(entity)) {
+            out.lineage_id = lineage->lineage_id;
+        }
+        if (const auto* diet = registry.try_get<sim::DietComponent>(entity)) {
+            out.diet = diet->type;
+        }
+        if (const auto* name = registry.try_get<sim::NameComponent>(entity)) {
+            out.name = name->value;
+        }
+        return out;
+    }
+
+    [[nodiscard]] CommandResult apply_command(const SimCommand& command) {
+        if (!config.enable_product_commands) {
+            return {ResultCode::Rejected, "product commands are disabled"};
+        }
+
+        auto& registry = app->registry();
+        const auto require_target = [&]() -> entt::entity {
+            const entt::entity entity = find_entity(command.target);
+            return registry.valid(entity) ? entity : entt::null;
+        };
+
+        switch (command.type) {
+            case SimCommandType::SpawnPlant: {
+                const entt::entity entity = registry.create();
+                sim::Vec3 position = command.world_position;
+                if (const auto* terrain = app->world().terrain()) {
+                    position.y = terrain->height(position.x, position.z);
+                }
+                registry.emplace<sim::EntityStableIdComponent>(
+                    entity, sim::EntityStableIdComponent{.id = next_stable_id++});
+                registry.emplace<sim::TransformComponent>(entity,
+                                                          sim::TransformComponent{.position = position});
+
+                sim::PlantComponent plant{};
+                plant.species_id = static_cast<std::uint8_t>(command.species_id);
+                if (const auto* species_registry = app->world().plant_species_registry()) {
+                    const auto& species = species_registry->get(plant.species_id);
+                    plant.energy = command.amount > 0.0 ? command.amount : species.max_energy * 0.5;
+                    plant.max_energy = species.max_energy;
+                    plant.growth_rate = species.growth_rate;
+                    plant.radius = species.radius;
+                    plant.seed_interval = species.seed_interval;
+                } else {
+                    plant.energy = command.amount > 0.0 ? command.amount : plant.energy;
+                }
+                registry.emplace<sim::PlantComponent>(entity, plant);
+                return {ResultCode::Ok, "plant spawned"};
+            }
+            case SimCommandType::KillEntity: {
+                const entt::entity entity = require_target();
+                if (entity == entt::null) {
+                    return {ResultCode::NotFound, "target entity not found"};
+                }
+                registry.destroy(entity);
+                return {ResultCode::Ok, "entity killed"};
+            }
+            case SimCommandType::AddEnergy:
+            case SimCommandType::RemoveEnergy: {
+                const entt::entity entity = require_target();
+                if (entity == entt::null) {
+                    return {ResultCode::NotFound, "target entity not found"};
+                }
+                const double signed_amount =
+                    command.type == SimCommandType::AddEnergy ? command.amount : -command.amount;
+                if (auto* metabolism = registry.try_get<sim::MetabolismComponent>(entity)) {
+                    metabolism->energy =
+                        std::clamp(metabolism->energy + signed_amount, 0.0, metabolism->max_energy);
+                    return {ResultCode::Ok, "creature energy changed"};
+                }
+                if (auto* plant = registry.try_get<sim::PlantComponent>(entity)) {
+                    plant->energy = std::clamp(plant->energy + signed_amount, 0.0, plant->max_energy);
+                    plant->alive = plant->energy > 0.0;
+                    return {ResultCode::Ok, "plant energy changed"};
+                }
+                return {ResultCode::Rejected, "target has no energy component"};
+            }
+            case SimCommandType::SetTimeScale:
+                if (std::isfinite(command.amount) && command.amount >= 0.0) {
+                    time_scale_value = command.amount;
+                    return {ResultCode::Ok, "time scale updated"};
+                }
+                return {ResultCode::Rejected, "time scale must be finite and non-negative"};
+            case SimCommandType::SelectEntity: {
+                const entt::entity entity = require_target();
+                if (entity == entt::null) {
+                    return {ResultCode::NotFound, "target entity not found"};
+                }
+                selected_entity = command.target;
+                return {ResultCode::Ok, "entity selected"};
+            }
+            case SimCommandType::TagEntity: {
+                const entt::entity entity = require_target();
+                if (entity == entt::null) {
+                    return {ResultCode::NotFound, "target entity not found"};
+                }
+                registry.emplace_or_replace<sim::NameComponent>(entity, sim::NameComponent{command.tag});
+                return {ResultCode::Ok, "entity tagged"};
+            }
+            case SimCommandType::SpawnCreature:
+            case SimCommandType::ModifyTerrain:
+            case SimCommandType::ModifySoil:
+            case SimCommandType::SetClimateModifier:
+                return {ResultCode::Unsupported, "command type is reserved for a later bridge slice"};
+        }
+        return {ResultCode::Unsupported, "unknown command type"};
+    }
+
+    void apply_pending_commands() {
+        for (const auto& command : pending_commands) {
+            (void)apply_command(command);
+        }
+        pending_commands.clear();
+        ensure_stable_ids();
+    }
+
+    SimConfig config{};
+    std::unique_ptr<sim::SimulationApp> app{};
+    std::unique_ptr<genetics::GenomeStorage> genome_storage{};
+    sim::EntityStableId next_stable_id{1};
+    std::vector<SimCommand> pending_commands{};
+    sim::EntityStableId selected_entity{0};
+    double time_scale_value{1.0};
+};
+
+EvolutionSim::EvolutionSim(SimConfig config) : impl_(std::make_unique<Impl>(config)) {}
+EvolutionSim::~EvolutionSim() = default;
+EvolutionSim::EvolutionSim(EvolutionSim&&) noexcept = default;
+EvolutionSim& EvolutionSim::operator=(EvolutionSim&&) noexcept = default;
+
+void EvolutionSim::reset(const SimConfig& config) {
+    impl_->reset(config);
+}
+
+void EvolutionSim::tick() {
+    impl_->apply_pending_commands();
+    impl_->app->tick();
+    impl_->ensure_stable_ids();
+}
+
+void EvolutionSim::tick_n(std::uint32_t count) {
+    for (std::uint32_t i = 0; i < count; ++i) {
+        tick();
+    }
+}
+
+double EvolutionSim::time() const noexcept {
+    return impl_->app->simulation_time();
+}
+
+std::uint64_t EvolutionSim::tick_count() const noexcept {
+    return static_cast<std::uint64_t>(impl_->app->tick_count());
+}
+
+double EvolutionSim::time_scale() const noexcept {
+    return impl_->time_scale_value;
+}
+
+WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) const {
+    const auto& app = *impl_->app;
+    const auto& registry = app.registry();
+    const auto& world = app.world();
+    WorldSnapshot snapshot{};
+    snapshot.sim_time = app.simulation_time();
+    snapshot.tick_count = static_cast<std::uint64_t>(app.tick_count());
+
+    if (config.include_terrain) {
+        if (const auto* terrain = world.terrain()) {
+            snapshot.terrain.width = terrain->width();
+            snapshot.terrain.height = terrain->height_cells();
+            snapshot.terrain.cell_size = terrain->cell_size();
+            snapshot.terrain.min_y = terrain->min_y();
+            snapshot.terrain.max_y = terrain->max_y();
+            snapshot.terrain.heights.reserve(terrain->samples().size());
+            for (const double h : terrain->samples()) {
+                snapshot.terrain.heights.push_back(static_cast<float>(h));
+            }
+        }
+    }
+
+    if (config.include_water) {
+        if (const auto* water = world.water_map()) {
+            snapshot.water.width = water->width();
+            snapshot.water.height = water->height();
+            snapshot.water.cell_size = water->cell_size();
+            snapshot.water.water_level = water->water_level();
+            snapshot.water.shore_band_max = water->shore_band_max();
+            snapshot.water.depths.reserve(static_cast<std::size_t>(water->width()) *
+                                          static_cast<std::size_t>(water->height()));
+            for (int z = 0; z < water->height(); ++z) {
+                for (int x = 0; x < water->width(); ++x) {
+                    snapshot.water.depths.push_back(static_cast<float>(
+                        water->depth(static_cast<double>(x) * water->cell_size(),
+                                     static_cast<double>(z) * water->cell_size())));
+                }
+            }
+        }
+    }
+
+    if (config.include_biomes) {
+        if (const auto* biomes = world.biome_map()) {
+            snapshot.biomes.width = biomes->width();
+            snapshot.biomes.height = biomes->height();
+            snapshot.biomes.cell_size = biomes->cell_size();
+            snapshot.biomes.biome_ids.reserve(static_cast<std::size_t>(biomes->width()) *
+                                              static_cast<std::size_t>(biomes->height()));
+            for (int z = 0; z < biomes->height(); ++z) {
+                for (int x = 0; x < biomes->width(); ++x) {
+                    snapshot.biomes.biome_ids.push_back(static_cast<std::uint8_t>(
+                        biomes->sample(static_cast<double>(x) * biomes->cell_size(),
+                                       static_cast<double>(z) * biomes->cell_size())));
+                }
+            }
+        }
+    }
+
+    const auto* species_index = world.species_index_system();
+    const auto* water = world.water_map();
+    const auto* biome_map = world.biome_map();
+
+    const auto append_plant = [&](entt::entity entity,
+                                  sim::EntityStableId stable_id,
+                                  const sim::Vec3& position,
+                                  const sim::PlantComponent& plant) {
+        if (snapshot.plants.size() >= config.max_plants) {
+            return;
+        }
+        if (!plant.alive) {
+            return;
+        }
+        PlantRenderInstance instance{};
+        instance.id = stable_id;
+        instance.position = position;
+        instance.radius = static_cast<float>(plant.radius);
+        instance.energy_fraction = fraction_f(plant.energy, plant.max_energy);
+        instance.species_id = plant.species_id;
+        if (water != nullptr) {
+            instance.zone = sim::classify_water_zone(*water, position.x, position.z);
+        }
+        instance.visual_traits.archetype = static_cast<std::uint8_t>(plant.species_id % 8);
+        instance.visual_traits.scale = std::max(0.15F, instance.radius);
+        instance.visual_traits.water_zone = static_cast<std::uint8_t>(instance.zone);
+        if (biome_map != nullptr) {
+            instance.visual_traits.biome = static_cast<std::uint8_t>(
+                biome_map->sample(position.x, position.z));
+        }
+        snapshot.hud.total_plant_energy += plant.energy;
+        snapshot.plants.push_back(instance);
+    };
+
+    if (const auto* plant_table = world.plant_frame_table(); plant_table != nullptr && plant_table->size() > 0) {
+        snapshot.plants.reserve(std::min<std::size_t>(plant_table->size(), config.max_plants));
+        for (std::size_t i = 0; i < plant_table->size() && snapshot.plants.size() < config.max_plants; ++i) {
+            const entt::entity entity = plant_table->entity[i];
+            if (!registry.valid(entity)) {
+                continue;
+            }
+            const auto* plant = registry.try_get<sim::PlantComponent>(entity);
+            if (plant == nullptr) {
+                continue;
+            }
+            append_plant(entity,
+                         plant_table->stable_id[i],
+                         sim::Vec3{plant_table->pos_x[i], plant_table->pos_y[i], plant_table->pos_z[i]},
+                         *plant);
+        }
+    } else {
+        auto plant_view =
+            registry.view<sim::EntityStableIdComponent, sim::TransformComponent, sim::PlantComponent>();
+        snapshot.plants.reserve(std::min<std::size_t>(plant_view.size_hint(), config.max_plants));
+        for (const entt::entity entity : plant_view) {
+            if (snapshot.plants.size() >= config.max_plants) {
+                break;
+            }
+            append_plant(entity,
+                         plant_view.get<sim::EntityStableIdComponent>(entity).id,
+                         plant_view.get<sim::TransformComponent>(entity).position,
+                         plant_view.get<sim::PlantComponent>(entity));
+        }
+    }
+
+    const auto append_creature = [&](entt::entity entity,
+                                     sim::EntityStableId stable_id,
+                                     const sim::Vec3& position,
+                                     const sim::Vec3& velocity,
+                                     const sim::Vec3& heading,
+                                     double energy,
+                                     double max_energy) {
+        if (snapshot.creatures.size() >= config.max_creatures) {
+            return;
+        }
+        CreatureRenderInstance instance{};
+        instance.id = stable_id;
+        instance.position = position;
+        instance.velocity = velocity;
+        instance.heading = heading;
+        if (instance.heading.length_squared() <= 1e-9) {
+            instance.heading = normalized_or(instance.velocity, sim::Vec3{1.0, 0.0, 0.0});
+        }
+        instance.energy_fraction = fraction(energy, max_energy);
+        if (const auto* health = registry.try_get<sim::HealthComponent>(entity)) {
+            instance.health_fraction = fraction(health->health, health->max_health, 1.0);
+        }
+        if (const auto* genome = registry.try_get<sim::GenomeHandleComponent>(entity)) {
+            instance.genome_id = genome->id;
+            if (species_index != nullptr) {
+                instance.species_id = species_index->get_species(genome->id);
+            }
+        }
+        if (const auto* diet = registry.try_get<sim::DietComponent>(entity)) {
+            instance.diet = diet->type;
+        }
+        if (const auto* lifecycle = registry.try_get<sim::LifecycleComponent>(entity)) {
+            instance.visual_traits.size = static_cast<float>(std::max(0.15, lifecycle->size_scale));
+        }
+        instance.visual_traits.body_family = static_cast<std::uint8_t>(instance.genome_id % 5);
+        instance.visual_traits.pattern_seed = static_cast<std::uint32_t>(instance.genome_id);
+        instance.visual_traits.diet_visual_class = static_cast<std::uint8_t>(instance.diet);
+        instance.visual_traits.species_visual_class = static_cast<std::uint8_t>(instance.species_id % 16);
+        snapshot.hud.total_creature_energy += energy;
+        snapshot.creatures.push_back(instance);
+    };
+
+    if (const auto* creature_table = world.creature_frame_table();
+        creature_table != nullptr && creature_table->size() > 0) {
+        snapshot.creatures.reserve(std::min<std::size_t>(creature_table->size(), config.max_creatures));
+        for (std::size_t i = 0; i < creature_table->size() && snapshot.creatures.size() < config.max_creatures; ++i) {
+            append_creature(creature_table->entity[i],
+                            creature_table->stable_id[i],
+                            sim::Vec3{creature_table->pos_x[i], creature_table->pos_y[i], creature_table->pos_z[i]},
+                            sim::Vec3{creature_table->vel_x[i], creature_table->vel_y[i], creature_table->vel_z[i]},
+                            sim::Vec3{creature_table->heading_x[i], 0.0, creature_table->heading_z[i]},
+                            creature_table->energy[i],
+                            creature_table->max_energy[i]);
+        }
+    } else {
+        auto creature_view =
+            registry.view<sim::EntityStableIdComponent, sim::TransformComponent, sim::MetabolismComponent>();
+        snapshot.creatures.reserve(std::min<std::size_t>(creature_view.size_hint(), config.max_creatures));
+        for (const entt::entity entity : creature_view) {
+            if (snapshot.creatures.size() >= config.max_creatures) {
+                break;
+            }
+            const auto* kinematics = registry.try_get<sim::KinematicsComponent>(entity);
+            const auto* heading = registry.try_get<sim::HeadingComponent>(entity);
+            const auto& metabolism = creature_view.get<sim::MetabolismComponent>(entity);
+            append_creature(entity,
+                            creature_view.get<sim::EntityStableIdComponent>(entity).id,
+                            creature_view.get<sim::TransformComponent>(entity).position,
+                            kinematics != nullptr ? kinematics->linear_velocity : sim::Vec3{},
+                            heading != nullptr ? heading->forward : sim::Vec3{1.0, 0.0, 0.0},
+                            metabolism.energy,
+                            metabolism.max_energy);
+        }
+    }
+
+    snapshot.hud.plant_count = static_cast<std::uint32_t>(snapshot.plants.size());
+    snapshot.hud.creature_count = static_cast<std::uint32_t>(snapshot.creatures.size());
+    snapshot.hud.latest_frame_ms = app.latest_performance().frame_ms;
+    snapshot.hud.p50_frame_ms = app.latest_performance().frame_ms;
+    return snapshot;
+}
+
+std::optional<EntityInspection> EvolutionSim::inspect_entity(sim::EntityStableId id) const {
+    return impl_->inspect(impl_->find_entity(id));
+}
+
+std::optional<sim::EntityStableId> EvolutionSim::pick_nearest(const PickRay& ray) const {
+    const auto& registry = impl_->app->registry();
+    const sim::Vec3 dir = normalized_or(ray.direction, sim::Vec3{0.0, -1.0, 0.0});
+    const double max_distance = std::max(0.0, ray.max_distance);
+    double best_distance_sq = std::numeric_limits<double>::max();
+    sim::EntityStableId best_id = 0;
+
+    auto view = registry.view<sim::EntityStableIdComponent, sim::TransformComponent>();
+    for (const entt::entity entity : view) {
+        const auto& stable = view.get<sim::EntityStableIdComponent>(entity);
+        const auto& transform = view.get<sim::TransformComponent>(entity);
+        const sim::Vec3 rel = transform.position - ray.origin;
+        const double along = rel.x * dir.x + rel.y * dir.y + rel.z * dir.z;
+        if (along < 0.0 || along > max_distance) {
+            continue;
+        }
+        const sim::Vec3 closest = ray.origin + dir * along;
+        const double d2 = (transform.position - closest).length_squared();
+        if (d2 < best_distance_sq) {
+            best_distance_sq = d2;
+            best_id = stable.id;
+        }
+    }
+
+    if (best_id == 0) {
+        return std::nullopt;
+    }
+    return best_id;
+}
+
+std::vector<sim::EntityStableId> EvolutionSim::query_entities(const QueryShape& shape,
+                                                              const QueryFilter& filter) const {
+    const auto& registry = impl_->app->registry();
+    const double radius_sq = shape.radius * shape.radius;
+    std::vector<sim::EntityStableId> result;
+    auto view = registry.view<sim::EntityStableIdComponent, sim::TransformComponent>();
+    for (const entt::entity entity : view) {
+        const bool is_plant = registry.all_of<sim::PlantComponent>(entity);
+        const bool is_creature = registry.all_of<sim::MetabolismComponent>(entity);
+        if ((is_plant && !filter.include_plants) || (is_creature && !filter.include_creatures) ||
+            (!is_plant && !is_creature)) {
+            continue;
+        }
+        const auto& transform = view.get<sim::TransformComponent>(entity);
+        if (distance_sq_xz(transform.position, shape.center) <= radius_sq) {
+            result.push_back(view.get<sim::EntityStableIdComponent>(entity).id);
+        }
+    }
+    return result;
+}
+
+CommandResult EvolutionSim::submit_command(const SimCommand& command) {
+    switch (command.type) {
+        case SimCommandType::SpawnPlant:
+        case SimCommandType::SetTimeScale:
+            impl_->pending_commands.push_back(command);
+            return {ResultCode::Ok, "command queued"};
+        case SimCommandType::KillEntity:
+        case SimCommandType::AddEnergy:
+        case SimCommandType::RemoveEnergy:
+        case SimCommandType::SelectEntity:
+        case SimCommandType::TagEntity:
+            if (impl_->find_entity(command.target) == entt::null) {
+                return {ResultCode::NotFound, "target entity not found"};
+            }
+            impl_->pending_commands.push_back(command);
+            return {ResultCode::Ok, "command queued"};
+        case SimCommandType::SpawnCreature:
+        case SimCommandType::ModifyTerrain:
+        case SimCommandType::ModifySoil:
+        case SimCommandType::SetClimateModifier:
+            return {ResultCode::Unsupported, "command type is reserved for a later bridge slice"};
+    }
+    return {ResultCode::Unsupported, "unknown command type"};
+}
+
+TelemetryHudSnapshot EvolutionSim::latest_telemetry_summary() const {
+    return build_world_snapshot(SnapshotConfig{
+                                    .include_terrain = false,
+                                    .include_water = false,
+                                    .include_biomes = false,
+                                })
+        .hud;
+}
+
+}  // namespace evolution::sim_api

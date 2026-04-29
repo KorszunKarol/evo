@@ -59,12 +59,14 @@ void PopulateBody(evolution::genome::BodyT& body, Pcg32& rng) {
 }
 
 // Genome input budget must cover the maximum phenotype sensor configuration.
-// 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 6 aggregates + 3 memory = 72
-constexpr std::uint32_t kMinBrainInputs = 72;
+// 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 16 aggregates +
+// 18 memory features + 8 personal patch memory + 8 eco-informational signals
+// + 15 water/navigation ecology signals = 128.
+constexpr std::uint32_t kMinBrainInputs = 128;
 
 void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
     mlp.input_count = kMinBrainInputs;
-    mlp.output_count = 5;
+    mlp.output_count = 16;
     mlp.hidden_layers = {16, 16};
     mlp.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
 
@@ -99,7 +101,7 @@ void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
 
 void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
     neat.input_count = kMinBrainInputs;
-    neat.output_count = 5;
+    neat.output_count = 16;
     neat.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
 
     std::uint32_t next_id = 0;
@@ -135,6 +137,59 @@ void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
             conn->recurrent = false;
             neat.conns.push_back(std::move(conn));
         }
+    }
+}
+
+void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng) {
+    rnn.input_count = kMinBrainInputs;
+    rnn.output_count = 16;
+    rnn.hidden_count = 12;
+    rnn.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
+
+    const std::size_t input_count = rnn.input_count;
+    const std::size_t hidden_count = rnn.hidden_count;
+    const std::size_t output_count = rnn.output_count;
+    rnn.input_weights.resize(hidden_count * input_count);
+    rnn.recurrent_weights.resize(hidden_count * hidden_count);
+    rnn.gate_input_weights.resize(hidden_count * input_count);
+    rnn.gate_hidden_weights.resize(hidden_count * hidden_count);
+    rnn.hidden_biases.resize(hidden_count);
+    rnn.gate_biases.resize(hidden_count);
+    rnn.output_weights.resize(output_count * (input_count + hidden_count));
+    rnn.output_biases.resize(output_count);
+
+    for (auto& weight : rnn.input_weights) {
+        weight = static_cast<float>(rng.normal(0.0, 0.22));
+    }
+    for (auto& weight : rnn.recurrent_weights) {
+        weight = static_cast<float>(rng.normal(0.0, 0.10));
+    }
+    for (auto& weight : rnn.gate_input_weights) {
+        weight = static_cast<float>(rng.normal(0.0, 0.16));
+    }
+    for (auto& weight : rnn.gate_hidden_weights) {
+        weight = static_cast<float>(rng.normal(0.0, 0.08));
+    }
+    for (auto& bias : rnn.hidden_biases) {
+        bias = static_cast<float>(rng.normal(0.0, 0.05));
+    }
+    for (auto& bias : rnn.gate_biases) {
+        bias = static_cast<float>(rng.normal(-1.0, 0.15));
+    }
+    for (auto& weight : rnn.output_weights) {
+        weight = static_cast<float>(rng.normal(0.0, 0.20));
+    }
+    for (auto& bias : rnn.output_biases) {
+        bias = static_cast<float>(rng.normal(0.0, 0.08));
+    }
+    if (rnn.output_biases.size() > 3) {
+        rnn.output_biases[3] = static_cast<float>(rng.normal(0.62, 0.10));  // eat
+    }
+    if (rnn.output_biases.size() > 5) {
+        rnn.output_biases[5] = static_cast<float>(rng.normal(0.85, 0.12));  // forage_here
+    }
+    if (rnn.output_biases.size() > 8) {
+        rnn.output_biases[8] = static_cast<float>(rng.normal(0.25, 0.10));  // avoid_danger
     }
 }
 
@@ -196,18 +251,28 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed) {
 
     for (std::size_t i = 0; i < module_count; ++i) {
         auto module = std::make_unique<evolution::genome::BrainModuleT>();
-        const bool use_mlp = rng.next_unit() < 0.6;
-        module->kind = use_mlp ? evolution::genome::BrainKind::MLP : evolution::genome::BrainKind::NEAT;
-        if (use_mlp) {
+        const double brain_choice = rng.next_unit();
+        module->kind = brain_choice < 0.45 ? evolution::genome::BrainKind::MLP
+                     : brain_choice < 0.70 ? evolution::genome::BrainKind::NEAT
+                                           : evolution::genome::BrainKind::EvoRnn;
+        if (module->kind == evolution::genome::BrainKind::MLP) {
             auto mlp = std::make_unique<evolution::genome::MLPT>();
             PopulateMlp(*mlp, rng);
             module->mlp = std::move(mlp);
             module->neat.reset();
-        } else {
+            module->evornn.reset();
+        } else if (module->kind == evolution::genome::BrainKind::NEAT) {
             auto neat = std::make_unique<evolution::genome::NEATT>();
             PopulateNeat(*neat, rng);
             module->neat = std::move(neat);
             module->mlp.reset();
+            module->evornn.reset();
+        } else {
+            auto rnn = std::make_unique<evolution::genome::EvoRnnT>();
+            PopulateEvoRnn(*rnn, rng);
+            module->evornn = std::move(rnn);
+            module->mlp.reset();
+            module->neat.reset();
         }
         module->plasticity = std::make_unique<evolution::genome::ModulePlasticityT>();
         auto& plasticity = *module->plasticity;
@@ -226,24 +291,35 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed) {
             genome.brain_kind = evolution::genome::BrainKind::MLP;
             genome.mlp = std::make_unique<evolution::genome::MLPT>(*first->mlp);
             genome.neat.reset();
+            genome.evornn.reset();
         } else if (first->kind == evolution::genome::BrainKind::NEAT && first->neat) {
             genome.brain_kind = evolution::genome::BrainKind::NEAT;
             genome.neat = std::make_unique<evolution::genome::NEATT>(*first->neat);
             genome.mlp.reset();
+            genome.evornn.reset();
+        } else if (first->kind == evolution::genome::BrainKind::EvoRnn && first->evornn) {
+            genome.brain_kind = evolution::genome::BrainKind::EvoRnn;
+            genome.evornn = std::make_unique<evolution::genome::EvoRnnT>(*first->evornn);
+            genome.mlp.reset();
+            genome.neat.reset();
         } else {
             genome.brain_kind = evolution::genome::BrainKind::MLP;
             genome.mlp = std::make_unique<evolution::genome::MLPT>();
             PopulateMlp(*genome.mlp, rng);
             genome.neat.reset();
+            genome.evornn.reset();
         }
     } else {
         genome.brain_kind = evolution::genome::BrainKind::MLP;
         genome.mlp = std::make_unique<evolution::genome::MLPT>();
         PopulateMlp(*genome.mlp, rng);
         genome.neat.reset();
+        genome.evornn.reset();
         auto module = std::make_unique<evolution::genome::BrainModuleT>();
         module->kind = evolution::genome::BrainKind::MLP;
         module->mlp = std::make_unique<evolution::genome::MLPT>(*genome.mlp);
+        module->neat.reset();
+        module->evornn.reset();
         module->plasticity = std::make_unique<evolution::genome::ModulePlasticityT>();
         module->plasticity->bias_coeffs.assign(kContextSize, 0.0f);
         module->plasticity->scale_coeffs.assign(kContextSize, 0.0f);
@@ -412,4 +488,3 @@ GenomeId GenomeStorage::insert_buffer(Buffer buffer) {
 }
 
 }  // namespace evolution::genetics
-

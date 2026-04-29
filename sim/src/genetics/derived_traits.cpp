@@ -102,6 +102,24 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
     return base_cost * static_cast<double>(update_scale);
 }
 
+[[nodiscard]] double EstimateBrainCost(const evolution::genome::EvoRnn* rnn) noexcept {
+    if (rnn == nullptr) {
+        return 0.0;
+    }
+    const double param_count =
+        static_cast<double>((rnn->input_weights() ? rnn->input_weights()->size() : 0) +
+                            (rnn->recurrent_weights() ? rnn->recurrent_weights()->size() : 0) +
+                            (rnn->gate_input_weights() ? rnn->gate_input_weights()->size() : 0) +
+                            (rnn->gate_hidden_weights() ? rnn->gate_hidden_weights()->size() : 0) +
+                            (rnn->hidden_biases() ? rnn->hidden_biases()->size() : 0) +
+                            (rnn->gate_biases() ? rnn->gate_biases()->size() : 0) +
+                            (rnn->output_weights() ? rnn->output_weights()->size() : 0) +
+                            (rnn->output_biases() ? rnn->output_biases()->size() : 0));
+    const double hidden_cost = static_cast<double>(rnn->hidden_count()) * 0.0006;
+    const double update_scale = std::max(rnn->update_rate_hz(), 1.0f) / 5.0;
+    return (param_count * 0.00015 + hidden_cost) * static_cast<double>(update_scale);
+}
+
 [[nodiscard]] double EstimateBrainCost(const evolution::genome::MLPT* mlp) noexcept {
     if (mlp == nullptr) {
         return 0.0;
@@ -130,6 +148,23 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
     const double base_cost = edge_count * 0.0008 + recurrent_count * 0.0005;
     const double update_scale = std::max(neat->update_rate_hz, 1.0f) / 5.0;
     return base_cost * static_cast<double>(update_scale);
+}
+
+[[nodiscard]] double EstimateBrainCost(const evolution::genome::EvoRnnT* rnn) noexcept {
+    if (!rnn) {
+        return 0.0;
+    }
+    const double param_count = static_cast<double>(rnn->input_weights.size() +
+                                                  rnn->recurrent_weights.size() +
+                                                  rnn->gate_input_weights.size() +
+                                                  rnn->gate_hidden_weights.size() +
+                                                  rnn->hidden_biases.size() +
+                                                  rnn->gate_biases.size() +
+                                                  rnn->output_weights.size() +
+                                                  rnn->output_biases.size());
+    const double hidden_cost = static_cast<double>(rnn->hidden_count) * 0.0006;
+    const double update_scale = std::max(rnn->update_rate_hz, 1.0f) / 5.0;
+    return (param_count * 0.00015 + hidden_cost) * static_cast<double>(update_scale);
 }
 
 [[nodiscard]] double CountMlpParams(const evolution::genome::MLP* mlp) noexcept {
@@ -178,6 +213,34 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
     return weight_count + bias_count;
 }
 
+[[nodiscard]] double CountEvoRnnParams(const evolution::genome::EvoRnn* rnn) noexcept {
+    if (rnn == nullptr) {
+        return 0.0;
+    }
+    return static_cast<double>((rnn->input_weights() ? rnn->input_weights()->size() : 0) +
+                               (rnn->recurrent_weights() ? rnn->recurrent_weights()->size() : 0) +
+                               (rnn->gate_input_weights() ? rnn->gate_input_weights()->size() : 0) +
+                               (rnn->gate_hidden_weights() ? rnn->gate_hidden_weights()->size() : 0) +
+                               (rnn->hidden_biases() ? rnn->hidden_biases()->size() : 0) +
+                               (rnn->gate_biases() ? rnn->gate_biases()->size() : 0) +
+                               (rnn->output_weights() ? rnn->output_weights()->size() : 0) +
+                               (rnn->output_biases() ? rnn->output_biases()->size() : 0));
+}
+
+[[nodiscard]] double CountEvoRnnParams(const evolution::genome::EvoRnnT* rnn) noexcept {
+    if (rnn == nullptr) {
+        return 0.0;
+    }
+    return static_cast<double>(rnn->input_weights.size() +
+                               rnn->recurrent_weights.size() +
+                               rnn->gate_input_weights.size() +
+                               rnn->gate_hidden_weights.size() +
+                               rnn->hidden_biases.size() +
+                               rnn->gate_biases.size() +
+                               rnn->output_weights.size() +
+                               rnn->output_biases.size());
+}
+
 [[nodiscard]] double PlasticityParamCount(const evolution::genome::ModulePlasticity* plasticity) noexcept {
     if (plasticity == nullptr) {
         return 0.0;
@@ -208,6 +271,9 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
         case evolution::genome::BrainKind::NEAT:
             total += CountNeatParams(module.neat());
             break;
+        case evolution::genome::BrainKind::EvoRnn:
+            total += CountEvoRnnParams(module.evornn());
+            break;
         default:
             break;
     }
@@ -224,6 +290,9 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
         case evolution::genome::BrainKind::NEAT:
             total += CountNeatParams(module.neat.get());
             break;
+        case evolution::genome::BrainKind::EvoRnn:
+            total += CountEvoRnnParams(module.evornn.get());
+            break;
         default:
             break;
     }
@@ -237,6 +306,8 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
             return EstimateBrainCost(module.mlp());
         case evolution::genome::BrainKind::NEAT:
             return EstimateBrainCost(module.neat());
+        case evolution::genome::BrainKind::EvoRnn:
+            return EstimateBrainCost(module.evornn());
         default:
             return 0.0;
     }
@@ -248,6 +319,8 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
             return EstimateBrainCost(module.mlp.get());
         case evolution::genome::BrainKind::NEAT:
             return EstimateBrainCost(module.neat.get());
+        case evolution::genome::BrainKind::EvoRnn:
+            return EstimateBrainCost(module.evornn.get());
         default:
             return 0.0;
     }
@@ -395,6 +468,10 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::Genome& genome) noex
                 module_params += CountNeatParams(genome.neat());
                 module_cost += EstimateBrainCost(genome.neat());
                 break;
+            case evolution::genome::BrainKind::EvoRnn:
+                module_params += CountEvoRnnParams(genome.evornn());
+                module_cost += EstimateBrainCost(genome.evornn());
+                break;
             default:
                 break;
         }
@@ -458,6 +535,10 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::GenomeT& genome) noe
                 module_params += CountNeatParams(genome.neat.get());
                 module_cost += EstimateBrainCost(genome.neat.get());
                 break;
+            case evolution::genome::BrainKind::EvoRnn:
+                module_params += CountEvoRnnParams(genome.evornn.get());
+                module_cost += EstimateBrainCost(genome.evornn.get());
+                break;
             default:
                 break;
         }
@@ -488,4 +569,3 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::GenomeT& genome) noe
 }
 
 }  // namespace evolution::genetics
-

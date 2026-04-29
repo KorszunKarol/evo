@@ -9,6 +9,7 @@
 // Forward declaration
 namespace evolution::sim {
 class BiomeMap;
+class JobSystem;
 }
 
 namespace evolution::sim {
@@ -142,6 +143,7 @@ public:
      * @threadsafe @notthreadsafe Mutates internal voxel buffers.
      */
     void diffuse(double dt);
+    void diffuse(double dt, JobSystem& jobs);
 
     /**
      * @brief Regenerate nutrients based on biomes.
@@ -156,6 +158,7 @@ public:
      * @threadsafe @notthreadsafe Mutates internal voxel buffers.
      */
     void regenerate(double dt, const BiomeMap* biome_map, double climate_mult);
+    void regenerate(double dt, const BiomeMap* biome_map, double climate_mult, JobSystem& jobs);
 
     /**
      * @brief Computes mean nitrogen value across the volume.
@@ -221,6 +224,9 @@ public:
      */
     [[nodiscard]] double voxel_size() const { return config_.voxel_size; }
 
+    void mark_soil_water_active_region(const Vec3& position, int radius_cells = 1);
+    [[nodiscard]] std::vector<std::uint32_t> drain_soil_water_active_columns();
+
 private:
     /**
      * @brief Compute flat buffer index for a voxel coordinate.
@@ -245,6 +251,7 @@ private:
     std::vector<float> ph_;
     std::vector<float> water_;
     std::vector<float> nitrogen_scratch_;
+    std::vector<std::uint32_t> soil_water_active_columns_{};
 
     std::vector<std::uint8_t> biome_idx_cache_{};
     bool biome_idx_cache_valid_{false};

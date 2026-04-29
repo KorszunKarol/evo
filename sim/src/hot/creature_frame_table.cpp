@@ -1,0 +1,104 @@
+#include "evolution/sim/hot/creature_frame_table.h"
+
+#include <algorithm>
+
+namespace evolution::sim {
+
+void CreatureFrameTable::clear_keep_capacity() {
+    entity.clear();
+    stable_id.clear();
+    pos_x.clear(); pos_y.clear(); pos_z.clear();
+    vel_x.clear(); vel_y.clear(); vel_z.clear();
+    heading_x.clear(); heading_z.clear();
+    energy.clear(); max_energy.clear(); age.clear();
+    radius.clear(); inverse_mass.clear();
+    vision_range.clear(); fov_degrees.clear();
+    genome_id.clear(); brain_type.clear(); diet.clear();
+    vision_bucket.clear(); brain_bucket.clear();
+}
+
+void rebuild_creature_frame_table(entt::registry& registry,
+                                  CreatureFrameTable& table,
+                                  std::uint32_t vision_interval_ticks,
+                                  std::uint32_t brain_interval_ticks) {
+    table.clear_keep_capacity();
+    auto view = registry.view<TransformComponent, MetabolismComponent, GenomeHandleComponent>();
+    table.entity.reserve(view.size_hint());
+
+    for (auto entity : view) {
+        table.entity.push_back(entity);
+    }
+    std::stable_sort(table.entity.begin(), table.entity.end(), [&](entt::entity a, entt::entity b) {
+        const auto* sid_a = registry.try_get<EntityStableIdComponent>(a);
+        const auto* sid_b = registry.try_get<EntityStableIdComponent>(b);
+        const EntityStableId id_a = sid_a != nullptr ? sid_a->id : static_cast<EntityStableId>(entt::to_integral(a));
+        const EntityStableId id_b = sid_b != nullptr ? sid_b->id : static_cast<EntityStableId>(entt::to_integral(b));
+        return id_a < id_b;
+    });
+
+    const auto reserve = table.entity.size();
+    table.stable_id.reserve(reserve);
+    table.pos_x.reserve(reserve); table.pos_y.reserve(reserve); table.pos_z.reserve(reserve);
+    table.vel_x.reserve(reserve); table.vel_y.reserve(reserve); table.vel_z.reserve(reserve);
+    table.heading_x.reserve(reserve); table.heading_z.reserve(reserve);
+    table.energy.reserve(reserve); table.max_energy.reserve(reserve); table.age.reserve(reserve);
+    table.radius.reserve(reserve); table.inverse_mass.reserve(reserve);
+    table.vision_range.reserve(reserve); table.fov_degrees.reserve(reserve);
+    table.genome_id.reserve(reserve); table.brain_type.reserve(reserve); table.diet.reserve(reserve);
+    table.vision_bucket.reserve(reserve); table.brain_bucket.reserve(reserve);
+
+    const std::uint32_t vision_mod = std::max<std::uint32_t>(1, vision_interval_ticks);
+    const std::uint32_t brain_mod = std::max<std::uint32_t>(1, brain_interval_ticks);
+    for (auto entity : table.entity) {
+        const auto& transform = registry.get<TransformComponent>(entity);
+        const auto& metabolism = registry.get<MetabolismComponent>(entity);
+        const auto& genome = registry.get<GenomeHandleComponent>(entity);
+        const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+        const auto* kinematics = registry.try_get<KinematicsComponent>(entity);
+        const auto* heading = registry.try_get<HeadingComponent>(entity);
+        const auto* collider = registry.try_get<ColliderComponent>(entity);
+        const auto* vision = registry.try_get<VisionComponent>(entity);
+        const auto* brain = registry.try_get<BrainComponent>(entity);
+        const auto* diet = registry.try_get<DietComponent>(entity);
+        const EntityStableId id = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity));
+
+        table.stable_id.push_back(id);
+        table.pos_x.push_back(static_cast<float>(transform.position.x));
+        table.pos_y.push_back(static_cast<float>(transform.position.y));
+        table.pos_z.push_back(static_cast<float>(transform.position.z));
+        table.vel_x.push_back(kinematics != nullptr ? static_cast<float>(kinematics->linear_velocity.x) : 0.0F);
+        table.vel_y.push_back(kinematics != nullptr ? static_cast<float>(kinematics->linear_velocity.y) : 0.0F);
+        table.vel_z.push_back(kinematics != nullptr ? static_cast<float>(kinematics->linear_velocity.z) : 0.0F);
+        table.heading_x.push_back(heading != nullptr ? static_cast<float>(heading->forward.x) : 1.0F);
+        table.heading_z.push_back(heading != nullptr ? static_cast<float>(heading->forward.z) : 0.0F);
+        table.energy.push_back(static_cast<float>(metabolism.energy));
+        table.max_energy.push_back(static_cast<float>(metabolism.max_energy));
+        table.age.push_back(static_cast<float>(metabolism.age));
+        float radius = 0.5F;
+        if (collider != nullptr) {
+            switch (collider->type) {
+            case ShapeType::Sphere:
+                radius = static_cast<float>(collider->sphere.radius);
+                break;
+            case ShapeType::CapsuleY:
+                radius = static_cast<float>(collider->capsule.radius);
+                break;
+            case ShapeType::Aabb:
+                radius = static_cast<float>(std::max(collider->aabb.half_extents.x, collider->aabb.half_extents.z));
+                break;
+            }
+        }
+        table.radius.push_back(radius);
+        table.inverse_mass.push_back(kinematics != nullptr ? static_cast<float>(kinematics->inverse_mass) : 1.0F);
+        table.vision_range.push_back(vision != nullptr ? static_cast<float>(vision->max_range) : 0.0F);
+        table.fov_degrees.push_back(vision != nullptr ? static_cast<float>(vision->fov_degrees) : 0.0F);
+        table.genome_id.push_back(genome.id);
+        table.brain_type.push_back(brain != nullptr ? static_cast<std::uint8_t>(brain->kind) : 0U);
+        table.diet.push_back(diet != nullptr ? static_cast<std::uint8_t>(diet->type)
+                                             : static_cast<std::uint8_t>(DietType::Herbivore));
+        table.vision_bucket.push_back(static_cast<std::uint8_t>(id % vision_mod));
+        table.brain_bucket.push_back(static_cast<std::uint8_t>(id % brain_mod));
+    }
+}
+
+}  // namespace evolution::sim

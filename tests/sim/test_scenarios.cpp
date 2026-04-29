@@ -73,6 +73,8 @@ TEST_F(ScenarioTests, BasicReproductionCycle) {
     
     // Give enough energy to reproduce
     auto& registry = fixture.app().registry();
+    registry.get_or_emplace<LifecycleComponent>(h1).reproduction_allowed = true;
+    registry.get_or_emplace<LifecycleComponent>(h2).reproduction_allowed = true;
     auto& metab1 = registry.get<MetabolismComponent>(h1);
     auto& metab2 = registry.get<MetabolismComponent>(h2);
     metab1.energy = 150.0;
@@ -110,6 +112,8 @@ TEST_F(ScenarioTests, BasicReproductionCycle) {
     auto h1b = fixture2.spawn_herbivore({1.0, 0.0, 1.0}, genome1b);
     auto h2b = fixture2.spawn_herbivore({3.0, 0.0, 3.0}, genome2b);
     auto& registry2 = fixture2.app().registry();
+    registry2.get_or_emplace<LifecycleComponent>(h1b).reproduction_allowed = true;
+    registry2.get_or_emplace<LifecycleComponent>(h2b).reproduction_allowed = true;
     auto& metab1b = registry2.get<MetabolismComponent>(h1b);
     auto& metab2b = registry2.get<MetabolismComponent>(h2b);
     metab1b.energy = 150.0;
@@ -132,6 +136,124 @@ TEST_F(ScenarioTests, BasicReproductionCycle) {
     fixture2.run_steps(20);
     auto snap2 = fixture2.take_snapshot();
     EXPECT_EQ(snap.state_hash, snap2.state_hash);
+}
+
+TEST(ScenarioPresetTests, MemoryMicrocosmIsCompactAndContrasted) {
+    const auto off = make_memory_microcosm_ablation_scenario();
+    const auto on = make_memory_microcosm_showcase_scenario();
+
+    EXPECT_FALSE(off.ecological_memory.enabled);
+    EXPECT_TRUE(on.ecological_memory.enabled);
+    EXPECT_EQ(off.environment.terrain.width_cells, 96);
+    EXPECT_EQ(on.environment.terrain.width_cells, off.environment.terrain.width_cells);
+    EXPECT_EQ(off.initial_population, 80U);
+    EXPECT_EQ(on.environment.plants.initial_count, 260U);
+    EXPECT_FALSE(on.adaptive_control.enabled);
+    EXPECT_EQ(on.ecological_memory.width_cells, 0U);
+    EXPECT_EQ(on.ecological_memory.height_cells, 0U);
+    EXPECT_GT(on.ecological_memory.behavior_influence, off.ecological_memory.behavior_influence);
+    EXPECT_GT(on.ecological_memory.plant_growth_influence, off.ecological_memory.plant_growth_influence);
+    EXPECT_EQ(on.telemetry.profile, TelemetryProfile::Sampled);
+}
+
+TEST(ScenarioPresetTests, MemoryPatchScenarioUsesExplicitResourcePatches) {
+    const auto off = make_memory_patch_ablation_scenario();
+    const auto on = make_memory_patch_showcase_scenario();
+    const auto inputs_only = make_memory_patch_inputs_only_scenario();
+    const auto heritable = make_memory_patch_heritable_scenario();
+
+    EXPECT_FALSE(off.ecological_memory.enabled);
+    EXPECT_TRUE(on.ecological_memory.enabled);
+    EXPECT_EQ(off.environment.terrain.width_cells, 144);
+    EXPECT_EQ(off.environment.terrain.height_cells, 144);
+    EXPECT_EQ(off.initial_population, 180U);
+    EXPECT_EQ(off.environment.plants.initial_count, 585U);
+    EXPECT_EQ(off.environment.plants.patch_count, 5U);
+    EXPECT_GT(off.environment.plants.patch_radius, 0.0);
+    ASSERT_EQ(off.environment.plants.patch_species_ids.size(), 5U);
+    EXPECT_EQ(off.environment.plants.patch_species_ids[1], 6U);
+    EXPECT_EQ(off.environment.plants.patch_species_ids[2], 7U);
+    EXPECT_EQ(on.environment.plants.patch_count, off.environment.plants.patch_count);
+    EXPECT_EQ(on.ecological_memory.width_cells, 0U);
+    EXPECT_EQ(on.ecological_memory.height_cells, 0U);
+    EXPECT_GT(on.ecological_memory.behavior_influence, off.ecological_memory.behavior_influence);
+    EXPECT_TRUE(inputs_only.ecological_memory.enabled);
+    EXPECT_GT(inputs_only.ecological_memory.perception_influence, 0.0);
+    EXPECT_EQ(inputs_only.ecological_memory.behavior_influence, 0.0);
+    EXPECT_EQ(inputs_only.ecological_memory.plant_growth_influence, 0.0);
+    EXPECT_EQ(inputs_only.motor_blend, 1.0);
+    EXPECT_EQ(inputs_only.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
+    EXPECT_TRUE(heritable.ecological_memory.enabled);
+    EXPECT_TRUE(heritable.ecological_memory.heritable_behavior_influence);
+    EXPECT_GT(heritable.ecological_memory.behavior_influence, 0.0);
+    EXPECT_EQ(heritable.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::SoftHint);
+    EXPECT_GT(heritable.motor_blend, 0.5);
+}
+
+TEST(ScenarioPresetTests, BrainMicrocosmsEncodeRequiredPatchRegimes) {
+    const auto delayed = make_brain_delayed_regrowth_scenario();
+    const auto risky = make_brain_risky_feast_scenario();
+    const auto bloom = make_brain_corpse_bloom_scenario();
+    const auto invisible = make_brain_invisible_depletion_scenario();
+    const auto sparse = make_brain_sparse_uniform_scenario();
+    const auto dense = make_brain_over_dense_scenario();
+    const auto random_memory = make_brain_random_memory_field_scenario();
+    const auto no_depletion = make_brain_no_depletion_scenario();
+
+    EXPECT_TRUE(delayed.ecological_memory.enabled);
+    EXPECT_EQ(delayed.environment.plants.patch_count, 2U);
+    ASSERT_EQ(delayed.environment.plants.patch_species_ids.size(), 2U);
+    EXPECT_EQ(delayed.environment.plants.patch_species_ids[0], 3U);
+    EXPECT_EQ(delayed.environment.plants.patch_species_ids[1], 0U);
+    EXPECT_LT(delayed.plant_growth_scale, no_depletion.plant_growth_scale);
+
+    EXPECT_EQ(risky.environment.plants.patch_count, 2U);
+    ASSERT_EQ(risky.environment.plants.patch_species_ids.size(), 2U);
+    EXPECT_EQ(risky.environment.plants.patch_species_ids[1], 6U);
+    EXPECT_GT(risky.ecological_memory.max_value[2], delayed.ecological_memory.max_value[2]);
+
+    EXPECT_EQ(bloom.environment.plants.patch_count, 4U);
+    EXPECT_GT(bloom.ecological_memory.plant_growth_influence, delayed.ecological_memory.plant_growth_influence);
+    EXPECT_GT(bloom.ecological_memory.half_life_s[3], delayed.ecological_memory.half_life_s[3]);
+
+    EXPECT_EQ(invisible.environment.plants.patch_count, 2U);
+    ASSERT_EQ(invisible.environment.plants.patch_species_ids.size(), 2U);
+    EXPECT_EQ(invisible.environment.plants.patch_species_ids[0],
+              invisible.environment.plants.patch_species_ids[1]);
+    EXPECT_LT(invisible.environment.soil.regeneration_rate, no_depletion.environment.soil.regeneration_rate);
+
+    EXPECT_EQ(sparse.environment.plants.patch_count, 0U);
+    EXPECT_LT(sparse.environment.plants.initial_count, delayed.environment.plants.initial_count);
+    EXPECT_EQ(dense.environment.plants.patch_count, 0U);
+    EXPECT_GT(dense.environment.plants.initial_count, no_depletion.environment.plants.initial_count);
+    EXPECT_TRUE(random_memory.ecological_memory.enabled);
+    EXPECT_TRUE(random_memory.ecological_memory.randomize_perception_samples);
+    EXPECT_EQ(random_memory.ecological_memory.plant_growth_influence, 0.0);
+    EXPECT_EQ(random_memory.ecological_memory.behavior_influence, 0.0);
+    EXPECT_EQ(no_depletion.environment.plants.patch_count, 4U);
+    EXPECT_EQ(no_depletion.niche_competition_alpha, 0.0);
+}
+
+TEST(ScenarioPresetTests, WaterFoodTradeoffEncodesEcologicalPressure) {
+    const auto tradeoff = make_water_food_tradeoff_scenario();
+
+    EXPECT_TRUE(tradeoff.water_ecology.enabled);
+    EXPECT_TRUE(tradeoff.water_ecology.creature_hydration.enabled);
+    EXPECT_TRUE(tradeoff.water_ecology.plant_water.enabled);
+    EXPECT_EQ(tradeoff.movement_model, MovementModel::LocomotionV1);
+    EXPECT_EQ(tradeoff.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
+    EXPECT_EQ(tradeoff.water_movement_scaffold, BrainInferenceSystem::ForagingScaffoldMode::Off);
+    EXPECT_EQ(tradeoff.initial_population, 64U);
+    EXPECT_EQ(tradeoff.environment.plants.patch_count, 4U);
+    EXPECT_LT(tradeoff.environment.plants.initial_count, make_water_ecology_scenario().environment.plants.initial_count);
+    EXPECT_LT(tradeoff.water_ecology.creature_hydration.max_water,
+              make_water_ecology_scenario().water_ecology.creature_hydration.max_water);
+    EXPECT_GT(tradeoff.water_ecology.creature_hydration.basal_thirst_rate,
+              make_water_ecology_scenario().water_ecology.creature_hydration.basal_thirst_rate);
+    EXPECT_LT(tradeoff.water_ecology.plant_water.rain_regen_rate,
+              make_water_ecology_scenario().water_ecology.plant_water.rain_regen_rate);
+    EXPECT_FALSE(tradeoff.adaptive_control.enabled);
+    EXPECT_EQ(tradeoff.telemetry.profile, TelemetryProfile::Sampled);
 }
 
 // 2. Predation Dynamics

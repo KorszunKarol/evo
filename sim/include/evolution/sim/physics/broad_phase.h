@@ -2,9 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <unordered_map>
 #include <vector>
-#include <utility>
 
 #include <entt/entt.hpp>
 
@@ -102,7 +102,7 @@ public:
      * @param bounds const WorldAabb& Axis-aligned bounds in world space.
      * @complexity O(K) where K is number of cells overlapped by the bounds.
      */
-    void insert(entt::entity entity, const WorldAabb& bounds);
+    void insert(std::uint32_t body_index, const WorldAabb& bounds);
 
     /**
      * @brief Finalizes cell storage by sorting occupants for determinism.
@@ -116,12 +116,12 @@ public:
      * @complexity O(M log M) where M is candidate pair count due to sorting and deduplication.
      * @warning The vector is not cleared by the function; caller should clear beforehand.
      */
-    void build_candidate_pairs(std::vector<std::pair<entt::entity, entt::entity>>& out_pairs) const;
+    void build_candidate_pair_keys(std::vector<std::uint64_t>& out_pair_keys) const;
 
 private:
     double cell_size_{1.0};
     double inv_cell_size_{1.0};
-    std::unordered_map<CellKey, std::vector<entt::entity>, CellKeyHasher> cells_;
+    std::unordered_map<CellKey, std::vector<std::uint32_t>, CellKeyHasher> cells_;
 };
 
 /**
@@ -134,5 +134,4 @@ private:
 [[nodiscard]] WorldAabb compute_world_aabb(const ColliderComponent& collider, const Vec3& position);
 
 }  // namespace evolution::sim
-
 

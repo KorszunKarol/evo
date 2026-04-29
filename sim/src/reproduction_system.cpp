@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <span>
 
 #include <entt/entt.hpp>
@@ -10,7 +11,9 @@
 
 #include "genome_generated.h"
 #include "evolution/genetics/trait_extraction.h"
+#include "evolution/sim/evolution_pressure_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/species_index_system.h"
 #include "evolution/sim/telemetry_system.h"
@@ -47,6 +50,52 @@ namespace {
     return repro.energy_threshold * (1.0 + repro.density_sensitivity * pressure);
 }
 
+[[nodiscard]] double ApplySelectionEnergyGate(entt::registry& registry,
+                                              entt::entity entity,
+                                              double threshold,
+                                              const EcologicalSelectionConfig& selection_config) {
+    if (selection_config.mode != EcologicalSelectionMode::Active) {
+        return threshold;
+    }
+    const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+    if (ledger == nullptr || !std::isfinite(ledger->selection_multiplier)) {
+        return threshold;
+    }
+    const double multiplier = std::clamp(ledger->selection_multiplier,
+                                         selection_config.min_multiplier,
+                                         selection_config.max_multiplier);
+    return threshold / std::max(0.05, multiplier);
+}
+
+[[nodiscard]] double MatureFounderShare(entt::registry& registry,
+                                        entt::entity entity,
+                                        double min_age_s) {
+    const auto* target_lineage = registry.try_get<LineageComponent>(entity);
+    if (target_lineage == nullptr) {
+        return 0.0;
+    }
+    const LineageId target_founder = target_lineage->founder_lineage != 0
+                                         ? target_lineage->founder_lineage
+                                         : target_lineage->lineage_id;
+    std::uint32_t population = 0;
+    std::uint32_t founder_count = 0;
+    auto view = registry.view<LineageComponent, MetabolismComponent>();
+    for (auto current : view) {
+        const auto& metabolism = view.get<MetabolismComponent>(current);
+        if (metabolism.age < min_age_s) {
+            continue;
+        }
+        const auto& lineage = view.get<LineageComponent>(current);
+        const LineageId founder = lineage.founder_lineage != 0 ? lineage.founder_lineage
+                                                               : lineage.lineage_id;
+        ++population;
+        if (founder == target_founder) {
+            ++founder_count;
+        }
+    }
+    return population > 0 ? static_cast<double>(founder_count) / static_cast<double>(population) : 0.0;
+}
+
 }  // namespace
 
 ReproductionSystem::ReproductionSystem(genetics::GenomeStorage& storage,
@@ -64,17 +113,73 @@ void ReproductionSystem::tick(SimulationContext& context) {
     auto* telemetry = world.telemetry_system();
     const auto* species_index = world.species_index_system();
     auto* counters = world.population_event_counters();
+    const auto& selection_config = world.ecological_selection_config();
 
     auto view = registry.view<ReproductionComponent,
                               GenomeHandleComponent,
                               MetabolismComponent,
                               TransformComponent>();
 
+    std::vector<LineageId> founder_ids;
+    std::vector<std::uint32_t> founder_counts;
+    std::uint32_t founder_population = 0;
+    if (selection_config.mode == EcologicalSelectionMode::Active) {
+        auto lineage_view = registry.view<LineageComponent, MetabolismComponent>();
+        for (auto entity : lineage_view) {
+            const auto& metabolism = lineage_view.get<MetabolismComponent>(entity);
+            if (metabolism.age < selection_config.min_selection_age_s) {
+                continue;
+            }
+            const auto& lineage = lineage_view.get<LineageComponent>(entity);
+            const LineageId founder =
+                lineage.founder_lineage != 0 ? lineage.founder_lineage : lineage.lineage_id;
+            auto it = std::find(founder_ids.begin(), founder_ids.end(), founder);
+            if (it == founder_ids.end()) {
+                founder_ids.push_back(founder);
+                founder_counts.push_back(1);
+            } else {
+                const auto idx = static_cast<std::size_t>(std::distance(founder_ids.begin(), it));
+                ++founder_counts[idx];
+            }
+            ++founder_population;
+        }
+    }
+
+    auto founder_share = [&](entt::entity entity) {
+        if (founder_population == 0) {
+            return 0.0;
+        }
+        const auto* lineage = registry.try_get<LineageComponent>(entity);
+        if (lineage == nullptr) {
+            return 0.0;
+        }
+        const LineageId founder =
+            lineage->founder_lineage != 0 ? lineage->founder_lineage : lineage->lineage_id;
+        auto it = std::find(founder_ids.begin(), founder_ids.end(), founder);
+        if (it == founder_ids.end()) {
+            return 0.0;
+        }
+        const auto idx = static_cast<std::size_t>(std::distance(founder_ids.begin(), it));
+        return static_cast<double>(founder_counts[idx]) / static_cast<double>(founder_population);
+    };
+
     std::vector<entt::entity> ready_parents;
     ready_parents.reserve(view.size_hint());
+    std::uint64_t energy_ok_count = 0;
+    std::uint64_t timer_ok_count = 0;
+    std::uint64_t ready_count = 0;
+    std::uint64_t attempt_count = 0;
+    std::uint64_t success_count = 0;
+    std::uint64_t blocked_density_count = 0;
+    std::uint64_t blocked_mate_count = 0;
+    std::uint64_t blocked_energy_count = 0;
 
     // Collect eligible parents
     for (auto entity : view) {
+        if (const auto* lifecycle = registry.try_get<LifecycleComponent>(entity);
+            lifecycle != nullptr && !lifecycle->reproduction_allowed) {
+            continue;
+        }
         auto& repro = view.get<ReproductionComponent>(entity);
         const auto& metabolism = view.get<MetabolismComponent>(entity);
         const auto& transform = view.get<TransformComponent>(entity);
@@ -84,11 +189,38 @@ void ReproductionSystem::tick(SimulationContext& context) {
         const double density_pressure =
             ComputeDensityPressure(registry, creature_index, entity, transform.position, repro);
         if (density_pressure >= repro.critical_density_pressure) {
+            ++blocked_density_count;
             continue;
         }
-        const double effective_threshold =
+        if (selection_config.mode == EcologicalSelectionMode::Active && founder_ids.size() > 2 &&
+            founder_share(entity) > selection_config.founder_dominance_target + 0.02) {
+            continue;
+        }
+        double effective_threshold =
             EffectiveEnergyThreshold(registry, creature_index, entity, transform.position, repro);
-        if (repro.timer <= 0.0 && metabolism.energy >= effective_threshold) {
+        if (selection_config.mode == EcologicalSelectionMode::Active) {
+            const double share = founder_share(entity);
+            const double dominance_excess =
+                std::max(0.0, share - selection_config.founder_dominance_target);
+            const double underuse =
+                std::max(0.0, selection_config.founder_dominance_target - share);
+            effective_threshold *= 1.0 + 8.0 * selection_config.founder_diversity_gamma * dominance_excess;
+            effective_threshold *= std::clamp(
+                1.0 - 1.5 * selection_config.founder_diversity_gamma * underuse,
+                0.4,
+                1.0);
+        }
+        effective_threshold =
+            ApplySelectionEnergyGate(registry, entity, effective_threshold, selection_config);
+        const bool has_timer = repro.timer <= 0.0;
+        const bool has_energy = metabolism.energy >= effective_threshold;
+        timer_ok_count += has_timer ? 1U : 0U;
+        energy_ok_count += has_energy ? 1U : 0U;
+        if (!has_energy) {
+            ++blocked_energy_count;
+        }
+        if (has_timer && has_energy) {
+            ++ready_count;
             ready_parents.push_back(entity);
         }
     }
@@ -105,10 +237,12 @@ void ReproductionSystem::tick(SimulationContext& context) {
         }
 
         // Find candidate mates
-        auto candidates = FindCandidates(registry, parent_a, transform_a.position, repro_a.mate_radius, creature_index);
+        auto candidates = FindCandidates(
+            registry, parent_a, transform_a.position, repro_a.mate_radius, creature_index, selection_config);
 
         if (candidates.empty()) {
             if (asexual_fallback_) {
+                ++attempt_count;
                 const std::uint64_t seed = genetics::derive_seed(
                     global_seed_, handle_a.id, 0x4550524FU, static_cast<std::uint32_t>(parent_a));
                 if (const auto* genome_ptr = storage_.get(handle_a.id)) {
@@ -133,6 +267,20 @@ void ReproductionSystem::tick(SimulationContext& context) {
                          telemetry,
                          species_index,
                          counters,
+                         parent_lineage_a = registry.try_get<LineageComponent>(parent_a) != nullptr
+                                                ? registry.get<LineageComponent>(parent_a).lineage_id
+                                                : LineageId{0},
+                         founder_lineage = registry.try_get<LineageComponent>(parent_a) != nullptr
+                                               ? registry.get<LineageComponent>(parent_a).founder_lineage
+                                               : LineageId{0},
+                         split_founder = selection_config.mode == EcologicalSelectionMode::Active &&
+                                          MatureFounderShare(registry,
+                                                             parent_a,
+                                                             selection_config.min_selection_age_s) >
+                                              selection_config.founder_dominance_target,
+                         parent_generation = registry.try_get<LineageComponent>(parent_a) != nullptr
+                                                 ? registry.get<LineageComponent>(parent_a).generation
+                                                 : 0U,
                          traits_vec = std::move(traits_vec)](entt::registry& apply_registry,
                                                              entt::entity child_entity) {
                             auto result = genetics::PhenotypeBuilder::build(
@@ -147,6 +295,34 @@ void ReproductionSystem::tick(SimulationContext& context) {
                             auto& child_repro =
                                 apply_registry.get<ReproductionComponent>(child_entity);
                             child_repro.timer = child_repro.cooldown;
+                            LineageId child_lineage = 0;
+                            if (world != nullptr) {
+                                world->ensure_lineage_registry();
+                                if (auto* lineage_registry = world->lineage_registry()) {
+                                    child_lineage =
+                                        lineage_registry->create_child(parent_lineage_a, 0, child_id);
+                                    lineage_registry->record_birth(child_lineage);
+                                }
+                            }
+                            apply_registry.emplace_or_replace<LineageComponent>(
+                                child_entity,
+                                LineageComponent{.lineage_id = child_lineage,
+                                                 .founder_lineage = split_founder || founder_lineage == 0
+                                                                      ? child_lineage
+                                                                      : founder_lineage,
+                                                 .parent_lineage_a = parent_lineage_a,
+                                                 .genome_id = child_id,
+                                                 .parent_genome_a = parent_a_genome,
+                                                 .founder_genome = child_id,
+                                                 .generation = parent_generation + 1,
+                                                 .birth_time = sim_time,
+                                                 .asexual = true});
+                            apply_registry.emplace_or_replace<ParentageComponent>(
+                                child_entity,
+                                ParentageComponent{.parent_a = parent_a,
+                                                   .parent_lineage_a = parent_lineage_a,
+                                                   .birth_time = sim_time,
+                                                   .survival_credit_applied = false});
 
                             if (counters != nullptr) {
                                 ++counters->births_total;
@@ -179,7 +355,12 @@ void ReproductionSystem::tick(SimulationContext& context) {
                     auto& parent_metabolism = view.get<MetabolismComponent>(parent_a);
                     parent_metabolism.energy -= repro_a.energy_threshold * 0.5;
                     repro_a.timer = repro_a.cooldown;
+                    ++success_count;
+                } else {
+                    ++blocked_mate_count;
                 }
+            } else {
+                ++blocked_mate_count;
             }
             continue;
         }
@@ -194,16 +375,29 @@ void ReproductionSystem::tick(SimulationContext& context) {
             global_seed_, handle_a.id, 0x4D415445, static_cast<std::uint32_t>(parent_a)));
 
         for (const auto& candidate : candidates) {
-            if (candidate.acceptance_prob > 0.1 && rng.next_unit() < candidate.acceptance_prob) {
+            if (candidate.acceptance_prob > 0.1) {
+                ++attempt_count;
                 if (AttemptReproduction(context,
                                         parent_a,
                                         candidate.entity,
                                         rng.next_u64(),
                                         context.simulation_time())) {
+                    ++success_count;
                     break;  // Successfully reproduced
                 }
             }
         }
+    }
+
+    if (counters != nullptr) {
+        counters->reproduction_energy_ok_total += energy_ok_count;
+        counters->reproduction_timer_ok_total += timer_ok_count;
+        counters->reproduction_ready_total += ready_count;
+        counters->reproduction_attempts_total += attempt_count;
+        counters->reproduction_successes_total += success_count;
+        counters->reproduction_blocked_density_total += blocked_density_count;
+        counters->reproduction_blocked_mate_total += blocked_mate_count;
+        counters->reproduction_blocked_energy_total += blocked_energy_count;
     }
 }
 
@@ -212,7 +406,8 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     entt::entity seeker,
     const Vec3& seeker_pos,
     double radius,
-    const CreatureSpatialIndex* creature_index) const {
+    const CreatureSpatialIndex* creature_index,
+    const EcologicalSelectionConfig& selection_config) const {
 
     std::vector<CandidateMate> candidates;
     const double radius_sq = radius * radius;
@@ -222,6 +417,70 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     if (genome_seeker == nullptr) {
         return candidates;
     }
+    double credit_mean = 0.0;
+    double credit_std = 0.0;
+    std::vector<LineageId> founder_ids;
+    std::vector<std::uint32_t> founder_counts;
+    std::uint32_t founder_population = 0;
+    if (selection_config.mode == EcologicalSelectionMode::Active) {
+        std::vector<double> credits;
+        auto credit_view = registry.view<EcologicalFitnessLedgerComponent, MetabolismComponent>();
+        for (auto entity : credit_view) {
+            const auto& ledger = credit_view.get<EcologicalFitnessLedgerComponent>(entity);
+            const auto& metabolism = credit_view.get<MetabolismComponent>(entity);
+            if (metabolism.age >= selection_config.min_selection_age_s &&
+                ledger.feeding_events >= selection_config.min_feeding_events_for_score) {
+                credits.push_back(ledger.offspring_survival_credit);
+            }
+        }
+        if (!credits.empty()) {
+            credit_mean = std::accumulate(credits.begin(), credits.end(), 0.0) /
+                          static_cast<double>(credits.size());
+            double sum_sq = 0.0;
+            for (const double credit : credits) {
+                const double delta = credit - credit_mean;
+                sum_sq += delta * delta;
+            }
+            credit_std = std::sqrt(sum_sq / static_cast<double>(credits.size()));
+        }
+        auto lineage_view = registry.view<LineageComponent, MetabolismComponent>();
+        for (auto entity : lineage_view) {
+            const auto& metabolism = lineage_view.get<MetabolismComponent>(entity);
+            if (metabolism.age < selection_config.min_selection_age_s) {
+                continue;
+            }
+            const auto& lineage = lineage_view.get<LineageComponent>(entity);
+            const LineageId founder = lineage.founder_lineage != 0 ? lineage.founder_lineage
+                                                                   : lineage.lineage_id;
+            auto it = std::find(founder_ids.begin(), founder_ids.end(), founder);
+            if (it == founder_ids.end()) {
+                founder_ids.push_back(founder);
+                founder_counts.push_back(1);
+            } else {
+                const auto idx = static_cast<std::size_t>(std::distance(founder_ids.begin(), it));
+                ++founder_counts[idx];
+            }
+            ++founder_population;
+        }
+    }
+
+    auto founder_share = [&](entt::entity entity) {
+        if (founder_population == 0) {
+            return 0.0;
+        }
+        const auto* lineage = registry.try_get<LineageComponent>(entity);
+        if (lineage == nullptr) {
+            return 0.0;
+        }
+        const LineageId founder = lineage->founder_lineage != 0 ? lineage->founder_lineage
+                                                                : lineage->lineage_id;
+        auto it = std::find(founder_ids.begin(), founder_ids.end(), founder);
+        if (it == founder_ids.end()) {
+            return 0.0;
+        }
+        const auto idx = static_cast<std::size_t>(std::distance(founder_ids.begin(), it));
+        return static_cast<double>(founder_counts[idx]) / static_cast<double>(founder_population);
+    };
 
     auto evaluate_candidate = [&](entt::entity candidate_entity, double dist_sq) {
         if (candidate_entity == seeker) {
@@ -231,6 +490,10 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
                              GenomeHandleComponent,
                              MetabolismComponent,
                              TransformComponent>(candidate_entity)) {
+            return;
+        }
+        if (const auto* lifecycle = registry.try_get<LifecycleComponent>(candidate_entity);
+            lifecycle != nullptr && !lifecycle->reproduction_allowed) {
             return;
         }
 
@@ -252,7 +515,9 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
                                                                     candidate_entity,
                                                                     transform_candidate.position,
                                                                     repro_candidate);
-        if (repro_candidate.timer > 0.0 || metabolism_candidate.energy < effective_threshold) {
+        const double selected_threshold =
+            ApplySelectionEnergyGate(registry, candidate_entity, effective_threshold, selection_config);
+        if (repro_candidate.timer > 0.0 || metabolism_candidate.energy < selected_threshold) {
             return;
         }
 
@@ -270,7 +535,7 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
         acceptance *= distance_factor;
 
         // Energy weighting: higher energy = higher acceptance
-        const double energy_factor = metabolism_candidate.energy / std::max(1.0, effective_threshold);
+        const double energy_factor = metabolism_candidate.energy / std::max(1.0, selected_threshold);
         acceptance *= std::min(energy_factor, 1.5);
 
         // Fitness weighting: higher lifetime fitness = higher acceptance
@@ -279,6 +544,32 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
             fitness_factor = 1.0 + std::log1p(std::max(0.0, fitness->last_fitness)) * 0.05;
         }
         acceptance *= fitness_factor;
+        acceptance = std::clamp(acceptance, 0.0, 1.0);
+
+        if (selection_config.mode == EcologicalSelectionMode::Active) {
+            if (const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(candidate_entity)) {
+                if (founder_ids.size() > 2 &&
+                    founder_share(candidate_entity) > selection_config.founder_dominance_target + 0.02) {
+                    return;
+                }
+                const double credit_z =
+                    credit_std > 1e-9 ? (ledger->offspring_survival_credit - credit_mean) / credit_std : 0.0;
+                const double share = founder_share(candidate_entity);
+                const double dominance_excess =
+                    std::max(0.0, share - selection_config.founder_dominance_target);
+                const double underuse =
+                    std::max(0.0, selection_config.founder_dominance_target - share);
+                const double bias = selection_config.alpha * ledger->ecological_score +
+                                    selection_config.offspring_credit_gamma * credit_z -
+                                    selection_config.founder_diversity_gamma * dominance_excess +
+                                    0.5 * selection_config.founder_diversity_gamma * underuse;
+                const double biased = apply_selection_bias(acceptance, bias);
+                acceptance = clamp_selection_ratio(acceptance,
+                                                   biased,
+                                                   selection_config.min_multiplier,
+                                                   selection_config.max_multiplier);
+            }
+        }
 
         candidates.push_back(CandidateMate{
             .entity = candidate_entity,
@@ -443,6 +734,12 @@ bool ReproductionSystem::AttemptReproduction(
         const auto traits = genetics::ExtractTraitVector(*genome_ptr);
         traits_vec.assign(traits.begin(), traits.end());
     }
+    const auto& selection_config = context.world().ecological_selection_config();
+    const bool split_founder =
+        selection_config.mode == EcologicalSelectionMode::Active &&
+        std::max(MatureFounderShare(registry, parent_a, selection_config.min_selection_age_s),
+                 MatureFounderShare(registry, parent_b, selection_config.min_selection_age_s)) >
+            selection_config.founder_dominance_target;
 
     context.commands().queue_creature_spawn(
         [this,
@@ -453,6 +750,24 @@ bool ReproductionSystem::AttemptReproduction(
          parent_b,
          parent_a_genome = handle_a.id,
          parent_b_genome = handle_b.id,
+         parent_lineage_a = registry.try_get<LineageComponent>(parent_a) != nullptr
+                                ? registry.get<LineageComponent>(parent_a).lineage_id
+                                : LineageId{0},
+         parent_lineage_b = registry.try_get<LineageComponent>(parent_b) != nullptr
+                                ? registry.get<LineageComponent>(parent_b).lineage_id
+                                : LineageId{0},
+         founder_lineage = registry.try_get<LineageComponent>(parent_a) != nullptr
+                               ? registry.get<LineageComponent>(parent_a).founder_lineage
+                               : (registry.try_get<LineageComponent>(parent_b) != nullptr
+                                      ? registry.get<LineageComponent>(parent_b).founder_lineage
+                                      : LineageId{0}),
+         split_founder,
+         parent_generation = std::max(registry.try_get<LineageComponent>(parent_a) != nullptr
+                                           ? registry.get<LineageComponent>(parent_a).generation
+                                           : 0U,
+                                       registry.try_get<LineageComponent>(parent_b) != nullptr
+                                           ? registry.get<LineageComponent>(parent_b).generation
+                                           : 0U),
          world = &context.world(),
          telemetry = context.world().telemetry_system(),
          species_index = context.world().species_index_system(),
@@ -469,6 +784,38 @@ bool ReproductionSystem::AttemptReproduction(
             child_transform.position = midpoint;
             auto& child_repro = apply_registry.get<ReproductionComponent>(child_entity);
             child_repro.timer = child_repro.cooldown;
+            LineageId child_lineage = 0;
+            if (world != nullptr) {
+                world->ensure_lineage_registry();
+                if (auto* lineage_registry = world->lineage_registry()) {
+                    child_lineage =
+                        lineage_registry->create_child(parent_lineage_a, parent_lineage_b, child_id);
+                    lineage_registry->record_birth(child_lineage);
+                }
+            }
+            apply_registry.emplace_or_replace<LineageComponent>(
+                child_entity,
+                LineageComponent{.lineage_id = child_lineage,
+                                 .founder_lineage = split_founder || founder_lineage == 0
+                                                      ? child_lineage
+                                                      : founder_lineage,
+                                 .parent_lineage_a = parent_lineage_a,
+                                 .parent_lineage_b = parent_lineage_b,
+                                 .genome_id = child_id,
+                                 .parent_genome_a = parent_a_genome,
+                                 .parent_genome_b = parent_b_genome,
+                                 .founder_genome = child_id,
+                                 .generation = parent_generation + 1,
+                                 .birth_time = sim_time,
+                                 .asexual = false});
+            apply_registry.emplace_or_replace<ParentageComponent>(
+                child_entity,
+                ParentageComponent{.parent_a = parent_a,
+                                   .parent_b = parent_b,
+                                   .parent_lineage_a = parent_lineage_a,
+                                   .parent_lineage_b = parent_lineage_b,
+                                   .birth_time = sim_time,
+                                   .survival_credit_applied = false});
 
             if (counters != nullptr) {
                 ++counters->births_total;

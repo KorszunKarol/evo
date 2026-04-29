@@ -1,0 +1,37 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include <entt/entt.hpp>
+
+#include "evolution/genetics/genome_types.h"
+#include "evolution/sim/components.h"
+
+namespace evolution::sim {
+
+struct CreatureFrameTable {
+    std::vector<entt::entity> entity;
+    std::vector<EntityStableId> stable_id;
+    std::vector<float> pos_x, pos_y, pos_z;
+    std::vector<float> vel_x, vel_y, vel_z;
+    std::vector<float> heading_x, heading_z;
+    std::vector<float> energy, max_energy, age;
+    std::vector<float> radius, inverse_mass;
+    std::vector<float> vision_range, fov_degrees;
+    std::vector<genetics::GenomeId> genome_id;
+    std::vector<std::uint8_t> brain_type;
+    std::vector<std::uint8_t> diet;
+    std::vector<std::uint8_t> vision_bucket;
+    std::vector<std::uint8_t> brain_bucket;
+
+    void clear_keep_capacity();
+    [[nodiscard]] std::size_t size() const noexcept { return entity.size(); }
+};
+
+void rebuild_creature_frame_table(entt::registry& registry,
+                                  CreatureFrameTable& table,
+                                  std::uint32_t vision_interval_ticks,
+                                  std::uint32_t brain_interval_ticks);
+
+}  // namespace evolution::sim

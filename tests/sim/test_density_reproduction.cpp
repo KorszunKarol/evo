@@ -76,6 +76,7 @@ TEST(DensityReproduction, LowDensityDoesNotPenalizeAsexualFallback) {
     auto& registry = fixture.app().registry();
     const auto gid = fixture.create_test_genome(2002);
     const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+    registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
 
     auto& parent_repro = registry.get<ReproductionComponent>(parent);
     parent_repro.timer = 0.0;
@@ -106,6 +107,44 @@ TEST(DensityReproduction, LowDensityDoesNotPenalizeAsexualFallback) {
     EXPECT_GT(after_commit, before);
 }
 
+TEST(DensityReproduction, LifecycleGateBlocksImmatureAsexualFallback) {
+    DensityReproductionFixture fixture;
+    fixture.Initialize();
+
+    auto& registry = fixture.app().registry();
+    const auto gid = fixture.create_test_genome(2202);
+    const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+
+    auto& parent_lifecycle = registry.get_or_emplace<LifecycleComponent>(parent);
+    parent_lifecycle.reproduction_allowed = false;
+
+    auto& parent_repro = registry.get<ReproductionComponent>(parent);
+    parent_repro.timer = 0.0;
+    parent_repro.energy_threshold = 40.0;
+    parent_repro.density_sensitivity = 1.0;
+    parent_repro.ideal_local_density = 8.0;
+    parent_repro.density_query_radius = 3.0;
+    parent_repro.critical_density_pressure = 10.0;
+    auto& parent_metabolism = registry.get<MetabolismComponent>(parent);
+    parent_metabolism.energy = 120.0;
+
+    auto& world = fixture.app().world();
+    refresh_spatial_state(registry, &world);
+
+    ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    system.set_asexual_fallback(true);
+
+    const std::size_t before = registry.storage<entt::entity>().in_use();
+    FrameCommandBuffer commands;
+    SimulationContext ctx(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    system.tick(ctx);
+    commands.apply(registry);
+
+    EXPECT_EQ(registry.storage<entt::entity>().in_use(), before)
+        << "Immature creatures must survive into a reproductive stage before passing genes on";
+}
+
 TEST(DensityReproduction, DensityQueryRespectsRadius) {
     DensityReproductionFixture fixture;
     fixture.Initialize();
@@ -113,6 +152,7 @@ TEST(DensityReproduction, DensityQueryRespectsRadius) {
     auto& registry = fixture.app().registry();
     const auto gid = fixture.create_test_genome(3003);
     const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+    registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
 
     auto& parent_repro = registry.get<ReproductionComponent>(parent);
     parent_repro.timer = 0.0;
@@ -145,4 +185,181 @@ TEST(DensityReproduction, DensityQueryRespectsRadius) {
 
     EXPECT_EQ(after_tick, before);
     EXPECT_GT(after_commit, before);
+}
+
+TEST(DensityReproduction, ActiveModeDoesNotThrottleNeutralAsexualFallback) {
+    DensityReproductionFixture shadow_fixture;
+    DensityReproductionFixture active_fixture;
+    shadow_fixture.Initialize();
+    active_fixture.Initialize();
+
+    auto setup_parent = [](DensityReproductionFixture& fixture, std::uint64_t seed) {
+        auto& registry = fixture.app().registry();
+        const auto gid = fixture.create_test_genome(seed);
+        const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+        registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
+
+        auto& repro = registry.get<ReproductionComponent>(parent);
+        repro.timer = 0.0;
+        repro.energy_threshold = 40.0;
+        repro.density_sensitivity = 1.0;
+        repro.ideal_local_density = 8.0;
+        repro.density_query_radius = 3.0;
+        repro.critical_density_pressure = 10.0;
+
+        auto& metabolism = registry.get<MetabolismComponent>(parent);
+        metabolism.energy = 120.0;
+
+        registry.emplace_or_replace<EcologicalFitnessLedgerComponent>(
+            parent,
+            EcologicalFitnessLedgerComponent{
+                .ecological_score = 0.0,
+                .selection_multiplier = 1.0,
+                .feeding_events = 0,
+                .successful_feeds = 0,
+            });
+
+        refresh_spatial_state(registry, &fixture.app().world());
+        return parent;
+    };
+
+    setup_parent(shadow_fixture, 4004);
+    setup_parent(active_fixture, 4004);
+
+    auto shadow_config = shadow_fixture.app().world().ecological_selection_config();
+    shadow_config.mode = EcologicalSelectionMode::Shadow;
+    shadow_fixture.app().world().set_ecological_selection_config(shadow_config);
+
+    auto active_config = active_fixture.app().world().ecological_selection_config();
+    active_config.mode = EcologicalSelectionMode::Active;
+    active_fixture.app().world().set_ecological_selection_config(active_config);
+
+    ReproductionSystem shadow_system(shadow_fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    ReproductionSystem active_system(active_fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    shadow_system.set_asexual_fallback(true);
+    active_system.set_asexual_fallback(true);
+
+    FrameCommandBuffer shadow_commands;
+    FrameCommandBuffer active_commands;
+    SimulationContext shadow_ctx(
+        shadow_fixture.app().registry(),
+        1.0 / 60.0,
+        0.0,
+        0,
+        FramePhase::ResolveEcology,
+        &shadow_commands,
+        &shadow_fixture.app().world());
+    SimulationContext active_ctx(
+        active_fixture.app().registry(),
+        1.0 / 60.0,
+        0.0,
+        0,
+        FramePhase::ResolveEcology,
+        &active_commands,
+        &active_fixture.app().world());
+
+    const std::size_t shadow_before = shadow_fixture.app().registry().storage<entt::entity>().in_use();
+    const std::size_t active_before = active_fixture.app().registry().storage<entt::entity>().in_use();
+
+    shadow_system.tick(shadow_ctx);
+    active_system.tick(active_ctx);
+    shadow_commands.apply(shadow_fixture.app().registry());
+    active_commands.apply(active_fixture.app().registry());
+
+    const std::size_t shadow_after = shadow_fixture.app().registry().storage<entt::entity>().in_use();
+    const std::size_t active_after = active_fixture.app().registry().storage<entt::entity>().in_use();
+
+    EXPECT_GT(shadow_after, shadow_before);
+    EXPECT_EQ(active_after - active_before, shadow_after - shadow_before)
+        << "Active mode should not add a hidden throttle to neutral asexual fallback reproduction";
+}
+
+TEST(DensityReproduction, ActiveSelectionMultiplierChangesAsexualEnergyGate) {
+    DensityReproductionFixture shadow_fixture;
+    DensityReproductionFixture active_fixture;
+    shadow_fixture.Initialize();
+    active_fixture.Initialize();
+
+    auto setup_parent = [](DensityReproductionFixture& fixture, std::uint64_t seed) {
+        auto& registry = fixture.app().registry();
+        const auto gid = fixture.create_test_genome(seed);
+        const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+        registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
+
+        auto& repro = registry.get<ReproductionComponent>(parent);
+        repro.timer = 0.0;
+        repro.energy_threshold = 100.0;
+        repro.density_sensitivity = 0.0;
+        repro.ideal_local_density = 8.0;
+        repro.density_query_radius = 3.0;
+        repro.critical_density_pressure = 10.0;
+
+        auto& metabolism = registry.get<MetabolismComponent>(parent);
+        metabolism.energy = 80.0;
+
+        registry.emplace_or_replace<EcologicalFitnessLedgerComponent>(
+            parent,
+            EcologicalFitnessLedgerComponent{
+                .ecological_score = 2.0,
+                .selection_multiplier = 1.35,
+                .feeding_events = 5,
+                .successful_feeds = 5,
+            });
+
+        refresh_spatial_state(registry, &fixture.app().world());
+        return parent;
+    };
+
+    setup_parent(shadow_fixture, 5005);
+    setup_parent(active_fixture, 5005);
+
+    auto shadow_config = shadow_fixture.app().world().ecological_selection_config();
+    shadow_config.mode = EcologicalSelectionMode::Shadow;
+    shadow_config.max_multiplier = 1.35;
+    shadow_fixture.app().world().set_ecological_selection_config(shadow_config);
+
+    auto active_config = active_fixture.app().world().ecological_selection_config();
+    active_config.mode = EcologicalSelectionMode::Active;
+    active_config.max_multiplier = 1.35;
+    active_fixture.app().world().set_ecological_selection_config(active_config);
+
+    ReproductionSystem shadow_system(shadow_fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    ReproductionSystem active_system(active_fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    shadow_system.set_asexual_fallback(true);
+    active_system.set_asexual_fallback(true);
+
+    FrameCommandBuffer shadow_commands;
+    FrameCommandBuffer active_commands;
+    SimulationContext shadow_ctx(
+        shadow_fixture.app().registry(),
+        1.0 / 60.0,
+        0.0,
+        0,
+        FramePhase::ResolveEcology,
+        &shadow_commands,
+        &shadow_fixture.app().world());
+    SimulationContext active_ctx(
+        active_fixture.app().registry(),
+        1.0 / 60.0,
+        0.0,
+        0,
+        FramePhase::ResolveEcology,
+        &active_commands,
+        &active_fixture.app().world());
+
+    const std::size_t shadow_before = shadow_fixture.app().registry().storage<entt::entity>().in_use();
+    const std::size_t active_before = active_fixture.app().registry().storage<entt::entity>().in_use();
+
+    shadow_system.tick(shadow_ctx);
+    active_system.tick(active_ctx);
+    shadow_commands.apply(shadow_fixture.app().registry());
+    active_commands.apply(active_fixture.app().registry());
+
+    const std::size_t shadow_after = shadow_fixture.app().registry().storage<entt::entity>().in_use();
+    const std::size_t active_after = active_fixture.app().registry().storage<entt::entity>().in_use();
+
+    EXPECT_EQ(shadow_after, shadow_before)
+        << "Shadow mode should observe ecological score without changing eligibility";
+    EXPECT_GT(active_after, active_before)
+        << "Active mode should let positive ecological selection reach offspring count";
 }

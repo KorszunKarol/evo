@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 
 #include <entt/entt.hpp>
 
@@ -28,8 +30,12 @@ struct ContactPoint {
  * @details Manifolds can be reused across solver iterations; they store per-point impulses for warmstarting.
  */
 struct ContactManifold {
+    static constexpr std::uint32_t invalid_body_index = std::numeric_limits<std::uint32_t>::max();
+
     entt::entity entity_a{entt::null};               ///< First participant entity.
     entt::entity entity_b{entt::null};               ///< Second participant entity.
+    std::uint32_t body_index_a{invalid_body_index};  ///< Backend-local body index for A when available.
+    std::uint32_t body_index_b{invalid_body_index};  ///< Backend-local body index for B when available.
     std::array<ContactPoint, 4> points{};            ///< Contact cache (up to 4 points).
     std::size_t count{0};                            ///< Active contact point count.
     double mixed_friction{0.6};                      ///< Effective friction coefficient.
@@ -38,5 +44,4 @@ struct ContactManifold {
 };
 
 }  // namespace evolution::sim
-
 

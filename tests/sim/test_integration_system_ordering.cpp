@@ -4,6 +4,7 @@
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/plant_systems.h"
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
@@ -226,6 +227,46 @@ TEST(IntegrationSystemOrdering, PlantCleanupAfterDepletion) {
 
     EXPECT_LT(registry.storage<entt::entity>().in_use(), initial_count)
         << "Dead plants should be cleaned up";
+}
+
+TEST(IntegrationSystemOrdering, DepletedPlantsCanRegrowBeforeCleanup) {
+    SimulationFixture fixture;
+    auto config = create_test_env_config(2025);
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
+
+    auto& registry = fixture.app().registry();
+    const entt::entity plant = fixture.spawn_plant(Vec3{10, 0, 10}, 0, 0.0);
+    auto& plant_comp = registry.get<PlantComponent>(plant);
+    plant_comp.alive = false;
+    plant_comp.energy = 0.0;
+    plant_comp.max_energy = 20.0;
+    plant_comp.growth_rate = 4.0;
+    plant_comp.cleanup_delay = 10.0;
+
+    ASSERT_NE(fixture.app().world().soil_volume(), nullptr);
+    auto* soil = fixture.app().world().soil_volume();
+    const int sx = std::clamp(static_cast<int>(10.0 / soil->voxel_size()), 0, soil->width() - 1);
+    const int sz = std::clamp(static_cast<int>(10.0 / soil->voxel_size()), 0, soil->depth() - 1);
+    auto voxel = soil->at(sx, 0, sz);
+    voxel.nitrogen = 10.0F;
+
+    PlantGrowthSystem growth_system(1.0);
+    for (std::uint64_t tick = 0; tick < 5 && !plant_comp.alive; ++tick) {
+        SimulationContext context(
+            registry, 1.0, static_cast<double>(tick), tick, FramePhase::WorldUpdate, nullptr, &fixture.app().world());
+        growth_system.tick(context);
+    }
+
+    ASSERT_TRUE(registry.valid(plant));
+    EXPECT_TRUE(plant_comp.alive);
+    EXPECT_GT(plant_comp.energy, 0.0);
+
+    PlantCleanupSystem cleanup_system;
+    SimulationContext cleanup_context(
+        registry, 1.0, 5.0, 5, FramePhase::ResolveWorld, nullptr, &fixture.app().world());
+    cleanup_system.tick(cleanup_context);
+
+    EXPECT_TRUE(registry.valid(plant)) << "Regrown plants should not be removed by cleanup";
 }
 
 TEST(IntegrationSystemOrdering, MultipleRunsDeterministic) {

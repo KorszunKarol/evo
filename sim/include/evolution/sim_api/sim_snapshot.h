@@ -1,0 +1,111 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "evolution/sim/components.h"
+#include "evolution/sim/environment/environment.h"
+#include "evolution/sim/math_types.h"
+
+namespace evolution::sim_api {
+
+struct SnapshotConfig {
+    std::uint32_t max_plants{50'000};
+    std::uint32_t max_creatures{50'000};
+    bool include_terrain{true};
+    bool include_water{true};
+    bool include_biomes{true};
+};
+
+struct TerrainSnapshot {
+    int width{0};
+    int height{0};
+    double cell_size{1.0};
+    double min_y{0.0};
+    double max_y{0.0};
+    std::vector<float> heights{};
+};
+
+struct WaterSnapshot {
+    int width{0};
+    int height{0};
+    double cell_size{1.0};
+    double water_level{0.0};
+    double shore_band_max{0.0};
+    std::vector<float> depths{};
+};
+
+struct BiomeSnapshot {
+    int width{0};
+    int height{0};
+    double cell_size{1.0};
+    std::vector<std::uint8_t> biome_ids{};
+};
+
+struct CreatureVisualTraits {
+    std::uint8_t body_family{0};
+    float size{1.0F};
+    std::uint8_t limb_count_hint{4};
+    std::uint32_t pattern_seed{0};
+    std::uint8_t diet_visual_class{0};
+    std::uint8_t species_visual_class{0};
+};
+
+struct PlantVisualTraits {
+    std::uint8_t archetype{0};
+    float scale{1.0F};
+    std::uint8_t biome{0};
+    std::uint8_t water_zone{0};
+};
+
+struct CreatureRenderInstance {
+    sim::EntityStableId id{0};
+    sim::Vec3 position{};
+    sim::Vec3 velocity{};
+    sim::Vec3 heading{1.0, 0.0, 0.0};
+    double energy_fraction{0.0};
+    double health_fraction{1.0};
+    std::uint64_t genome_id{0};
+    std::uint32_t species_id{0};
+    sim::DietType diet{sim::DietType::Herbivore};
+    CreatureVisualTraits visual_traits{};
+};
+
+struct PlantRenderInstance {
+    sim::EntityStableId id{0};
+    sim::Vec3 position{};
+    float radius{0.0F};
+    float energy_fraction{0.0F};
+    std::uint8_t species_id{0};
+    sim::WaterZone zone{sim::WaterZone::Terrestrial};
+    PlantVisualTraits visual_traits{};
+};
+
+struct OverlayMetric {
+    sim::Vec3 position{};
+    float value{0.0F};
+    std::uint32_t kind{0};
+};
+
+struct TelemetryHudSnapshot {
+    std::uint32_t plant_count{0};
+    std::uint32_t creature_count{0};
+    double total_plant_energy{0.0};
+    double total_creature_energy{0.0};
+    double p50_frame_ms{0.0};
+    double latest_frame_ms{0.0};
+};
+
+struct WorldSnapshot {
+    double sim_time{0.0};
+    std::uint64_t tick_count{0};
+    TerrainSnapshot terrain{};
+    WaterSnapshot water{};
+    BiomeSnapshot biomes{};
+    std::vector<PlantRenderInstance> plants{};
+    std::vector<CreatureRenderInstance> creatures{};
+    std::vector<OverlayMetric> overlays{};
+    TelemetryHudSnapshot hud{};
+};
+
+}  // namespace evolution::sim_api

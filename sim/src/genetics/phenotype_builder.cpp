@@ -15,6 +15,25 @@ namespace evolution::genetics {
 
 namespace {
 
+constexpr std::size_t kCoreProprioFeatureCount = 8;
+constexpr std::size_t kContactFeatureCount = 4;
+constexpr std::size_t kThreatFeatureCount = 1;
+constexpr std::size_t kPursuitFeatureCount = 2;
+constexpr std::size_t kAggregateFeatureCount = 16;
+constexpr std::size_t kMemoryFeatureCount = 18;
+constexpr std::size_t kPatchMemoryFeatureCount = 8;
+constexpr std::size_t kEcoInformationalFeatureCount = 8;
+constexpr std::size_t kWaterEcologyFeatureCount = 15;
+constexpr std::size_t kFixedSensorFeatureCount = kCoreProprioFeatureCount +
+                                                 kContactFeatureCount +
+                                                 kThreatFeatureCount +
+                                                 kPursuitFeatureCount +
+                                                 kAggregateFeatureCount +
+                                                 kMemoryFeatureCount +
+                                                 kPatchMemoryFeatureCount +
+                                                 kEcoInformationalFeatureCount +
+                                                 kWaterEcologyFeatureCount;
+
 [[nodiscard]] DerivedTraits TraitsFromCache(const evolution::genome::TraitsCache* cache) noexcept {
     if (cache == nullptr) {
         return {};
@@ -82,12 +101,21 @@ void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome
             break;
         }
         case evolution::genome::BrainKind::NEAT:
-        default: {
+        {
             brain.kind = sim::BrainComponent::Kind::NEAT;
             const auto* neat = genome.neat();
             brain.input_count = neat ? neat->input_count() : 0;
             brain.output_count = neat ? neat->output_count() : 0;
             brain.update_interval = neat ? SafeUpdateInterval(neat->update_rate_hz()) : 0.2;
+            break;
+        }
+        case evolution::genome::BrainKind::EvoRnn:
+        default: {
+            brain.kind = sim::BrainComponent::Kind::EvoRnn;
+            const auto* rnn = genome.evornn();
+            brain.input_count = rnn ? rnn->input_count() : 0;
+            brain.output_count = rnn ? rnn->output_count() : 0;
+            brain.update_interval = rnn ? SafeUpdateInterval(rnn->update_rate_hz()) : 0.2;
             break;
         }
     }
@@ -105,6 +133,95 @@ void ConfigureFeedingIntent(sim::FeedingIntent& feeding, const DerivedTraits& tr
     feeding.request_eat = true;
     feeding.reach = std::clamp(1.2 + traits.mass * 0.15 + traits.trait_latent[0] * 0.2, 1.0, 3.0);
     feeding.rate = std::clamp(4.0 + traits.mass * 0.6 + traits.trait_latent[1], 2.0, 14.0);
+}
+
+void ConfigureEcologicalTraits(sim::EcologicalTraitComponent& ecology, const DerivedTraits& traits) {
+    const double mass = std::clamp(traits.mass, 0.5, 20.0);
+    const double mass_norm = std::clamp((mass - 0.5) / 19.5, 0.0, 1.0);
+    const double primary = traits.trait_latent[0];
+    const double elongation = traits.trait_latent[1];
+    const double density = traits.trait_latent[2];
+    const double color_r = traits.trait_latent[3];
+    const double color_g = traits.trait_latent[4];
+    const double color_b = traits.trait_latent[5];
+    const double brain_complexity = traits.trait_latent[6];
+    const double module_complexity = traits.trait_latent[7];
+
+    ecology.reach = std::clamp(0.65 + mass * 0.08 + (elongation + 1.0) * 0.5 + primary * 0.12,
+                               0.35,
+                               2.8);
+    ecology.bite_force = std::clamp(0.35 + mass * 0.18 + density * 0.45 - elongation * 0.12, 0.15, 3.2);
+    ecology.gut_efficiency = std::clamp(0.72 + color_g * 0.18 - mass_norm * 0.10 + module_complexity * 0.08,
+                                        0.45,
+                                        1.45);
+    ecology.detox_capacity = std::clamp(0.45 + color_r * 0.55 - density * 0.08 - mass_norm * 0.05,
+                                        0.0,
+                                        1.8);
+    ecology.armor = std::clamp(0.15 + density * 0.42 + mass_norm * 0.28 - color_b * 0.08, 0.0, 1.35);
+    ecology.water_mobility = std::clamp(0.35 + color_b * 0.5 + elongation * 0.16 - density * 0.14,
+                                        0.0,
+                                        1.55);
+    ecology.movement_efficiency = std::clamp(1.18 - mass_norm * 0.35 - std::max(0.0, density) * 0.18 +
+                                                 color_b * 0.10,
+                                             0.45,
+                                             1.55);
+    ecology.sensory_acuity = std::clamp(0.75 + brain_complexity * 0.35 + module_complexity * 0.12,
+                                        0.5,
+                                        1.45);
+    ecology.niche_width = std::clamp(0.8 + ecology.gut_efficiency * 0.18 + ecology.sensory_acuity * 0.10 -
+                                         std::max({ecology.detox_capacity, ecology.water_mobility, ecology.armor}) * 0.08,
+                                     0.45,
+                                     1.55);
+    ecology.danger_memory_sensitivity =
+        std::clamp(1.0 + color_r * 0.42 + brain_complexity * 0.22 - density * 0.18 +
+                       (ecology.detox_capacity - 0.8) * 0.10 - mass_norm * 0.08,
+                   0.20,
+                   1.90);
+    ecology.grazing_memory_avoidance =
+        std::clamp(1.0 + color_b * 0.34 + elongation * 0.20 + module_complexity * 0.16 -
+                       color_g * 0.16 - mass_norm * 0.08,
+                   0.20,
+                   1.85);
+    ecology.corpse_nutrient_attraction =
+        std::clamp(1.0 + color_g * 0.42 + primary * 0.18 + (ecology.niche_width - 1.0) * 0.16 -
+                       density * 0.12,
+                   0.15,
+                   1.90);
+    ecology.traffic_following_bias =
+        std::clamp(1.0 + module_complexity * 0.38 - color_r * 0.26 + brain_complexity * 0.14 -
+                       (ecology.niche_width - 1.0) * 0.10,
+                   0.15,
+                   1.85);
+    ecology.memory_gradient_following =
+        std::clamp(1.0 + brain_complexity * 0.34 + color_b * 0.28 +
+                       (ecology.sensory_acuity - 1.0) * 0.20 +
+                       (ecology.movement_efficiency - 1.0) * 0.12,
+                   0.20,
+                   1.95);
+    ecology.exploration_when_memory_flat =
+        std::clamp(1.0 - ecology.traffic_following_bias * 0.22 - color_g * 0.24 +
+                       primary * 0.18 + (ecology.movement_efficiency - 1.0) * 0.16,
+                   0.15,
+                   1.85);
+}
+
+void ConfigureLocomotionTraits(sim::LocomotionTraitsComponent& locomotion,
+                               const sim::EcologicalTraitComponent& ecology,
+                               const DerivedTraits& traits) {
+    const double mass = std::clamp(traits.mass, 0.5, 20.0);
+    const double mass_norm = std::clamp((mass - 0.5) / 19.5, 0.0, 1.0);
+    const double efficiency = std::clamp(ecology.movement_efficiency, 0.45, 1.55);
+    const double aquatic = std::clamp(ecology.water_mobility, 0.0, 1.55);
+
+    locomotion.max_speed = std::clamp(8.5 + efficiency * 2.8 - mass_norm * 2.5, 4.0, 14.0);
+    locomotion.acceleration = std::clamp(24.0 + efficiency * 8.0 - mass_norm * 9.0, 10.0, 42.0);
+    locomotion.turn_rate = std::clamp(2.4 + efficiency * 0.9 - mass_norm * 0.75, 1.2, 4.8);
+    locomotion.braking = std::clamp(28.0 + efficiency * 10.0 - mass_norm * 8.0, 12.0, 52.0);
+    locomotion.traction = std::clamp(0.65 + efficiency * 0.35 - mass_norm * 0.15, 0.35, 1.45);
+    locomotion.movement_efficiency = efficiency;
+    locomotion.aquatic_mobility = aquatic;
+    locomotion.slope_penalty = std::clamp(0.55 - efficiency * 0.12 + mass_norm * 0.18, 0.18, 0.85);
+    locomotion.lateral_power = std::clamp(0.25 + efficiency * 0.12 - mass_norm * 0.08, 0.12, 0.55);
 }
 
 void ConfigureReproduction(sim::ReproductionComponent& reproduction, const DerivedTraits& traits) {
@@ -204,6 +321,21 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
     auto& feeding = registry.emplace_or_replace<sim::FeedingIntent>(entity);
     ConfigureFeedingIntent(feeding, result.traits);
+    registry.emplace_or_replace<sim::HydrationComponent>(entity);
+    registry.emplace_or_replace<sim::DrinkIntent>(entity);
+    auto& ecology = registry.emplace_or_replace<sim::EcologicalTraitComponent>(entity);
+    ConfigureEcologicalTraits(ecology, result.traits);
+    auto& locomotion_traits = registry.emplace_or_replace<sim::LocomotionTraitsComponent>(entity);
+    ConfigureLocomotionTraits(locomotion_traits, ecology, result.traits);
+    registry.emplace_or_replace<sim::LocomotionIntentComponent>(entity);
+    registry.emplace_or_replace<sim::LocomotionStateComponent>(entity);
+    registry.emplace_or_replace<sim::EcologySignatureComponent>(entity);
+    registry.emplace_or_replace<sim::EcologicalFitnessLedgerComponent>(entity);
+    metabolism.basal_rate *= std::clamp(1.04 + ecology.armor * 0.05 + ecology.detox_capacity * 0.035 +
+                                            ecology.water_mobility * 0.035 + ecology.sensory_acuity * 0.03 -
+                                            (ecology.movement_efficiency - 1.0) * 0.04,
+                                        0.85,
+                                        1.25);
 
     registry.emplace_or_replace<sim::GenomeHandleComponent>(entity, sim::GenomeHandleComponent{id});
     registry.emplace_or_replace<sim::ActuationComponent>(entity);
@@ -212,11 +344,11 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     ConfigureBrainComponent(brain, *genome);
     auto& vision = registry.emplace_or_replace<sim::VisionComponent>(entity);
     ConfigureVision(vision, result.traits);
-    // Clamp rays so total sensors fit within the genome's input budget.
-    // Total sensors = 8 proprio + 4 contact + 1 threat + 2 pursuit + (rays*3) + 6 aggregates + 3 memory
+    // Clamp rays so total sensors fit within the genome's actual input budget.
+    // Total sensors = fixed proprio/contact/threat/pursuit/aggregate/memory features + rays*3.
     const std::size_t max_rays =
-        (static_cast<std::size_t>(brain.input_count) > 24)
-            ? (static_cast<std::size_t>(brain.input_count) - 24) / 3
+        (static_cast<std::size_t>(brain.input_count) > kFixedSensorFeatureCount)
+            ? (static_cast<std::size_t>(brain.input_count) - kFixedSensorFeatureCount) / 3
             : 8;
     vision.num_rays = std::min(vision.num_rays, static_cast<std::uint32_t>(max_rays));
     registry.emplace_or_replace<sim::VisionResult>(entity);
@@ -272,6 +404,19 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
 
     registry.emplace_or_replace<sim::MemoryComponent>(entity);
+    registry.emplace_or_replace<sim::BrainRuntimeMemoryComponent>(entity);
+    registry.emplace_or_replace<sim::BrainPredictionMemoryComponent>(entity);
+    const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
+    if (tuning == nullptr || tuning->enable_option_persistence) {
+        registry.emplace_or_replace<sim::BrainOptionStateComponent>(entity);
+    } else {
+        registry.remove<sim::BrainOptionStateComponent>(entity);
+    }
+    if (tuning == nullptr || tuning->enable_personal_patch_memory) {
+        registry.emplace_or_replace<sim::PatchMemoryComponent>(entity);
+    } else {
+        registry.remove<sim::PatchMemoryComponent>(entity);
+    }
 
     auto& fitness = registry.emplace_or_replace<sim::FitnessComponent>(entity);
     fitness.age_seconds = 0.0;
@@ -304,12 +449,11 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.remove<sim::PursuitComponent>(entity);
     }
 
-    // 8 proprio + 4 contact + 1 threat + 2 pursuit + vision + 6 aggregates + 3 memory
-    const std::size_t required_inputs = 8 + 4 + 1 + 2 + (vision.num_rays * 3) + 6 + 3;
+    const std::size_t required_inputs = kFixedSensorFeatureCount + (vision.num_rays * 3);
     brain.input_count = static_cast<std::uint32_t>(
         std::max<std::size_t>(static_cast<std::size_t>(brain.input_count), required_inputs));
 
-    constexpr std::size_t kMinActionOutputs = 5;
+    constexpr std::size_t kMinActionOutputs = 16;
     brain.output_count = static_cast<std::uint32_t>(
         std::max<std::size_t>(static_cast<std::size_t>(brain.output_count), kMinActionOutputs));
 

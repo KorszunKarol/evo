@@ -1,26 +1,35 @@
 #pragma once
 
-#include <array>
+#include <cstdint>
 #include <string_view>
-#include <vector>
 
-#include "evolution/sim/scheduler.h"
 #include "evolution/sim/math_types.h"
+#include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {
 
 class VisionSystem final : public ISystem {
 public:
-    VisionSystem() = default;
+  struct Timing {
+    std::uint32_t interval_ticks{1};
+    std::uint32_t bucket_salt{0xA11CEU};
+    double max_snapshot_age_s{0.25};
+    std::uint32_t parallel_min_entities{96};
+    std::uint32_t parallel_grain_size{16};
+  };
 
-    void tick(SimulationContext& context) override;
+  VisionSystem() = default;
+  explicit VisionSystem(Timing timing) noexcept : timing_(timing) {}
 
-    [[nodiscard]] std::string_view name() const noexcept override { return name_; }
+  void tick(SimulationContext &context) override;
+
+  [[nodiscard]] std::string_view name() const noexcept override {
+    return name_;
+  }
 
 private:
-    static constexpr std::string_view name_ = "vision";
-    // Reusable scratch buffer to avoid per-entity heap allocation.
-    std::vector<Vec3> ray_dirs_scratch_{};
+  static constexpr std::string_view name_ = "vision";
+  Timing timing_{};
 };
 
-}  // namespace evolution::sim
+} // namespace evolution::sim

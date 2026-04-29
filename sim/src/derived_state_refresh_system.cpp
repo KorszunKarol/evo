@@ -1,24 +1,61 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 
+#include <algorithm>
+
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/hot/plant_frame_table.h"
 
 namespace evolution::sim {
 
 DerivedStateRefreshSystem::DerivedStateRefreshSystem(Mode mode,
-                                                     PopulationConfig population_config) noexcept
+                                                     PopulationConfig population_config,
+                                                     std::uint32_t vision_interval_ticks,
+                                                     std::uint32_t brain_interval_ticks) noexcept
     : mode_(mode),
-      population_config_(population_config) {}
+      population_config_(population_config),
+      vision_interval_ticks_(std::max<std::uint32_t>(1, vision_interval_ticks)),
+      brain_interval_ticks_(std::max<std::uint32_t>(1, brain_interval_ticks)) {}
 
 void DerivedStateRefreshSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
     auto& world = context.world();
+    const double dt = context.fixed_dt();
 
     if (auto* plant_index = world.plant_spatial_index()) {
         plant_index->rebuild(registry);
     }
     if (auto* creature_index = world.creature_spatial_index()) {
         creature_index->rebuild(registry);
+    }
+    world.ensure_hot_frame_tables();
+    if (auto* creature_table = world.creature_frame_table()) {
+        rebuild_creature_frame_table(registry, *creature_table, vision_interval_ticks_, brain_interval_ticks_);
+    }
+    if (auto* plant_table = world.plant_frame_table()) {
+        rebuild_plant_frame_table(registry, *plant_table);
+    }
+
+    const auto* biome_map = world.biome_map();
+    const auto* water_map = world.water_map();
+    auto ecology_view = registry.view<TransformComponent, EcologySignatureComponent>();
+    for (auto entity : ecology_view) {
+        const auto& transform = ecology_view.get<TransformComponent>(entity);
+        auto& signature = ecology_view.get<EcologySignatureComponent>(entity);
+        if (water_map != nullptr) {
+            const WaterZone zone = classify_water_zone(*water_map, transform.position.x, transform.position.z);
+            if (zone != WaterZone::Terrestrial) {
+                signature.time_near_water += dt;
+            }
+        }
+        if (biome_map != nullptr) {
+            const auto biome = static_cast<std::size_t>(biome_map->sample(transform.position.x,
+                                                                          transform.position.z));
+            if (biome < 4) {
+                signature.time_by_biome[biome] += dt;
+            }
+        }
     }
 
     if (mode_ == Mode::SpatialAndPopulation) {

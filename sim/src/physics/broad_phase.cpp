@@ -17,8 +17,10 @@ namespace {
     return {min_cell, max_cell};
 }
 
-[[nodiscard]] bool is_valid_pair(entt::entity a, entt::entity b) noexcept {
-    return a != b && a != entt::null && b != entt::null;
+[[nodiscard]] std::uint64_t make_pair_key(std::uint32_t a, std::uint32_t b) noexcept {
+    const std::uint64_t min_id = std::min<std::uint32_t>(a, b);
+    const std::uint64_t max_id = std::max<std::uint32_t>(a, b);
+    return (min_id << 32ULL) | max_id;
 }
 
 }  // namespace
@@ -30,7 +32,7 @@ void SpatialHash::clear() {
     cells_.clear();
 }
 
-void SpatialHash::insert(entt::entity entity, const WorldAabb& bounds) {
+void SpatialHash::insert(std::uint32_t body_index, const WorldAabb& bounds) {
     const auto [min_x, max_x] = range_for_axis(bounds.min.x, bounds.max.x, inv_cell_size_);
     const auto [min_y, max_y] = range_for_axis(bounds.min.y, bounds.max.y, inv_cell_size_);
     const auto [min_z, max_z] = range_for_axis(bounds.min.z, bounds.max.z, inv_cell_size_);
@@ -38,7 +40,7 @@ void SpatialHash::insert(entt::entity entity, const WorldAabb& bounds) {
     for (int ix = min_x; ix <= max_x; ++ix) {
         for (int iy = min_y; iy <= max_y; ++iy) {
             for (int iz = min_z; iz <= max_z; ++iz) {
-                cells_[make_cell_key(ix, iy, iz)].push_back(entity);
+                cells_[make_cell_key(ix, iy, iz)].push_back(body_index);
             }
         }
     }
@@ -46,39 +48,23 @@ void SpatialHash::insert(entt::entity entity, const WorldAabb& bounds) {
 
 void SpatialHash::finalize() {
     for (auto& [key, occupants] : cells_) {
-        std::sort(occupants.begin(), occupants.end(), [](entt::entity lhs, entt::entity rhs) {
-            return entt::to_integral(lhs) < entt::to_integral(rhs);
-        });
+        std::sort(occupants.begin(), occupants.end());
         occupants.erase(std::unique(occupants.begin(), occupants.end()), occupants.end());
     }
 }
 
-void SpatialHash::build_candidate_pairs(std::vector<std::pair<entt::entity, entt::entity>>& out_pairs) const {
+void SpatialHash::build_candidate_pair_keys(std::vector<std::uint64_t>& out_pair_keys) const {
     for (const auto& [key, occupants] : cells_) {
         const std::size_t count = occupants.size();
         for (std::size_t i = 0; i < count; ++i) {
             for (std::size_t j = i + 1; j < count; ++j) {
-                const entt::entity a = occupants[i];
-                const entt::entity b = occupants[j];
-                if (!is_valid_pair(a, b)) {
-                    continue;
-                }
-                if (entt::to_integral(a) < entt::to_integral(b)) {
-                    out_pairs.emplace_back(a, b);
-                } else {
-                    out_pairs.emplace_back(b, a);
-                }
+                out_pair_keys.push_back(make_pair_key(occupants[i], occupants[j]));
             }
         }
     }
 
-    std::sort(out_pairs.begin(), out_pairs.end(), [](const auto& lhs, const auto& rhs) {
-        if (lhs.first == rhs.first) {
-            return entt::to_integral(lhs.second) < entt::to_integral(rhs.second);
-        }
-        return entt::to_integral(lhs.first) < entt::to_integral(rhs.first);
-    });
-    out_pairs.erase(std::unique(out_pairs.begin(), out_pairs.end()), out_pairs.end());
+    std::sort(out_pair_keys.begin(), out_pair_keys.end());
+    out_pair_keys.erase(std::unique(out_pair_keys.begin(), out_pair_keys.end()), out_pair_keys.end());
 }
 
 WorldAabb compute_world_aabb(const ColliderComponent& collider, const Vec3& position) {
@@ -104,5 +90,4 @@ WorldAabb compute_world_aabb(const ColliderComponent& collider, const Vec3& posi
 }
 
 }  // namespace evolution::sim
-
 

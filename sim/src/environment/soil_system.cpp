@@ -46,53 +46,75 @@ void SoilSystem::tick(SimulationContext& context) {
     const bool legacy_2d_enabled = world.soil_grid() != nullptr;
 
     if (legacy_2d_enabled) {
-        auto* soil_ptr = world.soil_grid();
-        if (soil_ptr != nullptr) {
-        auto& soil = *soil_ptr;
+        if (auto* soil_ptr = world.soil_grid()) {
+            auto& soil = *soil_ptr;
+            auto* jobs = context.jobs();
 
-        if (diffusion_scale_ > 0.0) {
+            if (diffusion_scale_ > 0.0) {
 #ifdef TRACY_ENABLE
-            ZoneScopedN("SoilGrid::diffuse");
+                ZoneScopedN("SoilGrid::diffuse");
 #endif
-            soil.diffuse(soil_dt * diffusion_scale_);
-        }
-
-        if (regeneration_scale_ > 0.0) {
-            const auto* biome_map = world.biome_map();
-            if (biome_map != nullptr) {
-#ifdef TRACY_ENABLE
-                ZoneScopedN("SoilGrid::regenerate_by_biome");
-#endif
-                const double climate_mult = compute_climate_multiplier(context.simulation_time());
-                const double effective_mult = climate_mult * regeneration_scale_;
-
-                std::array<float, 4> scaled_regen_rates;
-                for (std::size_t i = 0; i < 4; ++i) {
-                    scaled_regen_rates[i] = biome_regen_rates_[i] * static_cast<float>(effective_mult);
+                if (jobs != nullptr) {
+                    soil.diffuse(soil_dt * diffusion_scale_, *jobs);
+                } else {
+                    soil.diffuse(soil_dt * diffusion_scale_);
                 }
+            }
 
-                soil.regenerate_by_biome(soil_dt, *biome_map, scaled_regen_rates, biome_baselines_, 1.0);
-            } else {
+            if (regeneration_scale_ > 0.0) {
+                const auto* biome_map = world.biome_map();
+                if (biome_map != nullptr) {
 #ifdef TRACY_ENABLE
-                ZoneScopedN("SoilGrid::regenerate");
+                    ZoneScopedN("SoilGrid::regenerate_by_biome");
 #endif
-                soil.regenerate(soil_dt * regeneration_scale_);
+                    const double climate_mult = compute_climate_multiplier(context.simulation_time());
+                    const double effective_mult = climate_mult * regeneration_scale_;
+
+                    std::array<float, 4> scaled_regen_rates;
+                    for (std::size_t i = 0; i < 4; ++i) {
+                        scaled_regen_rates[i] = biome_regen_rates_[i] * static_cast<float>(effective_mult);
+                    }
+
+                    if (jobs != nullptr) {
+                        soil.regenerate_by_biome(
+                            soil_dt, *biome_map, scaled_regen_rates, biome_baselines_, 1.0, *jobs);
+                    } else {
+                        soil.regenerate_by_biome(soil_dt, *biome_map, scaled_regen_rates, biome_baselines_, 1.0);
+                    }
+                } else {
+#ifdef TRACY_ENABLE
+                    ZoneScopedN("SoilGrid::regenerate");
+#endif
+                    if (jobs != nullptr) {
+                        soil.regenerate(soil_dt * regeneration_scale_, *jobs);
+                    } else {
+                        soil.regenerate(soil_dt * regeneration_scale_);
+                    }
+                }
             }
         }
-    }
     }
 
     if (auto* volume_ptr = world.soil_volume()) {
         auto& volume = *volume_ptr;
+        auto* jobs = context.jobs();
         if (diffusion_scale_ > 0.0) {
-            volume.diffuse(soil_dt * diffusion_scale_);
+            if (jobs != nullptr) {
+                volume.diffuse(soil_dt * diffusion_scale_, *jobs);
+            } else {
+                volume.diffuse(soil_dt * diffusion_scale_);
+            }
         }
 
         if (regeneration_scale_ > 0.0) {
             const auto* biome_map = world.biome_map();
             const double climate_mult = compute_climate_multiplier(context.simulation_time());
             const double effective_mult = climate_mult * regeneration_scale_;
-            volume.regenerate(soil_dt, biome_map, effective_mult);
+            if (jobs != nullptr) {
+                volume.regenerate(soil_dt, biome_map, effective_mult, *jobs);
+            } else {
+                volume.regenerate(soil_dt, biome_map, effective_mult);
+            }
         }
     }
 }

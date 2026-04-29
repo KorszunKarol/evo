@@ -94,7 +94,8 @@ private:
         entt::entity seeker,
         const Vec3& seeker_pos,
         double radius,
-        const CreatureSpatialIndex* creature_index) const;
+        const CreatureSpatialIndex* creature_index,
+        const EcologicalSelectionConfig& selection_config) const;
 
     [[nodiscard]] double EvaluatePreference(
         const evolution::genome::Genome& evaluator_genome,

@@ -4,15 +4,14 @@ project(evolution LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)
     set(PROJECT_WARNING_FLAGS /W4 /permissive-)
     set(PROJECT_COMMON_SUPPRESSIONS /wd4100) # unreferenced formal parameter
-    set(PROJECT_RENDER_SUPPRESSIONS "")
 else()
     set(PROJECT_WARNING_FLAGS -Wall -Wextra -Wpedantic)
     set(PROJECT_COMMON_SUPPRESSIONS -Wno-unused-parameter)
-    set(PROJECT_RENDER_SUPPRESSIONS -Wno-volatile)
 endif()
 
 # Build type
@@ -20,14 +19,18 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# Aggressive optimization for Release builds
+option(EVOLUTION_PRODUCT_FAST_MATH "Enable non-strict product-only fast-math Release optimizations" OFF)
+
+# Release optimization. Keep strict floating-point by default for deterministic replay gates.
 if(NOT MSVC)
     add_compile_options(
         $<$<CONFIG:Release>:-O3>
         $<$<CONFIG:Release>:-march=native>
-        $<$<CONFIG:Release>:-ffast-math>
         $<$<CONFIG:Release>:-funroll-loops>
     )
+    if(EVOLUTION_PRODUCT_FAST_MATH)
+        add_compile_options($<$<CONFIG:Release>:-ffast-math>)
+    endif()
 endif()
 
 
@@ -71,25 +74,6 @@ FetchContent_Declare(
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-# GLFW
-if(UNIX AND NOT APPLE)
-    set(GLFW_USE_WAYLAND OFF CACHE BOOL "" FORCE)
-endif()
-FetchContent_Declare(
-    glfw
-    GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG 3.3.8
-)
-FetchContent_MakeAvailable(glfw)
-
-# GLM (header-only)
-FetchContent_Declare(
-    glm
-    GIT_REPOSITORY https://github.com/g-truc/glm.git
-    GIT_TAG 0.9.9.8
-)
-FetchContent_MakeAvailable(glm)
-
 # nlohmann/json (header-only)
 FetchContent_Declare(
     nlohmann_json
@@ -98,50 +82,13 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-# tinygltf (header-only glTF loader)
+# Godot C++ bindings for the product frontend GDExtension.
 FetchContent_Declare(
-    tinygltf
-    GIT_REPOSITORY https://github.com/syoyo/tinygltf.git
-    GIT_TAG v2.9.5
+    godot_cpp
+    GIT_REPOSITORY https://github.com/godotengine/godot-cpp.git
+    GIT_TAG godot-4.2.2-stable
 )
-FetchContent_MakeAvailable(tinygltf)
-
-# OpenGL loader (offline-friendly): use GLFW bundled glad sources.
-add_library(glad STATIC
-    ${glfw_SOURCE_DIR}/deps/glad_gl.c
-)
-set_source_files_properties(${glfw_SOURCE_DIR}/deps/glad_gl.c PROPERTIES LANGUAGE CXX)
-target_include_directories(glad PUBLIC
-    ${glfw_SOURCE_DIR}/deps
-)
-
-# Dear ImGui
-FetchContent_Declare(
-    imgui
-    GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG v1.90.2
-)
-FetchContent_GetProperties(imgui)
-if(NOT imgui_POPULATED)
-    FetchContent_Populate(imgui)
-endif()
-set(IMGUI_SOURCE_DIR ${imgui_SOURCE_DIR})
-add_library(imgui STATIC
-    ${IMGUI_SOURCE_DIR}/imgui.cpp
-    ${IMGUI_SOURCE_DIR}/imgui_demo.cpp
-    ${IMGUI_SOURCE_DIR}/imgui_draw.cpp
-    ${IMGUI_SOURCE_DIR}/imgui_tables.cpp
-    ${IMGUI_SOURCE_DIR}/imgui_widgets.cpp
-    ${IMGUI_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
-    ${IMGUI_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
-)
-target_include_directories(imgui PUBLIC
-    ${IMGUI_SOURCE_DIR}
-    ${IMGUI_SOURCE_DIR}/backends
-    ${CMAKE_SOURCE_DIR}/client/include
-)
-target_link_libraries(imgui PUBLIC glfw glad)
-target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_LOADER_GLAD=1)
+FetchContent_MakeAvailable(godot_cpp)
 
 # FlatBuffers (for future genome serialization)
 FetchContent_Declare(
@@ -216,9 +163,13 @@ add_dependencies(sim_genetics genome_schema_codegen)
 
 # Modular simulation libraries
 add_library(sim_runtime
+    sim/src/job_system.cpp
     sim/src/scheduler.cpp
     sim/src/simulation_app.cpp
     sim/src/simulation_world.cpp
+    sim/src/hot/creature_frame_table.cpp
+    sim/src/hot/plant_frame_table.cpp
+    sim/src/lineage_registry.cpp
 )
 
 add_library(sim_environment
@@ -226,7 +177,9 @@ add_library(sim_environment
     sim/src/environment/environment_bootstrap.cpp
     sim/src/environment/soil_system.cpp
     sim/src/environment/soil_volume.cpp
+    sim/src/environment/ecological_memory.cpp
     sim/src/environment/plant_systems.cpp
+    sim/src/environment/water_ecology_system.cpp
     sim/src/environment/creature_spatial_index.cpp
     sim/src/environment/feeding_system.cpp
 )
@@ -253,10 +206,22 @@ add_library(sim_ecology
     sim/src/perception/vision_system.cpp
     sim/src/motor_system.cpp
     sim/src/fitness_update_system.cpp
+    sim/src/evolution_pressure_system.cpp
     sim/src/population_monitor.cpp
     sim/src/species_index_system.cpp
     sim/src/reproduction_system.cpp
     sim/src/scenario.cpp
+    sim/src/scenario_registry.cpp
+    sim/src/scenario_resolution.cpp
+)
+
+add_library(sim_api
+    sim/src/sim_api/evolution_sim.cpp
+    sim/src/sim_api/command_queue.cpp
+    sim/src/sim_api/product_runtime.cpp
+    sim/src/sim_api/simulation_runner.cpp
+    sim/src/sim_api/snapshot_hash.cpp
+    sim/src/sim_api/snapshot_ring_buffer.cpp
 )
 
 # Compatibility aggregation target
@@ -315,6 +280,42 @@ target_link_libraries(sim_core INTERFACE
     sim_ecology
 )
 
+target_include_directories(sim_api PUBLIC
+    ${CMAKE_SOURCE_DIR}/sim/include
+)
+
+target_link_libraries(sim_api PUBLIC
+    sim_core
+)
+
+if(WIN32)
+    set(EVOLUTION_GDEXTENSION_PLATFORM windows)
+elseif(APPLE)
+    set(EVOLUTION_GDEXTENSION_PLATFORM macos)
+else()
+    set(EVOLUTION_GDEXTENSION_PLATFORM linux)
+endif()
+
+add_library(evolution_sim_gdextension SHARED
+    game/native/evolution_sim/src/evolution_sim_node.cpp
+    game/native/evolution_sim/src/register_types.cpp
+)
+
+target_include_directories(evolution_sim_gdextension PRIVATE
+    ${CMAKE_SOURCE_DIR}/game/native/evolution_sim/include
+)
+
+target_link_libraries(evolution_sim_gdextension PRIVATE
+    sim_api
+    godot-cpp
+)
+
+set_target_properties(evolution_sim_gdextension PROPERTIES
+    OUTPUT_NAME "evolution_sim.${EVOLUTION_GDEXTENSION_PLATFORM}.$<IF:$<CONFIG:Debug>,template_debug,template_release>.x86_64"
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/game/addons/evolution_sim
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/game/addons/evolution_sim
+)
+
 # Main executable
 add_executable(sim_app
     sim/src/main.cpp
@@ -322,154 +323,6 @@ add_executable(sim_app
 
 target_link_libraries(sim_app PRIVATE
     sim_core
-)
-
-add_executable(brain_audit
-    tools/brain_audit.cpp
-)
-target_link_libraries(brain_audit PRIVATE
-    sim_core
-)
-target_compile_options(brain_audit PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(blend_experiment
-    tools/blend_experiment.cpp
-)
-target_link_libraries(blend_experiment PRIVATE
-    sim_core
-)
-target_compile_options(blend_experiment PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(phase1_benchmark
-    tools/phase1_benchmark.cpp
-)
-target_link_libraries(phase1_benchmark PRIVATE
-    sim_core
-)
-target_compile_options(phase1_benchmark PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(final_benchmark
-    tools/final_benchmark.cpp
-)
-target_link_libraries(final_benchmark PRIVATE
-    sim_core
-)
-target_compile_options(final_benchmark PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(profile_systems
-    tools/profile_systems.cpp
-)
-target_link_libraries(profile_systems PRIVATE
-    sim_core
-)
-target_compile_options(profile_systems PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(profile_frame
-    tools/profile_frame.cpp
-)
-target_link_libraries(profile_frame PRIVATE
-    sim_core
-)
-target_compile_options(profile_frame PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(viability_sweep
-    tools/viability_sweep.cpp
-)
-target_link_libraries(viability_sweep PRIVATE
-    sim_core
-)
-target_compile_options(viability_sweep PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(repro_diagnostic
-    tools/repro_diagnostic.cpp
-)
-target_link_libraries(repro_diagnostic PRIVATE
-    sim_core
-)
-target_compile_options(repro_diagnostic PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(lifecycle_diagnostic
-    tools/lifecycle_diagnostic.cpp
-)
-target_link_libraries(lifecycle_diagnostic PRIVATE
-    sim_core
-)
-target_compile_options(lifecycle_diagnostic PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(frontier_validator
-    tools/frontier_validator.cpp
-)
-target_link_libraries(frontier_validator PRIVATE
-    sim_core
-)
-target_compile_options(frontier_validator PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(dense_search
-    tools/dense_search.cpp
-)
-target_link_libraries(dense_search PRIVATE
-    sim_core
-)
-target_compile_options(dense_search PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
-
-add_executable(render_client
-    client/src/main.cpp
-    client/src/render2/gfx_core.cpp
-    client/src/render2/camera.cpp
-    client/src/render2/world_renderer.cpp
-    client/src/render2/sim_bridge.cpp
-    client/src/render2/render_app.cpp
-)
-
-target_link_libraries(render_client PRIVATE
-    sim_core
-    glfw
-    glad
-    imgui
-    glm::glm
-    nlohmann_json::nlohmann_json
-)
-target_include_directories(render_client PRIVATE
-    ${CMAKE_SOURCE_DIR}/client/src
-    ${tinygltf_SOURCE_DIR}
-)
-
-target_compile_options(render_client PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_RENDER_SUPPRESSIONS}
 )
 
 # Compiler warnings
@@ -493,6 +346,14 @@ target_compile_options(sim_ecology PRIVATE
     ${PROJECT_WARNING_FLAGS}
     ${PROJECT_COMMON_SUPPRESSIONS}  # Common in callback-heavy code
 )
+target_compile_options(sim_api PRIVATE
+    ${PROJECT_WARNING_FLAGS}
+    ${PROJECT_COMMON_SUPPRESSIONS}
+)
+target_compile_options(evolution_sim_gdextension PRIVATE
+    ${PROJECT_WARNING_FLAGS}
+    ${PROJECT_COMMON_SUPPRESSIONS}
+)
 
 target_compile_options(sim_app PRIVATE
     ${PROJECT_WARNING_FLAGS}
@@ -511,6 +372,8 @@ add_executable(sim_tests
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
     tests/sim/test_fitness_update.cpp
+    tests/sim/test_evolution_pressure.cpp
+    tests/sim/test_job_system.cpp
     tests/sim/test_scheduler_stages.cpp
     tests/sim/test_runtime_contracts.cpp
     tests/sim/test_fixtures.cpp
@@ -518,12 +381,16 @@ add_executable(sim_tests
     tests/sim/test_fitness_component.cpp
     tests/sim/test_species_clustering.cpp
     tests/sim/test_biome_water_determinism.cpp
+    tests/sim/test_water_ecology.cpp
+    tests/sim/test_locomotion_system.cpp
     tests/sim/test_plant_species_mapping.cpp
     tests/sim/test_reproduction_determinism.cpp
     tests/sim/test_integration_system_ordering.cpp
     tests/sim/test_telemetry.cpp
     tests/sim/test_performance_cadence.cpp
+    tests/sim/test_ecological_memory.cpp
     tests/sim/test_scenarios.cpp
+    tests/sim/test_scenario_resolution.cpp
     tests/sim/test_ecs_lifecycle.cpp
     tests/sim/test_integration_invariants.cpp
     tests/sim/test_creature_spatial_index.cpp
@@ -540,10 +407,13 @@ add_executable(sim_tests
     tests/sim/test_scenario_bootstrap_feeding.cpp
     tests/sim/test_scaling_controls.cpp
     tests/sim/test_adaptive_control.cpp
+    tests/sim/test_sim_api.cpp
+    tests/sim/ecology/test_niche_ecology.cpp
 )
 
 target_link_libraries(sim_tests PRIVATE
     sim_core
+    sim_api
     GTest::gtest_main
 )
 

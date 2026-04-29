@@ -1,0 +1,393 @@
+#include "evolution/sim_api/evolution_sim.h"
+#include "evolution/sim_api/product_runtime.h"
+#include "evolution/sim_api/snapshot_hash.h"
+#include "evolution/sim_api/snapshot_ring_buffer.h"
+
+#include <chrono>
+#include <cstdint>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace evolution::sim_api {
+namespace {
+
+[[nodiscard]] bool wait_for_frame(ProductRuntime& runtime,
+                                  RenderFrameView& frame,
+                                  std::uint64_t min_tick = 0,
+                                  int attempts = 200) {
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        if (runtime.acquire_render_frame(frame) && frame.current != nullptr &&
+            frame.current->header.tick >= min_tick) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+[[nodiscard]] std::vector<std::uint64_t> run_replay_hashes(const std::vector<ProductCommand>& commands,
+                                                           std::uint32_t tick_count) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+    config.telemetry_enabled = false;
+
+    ProductTimePolicy policy{};
+    policy.mode = RuntimeMode::ProductPaused;
+    policy.snapshot_every_n_ticks = 1;
+
+    ProductRuntime runtime;
+    EXPECT_TRUE(runtime.start(config, policy).ok());
+
+    RenderFrameView frame;
+    EXPECT_TRUE(wait_for_frame(runtime, frame, 0));
+
+    std::size_t next_command = 0;
+    std::vector<std::uint64_t> hashes;
+    hashes.reserve(tick_count);
+
+    for (std::uint32_t tick = 1; tick <= tick_count; ++tick) {
+        while (next_command < commands.size() &&
+               commands[next_command].target_tick == tick) {
+            EXPECT_NE(runtime.submit_command(commands[next_command]), 0U);
+            ++next_command;
+        }
+        runtime.step_one_tick();
+        EXPECT_TRUE(wait_for_frame(runtime, frame, tick));
+        hashes.push_back(hash_render_snapshot(*frame.current, SnapshotHashOptions{.include_diff = false}));
+    }
+
+    runtime.stop();
+    EXPECT_EQ(next_command, commands.size());
+    return hashes;
+}
+
+}  // namespace
+
+TEST(SimApi, BuildsProductSnapshotWithStableIds) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    EvolutionSim sim(config);
+    sim.tick();
+
+    const WorldSnapshot snapshot = sim.build_world_snapshot(SnapshotConfig{
+        .max_plants = 128,
+        .max_creatures = 128,
+        .include_terrain = true,
+        .include_water = true,
+        .include_biomes = true,
+    });
+
+    EXPECT_EQ(snapshot.tick_count, 1u);
+    EXPECT_GT(snapshot.terrain.width, 0);
+    EXPECT_GT(snapshot.terrain.height, 0);
+    EXPECT_FALSE(snapshot.plants.empty());
+    EXPECT_FALSE(snapshot.creatures.empty());
+    EXPECT_NE(snapshot.plants.front().id, 0u);
+    EXPECT_NE(snapshot.creatures.front().id, 0u);
+
+    const auto inspection = sim.inspect_entity(snapshot.creatures.front().id);
+    ASSERT_TRUE(inspection.has_value());
+    EXPECT_EQ(inspection->kind, EntityKind::Creature);
+    EXPECT_EQ(inspection->id, snapshot.creatures.front().id);
+}
+
+TEST(SimApi, QueuesCommandsAtTickBoundary) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    EvolutionSim sim(config);
+    const WorldSnapshot before = sim.build_world_snapshot(SnapshotConfig{
+        .max_plants = 16,
+        .max_creatures = 16,
+        .include_terrain = false,
+        .include_water = false,
+        .include_biomes = false,
+    });
+    ASSERT_FALSE(before.plants.empty());
+
+    SimCommand add{};
+    add.type = SimCommandType::AddEnergy;
+    add.target = before.plants.front().id;
+    add.amount = 1.0;
+    EXPECT_TRUE(sim.submit_command(add).ok());
+
+    SimCommand spawn{};
+    spawn.type = SimCommandType::SpawnPlant;
+    spawn.world_position = sim::Vec3{4.0, 0.0, 4.0};
+    spawn.species_id = 1;
+    spawn.amount = 5.0;
+    EXPECT_TRUE(sim.submit_command(spawn).ok());
+
+    sim.tick();
+
+    const WorldSnapshot after = sim.build_world_snapshot(SnapshotConfig{
+        .include_terrain = false,
+        .include_water = false,
+        .include_biomes = false,
+    });
+    EXPECT_GT(after.plants.size(), before.plants.size());
+}
+
+TEST(SimApi, ResolvesSharedRegistryScenarioNames) {
+    SimConfig config{};
+    config.scenario_name = "water_food_tradeoff";
+    config.serial_jobs = true;
+    config.overrides.initial_population = 8U;
+    config.overrides.initial_plants = 32U;
+
+    EvolutionSim sim(config);
+    sim.tick();
+
+    const WorldSnapshot snapshot = sim.build_world_snapshot(SnapshotConfig{
+        .max_plants = 64,
+        .max_creatures = 16,
+        .include_terrain = false,
+        .include_water = false,
+        .include_biomes = false,
+    });
+    EXPECT_EQ(snapshot.tick_count, 1U);
+    EXPECT_FALSE(snapshot.creatures.empty());
+}
+
+TEST(ProductRuntime, PublishesSnapshotsWhileTickingAsynchronously) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    ProductTimePolicy policy{};
+    policy.mode = RuntimeMode::ProductRealtime;
+    policy.target_sim_ticks_per_second = 120.0;
+    policy.max_catchup_ticks_per_loop = 2;
+    policy.snapshot_every_n_ticks = 1;
+
+    ProductRuntime runtime;
+    ASSERT_TRUE(runtime.start(config, policy).ok());
+
+    RenderFrameView frame;
+    for (int attempt = 0; attempt < 100 && !runtime.acquire_render_frame(frame); ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_TRUE(frame);
+
+    std::uint64_t observed_tick = 0;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        if (runtime.acquire_render_frame(frame)) {
+            observed_tick = frame.current->header.tick;
+            if (observed_tick > 0) {
+                break;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+
+    runtime.stop();
+    EXPECT_GT(observed_tick, 0U);
+    EXPECT_GE(runtime.stats().published_snapshots, 1U);
+}
+
+TEST(ProductRuntime, PauseAndStepAreDeterministicAtRuntimeBoundary) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    ProductTimePolicy policy{};
+    policy.mode = RuntimeMode::ProductPaused;
+
+    ProductRuntime runtime;
+    ASSERT_TRUE(runtime.start(config, policy).ok());
+
+    RenderFrameView before;
+    for (int attempt = 0; attempt < 100 && !runtime.acquire_render_frame(before); ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_TRUE(before);
+    const auto initial_tick = before.current->header.tick;
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(runtime.stats().tick_count, initial_tick);
+
+    runtime.step_one_tick();
+    RenderFrameView after;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        (void)runtime.acquire_render_frame(after);
+        if (runtime.stats().tick_count == initial_tick + 1) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+
+    runtime.stop();
+    EXPECT_EQ(runtime.stats().tick_count, initial_tick + 1);
+}
+
+TEST(ProductRuntime, QueuesCommandsThroughRuntimeBoundary) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    ProductTimePolicy policy{};
+    policy.mode = RuntimeMode::ProductPaused;
+
+    ProductRuntime runtime;
+    ASSERT_TRUE(runtime.start(config, policy).ok());
+
+    RenderFrameView before;
+    for (int attempt = 0; attempt < 100 && !runtime.acquire_render_frame(before); ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_TRUE(before);
+    const auto plant_count_before = before.current->world.plants.size();
+
+    ProductCommand command{};
+    command.kind = ProductCommandKind::SpawnPlant;
+    command.sim_command.type = SimCommandType::SpawnPlant;
+    command.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
+    command.sim_command.species_id = 1U;
+    command.sim_command.amount = 5.0;
+    EXPECT_NE(runtime.submit_command(command), 0U);
+
+    runtime.step_one_tick();
+
+    RenderFrameView after;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        (void)runtime.acquire_render_frame(after);
+        if (after && after.current->header.tick > before.current->header.tick) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+
+    runtime.stop();
+    ASSERT_TRUE(after);
+    EXPECT_GT(after.current->world.plants.size(), plant_count_before);
+    EXPECT_EQ(runtime.stats().submitted_commands, 1U);
+}
+
+TEST(SnapshotRingBuffer, HeldSnapshotsRemainImmutableAfterLaterPublishes) {
+    SnapshotRingBuffer snapshots;
+
+    auto first = snapshots.acquire_write_slot();
+    ASSERT_TRUE(first);
+    first->header.snapshot_seq = 1;
+    first->header.tick = 10;
+    first->world.creatures.push_back(CreatureRenderInstance{.id = 101});
+    snapshots.publish(first);
+
+    RenderFrameView held;
+    ASSERT_TRUE(snapshots.acquire_latest(held));
+    ASSERT_TRUE(held.current);
+    ASSERT_EQ(held.current->header.tick, 10U);
+    ASSERT_EQ(held.current->world.creatures.size(), 1U);
+
+    auto second = snapshots.acquire_write_slot();
+    ASSERT_TRUE(second);
+    second->header.snapshot_seq = 2;
+    second->header.tick = 11;
+    second->world.creatures.push_back(CreatureRenderInstance{.id = 202});
+    second->world.creatures.push_back(CreatureRenderInstance{.id = 303});
+    snapshots.publish(second);
+
+    EXPECT_EQ(held.current->header.tick, 10U);
+    ASSERT_EQ(held.current->world.creatures.size(), 1U);
+    EXPECT_EQ(held.current->world.creatures.front().id, 101U);
+}
+
+TEST(SnapshotRingBuffer, SkipsWriteSlotWhenAllSlotsAreHeld) {
+    SnapshotRingBuffer snapshots;
+
+    std::vector<std::shared_ptr<RenderSnapshot>> held_writes;
+    held_writes.reserve(SnapshotRingBuffer::kSlotCount);
+    for (std::size_t i = 0; i < SnapshotRingBuffer::kSlotCount; ++i) {
+        auto slot = snapshots.acquire_write_slot();
+        ASSERT_TRUE(slot) << "slot " << i;
+        held_writes.push_back(std::move(slot));
+    }
+
+    EXPECT_FALSE(snapshots.acquire_write_slot());
+}
+
+TEST(SnapshotRingBuffer, PresentationAlphaClampsToPublishedPair) {
+    SnapshotRingBuffer snapshots;
+
+    auto previous = snapshots.acquire_write_slot();
+    ASSERT_TRUE(previous);
+    previous->header.sim_time_s = 1.0;
+    snapshots.publish(previous);
+
+    auto current = snapshots.acquire_write_slot();
+    ASSERT_TRUE(current);
+    current->header.sim_time_s = 2.0;
+    snapshots.publish(current);
+
+    RenderFrameView frame;
+    ASSERT_TRUE(snapshots.acquire_latest(frame, 0.5));
+    EXPECT_FLOAT_EQ(frame.alpha, 0.0F);
+    EXPECT_TRUE(frame.has_pair);
+
+    ASSERT_TRUE(snapshots.acquire_latest(frame, 1.25));
+    EXPECT_FLOAT_EQ(frame.alpha, 0.25F);
+
+    ASSERT_TRUE(snapshots.acquire_latest(frame, 3.0));
+    EXPECT_FLOAT_EQ(frame.alpha, 1.0F);
+}
+
+TEST(ProductRuntime, SameCommandLogProducesSameSnapshotHashes) {
+    std::vector<ProductCommand> commands;
+
+    ProductCommand spawn_a{};
+    spawn_a.kind = ProductCommandKind::SpawnPlant;
+    spawn_a.target_tick = 1;
+    spawn_a.sim_command.type = SimCommandType::SpawnPlant;
+    spawn_a.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
+    spawn_a.sim_command.species_id = 1U;
+    spawn_a.sim_command.amount = 7.5;
+    commands.push_back(spawn_a);
+
+    ProductCommand spawn_b{};
+    spawn_b.kind = ProductCommandKind::SpawnPlant;
+    spawn_b.target_tick = 3;
+    spawn_b.sim_command.type = SimCommandType::SpawnPlant;
+    spawn_b.sim_command.world_position = sim::Vec3{8.0, 0.0, 4.0};
+    spawn_b.sim_command.species_id = 2U;
+    spawn_b.sim_command.amount = 3.0;
+    commands.push_back(spawn_b);
+
+    const auto first = run_replay_hashes(commands, 5);
+    const auto second = run_replay_hashes(commands, 5);
+
+    ASSERT_EQ(first.size(), second.size());
+    EXPECT_EQ(first, second);
+}
+
+TEST(ProductRuntime, SnapshotHashIgnoresSequenceButCapturesWorldAndDiffState) {
+    RenderSnapshot a{};
+    a.header.snapshot_seq = 1;
+    a.header.tick = 10;
+    a.header.sim_time_s = 1.0;
+    a.world.tick_count = 10;
+    a.world.sim_time = 1.0;
+    a.world.plants.push_back(PlantRenderInstance{
+        .id = 11,
+        .position = sim::Vec3{1.0, 0.0, 2.0},
+        .radius = 0.5F,
+        .energy_fraction = 0.75F,
+        .species_id = 2,
+    });
+    a.diff.full_refresh = false;
+    a.diff.dirty_plant_ranges.push_back(DirtyRange{0, 1});
+
+    RenderSnapshot b = a;
+    b.header.snapshot_seq = 99;
+    EXPECT_EQ(hash_render_snapshot(a), hash_render_snapshot(b));
+
+    b.world.plants.front().energy_fraction = 0.25F;
+    EXPECT_NE(hash_render_snapshot(a), hash_render_snapshot(b));
+}
+
+}  // namespace evolution::sim_api

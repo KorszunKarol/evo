@@ -1,14 +1,33 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <entt/entt.hpp>
 
+#include "evolution/sim/frame_ai_state.h"
+#include "evolution/sim/job_system.h"
 #include "evolution/sim/runtime_contracts.h"
 #include "evolution/sim/scheduler.h"
 #include "evolution/sim/simulation_world.h"
 
 namespace evolution::sim {
+
+struct RuntimePerformanceConfig {
+    bool capture_runtime_metrics{true};
+    std::uint64_t summary_interval_ticks{300};
+};
+
+struct RuntimePerformanceSnapshot {
+    std::size_t tick{0};
+    double frame_ms{0.0};
+    std::uint64_t systems_due{0};
+    std::uint64_t systems_skipped{0};
+    JobSystemStats jobs{};
+};
 
 ///
 /// @brief Configuration options for initializing a simulation instance.
@@ -16,6 +35,9 @@ namespace evolution::sim {
 struct SimulationConfig {
     /// @brief Fixed timestep duration in seconds (default: 1/60).
     double fixed_dt{1.0 / 60.0};
+    JobSystemConfig jobs{};
+    bool deterministic_parallel{true};
+    RuntimePerformanceConfig performance{};
 };
 
 ///
@@ -58,6 +80,7 @@ public:
     /// @notthreadsafe Mutations require single-threaded access.
     ///
     [[nodiscard]] entt::registry& registry() { return registry_; }
+    [[nodiscard]] const entt::registry& registry() const { return registry_; }
 
     ///
     /// @brief Provides access to the scheduler for system management.
@@ -69,6 +92,13 @@ public:
     [[nodiscard]] Scheduler& pipeline() { return scheduler_; }
     [[nodiscard]] SimulationWorld& world() noexcept { return world_; }
     [[nodiscard]] const SimulationWorld& world() const noexcept { return world_; }
+    [[nodiscard]] JobSystem& jobs() noexcept { return jobs_; }
+    [[nodiscard]] const JobSystem& jobs() const noexcept { return jobs_; }
+    [[nodiscard]] const RuntimePerformanceSnapshot& latest_performance() const noexcept {
+        return latest_performance_;
+    }
+    [[nodiscard]] RuntimeAiState& ai_state() noexcept { return ai_state_; }
+    [[nodiscard]] const RuntimeAiState& ai_state() const noexcept { return ai_state_; }
 
     ///
     /// @brief Fetches the accumulated simulation time.
@@ -93,6 +123,8 @@ private:
     void begin_tick();
     /// @brief Hook executed after systems complete; updates internal time counters.
     void end_tick();
+    void capture_performance(const FrameTelemetry& telemetry);
+    void maybe_log_performance_summary();
 
     /// @brief Entity registry storing component data.
     entt::registry registry_{};
@@ -106,6 +138,12 @@ private:
     std::size_t tick_count_{0};
     /// @brief Typed runtime service facade shared across frame contexts.
     SimulationWorld world_{};
+    RuntimeAiState ai_state_{};
+    JobSystem jobs_{};
+    RuntimePerformanceConfig performance_config_{};
+    RuntimePerformanceSnapshot latest_performance_{};
+    JobSystemStats last_summary_job_stats_{};
+    std::vector<RuntimePerformanceSnapshot> performance_window_{};
 };
 
 }  // namespace evolution::sim

@@ -82,7 +82,11 @@ void initialize_environment(entt::registry& registry,
     SoilVolumeConfig vol_config;
     vol_config.width = config.soil.width_cells;
     vol_config.depth = config.soil.height_cells;
-    vol_config.height = 16;
+    // Default runtime soil is a root-accessible ecological substrate, not a
+    // forensic 3D chemistry volume. Plants sample and consume the surface
+    // layer, so allocating/updating 16 vertical layers burns CPU on state that
+    // does not currently feed behavior.
+    vol_config.height = 1;
     vol_config.voxel_size = config.soil.cell_size;
     vol_config.diffusion_rate = config.soil.diffusion_rate;
     auto soil_volume = std::make_unique<SoilVolume>(vol_config);
@@ -134,6 +138,28 @@ void seed_initial_plants(entt::registry& registry,
     std::uniform_real_distribution<double> jitter_radius(0.0, config.plant_spatial_cell_size);
     std::uniform_real_distribution<double> jitter_angle(0.0, 2.0 * std::numbers::pi_v<double>);
     std::uniform_real_distribution<double> energy_fraction(0.4, 0.9);
+    std::uniform_int_distribution<std::uint32_t> patch_pick(
+        0, config.plants.patch_count > 0 ? config.plants.patch_count - 1 : 0);
+
+    struct PatchCenter {
+        double x{0.0};
+        double z{0.0};
+    };
+    std::vector<PatchCenter> patch_centers;
+    if (config.plants.patch_count > 0) {
+        const double max_x = static_cast<double>(terrain->width() - 1) * terrain->cell_size();
+        const double max_z = static_cast<double>(terrain->height_cells() - 1) * terrain->cell_size();
+        const double margin_x =
+            std::clamp(config.plants.patch_margin_fraction, 0.0, 0.45) * max_x;
+        const double margin_z =
+            std::clamp(config.plants.patch_margin_fraction, 0.0, 0.45) * max_z;
+        std::uniform_real_distribution<double> patch_x(margin_x, std::max(margin_x, max_x - margin_x));
+        std::uniform_real_distribution<double> patch_z(margin_z, std::max(margin_z, max_z - margin_z));
+        patch_centers.reserve(config.plants.patch_count);
+        for (std::uint32_t i = 0; i < config.plants.patch_count; ++i) {
+            patch_centers.push_back(PatchCenter{.x = patch_x(rng), .z = patch_z(rng)});
+        }
+    }
 
     std::size_t spawned = 0;
     std::size_t attempts = 0;
@@ -141,10 +167,20 @@ void seed_initial_plants(entt::registry& registry,
 
     while (spawned < config.plants.initial_count && attempts < kMaxAttempts) {
         ++attempts;
-        const double base_x = dist_x(rng);
-        const double base_z = dist_z(rng);
+        std::uint32_t patch_id = PlantComponent::kNoPatch;
+        double base_x = dist_x(rng);
+        double base_z = dist_z(rng);
+        if (!patch_centers.empty()) {
+            patch_id = patch_pick(rng);
+            const auto& center = patch_centers[patch_id];
+            base_x = center.x;
+            base_z = center.z;
+        }
         const double angle = jitter_angle(rng);
-        const double radius = jitter_radius(rng);
+        const double radius = !patch_centers.empty()
+                                  ? std::sqrt(std::generate_canonical<double, 32>(rng)) *
+                                        std::max(0.1, config.plants.patch_radius)
+                                  : jitter_radius(rng);
         const double x = base_x + std::cos(angle) * radius;
         const double z = base_z + std::sin(angle) * radius;
         const double y = terrain->height(x, z);
@@ -166,14 +202,19 @@ void seed_initial_plants(entt::registry& registry,
 
         const PlantSpecies* selected_species = nullptr;
         if (species_registry != nullptr) {
-            selected_species = &select_species_for_location(*species_registry,
-                                                            biome,
-                                                            zone,
-                                                            depth,
-                                                            shore_distance,
-                                                            rng);
-            if (!species_allows_location(*selected_species, biome, zone, depth, shore_distance)) {
-                continue;
+            if (patch_id != PlantComponent::kNoPatch &&
+                patch_id < config.plants.patch_species_ids.size()) {
+                selected_species = &species_registry->get(config.plants.patch_species_ids[patch_id]);
+            } else {
+                selected_species = &select_species_for_location(*species_registry,
+                                                                biome,
+                                                                zone,
+                                                                depth,
+                                                                shore_distance,
+                                                                rng);
+                if (!species_allows_location(*selected_species, biome, zone, depth, shore_distance)) {
+                    continue;
+                }
             }
         }
 
@@ -183,6 +224,7 @@ void seed_initial_plants(entt::registry& registry,
         registry.emplace<TransformComponent>(plant, transform);
 
         PlantComponent plant_component{};
+        plant_component.patch_id = patch_id;
         if (selected_species != nullptr) {
             plant_component.species_id = selected_species->id;
             plant_component.max_energy = selected_species->max_energy;

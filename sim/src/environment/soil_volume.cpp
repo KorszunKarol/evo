@@ -1,5 +1,6 @@
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/job_system.h"
 
 #include <algorithm>
 #include <array>
@@ -72,14 +73,59 @@ SoilVoxel SoilVolume::at(int x, int y, int z) const {
         water_[idx]};
 }
 
+void SoilVolume::mark_soil_water_active_region(const Vec3& position, int radius_cells) {
+    if (config_.width <= 0 || config_.depth <= 0 || config_.voxel_size <= 0.0) {
+        return;
+    }
+    const std::size_t max_columns =
+        static_cast<std::size_t>(config_.width) * static_cast<std::size_t>(config_.depth);
+    if (soil_water_active_columns_.size() >= max_columns) {
+        return;
+    }
+    const int cx = std::clamp(static_cast<int>(position.x / config_.voxel_size), 0, config_.width - 1);
+    const int cz = std::clamp(static_cast<int>(position.z / config_.voxel_size), 0, config_.depth - 1);
+    const int radius = std::max(0, radius_cells);
+    soil_water_active_columns_.reserve(soil_water_active_columns_.size() +
+                                       static_cast<std::size_t>((radius * 2 + 1) * (radius * 2 + 1)));
+    for (int dz = -radius; dz <= radius; ++dz) {
+        const int z = cz + dz;
+        if (z < 0 || z >= config_.depth) {
+            continue;
+        }
+        for (int dx = -radius; dx <= radius; ++dx) {
+            const int x = cx + dx;
+            if (x < 0 || x >= config_.width) {
+                continue;
+            }
+            soil_water_active_columns_.push_back(static_cast<std::uint32_t>(z * config_.width + x));
+            if (soil_water_active_columns_.size() >= max_columns) {
+                return;
+            }
+        }
+    }
+}
+
+std::vector<std::uint32_t> SoilVolume::drain_soil_water_active_columns() {
+    if (soil_water_active_columns_.empty()) {
+        return {};
+    }
+    std::sort(soil_water_active_columns_.begin(), soil_water_active_columns_.end());
+    soil_water_active_columns_.erase(std::unique(soil_water_active_columns_.begin(),
+                                                 soil_water_active_columns_.end()),
+                                     soil_water_active_columns_.end());
+    std::vector<std::uint32_t> drained;
+    drained.swap(soil_water_active_columns_);
+    return drained;
+}
+
 SoilVoxel SoilVolume::sample(const Vec3& pos) const {
     double gx = pos.x / config_.voxel_size;
     double gy = pos.y / config_.voxel_size;
     double gz = pos.z / config_.voxel_size;
 
-    gx = std::clamp(gx, 0.0, static_cast<double>(config_.width) - 1.0001);
-    gy = std::clamp(gy, 0.0, static_cast<double>(config_.height) - 1.0001);
-    gz = std::clamp(gz, 0.0, static_cast<double>(config_.depth) - 1.0001);
+    gx = std::clamp(gx, 0.0, std::max(0.0, static_cast<double>(config_.width) - 1.0001));
+    gy = std::clamp(gy, 0.0, std::max(0.0, static_cast<double>(config_.height) - 1.0001));
+    gz = std::clamp(gz, 0.0, std::max(0.0, static_cast<double>(config_.depth) - 1.0001));
 
     const int x0 = static_cast<int>(std::floor(gx));
     const int y0 = static_cast<int>(std::floor(gy));
@@ -138,23 +184,30 @@ void SoilVolume::diffuse(double dt) {
     const int width = config_.width;
     const int height = config_.height;
     const int depth = config_.depth;
+    if (width < 3 || height < 3 || depth < 3) {
+        return;
+    }
     const std::size_t slice_stride = static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
 
     for (int y = 1; y < height - 1; ++y) {
         const std::size_t y_base = static_cast<std::size_t>(y) * slice_stride;
+#ifdef __AVX2__
         const std::size_t y_prev = y_base - slice_stride;
         const std::size_t y_next = y_base + slice_stride;
+#endif
         for (int z = 1; z < depth - 1; ++z) {
             const std::size_t z_offset = static_cast<std::size_t>(z) * static_cast<std::size_t>(width);
             const std::size_t base = y_base + z_offset;
+#ifdef __AVX2__
             const std::size_t z_prev = z_offset - static_cast<std::size_t>(width);
             const std::size_t z_next = z_offset + static_cast<std::size_t>(width);
+#endif
 
             std::size_t idx = base + 1;
             const std::size_t idx_end = base + static_cast<std::size_t>(width - 1);
 
 #ifdef __AVX2__
-            const std::size_t simd_end = idx_end - 7;  // ensure right neighbour valid
+            const std::size_t simd_end = idx + 8 <= idx_end ? idx_end - 7 : idx;
             const __m256 rate_vec = _mm256_set1_ps(rate);
             const __m256 six_vec = _mm256_set1_ps(6.0f);
 
@@ -194,6 +247,94 @@ void SoilVolume::diffuse(double dt) {
             }
         }
     }
+    nitrogen_.swap(nitrogen_scratch_);
+    mean_nitrogen_dirty_ = true;
+}
+
+void SoilVolume::diffuse(double dt, JobSystem& jobs) {
+#ifdef TRACY_ENABLE
+    ZoneScopedN("SoilVolume::diffuse_parallel");
+#endif
+    const float rate = static_cast<float>(config_.diffusion_rate * dt);
+    if (rate <= 0.0f) {
+        return;
+    }
+
+    const int width = config_.width;
+    const int height = config_.height;
+    const int depth = config_.depth;
+    if (width < 3 || height < 3 || depth < 3) {
+        return;
+    }
+    const std::size_t slice_stride = static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
+    const std::size_t interior_slices = height > 2 ? static_cast<std::size_t>(height - 2) : 0;
+    const std::size_t voxel_count = static_cast<std::size_t>(width) *
+                                    static_cast<std::size_t>(height) *
+                                    static_cast<std::size_t>(depth);
+
+    if (jobs.worker_count() < 2 || interior_slices < 4 || voxel_count < 1'000'000ULL) {
+        diffuse(dt);
+        return;
+    }
+
+    jobs.parallel_for(interior_slices, 1, [&](std::size_t slice) {
+        const int y = static_cast<int>(slice) + 1;
+        const std::size_t y_base = static_cast<std::size_t>(y) * slice_stride;
+#ifdef __AVX2__
+        const std::size_t y_prev = y_base - slice_stride;
+        const std::size_t y_next = y_base + slice_stride;
+#endif
+        for (int z = 1; z < depth - 1; ++z) {
+            const std::size_t z_offset = static_cast<std::size_t>(z) * static_cast<std::size_t>(width);
+            const std::size_t base = y_base + z_offset;
+#ifdef __AVX2__
+            const std::size_t z_prev = z_offset - static_cast<std::size_t>(width);
+            const std::size_t z_next = z_offset + static_cast<std::size_t>(width);
+#endif
+            std::size_t idx = base + 1;
+            const std::size_t idx_end = base + static_cast<std::size_t>(width - 1);
+
+#ifdef __AVX2__
+            const std::size_t simd_end = idx + 8 <= idx_end ? idx_end - 7 : idx;
+            const __m256 rate_vec = _mm256_set1_ps(rate);
+            const __m256 six_vec = _mm256_set1_ps(6.0f);
+
+            for (; idx < simd_end; idx += 8) {
+                __m256 center = _mm256_loadu_ps(&nitrogen_[idx]);
+                __m256 xm = _mm256_loadu_ps(&nitrogen_[idx - 1]);
+                __m256 xp = _mm256_loadu_ps(&nitrogen_[idx + 1]);
+                __m256 ym = _mm256_loadu_ps(&nitrogen_[y_prev + z_offset + (idx - base)]);
+                __m256 yp = _mm256_loadu_ps(&nitrogen_[y_next + z_offset + (idx - base)]);
+                __m256 zm = _mm256_loadu_ps(&nitrogen_[y_base + z_prev + (idx - base)]);
+                __m256 zp = _mm256_loadu_ps(&nitrogen_[y_base + z_next + (idx - base)]);
+
+                __m256 sum = _mm256_add_ps(xm, xp);
+                sum = _mm256_add_ps(sum, ym);
+                sum = _mm256_add_ps(sum, yp);
+                sum = _mm256_add_ps(sum, zm);
+                sum = _mm256_add_ps(sum, zp);
+
+                __m256 laplacian = _mm256_fnmadd_ps(center, six_vec, sum);
+                __m256 update = _mm256_fmadd_ps(rate_vec, laplacian, center);
+                _mm256_storeu_ps(&nitrogen_scratch_[idx], update);
+            }
+#endif
+            for (; idx < idx_end; ++idx) {
+                const float center = nitrogen_[idx];
+                const float xm = nitrogen_[idx - 1];
+                const float xp = nitrogen_[idx + 1];
+                const float ym = nitrogen_[idx - slice_stride];
+                const float yp = nitrogen_[idx + slice_stride];
+                const float zm = nitrogen_[idx - width];
+                const float zp = nitrogen_[idx + width];
+
+                const float sum = xm + xp + ym + yp + zm + zp;
+                const float laplacian = sum - center * 6.0f;
+                nitrogen_scratch_[idx] = center + rate * laplacian;
+            }
+        }
+    });
+
     nitrogen_.swap(nitrogen_scratch_);
     mean_nitrogen_dirty_ = true;
 }
@@ -251,6 +392,69 @@ void SoilVolume::regenerate(double dt, const BiomeMap* biome_map, double climate
             }
         }
     }
+    mean_nitrogen_dirty_ = true;
+}
+
+void SoilVolume::regenerate(double dt,
+                            const BiomeMap* biome_map,
+                            double climate_mult,
+                            JobSystem& jobs) {
+#ifdef TRACY_ENABLE
+    ZoneScopedN("SoilVolume::regenerate_parallel");
+#endif
+    constexpr std::array<double, 4> baselines = {4.0, 5.0, 6.0, 3.0};
+    constexpr std::array<double, 4> rates = {0.06, 0.08, 0.10, 0.04};
+
+    const double def_rate = 0.05 * climate_mult;
+    const float def_base = 4.0F;
+
+    if (biome_map && !biome_idx_cache_valid_) {
+        precompute_biome_indices(*biome_map);
+    }
+
+    const int width = config_.width;
+    const int height = config_.height;
+    const int depth = config_.depth;
+    const std::size_t column_count = static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
+    const std::size_t y_stride = static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
+    const std::size_t voxel_count = column_count * static_cast<std::size_t>(height);
+
+    if (jobs.worker_count() < 2 || voxel_count < 1'000'000ULL) {
+        regenerate(dt, biome_map, climate_mult);
+        return;
+    }
+
+    jobs.parallel_for(column_count, 256, [&](std::size_t column_idx) {
+        const int x = static_cast<int>(column_idx % static_cast<std::size_t>(width));
+        const int z = static_cast<int>(column_idx / static_cast<std::size_t>(width));
+        double rate = def_rate;
+        float base = def_base;
+
+        if (biome_map && biome_idx_cache_valid_ && !biome_idx_cache_.empty()) {
+            const std::size_t idx = static_cast<std::size_t>(biome_idx_cache_[column_idx]);
+            if (idx < rates.size()) {
+                rate = rates[idx] * climate_mult;
+                base = static_cast<float>(baselines[idx]);
+            }
+        }
+
+        const float step = static_cast<float>(rate * dt);
+        const std::size_t col_base =
+            static_cast<std::size_t>(x) + static_cast<std::size_t>(z) * static_cast<std::size_t>(width);
+
+        for (int y = 0; y < height; ++y) {
+            const std::size_t idx = col_base + static_cast<std::size_t>(y) * y_stride;
+            float val = nitrogen_[idx];
+            if (val < base) {
+                val += step;
+                if (val > base) {
+                    val = base;
+                }
+                nitrogen_[idx] = val;
+            }
+        }
+    });
+
     mean_nitrogen_dirty_ = true;
 }
 

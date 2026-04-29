@@ -9,6 +9,7 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/scenario.h"
 
 namespace evolution::sim {
 
@@ -35,7 +36,10 @@ public:
      * @warning Excessive magnitudes may destabilize physics integration.
      * @threadsafe @notthreadsafe.
      */
-    explicit MotorSystem(double impulse_scale = 35.0, double jump_impulse = 90.0, double brain_blend = 0.0) noexcept;
+    explicit MotorSystem(double impulse_scale = 35.0,
+                         double jump_impulse = 90.0,
+                         double brain_blend = 0.0,
+                         MovementModel movement_model = MovementModel::LegacyImpulse) noexcept;
 
     /**
      * @brief Apply forces derived from ActuationComponent and deduct energy cost.
@@ -66,7 +70,7 @@ private:
     double impulse_scale_{35.0};
     double jump_impulse_{90.0};
     double brain_blend_{0.0};
+    MovementModel movement_model_{MovementModel::LegacyImpulse};
 };
 
 }  // namespace evolution::sim
-

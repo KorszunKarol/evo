@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -7,9 +8,71 @@
 
 #include <entt/entt.hpp>
 
+#include "evolution/genetics/genome_types.h"
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim {
+
+using LineageId = std::uint64_t;
+
+using EntityStableId = std::uint64_t;
+
+///
+/// @brief Stable product/runtime identity for entities exposed outside the ECS registry.
+///
+/// @details EnTT entity handles are implementation details that can be recycled. Product
+///          frontends, inspectors, command logs, and replay tooling should use this ID
+///          when referring to simulation entities across ticks.
+///
+struct EntityStableIdComponent {
+    EntityStableId id{0};
+};
+
+constexpr std::size_t kMaxEcologyResourceBuckets = 8;
+
+enum class EcologyResourceBucket : std::uint8_t {
+    Grass = 0,
+    MossFungus = 1,
+    Shoreline = 2,
+    Aquatic = 3,
+    TallFruit = 4,
+    HardShrub = 5,
+    ToxicFern = 6,
+    ThornBush = 7,
+};
+
+enum class EcologicalSelectionMode : std::uint8_t {
+    Off,
+    Shadow,
+    Active,
+};
+
+struct EcologicalSelectionConfig {
+    EcologicalSelectionMode mode{EcologicalSelectionMode::Active};
+
+    double alpha{0.30};
+    double offspring_credit_gamma{0.08};
+    double founder_diversity_gamma{1.0};
+    double founder_dominance_target{0.28};
+    double rarity_beta{0.40};
+    double common_niche_penalty{0.0};
+    double alignment_gamma{0.25};
+    double damage_to_energy_weight{0.25};
+
+    double min_selection_age_s{20.0};
+    std::uint32_t min_feeding_events_for_score{5};
+
+    double min_net_return_for_rarity{1.0};
+    double max_rarity_score{0.5};
+
+    double min_multiplier{0.65};
+    double max_multiplier{1.35};
+
+    double offspring_survival_credit_value{1.0};
+    double max_offspring_survival_credit{10.0};
+    double offspring_credit_decay_per_second{0.001};
+    double offspring_credit_age_s{20.0};
+};
 
 ///
 /// @brief Stores spatial information for an entity within the simulation world.
@@ -146,8 +209,11 @@ struct RigidbodyComponent {
 /// @notthreadsafe Component writes require single-threaded access within the simulation pipeline.
 ///
 struct PlantComponent {
+    static constexpr std::uint32_t kNoPatch = std::numeric_limits<std::uint32_t>::max();
     /// @brief Species identifier (0-4 for MVP).
     std::uint8_t species_id{0};
+    /// @brief Optional resource patch identifier for structured ecology experiments.
+    std::uint32_t patch_id{kNoPatch};
     /// @brief Current stored energy available for herbivores.
     double energy{10.0};
     /// @brief Upper bound for plant energy.
@@ -166,6 +232,19 @@ struct PlantComponent {
     double cleanup_delay{10.0};
     /// @brief Flag indicating whether the plant is considered alive.
     bool alive{true};
+};
+
+/**
+ * @brief Per-plant water state used by optional water ecology.
+ *
+ * @note Absence of this component means legacy nutrient-only plant growth.
+ */
+struct PlantWaterComponent {
+    double availability{1.0};
+    double stress{0.0};
+    double growth_multiplier{1.0};
+    double drought_time{0.0};
+    std::uint8_t water_zone{0};
 };
 
 ///
@@ -195,6 +274,106 @@ struct FeedingIntent {
     double reach{1.5};
     /// @brief Maximum energy transfer rate (units per second).
     double rate{6.0};
+};
+
+/**
+ * @brief Hydration reserve for creature physiology.
+ *
+ * @note Absence of this component means the creature is not subject to thirst.
+ */
+struct HydrationComponent {
+    double water{100.0};
+    double max_water{100.0};
+    double basal_thirst_rate{0.05};
+    double movement_thirst_scale{0.02};
+    double dry_time{0.0};
+    double time_since_drink{0.0};
+    double last_drink_amount{0.0};
+    bool dehydrated{false};
+    std::uint8_t last_water_zone{0};
+};
+
+/**
+ * @brief Declares that an entity can drink from nearby water.
+ */
+struct DrinkIntent {
+    bool request_drink{true};
+    double reach{1.5};
+    double rate{10.0};
+    double drink_threshold{0.82};
+    double critical_reflex_threshold{0.35};
+};
+
+/**
+ * @brief Derived ecological capabilities used by trait-mediated resource access.
+ *
+ * @note These values are phenotype outputs, not rewarded behavior labels.
+ */
+struct EcologicalTraitComponent {
+    double reach{1.0};
+    double bite_force{1.0};
+    double gut_efficiency{1.0};
+    double detox_capacity{0.0};
+    double armor{0.0};
+    double water_mobility{0.0};
+    double movement_efficiency{1.0};
+    double sensory_acuity{1.0};
+    double niche_width{1.0};
+    double danger_memory_sensitivity{1.0};
+    double grazing_memory_avoidance{1.0};
+    double corpse_nutrient_attraction{1.0};
+    double traffic_following_bias{1.0};
+    double memory_gradient_following{1.0};
+    double exploration_when_memory_flat{1.0};
+};
+
+/**
+ * @brief Passive ecological signature accumulated for observation and telemetry.
+ *
+ * @note Feeding and environment systems update this; fitness systems must not read it as a direct reward.
+ */
+struct EcologySignatureComponent {
+    double grass_energy{0.0};
+    double toxic_energy{0.0};
+    double hard_plant_energy{0.0};
+    double shoreline_energy{0.0};
+    double aquatic_energy{0.0};
+    double toxin_damage_taken{0.0};
+    double thorn_damage_taken{0.0};
+    double time_near_water{0.0};
+    double time_drinking{0.0};
+    double time_dehydrated{0.0};
+    double time_in_drinkable_water{0.0};
+    double time_by_biome[4]{};
+    double local_competition_accum{0.0};
+    double feeding_access_accum{0.0};
+    std::uint32_t feeding_events{0};
+};
+
+struct EcologicalFitnessLedgerComponent {
+    std::array<double, kMaxEcologyResourceBuckets> gross_resource_energy{};
+    std::array<double, kMaxEcologyResourceBuckets> net_resource_energy{};
+    std::array<double, kMaxEcologyResourceBuckets> resource_attempts{};
+
+    double prey_energy_gained{0.0};
+    double toxin_damage{0.0};
+    double thorn_damage{0.0};
+    double predation_damage_taken{0.0};
+    double movement_cost{0.0};
+    double starvation_time{0.0};
+    double dehydration_time{0.0};
+    double water_intake{0.0};
+
+    double competition_integral{0.0};
+    double access_integral{0.0};
+
+    double offspring_survival_credit{0.0};
+    double ecological_score{0.0};
+    double selection_multiplier{1.0};
+
+    std::uint32_t feeding_events{0};
+    std::uint32_t successful_feeds{0};
+    std::uint32_t drink_events{0};
 };
 
 /**
@@ -298,6 +477,56 @@ struct MetabolismComponent {
 struct HeadingComponent {
     /// @brief Unit forward direction in world-space XZ projection.
     Vec3 forward{1.0, 0.0, 0.0};
+};
+
+/**
+ * @brief Final body-relative locomotion request for a creature this tick.
+ *
+ * @note This is the evolvable movement contract used by locomotion_v1. Legacy
+ *       world-space impulse fields remain available for compatibility.
+ */
+struct LocomotionIntentComponent {
+    double turn{0.0};
+    double throttle{0.0};
+    double brake{0.0};
+    double strafe{0.0};
+    double desired_speed{0.0};
+    bool jump{false};
+};
+
+/**
+ * @brief Phenotype-derived locomotion capacities and terrain/water tradeoffs.
+ */
+struct LocomotionTraitsComponent {
+    double max_speed{10.0};
+    double acceleration{28.0};
+    double turn_rate{3.0};
+    double braking{36.0};
+    double traction{1.0};
+    double movement_efficiency{1.0};
+    double aquatic_mobility{0.0};
+    double slope_penalty{0.35};
+    double lateral_power{0.35};
+};
+
+enum class LocomotionMode : std::uint8_t {
+    Ground = 0,
+    Swimming = 1,
+    Airborne = 2,
+};
+
+/**
+ * @brief Runtime locomotion state used for telemetry and stuck/path diagnostics.
+ */
+struct LocomotionStateComponent {
+    LocomotionMode mode{LocomotionMode::Ground};
+    double speed_fraction{0.0};
+    double movement_cost_last{0.0};
+    double stuck_time_s{0.0};
+    double path_efficiency_accum{0.0};
+    double water_alignment_accum{0.0};
+    std::uint32_t water_alignment_samples{0};
+    Vec3 last_position{0.0, 0.0, 0.0};
 };
 
 ///
@@ -422,6 +651,31 @@ struct GenomeHandleComponent {
     std::uint64_t id{0};
 };
 
+struct LineageComponent {
+    LineageId lineage_id{0};
+    LineageId founder_lineage{0};
+    LineageId parent_lineage_a{0};
+    LineageId parent_lineage_b{0};
+
+    genetics::GenomeId genome_id{0};
+    genetics::GenomeId parent_genome_a{0};
+    genetics::GenomeId parent_genome_b{0};
+    genetics::GenomeId founder_genome{0};
+
+    std::uint32_t generation{0};
+    double birth_time{0.0};
+    bool asexual{false};
+};
+
+struct ParentageComponent {
+    entt::entity parent_a{entt::null};
+    entt::entity parent_b{entt::null};
+    LineageId parent_lineage_a{0};
+    LineageId parent_lineage_b{0};
+    double birth_time{0.0};
+    bool survival_credit_applied{false};
+};
+
 ///
 /// @brief Optional human-readable name for debug visualization.
 ///
@@ -446,6 +700,16 @@ struct ActuationComponent {
     double impulse_x{0.0};
     /// @brief Desired planar impulse along the Z axis (Newton seconds).
     double impulse_z{0.0};
+    /// @brief Body-relative turn request in [-1, 1] for locomotion_v1.
+    double turn{0.0};
+    /// @brief Forward drive request in [0, 1] for locomotion_v1.
+    double throttle{0.0};
+    /// @brief Braking request in [0, 1] for locomotion_v1.
+    double brake{0.0};
+    /// @brief Lateral drive request in [-1, 1] for locomotion_v1.
+    double strafe{0.0};
+    /// @brief Desired normalized movement intensity in [0, 1].
+    double desired_speed{0.0};
     /// @brief Indicates whether a jump impulse should be applied.
     bool jump{false};
     /// @brief Request to perform feeding behaviour if available.
@@ -454,6 +718,68 @@ struct ActuationComponent {
     bool attack{false};
     /// @brief Brain-controlled throttle for skipping updates (frames).
     int update_skip{0};
+};
+
+enum class BrainOption : std::uint8_t {
+    ForageHere = 0,
+    LeavePatch = 1,
+    TravelToMemory = 2,
+    AvoidDanger = 3,
+    Explore = 4,
+};
+
+struct BrainRuntimeMemoryComponent {
+    static constexpr std::size_t kHiddenSize = 16;
+    std::array<double, kHiddenSize> hidden{};
+};
+
+struct BrainPredictionMemoryComponent {
+    bool has_pending{false};
+    std::uint64_t predicted_tick{0};
+    std::uint64_t due_tick{0};
+    double predicted_energy{0.0};
+    double predicted_food_gain{0.0};
+    double predicted_hazard{0.0};
+    double predicted_patch_value{0.0};
+    double predicted_local_plant_density{0.0};
+    double predicted_alive{1.0};
+    double baseline_energy{0.0};
+    double baseline_damage{0.0};
+    double baseline_patch_value{0.0};
+    double baseline_local_plant_density{0.0};
+};
+
+struct BrainOptionStateComponent {
+    BrainOption current{BrainOption::ForageHere};
+    double age_s{0.0};
+    double strength{0.0};
+    double forage_here{0.0};
+    double leave_patch{0.0};
+    double travel_to_memory{0.0};
+    double avoid_danger{0.0};
+    double explore{0.0};
+};
+
+struct PatchMemorySlot {
+    std::uint32_t patch_id{PlantComponent::kNoPatch};
+    Vec3 last_position{0.0, 0.0, 0.0};
+    std::uint64_t last_visit_tick{0};
+    double last_feed_rate{0.0};
+    double last_hazard_damage{0.0};
+    double last_grazing_level{0.0};
+    double last_energy_gain{0.0};
+    double entry_grazing_level{0.0};
+    double entry_plant_density{0.0};
+    std::uint32_t visit_count{0};
+};
+
+struct PatchMemoryComponent {
+    static constexpr std::size_t kSlotCount = 8;
+    std::array<PatchMemorySlot, kSlotCount> slots{};
+    std::uint32_t current_patch_id{PlantComponent::kNoPatch};
+    std::uint32_t previous_patch_id{PlantComponent::kNoPatch};
+    std::uint64_t current_patch_entry_tick{0};
+    std::uint64_t last_patch_switch_tick{0};
 };
 
 /**
@@ -471,6 +797,7 @@ struct BrainComponent {
     enum class Kind : std::uint8_t {
         MLP,
         NEAT,
+        EvoRnn,
     };
 
     /// @brief Selected backend for runtime inference.

@@ -95,6 +95,27 @@ namespace {
     return clone;
 }
 
+[[nodiscard]] std::unique_ptr<evolution::genome::EvoRnnT> CloneEvoRnn(
+    const std::unique_ptr<evolution::genome::EvoRnnT>& rnn) {
+    if (!rnn) {
+        return nullptr;
+    }
+    auto clone = std::make_unique<evolution::genome::EvoRnnT>();
+    clone->input_count = rnn->input_count;
+    clone->output_count = rnn->output_count;
+    clone->hidden_count = rnn->hidden_count;
+    clone->input_weights = rnn->input_weights;
+    clone->recurrent_weights = rnn->recurrent_weights;
+    clone->gate_input_weights = rnn->gate_input_weights;
+    clone->gate_hidden_weights = rnn->gate_hidden_weights;
+    clone->hidden_biases = rnn->hidden_biases;
+    clone->gate_biases = rnn->gate_biases;
+    clone->output_weights = rnn->output_weights;
+    clone->output_biases = rnn->output_biases;
+    clone->update_rate_hz = rnn->update_rate_hz;
+    return clone;
+}
+
 [[nodiscard]] std::unique_ptr<evolution::genome::TraitsCacheT> CloneCache(
     const std::unique_ptr<evolution::genome::TraitsCacheT>& cache) {
     if (!cache) {
@@ -104,6 +125,9 @@ namespace {
     clone->mass = cache->mass;
     clone->basal_rate = cache->basal_rate;
     clone->brain_cost = cache->brain_cost;
+    clone->brain_params = cache->brain_params;
+    clone->module_count = cache->module_count;
+    clone->trait_latent = cache->trait_latent;
     return clone;
 }
 
@@ -208,6 +232,83 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
         }
     }
 
+    if (genome.evornn) {
+        auto mutate_weights = [&](std::vector<float>& weights, double scale) {
+            for (auto& weight : weights) {
+                if (rng.next_unit() < mutate_rate_param) {
+                    weight = static_cast<float>(std::clamp(static_cast<double>(weight) +
+                                                               rng.normal(0.0, weight_sigma * scale),
+                                                           -5.0,
+                                                           5.0));
+                }
+            }
+        };
+        mutate_weights(genome.evornn->input_weights, 0.7);
+        mutate_weights(genome.evornn->recurrent_weights, 0.45);
+        mutate_weights(genome.evornn->gate_input_weights, 0.55);
+        mutate_weights(genome.evornn->gate_hidden_weights, 0.35);
+        mutate_weights(genome.evornn->output_weights, 0.65);
+        mutate_weights(genome.evornn->hidden_biases, 0.35);
+        mutate_weights(genome.evornn->gate_biases, 0.25);
+        mutate_weights(genome.evornn->output_biases, 0.35);
+        if (rng.next_unit() < mutate_rate_param * 0.1) {
+            genome.evornn->update_rate_hz = static_cast<float>(
+                std::clamp(static_cast<double>(genome.evornn->update_rate_hz) +
+                               rng.normal(0.0, weight_sigma),
+                           1.0,
+                           20.0));
+        }
+    }
+
+    auto mutate_rnn_weights = [&](evolution::genome::EvoRnnT& rnn, double scale) {
+        auto mutate_weights = [&](std::vector<float>& weights, double local_scale) {
+            for (auto& weight : weights) {
+                if (rng.next_unit() < mutate_rate_param) {
+                    weight = static_cast<float>(std::clamp(static_cast<double>(weight) +
+                                                               rng.normal(0.0, weight_sigma * scale * local_scale),
+                                                           -5.0,
+                                                           5.0));
+                }
+            }
+        };
+        mutate_weights(rnn.input_weights, 0.7);
+        mutate_weights(rnn.recurrent_weights, 0.45);
+        mutate_weights(rnn.gate_input_weights, 0.55);
+        mutate_weights(rnn.gate_hidden_weights, 0.35);
+        mutate_weights(rnn.output_weights, 0.65);
+        mutate_weights(rnn.hidden_biases, 0.35);
+        mutate_weights(rnn.gate_biases, 0.25);
+        mutate_weights(rnn.output_biases, 0.35);
+    };
+
+    for (auto& module : genome.modules) {
+        if (module == nullptr) {
+            continue;
+        }
+        if (module->mlp) {
+            for (auto& weight : module->mlp->weights) {
+                if (rng.next_unit() < mutate_rate_param) {
+                    weight = static_cast<float>(weight + rng.normal(0.0, weight_sigma * 0.65));
+                }
+            }
+            for (auto& bias : module->mlp->biases) {
+                if (rng.next_unit() < mutate_rate_param) {
+                    bias = static_cast<float>(bias + rng.normal(0.0, weight_sigma * 0.35));
+                }
+            }
+        }
+        if (module->neat) {
+            for (auto& conn : module->neat->conns) {
+                if (conn && rng.next_unit() < mutate_rate_param) {
+                    conn->weight = static_cast<float>(conn->weight + rng.normal(0.0, weight_sigma * 0.65));
+                }
+            }
+        }
+        if (module->evornn) {
+            mutate_rnn_weights(*module->evornn, 1.0);
+        }
+    }
+
     // Module mutations (rare structural changes)
     if (!genome.modules.empty() && rng.next_unit() < mutate_rate_struct * 0.02) {
         // Module duplication
@@ -218,6 +319,9 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
         }
         if (dup->neat) {
             dup->neat = std::make_unique<evolution::genome::NEATT>(*dup->neat);
+        }
+        if (dup->evornn) {
+            dup->evornn = std::make_unique<evolution::genome::EvoRnnT>(*dup->evornn);
         }
         genome.modules.push_back(std::move(dup));
     }
@@ -307,6 +411,49 @@ namespace {
     return blended;
 }
 
+[[nodiscard]] std::unique_ptr<evolution::genome::EvoRnnT> BlendEvoRnn(
+    const evolution::genome::EvoRnnT* rnn_a,
+    const evolution::genome::EvoRnnT* rnn_b,
+    Pcg32& rng) {
+    if (!rnn_a && !rnn_b) {
+        return nullptr;
+    }
+    if (!rnn_a) {
+        return std::make_unique<evolution::genome::EvoRnnT>(*rnn_b);
+    }
+    if (!rnn_b) {
+        return std::make_unique<evolution::genome::EvoRnnT>(*rnn_a);
+    }
+    if (rnn_a->input_count != rnn_b->input_count ||
+        rnn_a->output_count != rnn_b->output_count ||
+        rnn_a->hidden_count != rnn_b->hidden_count ||
+        rnn_a->input_weights.size() != rnn_b->input_weights.size() ||
+        rnn_a->output_weights.size() != rnn_b->output_weights.size()) {
+        return rng.next_unit() < 0.5 ? std::make_unique<evolution::genome::EvoRnnT>(*rnn_a)
+                                     : std::make_unique<evolution::genome::EvoRnnT>(*rnn_b);
+    }
+    auto blended = std::make_unique<evolution::genome::EvoRnnT>();
+    *blended = *rnn_a;
+    blended->update_rate_hz = (rnn_a->update_rate_hz + rnn_b->update_rate_hz) * 0.5f;
+    auto blend_vec = [&](std::vector<float>& dst,
+                         const std::vector<float>& a_vec,
+                         const std::vector<float>& b_vec) {
+        dst.resize(a_vec.size());
+        for (std::size_t i = 0; i < a_vec.size(); ++i) {
+            dst[i] = rng.next_unit() < 0.5 ? a_vec[i] : b_vec[i];
+        }
+    };
+    blend_vec(blended->input_weights, rnn_a->input_weights, rnn_b->input_weights);
+    blend_vec(blended->recurrent_weights, rnn_a->recurrent_weights, rnn_b->recurrent_weights);
+    blend_vec(blended->gate_input_weights, rnn_a->gate_input_weights, rnn_b->gate_input_weights);
+    blend_vec(blended->gate_hidden_weights, rnn_a->gate_hidden_weights, rnn_b->gate_hidden_weights);
+    blend_vec(blended->hidden_biases, rnn_a->hidden_biases, rnn_b->hidden_biases);
+    blend_vec(blended->gate_biases, rnn_a->gate_biases, rnn_b->gate_biases);
+    blend_vec(blended->output_weights, rnn_a->output_weights, rnn_b->output_weights);
+    blend_vec(blended->output_biases, rnn_a->output_biases, rnn_b->output_biases);
+    return blended;
+}
+
 }  // namespace
 
 evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
@@ -344,13 +491,19 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
     if (child.brain_kind == evolution::genome::BrainKind::MLP) {
         child.mlp = BlendMlp(fitter.mlp.get(), other.mlp.get(), rng);
         child.neat = nullptr;
-    } else {
+        child.evornn = nullptr;
+    } else if (child.brain_kind == evolution::genome::BrainKind::NEAT) {
         // NEAT: innovation-based alignment (simplified - take fitter for now)
         child.neat = CloneNeat(fitter.neat);
         if (!child.neat) {
             child.neat = CloneNeat(other.neat);
         }
         child.mlp = nullptr;
+        child.evornn = nullptr;
+    } else {
+        child.evornn = BlendEvoRnn(fitter.evornn.get(), other.evornn.get(), rng);
+        child.mlp = nullptr;
+        child.neat = nullptr;
     }
 
     // Module crossover: per-module selection
@@ -372,6 +525,9 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                 if (module->neat) {
                     module->neat = std::make_unique<evolution::genome::NEATT>(*module->neat);
                 }
+                if (module->evornn) {
+                    module->evornn = std::make_unique<evolution::genome::EvoRnnT>(*module->evornn);
+                }
                 child.modules.push_back(std::move(module));
             } else if (has_a) {
                 auto module = std::make_unique<evolution::genome::BrainModuleT>(*fitter.modules[i]);
@@ -381,6 +537,9 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                 if (module->neat) {
                     module->neat = std::make_unique<evolution::genome::NEATT>(*module->neat);
                 }
+                if (module->evornn) {
+                    module->evornn = std::make_unique<evolution::genome::EvoRnnT>(*module->evornn);
+                }
                 child.modules.push_back(std::move(module));
             } else if (has_b) {
                 auto module = std::make_unique<evolution::genome::BrainModuleT>(*other.modules[i]);
@@ -389,6 +548,9 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                 }
                 if (module->neat) {
                     module->neat = std::make_unique<evolution::genome::NEATT>(*module->neat);
+                }
+                if (module->evornn) {
+                    module->evornn = std::make_unique<evolution::genome::EvoRnnT>(*module->evornn);
                 }
                 child.modules.push_back(std::move(module));
             }
@@ -595,6 +757,37 @@ namespace {
     return excess_term + disjoint_term + weight_term;
 }
 
+[[nodiscard]] double EvoRnnDistance(const evolution::genome::EvoRnn* rnn_a,
+                                    const evolution::genome::EvoRnn* rnn_b) noexcept {
+    if (!rnn_a || !rnn_b) {
+        return rnn_a == rnn_b ? 0.0 : 1.0;
+    }
+    if (rnn_a->input_count() != rnn_b->input_count() ||
+        rnn_a->output_count() != rnn_b->output_count() ||
+        rnn_a->hidden_count() != rnn_b->hidden_count()) {
+        return 1.0;
+    }
+    auto vec_distance = [](const auto* a_vec, const auto* b_vec) noexcept {
+        if (a_vec == nullptr || b_vec == nullptr || a_vec->size() != b_vec->size()) {
+            return 1.0;
+        }
+        if (a_vec->size() == 0) {
+            return 0.0;
+        }
+        double total = 0.0;
+        for (std::size_t i = 0; i < a_vec->size(); ++i) {
+            total += std::abs(static_cast<double>(a_vec->Get(i)) -
+                              static_cast<double>(b_vec->Get(i)));
+        }
+        return total / static_cast<double>(a_vec->size());
+    };
+    return (vec_distance(rnn_a->input_weights(), rnn_b->input_weights()) +
+            vec_distance(rnn_a->recurrent_weights(), rnn_b->recurrent_weights()) +
+            vec_distance(rnn_a->gate_input_weights(), rnn_b->gate_input_weights()) +
+            vec_distance(rnn_a->gate_hidden_weights(), rnn_b->gate_hidden_weights()) +
+            vec_distance(rnn_a->output_weights(), rnn_b->output_weights())) / 5.0;
+}
+
 }  // namespace
 
 double compatibility_distance(const evolution::genome::Genome& a,
@@ -616,9 +809,11 @@ double compatibility_distance(const evolution::genome::Genome& a,
     } else if (a.brain_kind() == evolution::genome::BrainKind::MLP) {
         const double mlp_dist = MlpDistance(a.mlp(), b.mlp());
         distance += mlp_dist * 0.5;
-    } else {
+    } else if (a.brain_kind() == evolution::genome::BrainKind::NEAT) {
         const double neat_dist = NeatDistance(a.neat(), b.neat(), config);
         distance += neat_dist;
+    } else {
+        distance += EvoRnnDistance(a.evornn(), b.evornn()) * 0.8;
     }
 
     // Trait latent cosine distance

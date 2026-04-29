@@ -31,6 +31,13 @@ namespace evolution::sim {
  */
 class BrainInferenceSystem final : public ISystem {
 public:
+    enum class ForagingScaffoldMode : std::uint8_t {
+        Off,
+        InputOnly,
+        SoftHint,
+        FullOverride,
+    };
+
     /**
      * @brief Construct the system with a reference to genome storage.
      * @param storage genetics::GenomeStorage& Source of serialized genomes.
@@ -43,6 +50,24 @@ public:
      */
     explicit BrainInferenceSystem(genetics::GenomeStorage& storage,
                                   bool enable_hardcoded_foraging = true) noexcept;
+
+    struct Timing {
+        std::uint32_t interval_ticks{1};
+        std::uint32_t bucket_salt{0xB0A17U};
+        double max_perception_age_s{0.25};
+    };
+
+    BrainInferenceSystem(genetics::GenomeStorage& storage,
+                         bool enable_hardcoded_foraging,
+                         Timing timing) noexcept;
+
+    BrainInferenceSystem(genetics::GenomeStorage& storage,
+                         ForagingScaffoldMode foraging_scaffold,
+                         Timing timing,
+                         ForagingScaffoldMode water_scaffold = ForagingScaffoldMode::Off) noexcept;
+
+    BrainInferenceSystem(genetics::GenomeStorage& storage,
+                         ForagingScaffoldMode foraging_scaffold) noexcept;
 
     /**
      * @brief Evaluate brains for entities whose update interval has elapsed.
@@ -69,21 +94,30 @@ public:
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
 private:
-    using NeatKey = std::uint64_t;
+    struct NeatRuntimeKey {
+        entt::entity entity{entt::null};
+        genetics::GenomeId genome_id{0};
+        std::uint32_t module_index{0};
 
-    [[nodiscard]] static NeatKey MakeNeatKey(genetics::GenomeId id, std::uint32_t module_index) noexcept {
-        return (static_cast<NeatKey>(id) << 32) | static_cast<NeatKey>(module_index);
-    }
+        [[nodiscard]] bool operator==(const NeatRuntimeKey& other) const noexcept = default;
+    };
+
+    struct NeatRuntimeKeyHash {
+        [[nodiscard]] std::size_t operator()(const NeatRuntimeKey& key) const noexcept;
+    };
 
     [[nodiscard]] std::span<double> ensure_output_buffer(std::size_t count);
-    [[nodiscard]] genetics::BrainNeat& fetch_neat_runtime(genetics::GenomeId id,
+    [[nodiscard]] genetics::BrainNeat& fetch_neat_runtime(entt::entity entity,
+                                                          genetics::GenomeId id,
                                                           std::uint32_t module_index,
                                                           const evolution::genome::NEAT& neat);
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
-    bool enable_hardcoded_foraging_{true};
-    std::unordered_map<NeatKey, genetics::BrainNeat> neat_runtimes_{};
+    ForagingScaffoldMode foraging_scaffold_{ForagingScaffoldMode::FullOverride};
+    ForagingScaffoldMode water_scaffold_{ForagingScaffoldMode::Off};
+    Timing timing_{};
+    std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};
     std::vector<double> input_buffer_{};
     std::vector<double> output_buffer_{};
     std::vector<double> context_buffer_{};
@@ -92,5 +126,3 @@ private:
 };
 
 }  // namespace evolution::sim
-
-

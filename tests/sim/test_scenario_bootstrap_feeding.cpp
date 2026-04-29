@@ -159,3 +159,41 @@ TEST(ScenarioBootstrapFeeding, FeedingTransfersEnergyAfterBootstrap) {
     ASSERT_NE(stats, nullptr);
     EXPECT_GT(stats->energy_transferred_last_tick, 0.0);
 }
+
+TEST(ScenarioBootstrapFeeding, InitialBrainKindFilterCanSeedEvoRnnOnlyPopulation) {
+    SimulationApp app;
+    evolution::genetics::GenomeStorage storage;
+
+    SimulationScenario scenario{};
+    scenario.environment.terrain.width_cells = 64;
+    scenario.environment.terrain.height_cells = 64;
+    scenario.environment.terrain.cell_size = 2.0;
+    scenario.environment.terrain.seed = 20260425;
+    scenario.environment.soil.width_cells = 32;
+    scenario.environment.soil.height_cells = 32;
+    scenario.environment.soil.cell_size = 4.0;
+    scenario.environment.plants.initial_count = 80;
+    scenario.environment.plants.seed = 20260426;
+    scenario.initial_population = 12;
+    scenario.genome_seed = 20260427;
+    scenario.initial_brain_kind = InitialBrainKind::EvoRnn;
+
+    initialize_environment(app.registry(), app.world(), scenario.environment);
+    seed_initial_plants(app.registry(), app.world(), scenario.environment);
+    seed_initial_population(app.registry(), app.world(), storage, scenario);
+
+    std::size_t creature_count = 0;
+    auto view = app.registry().view<GenomeHandleComponent, BrainComponent>();
+    for (auto entity : view) {
+        const auto& handle = view.get<GenomeHandleComponent>(entity);
+        const auto& brain = view.get<BrainComponent>(entity);
+        const auto* genome = storage.get(handle.id);
+        ASSERT_NE(genome, nullptr);
+        EXPECT_EQ(brain.kind, BrainComponent::Kind::EvoRnn);
+        EXPECT_EQ(genome->brain_kind(), evolution::genome::BrainKind::EvoRnn);
+        EXPECT_NE(genome->evornn(), nullptr);
+        ++creature_count;
+    }
+
+    EXPECT_EQ(creature_count, scenario.initial_population);
+}

@@ -3,14 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/species_index_system.h"
 #include "evolution/sim/telemetry_system.h"
+#include "evolution/sim/temporal_bucketer.h"
 
 namespace evolution::sim {
 
@@ -22,6 +25,11 @@ constexpr std::size_t kCoreProprioFeatureCount = 8;
 constexpr std::size_t kContactFeatureCount = 4;
 constexpr std::size_t kThreatFeatureCount = 1;
 constexpr std::size_t kPursuitFeatureCount = 2;
+constexpr std::size_t kAggregateFeatureCount = 16;
+constexpr std::size_t kMemoryFeatureCount = 18;
+constexpr std::size_t kPatchMemoryFeatureCount = 8;
+constexpr std::size_t kEcoInformationalFeatureCount = 8;
+constexpr std::size_t kWaterEcologyFeatureCount = 15;
 
 [[nodiscard]] double SafeDivide(double numerator, double denominator, double default_value) noexcept {
     if (std::abs(denominator) < 1e-9) {
@@ -40,6 +48,52 @@ constexpr std::size_t kPursuitFeatureCount = 2;
     const double cross = heading_forward.x * world_dir.z - heading_forward.z * world_dir.x;
     const double angle = std::atan2(cross, dot);
     return std::clamp(angle / M_PI, -1.0, 1.0);
+}
+
+[[nodiscard]] Vec3 HeadingRelativeDirection(const Vec3& heading_forward,
+                                            double bearing_norm) noexcept {
+    const double angle = std::clamp(bearing_norm, -1.0, 1.0) * M_PI;
+    const double c = std::cos(angle);
+    const double s = std::sin(angle);
+    Vec3 out{
+        heading_forward.x * c - heading_forward.z * s,
+        0.0,
+        heading_forward.x * s + heading_forward.z * c,
+    };
+    const double len = std::sqrt(out.x * out.x + out.z * out.z);
+    if (len <= 1e-9 || !std::isfinite(len)) {
+        return Vec3{0.0, 0.0, 0.0};
+    }
+    out.x /= len;
+    out.z /= len;
+    return out;
+}
+
+struct LocomotionCommand {
+    double turn{0.0};
+    double throttle{0.0};
+    double brake{0.0};
+    double strafe{0.0};
+    double desired_speed{0.0};
+};
+
+[[nodiscard]] LocomotionCommand CommandFromWorldImpulse(const Vec3& heading_forward,
+                                                        double impulse_x,
+                                                        double impulse_z) noexcept {
+    const double magnitude = std::clamp(std::sqrt(impulse_x * impulse_x + impulse_z * impulse_z), 0.0, 1.0);
+    if (magnitude <= 1e-8) {
+        return {};
+    }
+    const Vec3 desired{impulse_x / magnitude, 0.0, impulse_z / magnitude};
+    const double bearing = WorldToHeadingBearing(heading_forward, desired);
+    const double forward_dot = std::clamp(heading_forward.x * desired.x + heading_forward.z * desired.z, -1.0, 1.0);
+    return LocomotionCommand{
+        .turn = bearing,
+        .throttle = std::clamp(magnitude * std::max(0.0, forward_dot), 0.0, 1.0),
+        .brake = std::clamp(magnitude * std::max(0.0, -forward_dot), 0.0, 1.0),
+        .strafe = std::clamp(bearing * magnitude, -1.0, 1.0),
+        .desired_speed = magnitude,
+    };
 }
 
 [[nodiscard]] double ComputeSlopeMagnitude(const TransformComponent& transform,
@@ -76,6 +130,97 @@ constexpr std::size_t kPursuitFeatureCount = 2;
     return std::clamp(speed / 12.0, 0.0, 1.0);
 }
 
+[[nodiscard]] double Sigmoid(double value) noexcept {
+    value = std::clamp(value, -20.0, 20.0);
+    return 1.0 / (1.0 + std::exp(-value));
+}
+
+struct PatchMemorySummary {
+    std::array<double, kPatchMemoryFeatureCount> features{};
+    Vec3 best_dir{0.0, 0.0, 0.0};
+    Vec3 current_dir{0.0, 0.0, 0.0};
+    std::uint32_t best_patch_id{PlantComponent::kNoPatch};
+    double best_score{0.0};
+    double best_distance_norm{1.0};
+};
+
+[[nodiscard]] PatchMemorySummary SummarizePatchMemory(const PatchMemoryComponent* memory,
+                                                      const TransformComponent& transform,
+                                                      const HeadingComponent* heading,
+                                                      std::uint64_t tick,
+                                                      double distance_scale) noexcept {
+    PatchMemorySummary out;
+    if (memory == nullptr || heading == nullptr) {
+        return out;
+    }
+
+    const PatchMemorySlot* best = nullptr;
+    const PatchMemorySlot* current = nullptr;
+    double best_score = -std::numeric_limits<double>::infinity();
+    for (const auto& slot : memory->slots) {
+        if (slot.patch_id == PlantComponent::kNoPatch || slot.visit_count == 0) {
+            continue;
+        }
+        const double age_ticks =
+            static_cast<double>(tick > slot.last_visit_tick ? tick - slot.last_visit_tick : 0);
+        const double recency = std::exp(-age_ticks / 2400.0);
+        const double score = slot.last_feed_rate * (0.45 + 0.55 * recency) -
+                             0.70 * slot.last_hazard_damage -
+                             0.25 * slot.last_grazing_level;
+        if (score > best_score) {
+            best_score = score;
+            best = &slot;
+        }
+        if (slot.patch_id == memory->current_patch_id) {
+            current = &slot;
+        }
+    }
+
+    auto write_slot_geometry = [&](const PatchMemorySlot& slot, Vec3& dir_out, double& bearing, double& dist_norm) {
+        const Vec3 delta{slot.last_position.x - transform.position.x,
+                         0.0,
+                         slot.last_position.z - transform.position.z};
+        const double len_sq = delta.x * delta.x + delta.z * delta.z;
+        if (len_sq <= 1e-9) {
+            dir_out = Vec3{0.0, 0.0, 0.0};
+            bearing = 0.0;
+            dist_norm = 0.0;
+            return;
+        }
+        const double len = std::sqrt(len_sq);
+        dir_out = Vec3{delta.x / len, 0.0, delta.z / len};
+        bearing = WorldToHeadingBearing(heading->forward, dir_out);
+        dist_norm = std::clamp(len / std::max(1.0, distance_scale), 0.0, 1.0);
+    };
+
+    if (best != nullptr) {
+        double bearing = 0.0;
+        double dist_norm = 1.0;
+        write_slot_geometry(*best, out.best_dir, bearing, dist_norm);
+        const double age_ticks =
+            static_cast<double>(tick > best->last_visit_tick ? tick - best->last_visit_tick : 0);
+        out.features[0] = bearing;
+        out.features[1] = dist_norm;
+        out.features[2] = std::clamp(best->last_feed_rate / 12.0, 0.0, 1.0);
+        out.features[3] = std::clamp((best->last_hazard_damage + best->last_grazing_level) / 4.0, 0.0, 1.0);
+        out.features[6] = std::clamp(age_ticks / 5000.0, 0.0, 1.0);
+        out.best_patch_id = best->patch_id;
+        out.best_score = best_score;
+        out.best_distance_norm = dist_norm;
+    }
+    if (current != nullptr) {
+        double bearing = 0.0;
+        double dist_norm = 0.0;
+        write_slot_geometry(*current, out.current_dir, bearing, dist_norm);
+        out.features[4] = std::clamp(current->last_feed_rate / 12.0, 0.0, 1.0);
+        out.features[5] = std::clamp((current->last_hazard_damage + current->last_grazing_level) / 4.0, 0.0, 1.0);
+    }
+    const double switch_age =
+        static_cast<double>(tick > memory->last_patch_switch_tick ? tick - memory->last_patch_switch_tick : 0);
+    out.features[7] = std::clamp(switch_age / 2000.0, 0.0, 1.0);
+    return out;
+}
+
 [[nodiscard]] std::pair<double, double> ComputePlasticityAdjust(
     const evolution::genome::ModulePlasticity* plasticity,
     const std::array<double, kContextFeatureCount>& features) noexcept {
@@ -100,11 +245,107 @@ constexpr std::size_t kPursuitFeatureCount = 2;
     return {bias_adjust, scale};
 }
 
+void EvaluateEvoRnn(const evolution::genome::EvoRnn& rnn,
+                    std::span<const double> inputs,
+                    BrainRuntimeMemoryComponent& runtime,
+                    std::span<double> outputs) noexcept {
+    const auto* input_weights = rnn.input_weights();
+    const auto* recurrent_weights = rnn.recurrent_weights();
+    const auto* gate_input_weights = rnn.gate_input_weights();
+    const auto* gate_hidden_weights = rnn.gate_hidden_weights();
+    const auto* hidden_biases = rnn.hidden_biases();
+    const auto* gate_biases = rnn.gate_biases();
+    const auto* output_weights = rnn.output_weights();
+    const auto* output_biases = rnn.output_biases();
+    if (input_weights == nullptr || recurrent_weights == nullptr ||
+        gate_input_weights == nullptr || gate_hidden_weights == nullptr ||
+        hidden_biases == nullptr || gate_biases == nullptr ||
+        output_weights == nullptr || output_biases == nullptr) {
+        return;
+    }
+
+    const std::size_t hidden_count =
+        std::min<std::size_t>(runtime.hidden.size(), std::max<std::uint32_t>(1U, rnn.hidden_count()));
+    const std::size_t input_count = std::min<std::size_t>(inputs.size(), rnn.input_count());
+    const std::size_t output_count = std::min<std::size_t>(outputs.size(), rnn.output_count());
+    if (hidden_count == 0 || output_count == 0) {
+        return;
+    }
+    std::array<double, BrainRuntimeMemoryComponent::kHiddenSize> previous = runtime.hidden;
+
+    for (std::size_t h = 0; h < hidden_count; ++h) {
+        double candidate = h < hidden_biases->size() ? hidden_biases->Get(h) : 0.0;
+        double gate_raw = h < gate_biases->size() ? gate_biases->Get(h) : -1.0;
+        const std::size_t input_row = h * static_cast<std::size_t>(rnn.input_count());
+        for (std::size_t i = 0; i < input_count; ++i) {
+            if (input_row + i < input_weights->size()) {
+                candidate += static_cast<double>(input_weights->Get(input_row + i)) * inputs[i];
+            }
+            if (input_row + i < gate_input_weights->size()) {
+                gate_raw += static_cast<double>(gate_input_weights->Get(input_row + i)) * inputs[i];
+            }
+        }
+        const std::size_t hidden_row = h * static_cast<std::size_t>(rnn.hidden_count());
+        for (std::size_t j = 0; j < hidden_count; ++j) {
+            if (hidden_row + j < recurrent_weights->size()) {
+                candidate += static_cast<double>(recurrent_weights->Get(hidden_row + j)) * previous[j];
+            }
+            if (hidden_row + j < gate_hidden_weights->size()) {
+                gate_raw += static_cast<double>(gate_hidden_weights->Get(hidden_row + j)) * previous[j];
+            }
+        }
+        const double update = Sigmoid(gate_raw);
+        const double next = std::tanh(candidate);
+        runtime.hidden[h] = std::clamp((1.0 - update) * previous[h] + update * next, -1.0, 1.0);
+    }
+
+    const std::size_t output_stride = static_cast<std::size_t>(rnn.input_count() + rnn.hidden_count());
+    for (std::size_t out = 0; out < output_count; ++out) {
+        double value = out < output_biases->size() ? output_biases->Get(out) : 0.0;
+        const std::size_t row = out * output_stride;
+        for (std::size_t i = 0; i < input_count; ++i) {
+            if (row + i < output_weights->size()) {
+                value += static_cast<double>(output_weights->Get(row + i)) * inputs[i];
+            }
+        }
+        const std::size_t hidden_offset = row + static_cast<std::size_t>(rnn.input_count());
+        for (std::size_t h = 0; h < hidden_count; ++h) {
+            if (hidden_offset + h < output_weights->size()) {
+                value += static_cast<double>(output_weights->Get(hidden_offset + h)) * runtime.hidden[h];
+            }
+        }
+        outputs[out] = std::tanh(value);
+    }
+}
+
 }  // namespace
 
 BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
                                              bool enable_hardcoded_foraging) noexcept
-    : storage_(storage), enable_hardcoded_foraging_(enable_hardcoded_foraging) {}
+    : storage_(storage),
+      foraging_scaffold_(enable_hardcoded_foraging ? ForagingScaffoldMode::FullOverride
+                                                   : ForagingScaffoldMode::Off) {}
+
+BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
+                                             bool enable_hardcoded_foraging,
+                                             Timing timing) noexcept
+    : storage_(storage),
+      foraging_scaffold_(enable_hardcoded_foraging ? ForagingScaffoldMode::FullOverride
+                                                   : ForagingScaffoldMode::Off),
+      timing_(timing) {}
+
+BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
+                                             ForagingScaffoldMode foraging_scaffold,
+                                             Timing timing,
+                                             ForagingScaffoldMode water_scaffold) noexcept
+    : storage_(storage),
+      foraging_scaffold_(foraging_scaffold),
+      water_scaffold_(water_scaffold),
+      timing_(timing) {}
+
+BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
+                                             ForagingScaffoldMode foraging_scaffold) noexcept
+    : storage_(storage), foraging_scaffold_(foraging_scaffold) {}
 
 void BrainInferenceSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
@@ -123,7 +364,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
     const auto* plant_index = world.plant_spatial_index();
     const double global_density =
         std::clamp(static_cast<double>(registry.storage<entt::entity>().in_use()) / 250.0, 0.0, 1.0);
-    const double dt = context.fixed_dt();
+        const double fixed_dt = context.fixed_dt();
 
     for (auto entity : view) {
         auto& brain = view.get<BrainComponent>(entity);
@@ -137,15 +378,26 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             memory->ticks_since_feed++;
         }
 
-        brain.accumulator += dt;
-        if (brain.update_interval <= 0.0) {
-            brain.update_interval = dt;
-        }
-        if (brain.accumulator + 1e-9 < brain.update_interval) {
-            if (decisions.try_get(entity) == nullptr) {
-                decisions.get_or_create(entity);
+        const bool bucket_cadence_enabled = timing_.interval_ticks > 1;
+        if (bucket_cadence_enabled) {
+            if (!TemporalBucketer::entity_due(
+                    entity, &handle, context.tick_count(), timing_.interval_ticks, timing_.bucket_salt)) {
+                if (decisions.try_get(entity) == nullptr) {
+                    decisions.get_or_create(entity);
+                }
+                continue;
             }
-            continue;
+        } else {
+            brain.accumulator += fixed_dt;
+            if (brain.update_interval <= 0.0) {
+                brain.update_interval = fixed_dt;
+            }
+            if (brain.accumulator + 1e-9 < brain.update_interval) {
+                if (decisions.try_get(entity) == nullptr) {
+                    decisions.get_or_create(entity);
+                }
+                continue;
+            }
         }
 
         const auto* genome = storage_.get(handle.id);
@@ -170,7 +422,34 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                        0.0,
                        1.0);
         const double hunger_signal = 1.0 - energy_frac;
+        const auto* hydration = registry.try_get<HydrationComponent>(entity);
+        const double hydration_frac =
+            hydration != nullptr ? std::clamp(SafeDivide(hydration->water, std::max(1e-6, hydration->max_water), 1.0),
+                                              0.0,
+                                              1.0)
+                                 : 1.0;
+        const double thirst_signal = 1.0 - hydration_frac;
         const double speed_norm = SpeedMagnitudeNormalized(kinematics);
+        const auto* health = registry.try_get<HealthComponent>(entity);
+        const auto* reproduction = registry.try_get<ReproductionComponent>(entity);
+        const double health_frac =
+            health != nullptr
+                ? std::clamp(SafeDivide(health->health, std::max(1e-6, health->max_health), 1.0), 0.0, 1.0)
+                : 1.0;
+        const double reproduction_readiness =
+            reproduction != nullptr
+                ? std::clamp(SafeDivide(metabolism.energy, std::max(1e-6, reproduction->energy_threshold), 0.0),
+                             0.0,
+                             1.0)
+                : 0.0;
+        const double fatigue_norm = std::clamp(speed_norm * (0.35 + hunger_signal), 0.0, 1.0);
+        const double homeostatic_deviation =
+            std::clamp(0.45 * std::abs(0.70 - energy_frac) +
+                           0.25 * hunger_signal +
+                           0.20 * (1.0 - health_frac) +
+                           0.10 * fatigue_norm,
+                       0.0,
+                       1.0);
         const double slope = ComputeSlopeMagnitude(transform, terrain);
         const double soil_factor = SampleSoilNutrient(transform, soil);
         const double density = global_density;
@@ -186,20 +465,23 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         };
 
         const auto* perception_snap = perception.try_get(entity);
+        const bool perception_is_usable =
+            perception_snap != nullptr && perception_snap->meta.valid &&
+            perception_snap->meta.age_s <= timing_.max_perception_age_s;
         const std::size_t vision_feature_count =
-            perception_snap ? static_cast<std::size_t>(perception_snap->active_ray_count) * 3 : 0;
+            perception_is_usable ? static_cast<std::size_t>(perception_snap->active_ray_count) * 3 : 0;
         const double contact_count_norm =
-            perception_snap ? perception_snap->contact_count_norm : 0.0;
+            perception_is_usable ? perception_snap->contact_count_norm : 0.0;
         const Vec3 contact_normal =
-            perception_snap ? perception_snap->contact_normal_sum : Vec3{0.0, 0.0, 0.0};
+            perception_is_usable ? perception_snap->contact_normal_sum : Vec3{0.0, 0.0, 0.0};
         const double contact_force_norm =
-            perception_snap ? perception_snap->contact_force_norm : 0.0;
+            perception_is_usable ? perception_snap->contact_force_norm : 0.0;
         const double threat_signal =
-            perception_snap ? (perception_snap->threat_present ? 1.0 : 0.0) : 0.0;
+            perception_is_usable ? (perception_snap->threat_present ? 1.0 : 0.0) : 0.0;
         const double pursuit_distance_norm =
-            perception_snap ? perception_snap->pursuit_distance_norm : 0.0;
+            perception_is_usable ? perception_snap->pursuit_distance_norm : 0.0;
         const double pursuit_bearing =
-            perception_snap ? perception_snap->pursuit_bearing : 0.0;
+            perception_is_usable ? perception_snap->pursuit_bearing : 0.0;
 
         // Update threat memory when under attack
         if (memory != nullptr) {
@@ -213,15 +495,16 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
-        constexpr std::size_t kAggregateFeatureCount = 6;
-        constexpr std::size_t kMemoryFeatureCount = 3;
         const std::size_t required_sensor_count = kCoreProprioFeatureCount +
                                                   kContactFeatureCount +
                                                   kThreatFeatureCount +
                                                   kPursuitFeatureCount +
                                                   vision_feature_count +
                                                   kAggregateFeatureCount +
-                                                  kMemoryFeatureCount;
+                                                  kMemoryFeatureCount +
+                                                  kPatchMemoryFeatureCount +
+                                                  kEcoInformationalFeatureCount +
+                                                  kWaterEcologyFeatureCount;
         const std::size_t sensor_count = std::max<std::size_t>(static_cast<std::size_t>(brain.input_count),
                                                                 required_sensor_count);
         input_buffer_.assign(sensor_count, 0.0);
@@ -253,7 +536,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(pursuit_distance_norm);
         write_feature(pursuit_bearing);
 
-        if (perception_snap != nullptr) {
+        if (perception_is_usable) {
             const std::size_t active_vision = static_cast<std::size_t>(perception_snap->active_ray_count) * 3;
             for (std::size_t i = 0; i < active_vision; ++i) {
                 write_feature(perception_snap->vision_buffer[i]);
@@ -265,10 +548,121 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             write_feature(perception_snap->nearest_prey_bearing_rel);
             write_feature(perception_snap->nearest_prey_dist_norm);
             write_feature(perception_snap->prey_ray_fraction);
+            write_feature(perception_snap->nearest_easy_food_dist_norm);
+            write_feature(perception_snap->nearest_easy_food_bearing_rel);
+            write_feature(perception_snap->nearest_high_energy_food_dist_norm);
+            write_feature(perception_snap->nearest_high_energy_food_bearing_rel);
+            write_feature(perception_snap->nearest_toxic_food_dist_norm);
+            write_feature(perception_snap->nearest_toxic_food_bearing_rel);
+            write_feature(perception_snap->local_food_toxicity_mean);
+            write_feature(perception_snap->local_food_hardness_mean);
+            write_feature(perception_snap->local_food_energy_mean);
+            write_feature(perception_snap->local_competition_pressure);
+            write_feature(perception_snap->memory_local_traffic);
+            write_feature(perception_snap->memory_local_grazing);
+            write_feature(perception_snap->memory_local_danger);
+            write_feature(perception_snap->memory_local_corpse_nutrients);
+            write_feature(perception_snap->memory_grazing_contrast);
+            write_feature(perception_snap->memory_danger_contrast);
+            write_feature(perception_snap->memory_corpse_nutrients_contrast);
+            write_feature(perception_snap->memory_danger_gradient_magnitude);
+            write_feature(perception_snap->memory_corpse_nutrients_gradient_magnitude);
+            write_feature(perception_snap->memory_nearest_grazing_bearing_rel);
+            write_feature(perception_snap->memory_nearest_grazing_dist_norm);
+            write_feature(perception_snap->memory_nearest_danger_bearing_rel);
+            write_feature(perception_snap->memory_nearest_danger_dist_norm);
+            write_feature(perception_snap->memory_nearest_corpse_bearing_rel);
+            write_feature(perception_snap->memory_nearest_corpse_dist_norm);
         } else {
             // No perception: write neutral values
-            for (int i = 0; i < 6; ++i) write_feature(0.0);
+            for (std::size_t i = 0; i < kAggregateFeatureCount; ++i) write_feature(0.0);
+            for (int i = 0; i < 15; ++i) write_feature(0.0);
         }
+
+        write_feature(hydration_frac);
+        write_feature(thirst_signal);
+        write_feature(perception_is_usable ? perception_snap->local_water_zone_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->local_water_depth_norm : 0.0);
+        write_feature(perception_is_usable ? perception_snap->shore_distance_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->water_availability_norm : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_dist_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_confidence : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_shoreline_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_shoreline_dist_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->water_gradient_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->water_gradient_magnitude : 0.0);
+        write_feature(perception_is_usable ? perception_snap->terrain_slope_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->terrain_slope_magnitude : 0.0);
+
+        const auto* heading = registry.try_get<HeadingComponent>(entity);
+        const auto* patch_memory = registry.try_get<PatchMemoryComponent>(entity);
+        const PatchMemorySummary patch_summary =
+            SummarizePatchMemory(patch_memory,
+                                 transform,
+                                 heading,
+                                 context.tick_count(),
+                                 std::max(1.0, world.forage_radius()));
+        for (double feature : patch_summary.features) {
+            write_feature(feature);
+        }
+
+        const double safe_heading_count =
+            perception_is_usable
+                ? std::clamp(1.0 - 0.50 * perception_snap->memory_local_danger -
+                                 0.50 * perception_snap->threat_present,
+                             0.0,
+                             1.0)
+                : 0.5;
+        const double food_entropy =
+            perception_is_usable
+                ? std::clamp(0.5 * perception_snap->plant_ray_fraction +
+                                 0.5 * perception_snap->local_food_energy_mean,
+                             0.0,
+                             1.0)
+                : 0.0;
+        const double memory_gradient_diversity =
+            perception_is_usable
+                ? std::clamp(0.5 * perception_snap->memory_danger_gradient_magnitude +
+                                 0.5 * perception_snap->memory_corpse_nutrients_gradient_magnitude,
+                             0.0,
+                             1.0)
+                : 0.0;
+        const double empowerment_estimate =
+            std::clamp(0.35 * energy_frac +
+                           0.25 * safe_heading_count +
+                           0.20 * food_entropy +
+                           0.20 * (1.0 - patch_summary.best_distance_norm),
+                       0.0,
+                       1.0);
+        const double novelty_proxy =
+            std::clamp(1.0 - std::max({patch_summary.features[2],
+                                       patch_summary.features[4],
+                                       perception_is_usable ? perception_snap->memory_local_traffic : 0.0}),
+                       0.0,
+                       1.0);
+        const double information_gain_proxy =
+            std::clamp(0.45 * novelty_proxy +
+                           0.35 * memory_gradient_diversity +
+                           0.20 * std::abs(patch_summary.features[2] - patch_summary.features[4]),
+                       0.0,
+                       1.0);
+        const double ecological_depletion_cost =
+            perception_is_usable
+                ? std::clamp(0.60 * perception_snap->memory_local_grazing +
+                                 0.40 * std::max(0.0, perception_snap->memory_grazing_contrast),
+                             0.0,
+                             1.0)
+                : 0.0;
+
+        write_feature(empowerment_estimate);
+        write_feature(information_gain_proxy);
+        write_feature(novelty_proxy);
+        write_feature(homeostatic_deviation);
+        write_feature(ecological_depletion_cost);
+        write_feature(health_frac);
+        write_feature(fatigue_norm);
+        write_feature(reproduction_readiness);
 
         // Memory features (last feed bearing, time since feed, last threat bearing)
         if (memory != nullptr) {
@@ -341,6 +735,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
 
         module_buffer_.assign(output_count, 0.0);
 
+        bool used_genome_recurrent_core = false;
         if (modules_fb != nullptr && modules_fb->size() > 0) {
             for (std::size_t idx = 0; idx < modules_fb->size(); ++idx) {
                 const auto* module = modules_fb->Get(idx);
@@ -367,15 +762,30 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                         break;
                     }
                     case evolution::genome::BrainKind::NEAT:
-                    default: {
+                    {
                         if (const auto* neat = module->neat()) {
                             module_output_size = std::max<std::size_t>(1, neat->output_count());
                             module_buffer_.assign(module_output_size, 0.0);
                             auto& runtime =
-                                fetch_neat_runtime(handle.id, static_cast<std::uint32_t>(idx), *neat);
+                                fetch_neat_runtime(entity, handle.id, static_cast<std::uint32_t>(idx), *neat);
                             runtime.evaluate(std::span<const double>(input_buffer_),
                                              std::span<double>(module_buffer_));
                             evaluated = true;
+                        }
+                        break;
+                    }
+                    case evolution::genome::BrainKind::EvoRnn:
+                    default: {
+                        if (const auto* rnn = module->evornn()) {
+                            module_output_size = std::max<std::size_t>(1, rnn->output_count());
+                            module_buffer_.assign(module_output_size, 0.0);
+                            auto& runtime_memory = registry.get_or_emplace<BrainRuntimeMemoryComponent>(entity);
+                            EvaluateEvoRnn(*rnn,
+                                           std::span<const double>(input_buffer_),
+                                           runtime_memory,
+                                           std::span<double>(module_buffer_));
+                            evaluated = true;
+                            used_genome_recurrent_core = true;
                         }
                         break;
                     }
@@ -405,11 +815,21 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                     break;
                 }
                 case BrainComponent::Kind::NEAT:
-                default: {
+                {
                     const auto* neat = genome->neat();
                     if (neat != nullptr) {
-                        auto& runtime = fetch_neat_runtime(handle.id, 0, *neat);
+                        auto& runtime = fetch_neat_runtime(entity, handle.id, 0, *neat);
                         runtime.evaluate(std::span<const double>(input_buffer_), outputs);
+                    }
+                    break;
+                }
+                case BrainComponent::Kind::EvoRnn:
+                default: {
+                    const auto* rnn = genome->evornn();
+                    if (rnn != nullptr) {
+                        auto& runtime_memory = registry.get_or_emplace<BrainRuntimeMemoryComponent>(entity);
+                        EvaluateEvoRnn(*rnn, std::span<const double>(input_buffer_), runtime_memory, outputs);
+                        used_genome_recurrent_core = true;
                     }
                     break;
                 }
@@ -421,6 +841,17 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         bool jump = false;
         bool eat = false;
         bool attack = false;
+        double raw_impulse_x = 0.0;
+        double raw_impulse_z = 0.0;
+        LocomotionCommand raw_locomotion{};
+        LocomotionCommand final_locomotion{};
+        bool raw_eat = false;
+        bool raw_attack = false;
+        double foraging_scaffold_strength = 0.0;
+        double water_scaffold_strength = 0.0;
+        bool foraging_forced_eat = false;
+        bool has_option_event = false;
+        BrainOptionEventData option_event;
 
         if (!outputs.empty()) {
             impulse_x = std::clamp(SafeFinite(outputs[0]), -kImpulseClamp, kImpulseClamp);
@@ -437,8 +868,146 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         if (outputs.size() > 4) {
             attack = SafeFinite(outputs[4]) > 0.5;
         }
+        raw_impulse_x = impulse_x;
+        raw_impulse_z = impulse_z;
+        if (const auto* heading_for_command = registry.try_get<HeadingComponent>(entity)) {
+            raw_locomotion = CommandFromWorldImpulse(heading_for_command->forward, raw_impulse_x, raw_impulse_z);
+        }
+        raw_eat = eat;
+        raw_attack = attack;
 
-        if (enable_hardcoded_foraging_ && hunger_signal > 0.15 && plant_index != nullptr) {
+        double forage_option = outputs.size() > 5 ? Sigmoid(SafeFinite(outputs[5])) : 0.0;
+        double leave_option = outputs.size() > 6 ? Sigmoid(SafeFinite(outputs[6])) : 0.0;
+        double travel_option = outputs.size() > 7 ? Sigmoid(SafeFinite(outputs[7])) : 0.0;
+        double avoid_option = outputs.size() > 8 ? Sigmoid(SafeFinite(outputs[8])) : 0.0;
+        double explore_option = outputs.size() > 9 ? Sigmoid(SafeFinite(outputs[9])) : 0.0;
+        if (auto* runtime_memory = registry.try_get<BrainRuntimeMemoryComponent>(entity)) {
+            for (std::size_t i = 0; i < runtime_memory->hidden.size(); ++i) {
+                if (!used_genome_recurrent_core) {
+                    const double input_signal =
+                        input_buffer_.empty() ? 0.0 : input_buffer_[i % input_buffer_.size()];
+                    const double output_signal =
+                        outputs.empty() ? 0.0 : outputs[i % outputs.size()];
+                    const double candidate =
+                        std::tanh(0.55 * runtime_memory->hidden[i] + 0.30 * input_signal + 0.15 * output_signal);
+                    runtime_memory->hidden[i] =
+                        std::clamp(0.92 * runtime_memory->hidden[i] + 0.08 * candidate, -1.0, 1.0);
+                }
+            }
+            forage_option = std::clamp(forage_option + 0.06 * runtime_memory->hidden[0], 0.0, 1.0);
+            leave_option = std::clamp(leave_option + 0.08 * runtime_memory->hidden[1], 0.0, 1.0);
+            travel_option = std::clamp(travel_option + 0.08 * runtime_memory->hidden[2], 0.0, 1.0);
+            avoid_option = std::clamp(avoid_option + 0.08 * runtime_memory->hidden[3], 0.0, 1.0);
+            explore_option = std::clamp(explore_option + 0.06 * runtime_memory->hidden[4], 0.0, 1.0);
+        }
+
+        if (auto* option_state = registry.try_get<BrainOptionStateComponent>(entity)) {
+            const BrainOption old_option = option_state->current;
+            const double old_age_s = option_state->age_s;
+            option_state->forage_here = forage_option;
+            option_state->leave_patch = leave_option;
+            option_state->travel_to_memory = travel_option;
+            option_state->avoid_danger = avoid_option;
+            option_state->explore = explore_option;
+            option_state->age_s += brain.update_interval > 0.0 ? brain.update_interval : fixed_dt;
+
+            std::array<std::pair<BrainOption, double>, 5> candidates{{
+                {BrainOption::ForageHere, forage_option},
+                {BrainOption::LeavePatch, leave_option},
+                {BrainOption::TravelToMemory, travel_option},
+                {BrainOption::AvoidDanger, avoid_option},
+                {BrainOption::Explore, explore_option},
+            }};
+            auto best_it = std::max_element(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+                return a.second < b.second;
+            });
+            const bool old_enough = option_state->age_s >= 0.8;
+            const bool stale = option_state->age_s >= 6.4;
+            const double previous_strength = option_state->strength;
+            if (best_it != candidates.end() &&
+                (stale || (old_enough && best_it->second > option_state->strength + 0.08))) {
+                option_state->current = best_it->first;
+                option_state->strength = best_it->second;
+                option_state->age_s = 0.0;
+                if (old_option != option_state->current) {
+                    has_option_event = true;
+                    option_event.entity_id = static_cast<std::uint32_t>(entity);
+                    option_event.old_option = static_cast<std::uint8_t>(old_option);
+                    option_event.new_option = static_cast<std::uint8_t>(option_state->current);
+                    option_event.option_age_s = static_cast<float>(old_age_s);
+                    option_event.option_strength = static_cast<float>(option_state->strength);
+                    option_event.option_margin = static_cast<float>(best_it->second - previous_strength);
+                    option_event.patch_id =
+                        patch_memory != nullptr ? patch_memory->current_patch_id : PlantComponent::kNoPatch;
+                    option_event.energy_frac =
+                        static_cast<float>(metabolism.energy / std::max(1.0, metabolism.max_energy));
+                    option_event.hunger = static_cast<float>(hunger_signal);
+                    option_event.local_grazing =
+                        static_cast<float>(perception_is_usable ? perception_snap->memory_local_grazing : 0.0);
+                    option_event.local_danger =
+                        static_cast<float>(perception_is_usable ? perception_snap->memory_local_danger : 0.0);
+                    option_event.local_food_density =
+                        static_cast<float>(perception_is_usable ? perception_snap->local_food_energy_mean : 0.0);
+                    option_event.reason_code = stale ? 1U : 2U;
+                }
+            } else {
+                for (const auto& candidate : candidates) {
+                    if (candidate.first == option_state->current) {
+                        option_state->strength =
+                            std::clamp(0.85 * option_state->strength + 0.15 * candidate.second, 0.0, 1.0);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (heading != nullptr) {
+            if (patch_summary.best_patch_id != PlantComponent::kNoPatch && hunger_signal > 0.12) {
+                const double travel_strength = 0.22 * travel_option * hunger_signal *
+                                               (1.0 - 0.65 * patch_summary.best_distance_norm);
+                impulse_x = std::clamp(impulse_x + patch_summary.best_dir.x * travel_strength,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+                impulse_z = std::clamp(impulse_z + patch_summary.best_dir.z * travel_strength,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+            }
+            if (patch_memory != nullptr &&
+                patch_memory->current_patch_id != PlantComponent::kNoPatch &&
+                (patch_summary.features[5] > 0.18 || patch_summary.features[4] < 0.08)) {
+                const double leave_strength =
+                    0.20 * leave_option * std::max(hunger_signal, patch_summary.features[5]);
+                impulse_x = std::clamp(impulse_x - patch_summary.current_dir.x * leave_strength,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+                impulse_z = std::clamp(impulse_z - patch_summary.current_dir.z * leave_strength,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+            }
+            if (explore_option > 0.55) {
+                const double phase = static_cast<double>(
+                    (static_cast<std::uint32_t>(entity) * 747796405U +
+                     context.tick_count() * 2891336453U) & 0xFFFFU) *
+                                     (2.0 * M_PI / 65536.0);
+                const double lateral = std::sin(phase);
+                const Vec3 right{heading->forward.z, 0.0, -heading->forward.x};
+                const double explore_strength = 0.10 * explore_option * (0.35 + hunger_signal);
+                impulse_x = std::clamp(impulse_x + right.x * lateral * explore_strength,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+                impulse_z = std::clamp(impulse_z + right.z * lateral * explore_strength,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+            }
+            if (forage_option > 0.72 && hunger_signal > 0.18 &&
+                perception_is_usable && perception_snap->nearest_plant_dist_norm < 0.20) {
+                eat = true;
+            }
+        }
+
+        if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
+            foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
+            hunger_signal > 0.15 && plant_index != nullptr) {
             const auto* diet = registry.try_get<DietComponent>(entity);
             if (diet != nullptr && diet->type == DietType::Herbivore) {
                 entt::entity nearest_plant = entt::null;
@@ -464,45 +1033,357 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             const double inv_len = 1.0 / std::sqrt(len_sq);
                             const double target_x = delta.x * inv_len;
                             const double target_z = delta.z * inv_len;
-                            constexpr double kSteerBlend = 0.7;
+                            const double kSteerBlend =
+                                foraging_scaffold_ == ForagingScaffoldMode::SoftHint ? 0.28 : 0.7;
+                            foraging_scaffold_strength = kSteerBlend;
                             impulse_x = std::clamp(impulse_x * (1.0 - kSteerBlend) + target_x * kSteerBlend,
                                                    -kImpulseClamp,
                                                    kImpulseClamp);
                             impulse_z = std::clamp(impulse_z * (1.0 - kSteerBlend) + target_z * kSteerBlend,
                                                    -kImpulseClamp,
                                                    kImpulseClamp);
-                            eat = true;
+                            if (foraging_scaffold_ == ForagingScaffoldMode::FullOverride) {
+                                eat = true;
+                                foraging_forced_eat = true;
+                            }
                         }
                     }
                 }
             }
         }
 
+        if (water_scaffold_ != ForagingScaffoldMode::Off &&
+            water_scaffold_ != ForagingScaffoldMode::InputOnly &&
+            thirst_signal > 0.15 && perception_is_usable && heading != nullptr &&
+            perception_snap->nearest_drinkable_water_confidence > 0.0) {
+            const Vec3 toward_water =
+                HeadingRelativeDirection(heading->forward, perception_snap->nearest_drinkable_water_bearing_rel);
+            const double blend = water_scaffold_ == ForagingScaffoldMode::SoftHint ? 0.30 : 0.35;
+            const double distance_pressure = perception_snap->nearest_drinkable_water_dist_norm;
+            const double strength = blend * std::clamp(0.55 * thirst_signal + 0.45 * distance_pressure, 0.0, 1.0);
+            water_scaffold_strength = strength;
+            impulse_x = std::clamp(impulse_x * (1.0 - strength) + toward_water.x * strength,
+                                   -kImpulseClamp,
+                                   kImpulseClamp);
+            impulse_z = std::clamp(impulse_z * (1.0 - strength) + toward_water.z * strength,
+                                   -kImpulseClamp,
+                                   kImpulseClamp);
+        }
+
+        if (perception_is_usable) {
+            if (const auto* ecological_memory = world.ecological_memory();
+                ecological_memory != nullptr && ecological_memory->enabled()) {
+                const double influence =
+                    std::clamp(ecological_memory->config().behavior_influence, 0.0, 4.0);
+                const auto* heading = registry.try_get<HeadingComponent>(entity);
+                if (influence > 0.0 && heading != nullptr) {
+                    double danger_influence = influence;
+                    double corpse_influence = influence;
+                    double grazing_influence = influence;
+                    double memory_gradient_following = 1.0;
+                    double exploration_when_memory_flat = 1.0;
+                    if (ecological_memory->config().heritable_behavior_influence) {
+                        if (const auto* ecology = registry.try_get<EcologicalTraitComponent>(entity)) {
+                            danger_influence *= std::clamp(ecology->danger_memory_sensitivity, 0.10, 2.25);
+                            corpse_influence *= std::clamp(ecology->corpse_nutrient_attraction, 0.10, 2.25);
+                            grazing_influence *= std::clamp(ecology->grazing_memory_avoidance, 0.10, 2.25);
+                            memory_gradient_following =
+                                std::clamp(ecology->memory_gradient_following, 0.10, 2.25);
+                            exploration_when_memory_flat =
+                                std::clamp(ecology->exploration_when_memory_flat, 0.10, 2.25);
+                        }
+                    }
+                    const double danger_proximity = 1.0 - perception_snap->memory_nearest_danger_dist_norm;
+                    const double localized_danger =
+                        std::clamp(0.25 * perception_snap->memory_local_danger +
+                                       0.50 * std::max(0.0, perception_snap->memory_danger_contrast) +
+                                       0.25 * danger_proximity *
+                                           (0.5 + perception_snap->memory_danger_gradient_magnitude),
+                                   0.0,
+                                   1.0);
+                    const double danger_strength =
+                        danger_influence * memory_gradient_following * localized_danger;
+                    if (danger_strength > 1e-6) {
+                        const Vec3 toward_danger =
+                            HeadingRelativeDirection(heading->forward,
+                                                     perception_snap->memory_nearest_danger_bearing_rel);
+                        impulse_x = std::clamp(impulse_x - toward_danger.x * danger_strength,
+                                               -kImpulseClamp,
+                                               kImpulseClamp);
+                        impulse_z = std::clamp(impulse_z - toward_danger.z * danger_strength,
+                                               -kImpulseClamp,
+                                               kImpulseClamp);
+                    }
+
+                    const auto* diet = registry.try_get<DietComponent>(entity);
+                    if (diet != nullptr && diet->type == DietType::Herbivore && hunger_signal > 0.15) {
+                        const double grazing_proximity =
+                            1.0 - perception_snap->memory_nearest_grazing_dist_norm;
+                        const double depleted_patch_signal =
+                            std::clamp(0.35 * perception_snap->memory_local_grazing +
+                                           0.45 * std::max(0.0, perception_snap->memory_grazing_contrast) +
+                                           0.20 * grazing_proximity,
+                                       0.0,
+                                       1.0);
+                        const double grazing_strength =
+                            0.55 * grazing_influence * memory_gradient_following *
+                            hunger_signal * depleted_patch_signal;
+                        if (grazing_strength > 1e-6) {
+                            const Vec3 toward_grazed =
+                                HeadingRelativeDirection(heading->forward,
+                                                         perception_snap->memory_nearest_grazing_bearing_rel);
+                            impulse_x = std::clamp(impulse_x - toward_grazed.x * grazing_strength,
+                                                   -kImpulseClamp,
+                                                   kImpulseClamp);
+                            impulse_z = std::clamp(impulse_z - toward_grazed.z * grazing_strength,
+                                                   -kImpulseClamp,
+                                                   kImpulseClamp);
+                        }
+                        const double corpse_proximity =
+                            1.0 - perception_snap->memory_nearest_corpse_dist_norm;
+                        const double localized_corpse =
+                            std::clamp(0.25 * perception_snap->memory_local_corpse_nutrients +
+                                           0.50 * std::max(0.0, perception_snap->memory_corpse_nutrients_contrast) +
+                                           0.25 * corpse_proximity *
+                                               (0.5 + perception_snap->memory_corpse_nutrients_gradient_magnitude),
+                                       0.0,
+                                       1.0);
+                        const double corpse_strength =
+                            0.45 * corpse_influence * memory_gradient_following *
+                            hunger_signal * localized_corpse;
+                        if (corpse_strength > 1e-6) {
+                            const Vec3 toward_corpse =
+                                HeadingRelativeDirection(heading->forward,
+                                                         perception_snap->memory_nearest_corpse_bearing_rel);
+                            impulse_x = std::clamp(impulse_x + toward_corpse.x * corpse_strength,
+                                                   -kImpulseClamp,
+                                                   kImpulseClamp);
+                            impulse_z = std::clamp(impulse_z + toward_corpse.z * corpse_strength,
+                                                   -kImpulseClamp,
+                                                   kImpulseClamp);
+                        }
+
+                        const double memory_activity =
+                            std::max({perception_snap->memory_local_traffic,
+                                      perception_snap->memory_local_grazing,
+                                      perception_snap->memory_local_danger,
+                                      perception_snap->memory_local_corpse_nutrients});
+                        if (memory_activity < 0.04 && hunger_signal > 0.35) {
+                            const double explore_strength =
+                                0.08 * influence * exploration_when_memory_flat * hunger_signal;
+                            const double lateral = std::sin(static_cast<double>(
+                                (static_cast<std::uint32_t>(entity) * 1103515245U +
+                                 context.tick_count() * 2654435761U) & 0xFFFFU) *
+                                                           (2.0 * M_PI / 65536.0));
+                            const Vec3 right{heading->forward.z, 0.0, -heading->forward.x};
+                            impulse_x = std::clamp(impulse_x + right.x * lateral * explore_strength,
+                                                   -kImpulseClamp,
+                                                   kImpulseClamp);
+                            impulse_z = std::clamp(impulse_z + right.z * lateral * explore_strength,
+                                                   -kImpulseClamp,
+                                                   kImpulseClamp);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (const auto* heading_for_command = registry.try_get<HeadingComponent>(entity)) {
+            final_locomotion = CommandFromWorldImpulse(heading_for_command->forward, impulse_x, impulse_z);
+        }
+
         auto& decision = decisions.get_or_create(entity);
         decision.impulse_x = impulse_x;
         decision.impulse_z = impulse_z;
+        decision.turn = final_locomotion.turn;
+        decision.throttle = final_locomotion.throttle;
+        decision.brake = final_locomotion.brake;
+        decision.strafe = final_locomotion.strafe;
+        decision.desired_speed = final_locomotion.desired_speed;
         decision.jump = jump;
         decision.eat = eat;
         decision.attack = attack;
         decision.fresh_this_tick = true;
+        decision.valid = true;
+        decision.last_update_tick = context.tick_count();
+        decision.age_s = 0.0;
+        decision.meta.valid = true;
+        decision.meta.fresh_this_tick = true;
+        decision.meta.last_update_tick = context.tick_count();
+        decision.meta.age_s = 0.0;
 
         if (auto* debug_actuation = registry.try_get<ActuationComponent>(entity)) {
             debug_actuation->impulse_x = impulse_x;
             debug_actuation->impulse_z = impulse_z;
+            debug_actuation->turn = final_locomotion.turn;
+            debug_actuation->throttle = final_locomotion.throttle;
+            debug_actuation->brake = final_locomotion.brake;
+            debug_actuation->strafe = final_locomotion.strafe;
+            debug_actuation->desired_speed = final_locomotion.desired_speed;
             debug_actuation->jump = jump;
             debug_actuation->eat = eat;
             debug_actuation->attack = attack;
             debug_actuation->update_skip = 0;
         }
 
+        BrainPredictionSampleData prediction_sample;
+        bool has_prediction_sample = false;
+        double hidden_state_norm = 0.0;
+        double hidden_state_hash0 = 0.0;
+        double hidden_state_hash1 = 0.0;
+        if (const auto* runtime_memory = registry.try_get<BrainRuntimeMemoryComponent>(entity)) {
+            double hidden_sq = 0.0;
+            std::size_t hidden_index = 0;
+            for (const double value : runtime_memory->hidden) {
+                hidden_sq += value * value;
+                const double w0 = static_cast<double>((hidden_index * 37U + 17U) % 29U) / 14.0 - 1.0;
+                const double w1 = static_cast<double>((hidden_index * 53U + 11U) % 31U) / 15.0 - 1.0;
+                hidden_state_hash0 += value * w0;
+                hidden_state_hash1 += value * w1;
+                ++hidden_index;
+            }
+            hidden_state_norm = std::sqrt(hidden_sq / static_cast<double>(runtime_memory->hidden.size()));
+            hidden_state_hash0 = std::clamp(hidden_state_hash0 / 4.0, -1.0, 1.0);
+            hidden_state_hash1 = std::clamp(hidden_state_hash1 / 4.0, -1.0, 1.0);
+        }
+        const double local_plant_density =
+            perception_is_usable ? std::clamp(perception_snap->local_food_energy_mean, 0.0, 1.0) : 0.0;
+        const double current_patch_value =
+            std::clamp(0.65 * patch_summary.features[4] + 0.35 * local_plant_density, 0.0, 1.0);
+        if (auto* prediction_memory = registry.try_get<BrainPredictionMemoryComponent>(entity)) {
+            if (prediction_memory->has_pending && prediction_memory->due_tick <= context.tick_count()) {
+                const double actual_energy = energy_frac;
+                const double actual_food_gain =
+                    std::clamp(SafeDivide(metabolism.energy - prediction_memory->baseline_energy,
+                                          std::max(1.0, metabolism.max_energy),
+                                          0.0),
+                               0.0,
+                               1.0);
+                const double actual_hazard =
+                    std::clamp(prediction_memory->baseline_damage - health_frac, 0.0, 1.0);
+                const double actual_patch_value = current_patch_value;
+                const double actual_local_plant_density = local_plant_density;
+                const double actual_alive = 1.0;
+                const std::array<std::pair<double, double>, 6> pairs{{
+                    {prediction_memory->predicted_food_gain, actual_food_gain},
+                    {prediction_memory->predicted_hazard, actual_hazard},
+                    {prediction_memory->predicted_energy, actual_energy},
+                    {prediction_memory->predicted_patch_value, actual_patch_value},
+                    {prediction_memory->predicted_local_plant_density, actual_local_plant_density},
+                    {prediction_memory->predicted_alive, actual_alive},
+                }};
+                double abs_error = 0.0;
+                double squared_error = 0.0;
+                for (const auto& [predicted, actual] : pairs) {
+                    const double delta = predicted - actual;
+                    abs_error += std::abs(delta);
+                    squared_error += delta * delta;
+                }
+
+                prediction_sample.entity_id = static_cast<std::uint32_t>(entity);
+                prediction_sample.genome_id = handle.id;
+                prediction_sample.patch_id =
+                    patch_memory != nullptr ? patch_memory->current_patch_id : PlantComponent::kNoPatch;
+                prediction_sample.energy_frac = static_cast<float>(energy_frac);
+                prediction_sample.hunger = static_cast<float>(hunger_signal);
+                prediction_sample.hidden_state_norm = static_cast<float>(hidden_state_norm);
+                prediction_sample.hidden_state_hash0 = static_cast<float>(hidden_state_hash0);
+                prediction_sample.hidden_state_hash1 = static_cast<float>(hidden_state_hash1);
+                prediction_sample.pred_food_gain_32 = static_cast<float>(prediction_memory->predicted_food_gain);
+                prediction_sample.actual_food_gain_32 = static_cast<float>(actual_food_gain);
+                prediction_sample.pred_hazard_32 = static_cast<float>(prediction_memory->predicted_hazard);
+                prediction_sample.actual_hazard_32 = static_cast<float>(actual_hazard);
+                prediction_sample.pred_energy_32 = static_cast<float>(prediction_memory->predicted_energy);
+                prediction_sample.actual_energy_32 = static_cast<float>(actual_energy);
+                prediction_sample.pred_patch_value_256 =
+                    static_cast<float>(prediction_memory->predicted_patch_value);
+                prediction_sample.actual_patch_value_256 = static_cast<float>(actual_patch_value);
+                prediction_sample.pred_local_plant_density_256 =
+                    static_cast<float>(prediction_memory->predicted_local_plant_density);
+                prediction_sample.actual_local_plant_density_256 = static_cast<float>(actual_local_plant_density);
+                prediction_sample.pred_alive_256 = static_cast<float>(prediction_memory->predicted_alive);
+                prediction_sample.actual_alive_256 = static_cast<float>(actual_alive);
+                prediction_sample.abs_error_sum = static_cast<float>(abs_error);
+                prediction_sample.squared_error_sum = static_cast<float>(squared_error);
+                prediction_sample.empowerment_estimate = static_cast<float>(empowerment_estimate);
+                prediction_sample.information_gain_proxy = static_cast<float>(information_gain_proxy);
+                prediction_sample.homeostatic_deviation = static_cast<float>(homeostatic_deviation);
+                has_prediction_sample = true;
+            }
+
+            if (!prediction_memory->has_pending || prediction_memory->due_tick <= context.tick_count()) {
+                prediction_memory->has_pending = true;
+                prediction_memory->predicted_tick = context.tick_count();
+                prediction_memory->due_tick = context.tick_count() + 32U;
+                prediction_memory->predicted_food_gain =
+                    outputs.size() > 10 ? Sigmoid(SafeFinite(outputs[10])) : std::clamp(0.5 * hunger_signal, 0.0, 1.0);
+                prediction_memory->predicted_hazard =
+                    outputs.size() > 11 ? Sigmoid(SafeFinite(outputs[11])) : std::clamp(threat_signal, 0.0, 1.0);
+                prediction_memory->predicted_energy =
+                    outputs.size() > 12 ? Sigmoid(SafeFinite(outputs[12])) : energy_frac;
+                prediction_memory->predicted_patch_value =
+                    outputs.size() > 13 ? Sigmoid(SafeFinite(outputs[13])) : current_patch_value;
+                prediction_memory->predicted_local_plant_density =
+                    outputs.size() > 14 ? Sigmoid(SafeFinite(outputs[14])) : local_plant_density;
+                prediction_memory->predicted_alive =
+                    outputs.size() > 15 ? Sigmoid(SafeFinite(outputs[15])) : 1.0;
+                prediction_memory->baseline_energy = metabolism.energy;
+                prediction_memory->baseline_damage = health_frac;
+                prediction_memory->baseline_patch_value = current_patch_value;
+                prediction_memory->baseline_local_plant_density = local_plant_density;
+            }
+        }
+
         if (auto* telemetry = world.telemetry_system(); telemetry != nullptr) {
+            if (has_prediction_sample) {
+                if (const auto* species_index = world.species_index_system(); species_index != nullptr) {
+                    prediction_sample.species_id = species_index->get_species(handle.id);
+                }
+                telemetry->emit_brain_prediction_sample(context.simulation_time(), prediction_sample);
+            }
+
             BrainOutputData bd;
             bd.entity_id = static_cast<std::uint32_t>(entity);
+            bd.raw_impulse_x = static_cast<float>(raw_impulse_x);
+            bd.raw_impulse_z = static_cast<float>(raw_impulse_z);
             bd.impulse_x = static_cast<float>(impulse_x);
             bd.impulse_z = static_cast<float>(impulse_z);
+            bd.raw_turn = static_cast<float>(raw_locomotion.turn);
+            bd.raw_throttle = static_cast<float>(raw_locomotion.throttle);
+            bd.raw_brake = static_cast<float>(raw_locomotion.brake);
+            bd.raw_strafe = static_cast<float>(raw_locomotion.strafe);
+            bd.final_turn = static_cast<float>(final_locomotion.turn);
+            bd.final_throttle = static_cast<float>(final_locomotion.throttle);
+            bd.final_brake = static_cast<float>(final_locomotion.brake);
+            bd.final_strafe = static_cast<float>(final_locomotion.strafe);
+            bd.desired_speed = static_cast<float>(final_locomotion.desired_speed);
             bd.jump = jump;
+            bd.raw_eat = raw_eat;
             bd.eat = eat;
+            bd.raw_attack = raw_attack;
             bd.attack = attack;
+            bd.forage_option = static_cast<float>(forage_option);
+            bd.leave_patch_option = static_cast<float>(leave_option);
+            bd.travel_to_memory_option = static_cast<float>(travel_option);
+            bd.avoid_danger_option = static_cast<float>(avoid_option);
+            bd.explore_option = static_cast<float>(explore_option);
+            if (const auto* option_state = registry.try_get<BrainOptionStateComponent>(entity)) {
+                bd.current_option = static_cast<std::uint8_t>(option_state->current);
+                bd.option_age_s = static_cast<float>(option_state->age_s);
+                bd.option_strength = static_cast<float>(option_state->strength);
+            }
+            bd.foraging_scaffold_strength = static_cast<float>(foraging_scaffold_strength);
+            bd.foraging_forced_eat = foraging_forced_eat;
+            bd.water_scaffold_strength = static_cast<float>(water_scaffold_strength);
+            bd.current_patch_id = patch_memory != nullptr ? patch_memory->current_patch_id : PlantComponent::kNoPatch;
+            bd.best_patch_id = patch_summary.best_patch_id;
+            bd.best_patch_score = static_cast<float>(patch_summary.best_score);
+            bd.water_bearing_rel =
+                static_cast<float>(perception_is_usable ? perception_snap->nearest_drinkable_water_bearing_rel : 0.0);
+            bd.water_dist_norm =
+                static_cast<float>(perception_is_usable ? perception_snap->nearest_drinkable_water_dist_norm : 1.0);
+            bd.water_confidence =
+                static_cast<float>(perception_is_usable ? perception_snap->nearest_drinkable_water_confidence : 0.0);
             bd.hunger = static_cast<float>(hunger_signal);
             bd.energy_frac = static_cast<float>(metabolism.energy / std::max(1.0, metabolism.max_energy));
             bd.speed = static_cast<float>(std::sqrt(kinematics.linear_velocity.x * kinematics.linear_velocity.x +
@@ -513,10 +1394,15 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                     bd.species_id = species_index->get_species(g->id);
                 }
             }
+            if (has_option_event) {
+                option_event.genome_id = bd.genome_id;
+                option_event.species_id = bd.species_id;
+                telemetry->emit_brain_option_event(context.simulation_time(), option_event);
+            }
             telemetry->emit_brain_output(context.simulation_time(), bd);
         }
 
-        brain.accumulator = std::fmod(brain.accumulator, brain.update_interval);
+        brain.accumulator = bucket_cadence_enabled ? 0.0 : std::fmod(brain.accumulator, brain.update_interval);
     }
 }
 
@@ -525,10 +1411,25 @@ std::span<double> BrainInferenceSystem::ensure_output_buffer(std::size_t count) 
     return std::span<double>(output_buffer_);
 }
 
-genetics::BrainNeat& BrainInferenceSystem::fetch_neat_runtime(genetics::GenomeId id,
+std::size_t BrainInferenceSystem::NeatRuntimeKeyHash::operator()(const NeatRuntimeKey& key) const noexcept {
+    std::size_t seed = static_cast<std::size_t>(static_cast<std::uint32_t>(key.entity));
+    auto mix = [&seed](std::size_t value) noexcept {
+        seed ^= value + 0x9E3779B97F4A7C15ULL + (seed << 6U) + (seed >> 2U);
+    };
+    mix(static_cast<std::size_t>(key.genome_id));
+    mix(static_cast<std::size_t>(key.module_index));
+    return seed;
+}
+
+genetics::BrainNeat& BrainInferenceSystem::fetch_neat_runtime(entt::entity entity,
+                                                              genetics::GenomeId id,
                                                               std::uint32_t module_index,
                                                               const evolution::genome::NEAT& neat) {
-    const NeatKey key = MakeNeatKey(id, module_index);
+    const NeatRuntimeKey key{
+        .entity = entity,
+        .genome_id = id,
+        .module_index = module_index,
+    };
     auto it = neat_runtimes_.find(key);
     if (it != neat_runtimes_.end()) {
         return it->second;

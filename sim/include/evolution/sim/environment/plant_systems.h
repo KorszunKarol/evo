@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/scenario.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {
@@ -14,6 +15,7 @@ namespace evolution::sim {
 class PlantGrowthSystem final : public ISystem {
 public:
     explicit PlantGrowthSystem(double nutrient_to_energy = 1.0) noexcept;
+    PlantGrowthSystem(double nutrient_to_energy, PlantWaterEcologyConfig water_config) noexcept;
 
     void tick(SimulationContext& context) override;
 
@@ -24,6 +26,7 @@ public:
 private:
     static constexpr std::string_view name_ = "plant_growth";
     double nutrient_to_energy_{1.0};
+    PlantWaterEcologyConfig water_config_{};
 };
 
 /**

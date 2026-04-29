@@ -16,7 +16,9 @@ public:
     };
 
     explicit DerivedStateRefreshSystem(Mode mode = Mode::SpatialOnly,
-                                       PopulationConfig population_config = {}) noexcept;
+                                       PopulationConfig population_config = {},
+                                       std::uint32_t vision_interval_ticks = 1,
+                                       std::uint32_t brain_interval_ticks = 1) noexcept;
 
     void tick(SimulationContext& context) override;
 
@@ -27,6 +29,8 @@ private:
 
     Mode mode_{Mode::SpatialOnly};
     PopulationConfig population_config_{};
+    std::uint32_t vision_interval_ticks_{1};
+    std::uint32_t brain_interval_ticks_{1};
 };
 
 }  // namespace evolution::sim
