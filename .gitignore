@@ -193,6 +193,10 @@ trace.tracy
 # Generated documentation bundles
 documentation/documentation_bundle.md
 
+# Godot local/editor state and downloaded binaries
+game/.godot/
+tools/godot/Godot_*
+
 # AI planning scratch space
 .codex
 .sisyphus/

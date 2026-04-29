@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$BuildDir = 'build-win',
-    [string[]]$Targets = @('sim_app', 'render_client', 'sim_tests'),
+    [string[]]$Targets = @('sim_app', 'evolution_sim_gdextension', 'sim_tests'),
     [ValidateSet('Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel')]
     [string]$Configuration = 'RelWithDebInfo'
 )
@@ -69,8 +69,8 @@ function Stop-TargetProcesses {
     $processNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($target in $Targets) {
         switch ($target) {
-            'render_client' { [void]$processNames.Add('render_client') }
             'sim_app' { [void]$processNames.Add('sim_app') }
+            'evolution_sim_gdextension' { [void]$processNames.Add('evolution_sim') }
             default { }
         }
     }
