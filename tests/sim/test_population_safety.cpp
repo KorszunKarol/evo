@@ -125,6 +125,38 @@ TEST(PopulationSafety, AdaptiveTargetRaisesRescueEligibilityAboveBareMinimum) {
     EXPECT_GE(counters.births_total, config.rescue_batch_size);
 }
 
+TEST(PopulationSafety, ZeroBatchRescueIsNoOp) {
+    PopulationSafetyFixture fixture;
+    fixture.Initialize();
+
+    auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+
+    PopulationConfig config{};
+    config.min_viable_population = 5;
+    config.extinction_grace_ticks = 1;
+    config.rescue_batch_size = 0;
+    config.hard_cap = 200;
+    config.target_cap = 150;
+
+    PopulationSystem system(fixture.storage(), config, 1357);
+    FrameCommandBuffer commands;
+
+    SimulationContext ctx(registry,
+                          1.0 / 60.0,
+                          0.0,
+                          0,
+                          FramePhase::ResolvePopulationControl,
+                          &commands,
+                          &world);
+    system.tick(ctx);
+    commands.apply(registry);
+
+    const auto& counters = *world.population_event_counters();
+    EXPECT_EQ(counters.rescues_total, 0u);
+    EXPECT_EQ(counters.births_total, 0u);
+}
+
 TEST(PopulationSafety, OverpopulationCullRemovesLowestFitnessFirst) {
     PopulationSafetyFixture fixture;
     fixture.Initialize();

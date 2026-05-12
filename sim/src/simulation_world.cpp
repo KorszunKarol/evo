@@ -6,6 +6,7 @@
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
@@ -62,6 +63,10 @@ void SimulationWorld::set_evolution_tuning(std::unique_ptr<EvolutionTuning> evol
 
 void SimulationWorld::set_ecological_memory(std::unique_ptr<EcologicalMemoryField> ecological_memory) noexcept {
     ecological_memory_ = std::move(ecological_memory);
+}
+
+void SimulationWorld::set_eco_patch_grid(std::unique_ptr<EcoPatchGrid> eco_patch_grid) noexcept {
+    eco_patch_grid_ = std::move(eco_patch_grid);
 }
 
 double SimulationWorld::forage_radius() const noexcept {
@@ -251,6 +256,14 @@ EcologicalMemoryField* SimulationWorld::ecological_memory() noexcept {
 
 const EcologicalMemoryField* SimulationWorld::ecological_memory() const noexcept {
     return ecological_memory_.get();
+}
+
+EcoPatchGrid* SimulationWorld::eco_patch_grid() noexcept {
+    return eco_patch_grid_.get();
+}
+
+const EcoPatchGrid* SimulationWorld::eco_patch_grid() const noexcept {
+    return eco_patch_grid_.get();
 }
 
 void SimulationWorld::ensure_lineage_registry() {

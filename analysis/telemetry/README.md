@@ -35,6 +35,25 @@ Artifacts:
 - `output/reports/latest/anomalies.csv`
 - `output/reports/latest/charts/**/*.png`
 
+## Patch ecology report
+
+Analyze patch-succession telemetry, including `patch_snapshots`,
+`patch_events`, feeding/birth patch payloads, and patch-system timings:
+
+```bash
+PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry patch-ecology-report \
+  --telemetry-dir output/telemetry/patch_mosaic_validation \
+  --run-id patch_mosaic_validation \
+  --out-json output/telemetry/patch_mosaic_validation/patch_ecology.json \
+  --out-md output/telemetry/patch_mosaic_validation/patch_ecology.md
+```
+
+Run the targeted headless QA campaign:
+
+```bash
+./tools/qa/run_quality_loop.sh --profile patch_ecology_validation
+```
+
 ## Invariant checks
 
 Validate one run:

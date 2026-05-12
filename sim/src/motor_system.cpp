@@ -68,6 +68,15 @@ EstimateOnGround(const TransformComponent &transform) noexcept {
   return std::clamp(dot_xz(target, move_dir), -1.0, 1.0);
 }
 
+[[nodiscard]] double signed_turn_to_direction(const Vec3 &forward,
+                                              const Vec3 &target_dir) noexcept {
+  const Vec3 f = normalize_xz(forward);
+  const Vec3 t = normalize_xz(target_dir, f);
+  const double cross = f.x * t.z - f.z * t.x;
+  const double dot = std::clamp(dot_xz(f, t), -1.0, 1.0);
+  return std::clamp(std::atan2(cross, dot) / kPi, -1.0, 1.0);
+}
+
 struct MotorWorkItem {
   entt::entity entity{entt::null};
   TransformComponent transform{};
@@ -138,7 +147,8 @@ void warm_motor_component_pools(entt::registry &registry) {
 compute_motor_item(entt::registry &registry, const SimulationWorld &world,
                    const MotorWorkItem &item, double fixed_dt,
                    double impulse_scale, double jump_impulse,
-                   double brain_blend, MovementModel movement_model) {
+                   double brain_blend, MovementModel movement_model,
+                   double predation_pursuit_blend) {
   MotorWorkResult result{
       .entity = item.entity,
       .force_delta = Vec3{0.0, 0.0, 0.0},
@@ -262,6 +272,54 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     const LocomotionTraitsComponent locomotion =
         item.has_locomotion_traits ? item.locomotion_traits
                                    : LocomotionTraitsComponent{};
+
+    const double pursuit_blend = std::clamp(predation_pursuit_blend, 0.0, 1.0);
+    if (pursuit_blend > 0.0 && item.has_diet && item.diet.type == DietType::Carnivore &&
+        item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
+        item.has_pursuit && item.has_combat &&
+        item.pursuit.target_entity != entt::null &&
+        registry.valid(item.pursuit.target_entity)) {
+      if (const auto *target_transform =
+              registry.try_get<TransformComponent>(item.pursuit.target_entity)) {
+        const Vec3 delta = target_transform->position - item.transform.position;
+        const double len_sq = planar_length_sq(delta);
+        const double len = std::sqrt(std::max(0.0, len_sq));
+        const double attack_dist = std::max(0.1, item.combat.attack_reach);
+        want_attack = true;
+        if (len <= attack_dist) {
+          throttle *= (1.0 - pursuit_blend);
+          desired_speed *= (1.0 - pursuit_blend);
+          brake = std::clamp(brake + pursuit_blend, 0.0, 1.0);
+        } else if (len_sq > 1e-9) {
+          const Vec3 toward_prey = normalize_xz(delta);
+          const double prey_turn = signed_turn_to_direction(heading.forward, toward_prey);
+          turn = std::clamp(turn * (1.0 - pursuit_blend) + prey_turn * pursuit_blend,
+                            -1.0,
+                            1.0);
+          throttle = std::clamp(throttle * (1.0 - pursuit_blend) + pursuit_blend,
+                                0.0,
+                                1.0);
+          desired_speed = std::clamp(desired_speed * (1.0 - pursuit_blend) + pursuit_blend,
+                                     0.0,
+                                     1.0);
+          brake *= (1.0 - pursuit_blend);
+          strafe = std::clamp(strafe * (1.0 - pursuit_blend) + prey_turn * pursuit_blend * 0.35,
+                              -1.0,
+                              1.0);
+        }
+      }
+    }
+
+    if (want_eat && item.has_diet && item.diet.type == DietType::Herbivore &&
+        item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
+        item.has_perception && item.perception.reachable_food_confidence > 0.05) {
+      const double graze_brace =
+          std::clamp(0.25 + 0.70 * item.perception.reachable_food_confidence, 0.0, 0.92);
+      throttle *= (1.0 - 0.80 * graze_brace);
+      strafe *= (1.0 - 0.45 * graze_brace);
+      desired_speed *= (1.0 - 0.86 * graze_brace);
+      brake = std::clamp(std::max(brake, 0.20 + 0.65 * graze_brace), 0.0, 1.0);
+    }
 
     turn = std::clamp(turn, -1.0, 1.0);
     throttle = clamp01(throttle);
@@ -450,10 +508,12 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
 
 MotorSystem::MotorSystem(double impulse_scale, double jump_impulse,
                          double brain_blend,
-                         MovementModel movement_model) noexcept
+                         MovementModel movement_model,
+                         double predation_pursuit_blend) noexcept
     : impulse_scale_(impulse_scale), jump_impulse_(jump_impulse),
       brain_blend_(std::clamp(brain_blend, 0.0, 1.0)),
-      movement_model_(movement_model) {}
+      movement_model_(movement_model),
+      predation_pursuit_blend_(std::clamp(predation_pursuit_blend, 0.0, 1.0)) {}
 
 void MotorSystem::tick(SimulationContext &context) {
   auto &registry = context.registry();
@@ -545,7 +605,7 @@ void MotorSystem::tick(SimulationContext &context) {
   auto compute = [&](std::size_t i) {
     results[i] = compute_motor_item(
         registry, world, items[i], context.fixed_dt(), impulse_scale_,
-        jump_impulse_, brain_blend_, movement_model_);
+        jump_impulse_, brain_blend_, movement_model_, predation_pursuit_blend_);
   };
 
   JobSystem *jobs = context.jobs();
@@ -572,6 +632,11 @@ void MotorSystem::tick(SimulationContext &context) {
     kinematics->linear_velocity = result.linear_velocity;
     kinematics->accumulated_force += result.force_delta;
     metabolism->energy = result.energy;
+    if (auto *ledger =
+            registry.try_get<EcologicalFitnessLedgerComponent>(result.entity)) {
+      ledger->movement_cost += std::max(0.0, static_cast<double>(
+                                                 result.actuation.movement_cost));
+    }
 
     if (result.apply_heading) {
       registry.emplace_or_replace<HeadingComponent>(result.entity,

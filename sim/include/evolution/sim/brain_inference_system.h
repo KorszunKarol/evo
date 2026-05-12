@@ -64,7 +64,8 @@ public:
     BrainInferenceSystem(genetics::GenomeStorage& storage,
                          ForagingScaffoldMode foraging_scaffold,
                          Timing timing,
-                         ForagingScaffoldMode water_scaffold = ForagingScaffoldMode::Off) noexcept;
+                         ForagingScaffoldMode water_scaffold = ForagingScaffoldMode::Off,
+                         bool egocentric_locomotion_outputs = false) noexcept;
 
     BrainInferenceSystem(genetics::GenomeStorage& storage,
                          ForagingScaffoldMode foraging_scaffold) noexcept;
@@ -116,6 +117,7 @@ private:
     genetics::GenomeStorage& storage_;
     ForagingScaffoldMode foraging_scaffold_{ForagingScaffoldMode::FullOverride};
     ForagingScaffoldMode water_scaffold_{ForagingScaffoldMode::Off};
+    bool egocentric_locomotion_outputs_{false};
     Timing timing_{};
     std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};
     std::vector<double> input_buffer_{};

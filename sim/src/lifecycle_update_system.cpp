@@ -44,6 +44,11 @@ void ApplyLifeStage(const evolution::genome::LifeStage& stage,
         metabolism.max_energy = std::max(1.0, lifecycle.base_max_energy * lifecycle.energy_scale);
         metabolism.energy = std::clamp(ratio * metabolism.max_energy, 0.0, metabolism.max_energy);
     }
+    if (lifecycle.base_basal_rate > 0.0) {
+        const double stage_metabolic_scale =
+            std::clamp(lifecycle.energy_scale * lifecycle.size_scale, 0.35, 1.25);
+        metabolism.basal_rate = std::max(0.01, lifecycle.base_basal_rate * stage_metabolic_scale);
+    }
 }
 
 }  // namespace
@@ -80,6 +85,9 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
                 : 1;
 
         // Biological aging proceeds every tick, independent of brain update cadence.
+        if (lifecycle.base_basal_rate <= 0.0) {
+            lifecycle.base_basal_rate = metabolism.basal_rate;
+        }
         lifecycle.age += dt;
         const auto* life_stages = genome->life_stages();
         if (life_stages != nullptr && life_stages->size() > 0) {

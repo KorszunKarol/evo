@@ -10,6 +10,7 @@
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/temporal_bucketer.h"
 
 namespace evolution::sim {
@@ -143,7 +144,8 @@ struct VisionWorkResult {
     const PlantSpatialIndex *plant_index,
     const CreatureSpatialIndex *creature_index, const Terrain *terrain,
     const WaterMap *water_map, const PlantSpeciesRegistry *species_registry,
-    const EcologicalMemoryField *ecological_memory, std::size_t tick_count) {
+    const EcologicalMemoryField *ecological_memory,
+    bool enable_food_payoff_sensors, std::size_t tick_count) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -193,6 +195,14 @@ struct VisionWorkResult {
   snap.local_food_hardness_mean = 0.0;
   snap.local_food_energy_mean = 0.0;
   snap.local_competition_pressure = 0.0;
+  snap.food_payoff_bearing_rel = 0.0;
+  snap.food_payoff_strength = 0.0;
+  snap.nearest_positive_food_dist_norm = 1.0;
+  snap.positive_food_confidence = 0.0;
+  snap.reachable_food_bearing_rel = 0.0;
+  snap.reachable_food_strength = 0.0;
+  snap.reachable_food_dist_norm = 1.0;
+  snap.reachable_food_confidence = 0.0;
   snap.memory_local_traffic = 0.0;
   snap.memory_local_grazing = 0.0;
   snap.memory_local_danger = 0.0;
@@ -333,6 +343,15 @@ struct VisionWorkResult {
     double hardness_sum = 0.0;
     double energy_sum = 0.0;
     double weight_sum = 0.0;
+    double payoff_x = 0.0;
+    double payoff_z = 0.0;
+    double reachable_x = 0.0;
+    double reachable_z = 0.0;
+    double best_positive_payoff = 0.0;
+    double best_reachable_payoff = 0.0;
+    const auto *feeding_intent = registry.try_get<FeedingIntent>(entity);
+    const double feeding_reach =
+        feeding_intent != nullptr ? std::max(0.0, feeding_intent->reach) : 1.5;
     plant_index->for_each_in_radius(
         registry, transform.position, max_range,
         [&](entt::entity plant_entity, double distance_sq) {
@@ -398,6 +417,53 @@ struct VisionWorkResult {
               snap.nearest_toxic_food_bearing_rel =
                   std::clamp(get_relative_angle() / kPi, -1.0, 1.0);
             }
+            if (enable_food_payoff_sensors && plant->energy > 1e-6) {
+              const double defense_penalty =
+                  0.45 * traits.toxicity + 0.30 * traits.hardness +
+                  0.20 * traits.thorn_damage;
+              const double net_food_value =
+                  energy_fraction * traits.energy_density * access *
+                      traits.digestibility -
+                  defense_penalty;
+              if (net_food_value > 0.0) {
+                const double distance_weight = 1.0 / (1.0 + distance);
+                const double payoff = net_food_value * distance_weight;
+                payoff_x += dir_x * payoff;
+                payoff_z += dir_z * payoff;
+                if (payoff > best_positive_payoff) {
+                  best_positive_payoff = payoff;
+                }
+                if (distance_norm < snap.nearest_positive_food_dist_norm) {
+                  snap.nearest_positive_food_dist_norm = distance_norm;
+                }
+                if (distance <= feeding_reach + plant->radius) {
+                  reachable_x += dir_x * payoff;
+                  reachable_z += dir_z * payoff;
+                  best_reachable_payoff = std::max(best_reachable_payoff, payoff);
+                  if (distance_norm < snap.reachable_food_dist_norm) {
+                    snap.reachable_food_dist_norm = distance_norm;
+                  }
+                }
+              }
+            }
+          } else if (enable_food_payoff_sensors && plant->energy > 1e-6) {
+            const double distance_norm = clamp01(distance / max_range);
+            const double payoff =
+                energy_fraction / (1.0 + std::max(0.0, distance - plant->radius));
+            payoff_x += dir_x * payoff;
+            payoff_z += dir_z * payoff;
+            best_positive_payoff = std::max(best_positive_payoff, payoff);
+            if (distance_norm < snap.nearest_positive_food_dist_norm) {
+              snap.nearest_positive_food_dist_norm = distance_norm;
+            }
+            if (distance <= feeding_reach + plant->radius) {
+              reachable_x += dir_x * payoff;
+              reachable_z += dir_z * payoff;
+              best_reachable_payoff = std::max(best_reachable_payoff, payoff);
+              if (distance_norm < snap.reachable_food_dist_norm) {
+                snap.reachable_food_dist_norm = distance_norm;
+              }
+            }
           }
           if (hit_coverage_angle >= kPi || heading_dot >= hit_coverage_cos) {
             apply_directional_hit_relative(
@@ -416,6 +482,33 @@ struct VisionWorkResult {
           std::clamp(hardness_sum / weight_sum / 1.5, 0.0, 1.0);
       snap.local_food_energy_mean =
           std::clamp(energy_sum / weight_sum / 1.6, 0.0, 1.0);
+    }
+    if (enable_food_payoff_sensors) {
+      const double payoff_len_sq = payoff_x * payoff_x + payoff_z * payoff_z;
+      if (payoff_len_sq > 1e-12) {
+        snap.food_payoff_bearing_rel =
+            relative_bearing(Vec3{payoff_x, 0.0, payoff_z}, heading_angle);
+        snap.food_payoff_strength =
+            clamp01(std::sqrt(payoff_len_sq) * std::max(1.0, max_range) * 0.35);
+        snap.positive_food_confidence = clamp01(
+            0.65 * snap.food_payoff_strength +
+            0.35 * (1.0 - snap.nearest_positive_food_dist_norm));
+      } else {
+        snap.nearest_positive_food_dist_norm = 1.0;
+      }
+      const double reachable_len_sq =
+          reachable_x * reachable_x + reachable_z * reachable_z;
+      if (reachable_len_sq > 1e-12) {
+        snap.reachable_food_bearing_rel =
+            relative_bearing(Vec3{reachable_x, 0.0, reachable_z}, heading_angle);
+        snap.reachable_food_strength = clamp01(
+            std::sqrt(reachable_len_sq) * std::max(1.0, max_range) * 0.55);
+        snap.reachable_food_confidence = clamp01(
+            0.70 * snap.reachable_food_strength +
+            0.30 * (1.0 - snap.reachable_food_dist_norm));
+      } else {
+        snap.reachable_food_dist_norm = 1.0;
+      }
     }
   }
 
@@ -655,6 +748,9 @@ void VisionSystem::tick(SimulationContext &context) {
   const auto *water_map = world.water_map();
   const auto *species_registry = world.plant_species_registry();
   auto *ecological_memory = context.world().ecological_memory();
+  const auto *tuning = world.evolution_tuning();
+  const bool enable_food_payoff_sensors =
+      tuning != nullptr && tuning->enable_food_payoff_sensors;
   auto &perception = context.perception();
   warm_vision_component_pools(registry);
 
@@ -692,7 +788,8 @@ void VisionSystem::tick(SimulationContext &context) {
   auto compute = [&](std::size_t i) {
     results[i] = compute_vision_item(
         registry, items[i], plant_index, creature_index, terrain, water_map,
-        species_registry, ecological_memory, context.tick_count());
+        species_registry, ecological_memory, enable_food_payoff_sensors,
+        context.tick_count());
   };
 
   JobSystem *jobs = context.jobs();

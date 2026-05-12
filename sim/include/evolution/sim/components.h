@@ -328,6 +328,24 @@ struct EcologicalTraitComponent {
 };
 
 /**
+ * @brief Heritable coefficients for interpreting patch ecology signals.
+ *
+ * @note These coefficients bias sensory weighting and strategy tendencies only;
+ *       they do not directly grant fitness.
+ */
+struct PatchStrategyTraitsComponent {
+    double patch_memory_sensitivity{1.0};
+    double grazing_avoidance_bias{1.0};
+    double corpse_bloom_attraction{1.0};
+    double danger_avoidance_bias{1.0};
+    double traffic_following_bias{1.0};
+    double recovery_gradient_sensitivity{1.0};
+    double resource_selectivity{1.0};
+    double juvenile_resource_need{1.0};
+    double offspring_investment_bias{1.0};
+};
+
+/**
  * @brief Passive ecological signature accumulated for observation and telemetry.
  *
  * @note Feeding and environment systems update this; fitness systems must not read it as a direct reward.
@@ -351,6 +369,8 @@ struct EcologySignatureComponent {
 };
 
 struct EcologicalFitnessLedgerComponent {
+    static constexpr std::size_t kRecentSuccessfulFeedCapacity = 16;
+
     std::array<double, kMaxEcologyResourceBuckets> gross_resource_energy{};
     std::array<double, kMaxEcologyResourceBuckets> net_resource_energy{};
     std::array<double, kMaxEcologyResourceBuckets> resource_attempts{};
@@ -374,6 +394,34 @@ struct EcologicalFitnessLedgerComponent {
     std::uint32_t feeding_events{0};
     std::uint32_t successful_feeds{0};
     std::uint32_t drink_events{0};
+    std::array<std::uint64_t, kRecentSuccessfulFeedCapacity> recent_successful_feed_ticks{};
+    std::uint8_t recent_successful_feed_count{0};
+    std::uint8_t recent_successful_feed_cursor{0};
+
+    void record_successful_feed(std::uint64_t tick) noexcept {
+        ++successful_feeds;
+        recent_successful_feed_ticks[recent_successful_feed_cursor] = tick;
+        recent_successful_feed_cursor = static_cast<std::uint8_t>(
+            (recent_successful_feed_cursor + 1U) % recent_successful_feed_ticks.size());
+        if (recent_successful_feed_count < recent_successful_feed_ticks.size()) {
+            ++recent_successful_feed_count;
+        }
+    }
+
+    [[nodiscard]] std::uint32_t recent_successful_feeds(std::uint64_t current_tick,
+                                                        std::uint32_t window_ticks) const noexcept {
+        if (window_ticks == 0) {
+            return successful_feeds;
+        }
+        std::uint32_t count = 0;
+        for (std::uint8_t i = 0; i < recent_successful_feed_count; ++i) {
+            const std::uint64_t tick = recent_successful_feed_ticks[i];
+            if (current_tick >= tick && current_tick - tick <= window_ticks) {
+                ++count;
+            }
+        }
+        return count;
+    }
 };
 
 /**
@@ -676,6 +724,25 @@ struct ParentageComponent {
     bool survival_credit_applied{false};
 };
 
+/**
+ * @brief Patch context and mature-offspring outcome state for one creature.
+ *
+ * @note Written at birth and updated when the offspring survives to the
+ *       maturity-credit age. This is telemetry/validation state, not a direct
+ *       survival bonus.
+ */
+struct PatchLifeHistoryComponent {
+    std::uint32_t birth_patch_id{PlantComponent::kNoPatch};
+    std::uint8_t birth_patch_stage{0};
+    double birth_patch_food_density{0.0};
+    double birth_patch_grazing{0.0};
+    double birth_patch_danger{0.0};
+    double offspring_investment_energy{0.0};
+    bool survived_to_maturity{false};
+    double age_at_maturity{0.0};
+    double energy_at_maturity{0.0};
+};
+
 ///
 /// @brief Optional human-readable name for debug visualization.
 ///
@@ -829,6 +896,8 @@ struct LifecycleComponent {
     double age{0.0};
     /// @brief Baseline maximum energy prior to stage scaling.
     double base_max_energy{0.0};
+    /// @brief Baseline metabolic drain prior to stage scaling.
+    double base_basal_rate{0.0};
     /// @brief Current energy scaling factor applied to metabolism capacities.
     double energy_scale{1.0};
     /// @brief Current size scaling factor (hint for future rendering/physics scaling).
@@ -870,6 +939,12 @@ struct ReproductionComponent {
     double density_query_radius{4.0};
     /// @brief Pressure threshold above which reproduction is fully blocked.
     double critical_density_pressure{3.0};
+    /// @brief Minimum successful lifetime feeds required before reproduction can proceed.
+    std::uint32_t min_successful_feeds{0};
+    /// @brief Minimum recent successful feeds required before reproduction can proceed.
+    std::uint32_t min_recent_successful_feeds{0};
+    /// @brief Recency window for the recent feeding gate, in ticks. Zero disables recency.
+    std::uint32_t successful_feed_window_ticks{0};
 };
 
 }  // namespace evolution::sim

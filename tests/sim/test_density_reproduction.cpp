@@ -107,6 +107,111 @@ TEST(DensityReproduction, LowDensityDoesNotPenalizeAsexualFallback) {
     EXPECT_GT(after_commit, before);
 }
 
+TEST(DensityReproduction, FeedingExperienceGateBlocksReserveOnlyAsexualFallback) {
+    DensityReproductionFixture fixture;
+    fixture.Initialize();
+
+    auto& registry = fixture.app().registry();
+    const auto gid = fixture.create_test_genome(2102);
+    const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+    registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
+
+    auto& parent_repro = registry.get<ReproductionComponent>(parent);
+    parent_repro.timer = 0.0;
+    parent_repro.energy_threshold = 40.0;
+    parent_repro.density_sensitivity = 1.0;
+    parent_repro.ideal_local_density = 8.0;
+    parent_repro.density_query_radius = 3.0;
+    parent_repro.critical_density_pressure = 10.0;
+    auto& parent_met = registry.get<MetabolismComponent>(parent);
+    parent_met.energy = 120.0;
+    registry.emplace_or_replace<EcologicalFitnessLedgerComponent>(
+        parent,
+        EcologicalFitnessLedgerComponent{.successful_feeds = 0});
+
+    auto& world = fixture.app().world();
+    refresh_spatial_state(registry, &world);
+
+    ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    system.set_asexual_fallback(true);
+    system.set_min_successful_feeds(5);
+
+    const std::size_t before = registry.storage<entt::entity>().in_use();
+    FrameCommandBuffer blocked_commands;
+    SimulationContext blocked_ctx(
+        registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, &blocked_commands, &world);
+    system.tick(blocked_ctx);
+    blocked_commands.apply(registry);
+    EXPECT_EQ(registry.storage<entt::entity>().in_use(), before);
+
+    registry.get<EcologicalFitnessLedgerComponent>(parent).successful_feeds = 5;
+    FrameCommandBuffer allowed_commands;
+    SimulationContext allowed_ctx(
+        registry, 1.0 / 60.0, 0.0, 1, FramePhase::ResolveEcology, &allowed_commands, &world);
+    system.tick(allowed_ctx);
+    allowed_commands.apply(registry);
+    EXPECT_GT(registry.storage<entt::entity>().in_use(), before);
+
+    bool found_child = false;
+    for (auto entity : registry.view<GenomeHandleComponent, MetabolismComponent>()) {
+        if (entity == parent) {
+            continue;
+        }
+        found_child = true;
+        const auto& child_metabolism = registry.get<MetabolismComponent>(entity);
+        EXPECT_NEAR(child_metabolism.energy, parent_repro.energy_threshold * 0.65, 1e-6);
+        EXPECT_LE(child_metabolism.energy, child_metabolism.max_energy);
+    }
+    EXPECT_TRUE(found_child);
+}
+
+TEST(DensityReproduction, RecentFeedingGateBlocksStaleInitialFeast) {
+    DensityReproductionFixture fixture;
+    fixture.Initialize();
+
+    auto& registry = fixture.app().registry();
+    const auto gid = fixture.create_test_genome(2103);
+    const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+    registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
+
+    auto& parent_repro = registry.get<ReproductionComponent>(parent);
+    parent_repro.timer = 0.0;
+    parent_repro.energy_threshold = 40.0;
+    parent_repro.critical_density_pressure = 10.0;
+    registry.get<MetabolismComponent>(parent).energy = 120.0;
+
+    auto& ledger = registry.emplace_or_replace<EcologicalFitnessLedgerComponent>(parent);
+    for (std::uint64_t tick = 10; tick < 15; ++tick) {
+        ledger.record_successful_feed(tick);
+    }
+
+    auto& world = fixture.app().world();
+    refresh_spatial_state(registry, &world);
+
+    ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    system.set_asexual_fallback(true);
+    system.set_min_successful_feeds(5);
+    system.set_recent_successful_feed_gate(5, 500);
+
+    const std::size_t before = registry.storage<entt::entity>().in_use();
+    FrameCommandBuffer stale_commands;
+    SimulationContext stale_ctx(
+        registry, 1.0 / 60.0, 0.0, 900, FramePhase::ResolveEcology, &stale_commands, &world);
+    system.tick(stale_ctx);
+    stale_commands.apply(registry);
+    EXPECT_EQ(registry.storage<entt::entity>().in_use(), before);
+
+    for (std::uint64_t tick = 895; tick < 900; ++tick) {
+        ledger.record_successful_feed(tick);
+    }
+    FrameCommandBuffer fresh_commands;
+    SimulationContext fresh_ctx(
+        registry, 1.0 / 60.0, 0.0, 901, FramePhase::ResolveEcology, &fresh_commands, &world);
+    system.tick(fresh_ctx);
+    fresh_commands.apply(registry);
+    EXPECT_GT(registry.storage<entt::entity>().in_use(), before);
+}
+
 TEST(DensityReproduction, LifecycleGateBlocksImmatureAsexualFallback) {
     DensityReproductionFixture fixture;
     fixture.Initialize();

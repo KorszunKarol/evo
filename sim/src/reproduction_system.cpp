@@ -13,6 +13,7 @@
 #include "evolution/genetics/trait_extraction.h"
 #include "evolution/sim/evolution_pressure_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/species_index_system.h"
@@ -21,6 +22,9 @@
 namespace evolution::sim {
 
 namespace {
+
+constexpr double kOffspringInvestmentEfficiency = 1.00;
+constexpr double kAsexualOffspringInvestmentFraction = 0.65;
 
 [[nodiscard]] double ComputeDensityPressure(entt::registry& registry,
                                             const CreatureSpatialIndex* index,
@@ -65,6 +69,37 @@ namespace {
                                          selection_config.min_multiplier,
                                          selection_config.max_multiplier);
     return threshold / std::max(0.05, multiplier);
+}
+
+[[nodiscard]] bool MeetsFeedingExperienceGate(entt::registry& registry,
+                                              entt::entity entity,
+                                              const ReproductionComponent& repro,
+                                              std::uint32_t system_min_successful_feeds,
+                                              std::uint32_t system_min_recent_successful_feeds,
+                                              std::uint32_t system_feed_window_ticks,
+                                              std::uint64_t current_tick) {
+    const std::uint32_t required = std::max(repro.min_successful_feeds, system_min_successful_feeds);
+    const std::uint32_t recent_required =
+        std::max(repro.min_recent_successful_feeds, system_min_recent_successful_feeds);
+    const std::uint32_t window_ticks =
+        repro.successful_feed_window_ticks != 0 ? repro.successful_feed_window_ticks : system_feed_window_ticks;
+    if (required == 0 && (recent_required == 0 || window_ticks == 0)) {
+        return true;
+    }
+    const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+    if (ledger == nullptr || ledger->successful_feeds < required) {
+        return false;
+    }
+    if (recent_required == 0 || window_ticks == 0) {
+        return true;
+    }
+    return ledger->recent_successful_feeds(current_tick, window_ticks) >= recent_required;
+}
+
+[[nodiscard]] double OffspringStartingEnergy(double investment_energy, double child_max_energy) noexcept {
+    return std::clamp(investment_energy * kOffspringInvestmentEfficiency,
+                      0.0,
+                      std::max(0.0, child_max_energy));
 }
 
 [[nodiscard]] double MatureFounderShare(entt::registry& registry,
@@ -112,6 +147,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
     const auto* creature_index = world.creature_spatial_index();
     auto* telemetry = world.telemetry_system();
     const auto* species_index = world.species_index_system();
+    const auto* population_monitor = world.population_monitor();
     auto* counters = world.population_event_counters();
     const auto& selection_config = world.ecological_selection_config();
 
@@ -162,6 +198,15 @@ void ReproductionSystem::tick(SimulationContext& context) {
         const auto idx = static_cast<std::size_t>(std::distance(founder_ids.begin(), it));
         return static_cast<double>(founder_counts[idx]) / static_cast<double>(founder_population);
     };
+    const bool founder_diversity_gate_active =
+        selection_config.mode == EcologicalSelectionMode::Active &&
+        founder_ids.size() > 2 &&
+        founder_population >= std::max<std::uint32_t>(
+                                 16U,
+                                 population_monitor != nullptr
+                                     ? static_cast<std::uint32_t>(
+                                           std::max<std::size_t>(1, population_monitor->config.min_viable_population) * 2U)
+                                     : 16U);
 
     std::vector<entt::entity> ready_parents;
     ready_parents.reserve(view.size_hint());
@@ -173,6 +218,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
     std::uint64_t blocked_density_count = 0;
     std::uint64_t blocked_mate_count = 0;
     std::uint64_t blocked_energy_count = 0;
+    std::uint64_t blocked_feeding_count = 0;
 
     // Collect eligible parents
     for (auto entity : view) {
@@ -186,18 +232,35 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
         repro.timer = std::max(0.0, repro.timer - dt);
 
-        const double density_pressure =
-            ComputeDensityPressure(registry, creature_index, entity, transform.position, repro);
+        double global_capacity_pressure = 0.0;
+        if (density_gate_enabled_ && population_monitor != nullptr && population_monitor->config.max_carry_capacity > 0) {
+            const double count = static_cast<double>(population_monitor->latest.creature_count);
+            const double target = static_cast<double>(std::max<std::size_t>(1, population_monitor->config.target_cap));
+            const double carrying =
+                static_cast<double>(std::max(population_monitor->config.max_carry_capacity,
+                                             population_monitor->config.target_cap + 1));
+            if (count >= carrying) {
+                ++blocked_density_count;
+                continue;
+            }
+            global_capacity_pressure = std::clamp((count - target) / std::max(1.0, carrying - target), 0.0, 1.0);
+        }
+
+        const double density_pressure = density_gate_enabled_
+                                            ? ComputeDensityPressure(registry, creature_index, entity, transform.position, repro)
+                                            : 0.0;
         if (density_pressure >= repro.critical_density_pressure) {
             ++blocked_density_count;
             continue;
         }
-        if (selection_config.mode == EcologicalSelectionMode::Active && founder_ids.size() > 2 &&
+        if (founder_diversity_gate_active &&
             founder_share(entity) > selection_config.founder_dominance_target + 0.02) {
             continue;
         }
-        double effective_threshold =
-            EffectiveEnergyThreshold(registry, creature_index, entity, transform.position, repro);
+        double effective_threshold = density_gate_enabled_
+                                         ? EffectiveEnergyThreshold(registry, creature_index, entity, transform.position, repro)
+                                         : repro.energy_threshold;
+        effective_threshold *= 1.0 + 3.0 * global_capacity_pressure;
         if (selection_config.mode == EcologicalSelectionMode::Active) {
             const double share = founder_share(entity);
             const double dominance_excess =
@@ -214,12 +277,23 @@ void ReproductionSystem::tick(SimulationContext& context) {
             ApplySelectionEnergyGate(registry, entity, effective_threshold, selection_config);
         const bool has_timer = repro.timer <= 0.0;
         const bool has_energy = metabolism.energy >= effective_threshold;
+        const bool has_feeding_experience =
+            MeetsFeedingExperienceGate(registry,
+                                       entity,
+                                       repro,
+                                       min_successful_feeds_,
+                                       min_recent_successful_feeds_,
+                                       successful_feed_window_ticks_,
+                                       context.tick_count());
         timer_ok_count += has_timer ? 1U : 0U;
         energy_ok_count += has_energy ? 1U : 0U;
         if (!has_energy) {
             ++blocked_energy_count;
         }
-        if (has_timer && has_energy) {
+        if (has_timer && has_energy && !has_feeding_experience) {
+            ++blocked_feeding_count;
+        }
+        if (has_timer && has_energy && has_feeding_experience) {
             ++ready_count;
             ready_parents.push_back(entity);
         }
@@ -238,7 +312,13 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
         // Find candidate mates
         auto candidates = FindCandidates(
-            registry, parent_a, transform_a.position, repro_a.mate_radius, creature_index, selection_config);
+            registry,
+            parent_a,
+            transform_a.position,
+            repro_a.mate_radius,
+            creature_index,
+            selection_config,
+            context.tick_count());
 
         if (candidates.empty()) {
             if (asexual_fallback_) {
@@ -261,12 +341,15 @@ void ReproductionSystem::tick(SimulationContext& context) {
                          child_id,
                          position = transform_a.position,
                          sim_time = context.simulation_time(),
+                         tick = context.tick_count(),
                          parent_a,
                          parent_a_genome = handle_a.id,
                          world = &context.world(),
                          telemetry,
                          species_index,
                          counters,
+                         offspring_investment_energy =
+                             repro_a.energy_threshold * kAsexualOffspringInvestmentFraction,
                          parent_lineage_a = registry.try_get<LineageComponent>(parent_a) != nullptr
                                                 ? registry.get<LineageComponent>(parent_a).lineage_id
                                                 : LineageId{0},
@@ -292,10 +375,16 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
                             auto& child_transform = apply_registry.get<TransformComponent>(child_entity);
                             child_transform.position = position;
-                            auto& child_repro =
-                                apply_registry.get<ReproductionComponent>(child_entity);
-                            child_repro.timer = child_repro.cooldown;
-                            LineageId child_lineage = 0;
+	                            auto& child_repro =
+	                                apply_registry.get<ReproductionComponent>(child_entity);
+	                            child_repro.timer = child_repro.cooldown;
+	                            if (auto* child_metabolism =
+	                                    apply_registry.try_get<MetabolismComponent>(child_entity)) {
+	                                child_metabolism->energy =
+	                                    OffspringStartingEnergy(offspring_investment_energy,
+	                                                            child_metabolism->max_energy);
+	                            }
+	                            LineageId child_lineage = 0;
                             if (world != nullptr) {
                                 world->ensure_lineage_registry();
                                 if (auto* lineage_registry = world->lineage_registry()) {
@@ -338,12 +427,67 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                 spawn_d.asexual = true;
                                 spawn_d.x = static_cast<float>(position.x);
                                 spawn_d.z = static_cast<float>(position.z);
+                                spawn_d.offspring_investment_energy = offspring_investment_energy;
+                                spawn_d.lineage_id = child_lineage;
+                                spawn_d.founder_lineage = split_founder || founder_lineage == 0
+                                                             ? child_lineage
+                                                             : founder_lineage;
+                                spawn_d.generation = parent_generation + 1;
+                                if (world != nullptr && world->eco_patch_grid() != nullptr &&
+                                    world->eco_patch_grid()->enabled()) {
+                                    auto* patch_grid = world->eco_patch_grid();
+                                    const EcoPatchId patch_id = patch_grid->patch_at(position);
+                                    const auto sample = patch_grid->sample(patch_id, 0);
+                                    spawn_d.birth_patch_id = patch_id == kInvalidEcoPatchId ? 0 : patch_id;
+                                    spawn_d.parent_a_patch_id = spawn_d.birth_patch_id;
+                                    spawn_d.birth_patch_stage = static_cast<std::uint8_t>(sample.stage);
+                                    spawn_d.birth_patch_food_density = sample.total_biomass;
+                                    spawn_d.birth_patch_grazing = sample.grazing_short + sample.grazing_long;
+                                    spawn_d.birth_patch_danger = sample.danger;
+                                    apply_registry.emplace_or_replace<PatchLifeHistoryComponent>(
+                                        child_entity,
+                                        PatchLifeHistoryComponent{
+                                            .birth_patch_id = spawn_d.birth_patch_id,
+                                            .birth_patch_stage = spawn_d.birth_patch_stage,
+                                            .birth_patch_food_density = spawn_d.birth_patch_food_density,
+                                            .birth_patch_grazing = spawn_d.birth_patch_grazing,
+                                            .birth_patch_danger = spawn_d.birth_patch_danger,
+                                            .offspring_investment_energy = offspring_investment_energy});
+                                    patch_grid->queue_impact(PatchImpact{
+                                        .tick = tick,
+                                        .patch_id = patch_id,
+                                        .kind = PatchImpactKind::Birth,
+                                        .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(parent_a)),
+                                        .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(child_entity)),
+                                        .lineage_id = child_lineage,
+                                        .founder_lineage = spawn_d.founder_lineage,
+                                        .generation = spawn_d.generation,
+                                        .energy_milli = static_cast<std::int32_t>(spawn_d.birth_patch_food_density * 1000.0),
+                                    });
+                                }
                                 if (species_index != nullptr) {
                                     spawn_d.species_id = species_index->get_species(child_id);
                                 }
                                 telemetry->emit_spawn(sim_time, spawn_d);
                                 telemetry->emit_lineage(
-                                    sim_time, child_id, parent_a_genome, 0, true);
+                                    sim_time,
+                                    LineageLinkEventData{
+                                        .child_genome_id = child_id,
+                                        .parent_a_genome_id = parent_a_genome,
+                                        .parent_b_genome_id = 0,
+                                        .asexual = true,
+                                        .lineage_id = spawn_d.lineage_id,
+                                        .founder_lineage = spawn_d.founder_lineage,
+                                        .generation = spawn_d.generation,
+                                        .birth_patch_id = spawn_d.birth_patch_id,
+                                        .parent_a_patch_id = spawn_d.parent_a_patch_id,
+                                        .parent_b_patch_id = spawn_d.parent_b_patch_id,
+                                        .birth_patch_stage = spawn_d.birth_patch_stage,
+                                        .birth_patch_food_density = spawn_d.birth_patch_food_density,
+                                        .birth_patch_danger = spawn_d.birth_patch_danger,
+                                        .birth_patch_grazing = spawn_d.birth_patch_grazing,
+                                        .offspring_investment_energy = spawn_d.offspring_investment_energy,
+                                    });
                                 if (!traits_vec.empty()) {
                                     telemetry->emit_traits(
                                         sim_time, child_id, traits_vec);
@@ -353,7 +497,8 @@ void ReproductionSystem::tick(SimulationContext& context) {
                         });
 
                     auto& parent_metabolism = view.get<MetabolismComponent>(parent_a);
-                    parent_metabolism.energy -= repro_a.energy_threshold * 0.5;
+                    parent_metabolism.energy -=
+                        repro_a.energy_threshold * kAsexualOffspringInvestmentFraction;
                     repro_a.timer = repro_a.cooldown;
                     ++success_count;
                 } else {
@@ -398,6 +543,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
         counters->reproduction_blocked_density_total += blocked_density_count;
         counters->reproduction_blocked_mate_total += blocked_mate_count;
         counters->reproduction_blocked_energy_total += blocked_energy_count;
+        counters->reproduction_blocked_feeding_total += blocked_feeding_count;
     }
 }
 
@@ -407,7 +553,8 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     const Vec3& seeker_pos,
     double radius,
     const CreatureSpatialIndex* creature_index,
-    const EcologicalSelectionConfig& selection_config) const {
+    const EcologicalSelectionConfig& selection_config,
+    std::uint64_t current_tick) const {
 
     std::vector<CandidateMate> candidates;
     const double radius_sq = radius * radius;
@@ -500,21 +647,34 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
         const auto& repro_candidate = registry.get<ReproductionComponent>(candidate_entity);
         const auto& metabolism_candidate = registry.get<MetabolismComponent>(candidate_entity);
         const auto& transform_candidate = registry.get<TransformComponent>(candidate_entity);
+        if (!MeetsFeedingExperienceGate(registry,
+                                        candidate_entity,
+                                        repro_candidate,
+                                        min_successful_feeds_,
+                                        min_recent_successful_feeds_,
+                                        successful_feed_window_ticks_,
+                                        current_tick)) {
+            return;
+        }
 
         // Check cooldown and energy
-        const double density_pressure = ComputeDensityPressure(registry,
-                                                               creature_index,
-                                                               candidate_entity,
-                                                               transform_candidate.position,
-                                                               repro_candidate);
+        const double density_pressure = density_gate_enabled_
+                                            ? ComputeDensityPressure(registry,
+                                                                     creature_index,
+                                                                     candidate_entity,
+                                                                     transform_candidate.position,
+                                                                     repro_candidate)
+                                            : 0.0;
         if (density_pressure >= repro_candidate.critical_density_pressure) {
             return;
         }
-        const double effective_threshold = EffectiveEnergyThreshold(registry,
-                                                                    creature_index,
-                                                                    candidate_entity,
-                                                                    transform_candidate.position,
-                                                                    repro_candidate);
+        const double effective_threshold = density_gate_enabled_
+                                               ? EffectiveEnergyThreshold(registry,
+                                                                          creature_index,
+                                                                          candidate_entity,
+                                                                          transform_candidate.position,
+                                                                          repro_candidate)
+                                               : repro_candidate.energy_threshold;
         const double selected_threshold =
             ApplySelectionEnergyGate(registry, candidate_entity, effective_threshold, selection_config);
         if (repro_candidate.timer > 0.0 || metabolism_candidate.energy < selected_threshold) {
@@ -746,8 +906,12 @@ bool ReproductionSystem::AttemptReproduction(
          child_id,
          midpoint,
          sim_time,
+         tick = context.tick_count(),
          parent_a,
          parent_b,
+         parent_a_position = transform_a.position,
+         parent_b_position = view.get<TransformComponent>(parent_b).position,
+         offspring_investment_energy = cost_a + cost_b,
          parent_a_genome = handle_a.id,
          parent_b_genome = handle_b.id,
          parent_lineage_a = registry.try_get<LineageComponent>(parent_a) != nullptr
@@ -784,6 +948,10 @@ bool ReproductionSystem::AttemptReproduction(
             child_transform.position = midpoint;
             auto& child_repro = apply_registry.get<ReproductionComponent>(child_entity);
             child_repro.timer = child_repro.cooldown;
+            if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity)) {
+                child_metabolism->energy =
+                    OffspringStartingEnergy(offspring_investment_energy, child_metabolism->max_energy);
+            }
             LineageId child_lineage = 0;
             if (world != nullptr) {
                 world->ensure_lineage_registry();
@@ -828,11 +996,72 @@ bool ReproductionSystem::AttemptReproduction(
                 spawn_d.parent_a = static_cast<std::uint32_t>(parent_a);
                 spawn_d.parent_b = static_cast<std::uint32_t>(parent_b);
                 spawn_d.asexual = false;
+                spawn_d.x = static_cast<float>(child_transform.position.x);
+                spawn_d.z = static_cast<float>(child_transform.position.z);
+                spawn_d.offspring_investment_energy = offspring_investment_energy;
+                spawn_d.lineage_id = child_lineage;
+                spawn_d.founder_lineage = split_founder || founder_lineage == 0
+                                             ? child_lineage
+                                             : founder_lineage;
+                spawn_d.generation = parent_generation + 1;
+                if (world != nullptr && world->eco_patch_grid() != nullptr &&
+                    world->eco_patch_grid()->enabled()) {
+                    auto* patch_grid = world->eco_patch_grid();
+                    const EcoPatchId patch_id = patch_grid->patch_at(child_transform.position);
+                    const auto sample = patch_grid->sample(patch_id, 0);
+                    spawn_d.birth_patch_id = patch_id == kInvalidEcoPatchId ? 0 : patch_id;
+                    const EcoPatchId parent_a_patch_id = patch_grid->patch_at(parent_a_position);
+                    const EcoPatchId parent_b_patch_id = patch_grid->patch_at(parent_b_position);
+                    spawn_d.parent_a_patch_id = parent_a_patch_id == kInvalidEcoPatchId ? 0 : parent_a_patch_id;
+                    spawn_d.parent_b_patch_id = parent_b_patch_id == kInvalidEcoPatchId ? 0 : parent_b_patch_id;
+                    spawn_d.birth_patch_stage = static_cast<std::uint8_t>(sample.stage);
+                    spawn_d.birth_patch_food_density = sample.total_biomass;
+                    spawn_d.birth_patch_grazing = sample.grazing_short + sample.grazing_long;
+                    spawn_d.birth_patch_danger = sample.danger;
+                    apply_registry.emplace_or_replace<PatchLifeHistoryComponent>(
+                        child_entity,
+                        PatchLifeHistoryComponent{
+                            .birth_patch_id = spawn_d.birth_patch_id,
+                            .birth_patch_stage = spawn_d.birth_patch_stage,
+                            .birth_patch_food_density = spawn_d.birth_patch_food_density,
+                            .birth_patch_grazing = spawn_d.birth_patch_grazing,
+                            .birth_patch_danger = spawn_d.birth_patch_danger,
+                            .offspring_investment_energy = offspring_investment_energy});
+                    patch_grid->queue_impact(PatchImpact{
+                        .tick = tick,
+                        .patch_id = patch_id,
+                        .kind = PatchImpactKind::Birth,
+                        .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(parent_a)),
+                        .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(child_entity)),
+                        .lineage_id = child_lineage,
+                        .founder_lineage = spawn_d.founder_lineage,
+                        .generation = spawn_d.generation,
+                        .energy_milli = static_cast<std::int32_t>(spawn_d.birth_patch_food_density * 1000.0),
+                    });
+                }
                 if (species_index != nullptr) {
                     spawn_d.species_id = species_index->get_species(child_id);
                 }
                 telemetry->emit_spawn(sim_time, spawn_d);
-                telemetry->emit_lineage(sim_time, child_id, parent_a_genome, parent_b_genome, false);
+                telemetry->emit_lineage(
+                    sim_time,
+                    LineageLinkEventData{
+                        .child_genome_id = child_id,
+                        .parent_a_genome_id = parent_a_genome,
+                        .parent_b_genome_id = parent_b_genome,
+                        .asexual = false,
+                        .lineage_id = spawn_d.lineage_id,
+                        .founder_lineage = spawn_d.founder_lineage,
+                        .generation = spawn_d.generation,
+                        .birth_patch_id = spawn_d.birth_patch_id,
+                        .parent_a_patch_id = spawn_d.parent_a_patch_id,
+                        .parent_b_patch_id = spawn_d.parent_b_patch_id,
+                        .birth_patch_stage = spawn_d.birth_patch_stage,
+                        .birth_patch_food_density = spawn_d.birth_patch_food_density,
+                        .birth_patch_danger = spawn_d.birth_patch_danger,
+                        .birth_patch_grazing = spawn_d.birth_patch_grazing,
+                        .offspring_investment_energy = spawn_d.offspring_investment_energy,
+                    });
                 if (!traits_vec.empty()) {
                     telemetry->emit_traits(sim_time, child_id, traits_vec);
                 }

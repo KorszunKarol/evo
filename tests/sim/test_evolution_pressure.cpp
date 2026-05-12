@@ -92,6 +92,27 @@ TEST(EvolutionPressureSystem, RarityRequiresPositiveNetReturnAndMultiplierClamps
     EXPECT_EQ(high.selection_multiplier, config.max_multiplier);
 }
 
+TEST(EvolutionPressureSystem, MovementCostReducesEcologicalReturn) {
+    entt::registry registry;
+    const entt::entity efficient = make_creature(registry, 40.0, 8, 80.0);
+    const entt::entity wasteful = make_creature(registry, 40.0, 8, 80.0);
+    registry.get<EcologicalFitnessLedgerComponent>(wasteful).movement_cost = 60.0;
+
+    EcologicalSelectionConfig config;
+    config.mode = EcologicalSelectionMode::Shadow;
+    config.alpha = 1.0;
+    EvolutionPressureSystem system(config);
+    SimulationWorld world{registry};
+    SimulationContext context(registry, 0.0, 0.0, 0, FramePhase::Accounting, nullptr, &world);
+
+    system.tick(context);
+
+    const auto& efficient_ledger = registry.get<EcologicalFitnessLedgerComponent>(efficient);
+    const auto& wasteful_ledger = registry.get<EcologicalFitnessLedgerComponent>(wasteful);
+    EXPECT_GT(efficient_ledger.ecological_score, wasteful_ledger.ecological_score);
+    EXPECT_GT(efficient_ledger.selection_multiplier, wasteful_ledger.selection_multiplier);
+}
+
 TEST(EvolutionPressureSystem, LogitBiasIsMonotonicAndRatioClamped) {
     const double base = 0.2;
     const double up = apply_selection_bias(base, 1.0);

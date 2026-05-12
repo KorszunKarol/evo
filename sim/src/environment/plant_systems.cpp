@@ -4,12 +4,14 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <vector>
 
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/job_system.h"
@@ -50,6 +52,13 @@ struct PlantGrowthDelta {
     int soil_x{0};
     int soil_y{0};
     int soil_z{0};
+};
+
+struct PatchColonizationCandidate {
+    EcoPatchId patch_id{kInvalidEcoPatchId};
+    std::uint8_t species_id{0};
+    Vec3 center{};
+    double score{0.0};
 };
 
 }  // namespace
@@ -134,6 +143,7 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
     SoilVolume* volume = world.soil_volume();
     SoilGrid* soil_grid = world.soil_grid();
     auto* ecological_memory = world.ecological_memory();
+    auto* patch_grid = world.eco_patch_grid();
 
     if (volume == nullptr && soil_grid == nullptr) {
         return;
@@ -146,6 +156,7 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
     constexpr std::size_t kParallelPlantThreshold = 4096;
 
     if (!water_config_.enabled &&
+        (patch_grid == nullptr || !patch_grid->enabled() || !patch_grid->config().affect_plant_growth) &&
         jobs != nullptr && jobs->worker_count() >= 2 && view.size_hint() >= kParallelPlantThreshold) {
         std::vector<PlantGrowthRecord> records;
         records.reserve(view.size_hint());
@@ -296,9 +307,13 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             ecological_memory->record_plant_sample();
         }
         const double dormant_multiplier = plant.alive ? 1.0 : 0.65;
+        double patch_multiplier = 1.0;
+        if (patch_grid != nullptr && patch_grid->enabled() && patch_grid->config().affect_plant_growth) {
+            patch_multiplier = patch_grid->sample(transform.position, plant.species_id).growth_multiplier;
+        }
         const double uptake_capacity =
             plant.growth_rate * regrowth_efficiency * dt * nutrient_to_energy_ * memory_multiplier *
-            water_multiplier * dormant_multiplier;
+            water_multiplier * patch_multiplier * dormant_multiplier;
         const double uptake = std::min(soil_value, uptake_capacity);
 
         if (uptake > 0.0) {
@@ -405,6 +420,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
     const auto* biome_map = world.biome_map();
     const auto* water_map = world.water_map();
     const auto* species_registry = world.plant_species_registry();
+    auto* patch_grid = world.eco_patch_grid();
 
     if (species_registry == nullptr) {
         spdlog::warn("PlantSeedingSystem missing PlantSpeciesRegistry");
@@ -487,6 +503,185 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
 
     const auto* spatial_index = world.plant_spatial_index();
 
+    const auto patch_colonization = [&]() {
+        if (patch_grid == nullptr || !patch_grid->enabled()) {
+            return;
+        }
+        const std::size_t colonization_threshold =
+            std::max<std::size_t>(24, population_config.plant_soft_capacity / 6);
+        if (active_plants >= colonization_threshold || spawn_budget == 0) {
+            return;
+        }
+
+        auto snapshots = patch_grid->collect_telemetry(context.tick_count(),
+                                                       context.simulation_time(),
+                                                       static_cast<std::uint32_t>(patch_grid->patch_count()));
+        if (snapshots.empty()) {
+            return;
+        }
+
+        std::vector<PatchColonizationCandidate> candidates;
+        candidates.reserve(snapshots.size());
+        const double world_max_x = static_cast<double>(terrain.width() - 1) * terrain.cell_size();
+        const double world_max_z = static_cast<double>(terrain.height_cells() - 1) * terrain.cell_size();
+
+        for (const auto& snap : snapshots) {
+            const Vec3 center = patch_grid->patch_center(snap.patch_id);
+            const double x = std::clamp(center.x, 0.0, world_max_x);
+            const double z = std::clamp(center.z, 0.0, world_max_z);
+            const Vec3 normal = terrain.normal(x, z);
+            if (normal.y < 0.45) {
+                continue;
+            }
+
+            const BiomeId biome = biome_map != nullptr ? biome_map->sample(x, z) : BiomeId::Plains;
+            double depth = 0.0;
+            double shore_distance = std::numeric_limits<double>::infinity();
+            WaterZone zone = WaterZone::Terrestrial;
+            if (water_map != nullptr) {
+                depth = water_map->depth(x, z);
+                shore_distance = water_map->shore_distance(x, z);
+                zone = classify_water_zone(*water_map, x, z);
+            }
+
+            std::uint8_t best_species = 0;
+            double best_species_score = -std::numeric_limits<double>::infinity();
+            for (std::uint8_t species_id = 0; species_id < species_registry->count(); ++species_id) {
+                const PlantSpecies& species = species_registry->get(species_id);
+                if (!species_allows_location(species, biome, zone, depth, shore_distance)) {
+                    continue;
+                }
+                const double score = snap.seed_bank[species_id % kEcoPatchGuildCount] * 2.0 +
+                                     snap.biomass[species_id % kEcoPatchGuildCount] * 0.08;
+                if (score > best_species_score) {
+                    best_species_score = score;
+                    best_species = species_id;
+                }
+            }
+            if (best_species_score <= 0.02) {
+                continue;
+            }
+
+            const double recovery =
+                snap.nutrient_fast * 0.40 + snap.nutrient_slow * 0.20 + snap.moisture * 0.25 +
+                snap.corpse_nutrients * 0.08 + snap.total_biomass * 0.01 - snap.grazing_long * 0.18 -
+                snap.grazing_short * 0.12 - snap.danger * 0.03;
+            if (recovery <= 0.05) {
+                continue;
+            }
+            candidates.push_back(PatchColonizationCandidate{
+                .patch_id = snap.patch_id,
+                .species_id = best_species,
+                .center = Vec3{x, terrain.height(x, z), z},
+                .score = recovery + best_species_score,
+            });
+        }
+
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+            if (std::abs(a.score - b.score) > 1e-9) {
+                return a.score > b.score;
+            }
+            return a.patch_id < b.patch_id;
+        });
+
+        const std::size_t colonization_budget = std::min<std::size_t>(
+            spawn_budget,
+            std::min<std::size_t>(96, std::max<std::size_t>(4, (plant_capacity - active_plants) / 20)));
+        std::uniform_real_distribution<double> jitter(-0.45, 0.45);
+        std::size_t spawned_from_patches = 0;
+        for (const auto& candidate : candidates) {
+            if (spawned_from_patches >= colonization_budget || spawn_budget == 0) {
+                break;
+            }
+            const PlantSpecies& species = species_registry->get(candidate.species_id);
+            const double world_x = std::clamp(candidate.center.x + jitter(rng_) * patch_grid->cell_size(),
+                                             0.0,
+                                             world_max_x);
+            const double world_z = std::clamp(candidate.center.z + jitter(rng_) * patch_grid->cell_size(),
+                                             0.0,
+                                             world_max_z);
+            const Vec3 normal = terrain.normal(world_x, world_z);
+            if (normal.y < 0.45) {
+                continue;
+            }
+            const BiomeId biome = biome_map != nullptr ? biome_map->sample(world_x, world_z) : BiomeId::Plains;
+            double depth = 0.0;
+            double shore_distance = std::numeric_limits<double>::infinity();
+            WaterZone zone = WaterZone::Terrestrial;
+            if (water_map != nullptr) {
+                depth = water_map->depth(world_x, world_z);
+                shore_distance = water_map->shore_distance(world_x, world_z);
+                zone = classify_water_zone(*water_map, world_x, world_z);
+            }
+            if (!species_allows_location(species, biome, zone, depth, shore_distance)) {
+                continue;
+            }
+            if (spatial_index != nullptr) {
+                bool too_crowded = false;
+                spatial_index->for_each_in_radius(registry,
+                                                  Vec3{world_x, 0.0, world_z},
+                                                  species.radius * 1.35,
+                                                  [&too_crowded](entt::entity, double) {
+                                                      too_crowded = true;
+                                                  });
+                if (too_crowded) {
+                    continue;
+                }
+            }
+            float soil_sample = 1.0F;
+            if (volume) {
+                soil_sample = volume->sample(Vec3{world_x, candidate.center.y, world_z}).nitrogen;
+            } else if (soil_grid) {
+                soil_sample = soil_grid->sample(world_x, world_z);
+            }
+            if (soil_sample < 0.35F) {
+                continue;
+            }
+
+            TransformComponent child_transform{};
+            child_transform.position = Vec3{world_x, terrain.height(world_x, world_z), world_z};
+            PlantComponent child_component{};
+            child_component.species_id = species.id;
+            child_component.patch_id = candidate.patch_id;
+            child_component.max_energy = species.max_energy;
+            child_component.energy = std::clamp(species.max_energy * 0.22, 2.0, species.max_energy);
+            child_component.radius = species.radius;
+            child_component.growth_rate = species.growth_rate;
+            child_component.seed_interval = species.seed_interval;
+            child_component.cleanup_delay = 14.0;
+
+            PlantSeedParams child_params{};
+            child_params.seed_min_energy = std::max(1.0, species.max_energy * 0.6);
+            child_params.seed_cost = std::max(0.5, species.max_energy * 0.25);
+            child_params.seed_radius = species.seed_radius;
+            child_params.establish_probability = species.establish_prob;
+
+            context.commands().queue_plant_spawn(
+                [child_transform, child_component, child_params](entt::registry& apply_registry,
+                                                                  entt::entity child) {
+                    apply_registry.emplace<TransformComponent>(child, child_transform);
+                    apply_registry.emplace<PlantComponent>(child, child_component);
+                    apply_registry.emplace<PlantSeedParams>(child, child_params);
+                    apply_registry.emplace<NameComponent>(child, NameComponent{.value = "plant"});
+                    return true;
+                });
+
+            patch_grid->queue_impact(PatchImpact{
+                .tick = context.tick_count(),
+                .patch_id = candidate.patch_id,
+                .kind = PatchImpactKind::Colonization,
+                .plant_species_id = species.id,
+                .resource_guild = static_cast<std::uint8_t>(species.id % kEcoPatchGuildCount),
+                .amount_milli = 1000,
+            });
+            --spawn_budget;
+            ++active_plants;
+            ++spawned_from_patches;
+        }
+    };
+
+    patch_colonization();
+
     auto view = registry.view<TransformComponent, PlantComponent, PlantSeedParams>();
 
     for (auto entity : view) {
@@ -544,8 +739,14 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         if (normal.y < 0.45) {
             continue;
         }
+        const auto patch_id = patch_grid != nullptr ? patch_grid->patch_at(Vec3{world_x, 0.0, world_z})
+                                                    : kInvalidEcoPatchId;
+        const double patch_seeding_multiplier =
+            patch_grid != nullptr && patch_grid->enabled() && patch_grid->config().affect_plant_seeding
+                ? patch_grid->sample(patch_id, plant.species_id).seeding_multiplier
+                : 1.0;
         const double effective_establish_probability =
-            std::clamp(params.establish_probability * seeding_multiplier, 0.0, 1.0);
+            std::clamp(params.establish_probability * seeding_multiplier * patch_seeding_multiplier, 0.0, 1.0);
         if (probability(rng_) > effective_establish_probability) {
             continue;
         }
@@ -583,7 +784,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
 
         PlantComponent child_component{};
         child_component.species_id = parent_species.id;
-        child_component.patch_id = plant.patch_id;
+        child_component.patch_id = patch_id != kInvalidEcoPatchId ? patch_id : plant.patch_id;
         child_component.max_energy = parent_species.max_energy;
         child_component.energy = std::clamp(child_energy, 2.0, parent_species.max_energy);
         child_component.radius = parent_species.radius;
@@ -613,6 +814,16 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
             });
 
         plant.energy = std::max(0.0, plant.energy - params.seed_cost);
+        if (patch_grid != nullptr && patch_grid->enabled() && patch_id != kInvalidEcoPatchId) {
+            patch_grid->queue_impact(PatchImpact{
+                .tick = context.tick_count(),
+                .patch_id = patch_id,
+                .kind = PatchImpactKind::SeedDispersal,
+                .plant_species_id = plant.species_id,
+                .resource_guild = static_cast<std::uint8_t>(plant.species_id % kEcoPatchGuildCount),
+                .amount_milli = 1000,
+            });
+        }
         --spawn_budget;
         ++active_plants;
     }

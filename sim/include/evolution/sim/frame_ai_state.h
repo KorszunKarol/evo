@@ -49,6 +49,14 @@ struct PerceptionSnapshot {
     double local_food_hardness_mean{0.0};
     double local_food_energy_mean{0.0};
     double local_competition_pressure{0.0};
+    double food_payoff_bearing_rel{0.0};
+    double food_payoff_strength{0.0};
+    double nearest_positive_food_dist_norm{1.0};
+    double positive_food_confidence{0.0};
+    double reachable_food_bearing_rel{0.0};
+    double reachable_food_strength{0.0};
+    double reachable_food_dist_norm{1.0};
+    double reachable_food_confidence{0.0};
     double memory_local_traffic{0.0};
     double memory_local_grazing{0.0};
     double memory_local_danger{0.0};

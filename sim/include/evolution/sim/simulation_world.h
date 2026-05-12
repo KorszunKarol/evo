@@ -15,6 +15,7 @@ struct EnvironmentStats;
 struct EvolutionTuning;
 struct FeedingStatistics;
 struct EcologicalMemoryConfig;
+class EcoPatchGrid;
 struct CreatureFrameTable;
 struct PlantFrameTable;
 struct PlantSpeciesRegistry;
@@ -67,6 +68,7 @@ public:
     void set_plant_species_registry(std::unique_ptr<PlantSpeciesRegistry> plant_species_registry) noexcept;
     void set_evolution_tuning(std::unique_ptr<EvolutionTuning> evolution_tuning) noexcept;
     void set_ecological_memory(std::unique_ptr<EcologicalMemoryField> ecological_memory) noexcept;
+    void set_eco_patch_grid(std::unique_ptr<EcoPatchGrid> eco_patch_grid) noexcept;
 
     void set_forage_radius(double radius) noexcept { forage_radius_ = radius; }
     [[nodiscard]] double forage_radius() const noexcept;
@@ -129,6 +131,8 @@ public:
     [[nodiscard]] const EvolutionTuning* evolution_tuning() const noexcept;
     [[nodiscard]] EcologicalMemoryField* ecological_memory() noexcept;
     [[nodiscard]] const EcologicalMemoryField* ecological_memory() const noexcept;
+    [[nodiscard]] EcoPatchGrid* eco_patch_grid() noexcept;
+    [[nodiscard]] const EcoPatchGrid* eco_patch_grid() const noexcept;
     void ensure_lineage_registry();
     [[nodiscard]] LineageRegistry* lineage_registry() noexcept;
     [[nodiscard]] const LineageRegistry* lineage_registry() const noexcept;
@@ -152,6 +156,7 @@ private:
     std::unique_ptr<PlantSpeciesRegistry> plant_species_registry_{};
     std::unique_ptr<EvolutionTuning> evolution_tuning_{};
     std::unique_ptr<EcologicalMemoryField> ecological_memory_{};
+    std::unique_ptr<EcoPatchGrid> eco_patch_grid_{};
     std::unique_ptr<PlantSpatialIndex> plant_spatial_index_{};
     std::unique_ptr<CreatureSpatialIndex> creature_spatial_index_{};
     std::unique_ptr<CreatureFrameTable> creature_frame_table_{};

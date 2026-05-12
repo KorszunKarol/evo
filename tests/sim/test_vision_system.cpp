@@ -4,11 +4,14 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/perception/vision_system.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/temporal_bucketer.h"
+
+#include <memory>
 
 using namespace evolution::sim;
 
@@ -29,6 +32,9 @@ entt::entity make_creature(entt::registry &registry, const Vec3 &pos,
       e, HeadingComponent{.forward = Vec3{1.0, 0.0, 0.0}});
   registry.emplace<DietComponent>(
       e, DietComponent{carnivore ? DietType::Carnivore : DietType::Herbivore});
+  registry.emplace<FeedingIntent>(e, FeedingIntent{.request_eat = true,
+                                                   .reach = 1.5,
+                                                   .rate = 10.0});
   if (carnivore) {
     registry.emplace<CarnivoreTag>(e);
   } else {
@@ -83,6 +89,116 @@ TEST(VisionSystem, DetectsPlantInFrontRay) {
     }
   }
   EXPECT_TRUE(saw_plant);
+}
+
+TEST(VisionSystem, FoodPayoffSensorPointsTowardPositivePlant) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+  EvolutionTuning tuning{};
+  tuning.enable_food_payoff_sensors = true;
+  world.set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
+
+  const entt::entity observer =
+      make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+
+  const entt::entity empty_front = registry.create();
+  registry.emplace<TransformComponent>(
+      empty_front, TransformComponent{Vec3{3.0, 0.0, 0.0}});
+  registry.emplace<PlantComponent>(empty_front, PlantComponent{.energy = 0.0,
+                                                               .max_energy = 20.0,
+                                                               .radius = 0.5,
+                                                               .alive = true});
+
+  const entt::entity food_left = registry.create();
+  registry.emplace<TransformComponent>(
+      food_left, TransformComponent{Vec3{0.0, 0.0, 4.0}});
+  registry.emplace<PlantComponent>(food_left, PlantComponent{.energy = 20.0,
+                                                             .max_energy = 20.0,
+                                                             .radius = 0.5,
+                                                             .alive = true});
+
+  refresh_derived_state(registry, &world);
+
+  VisionSystem system;
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                            FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(context);
+
+  const auto *snap = context.perception().try_get(observer);
+  ASSERT_NE(snap, nullptr);
+  EXPECT_GT(snap->food_payoff_strength, 0.0);
+  EXPECT_GT(snap->positive_food_confidence, 0.0);
+  EXPECT_LT(snap->nearest_positive_food_dist_norm, 1.0);
+  EXPECT_GT(snap->food_payoff_bearing_rel, 0.2);
+  EXPECT_DOUBLE_EQ(snap->reachable_food_confidence, 0.0);
+  EXPECT_DOUBLE_EQ(snap->reachable_food_dist_norm, 1.0);
+}
+
+TEST(VisionSystem, FoodPayoffSensorReportsReachablePositivePlant) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+  EvolutionTuning tuning{};
+  tuning.enable_food_payoff_sensors = true;
+  world.set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
+
+  const entt::entity observer =
+      make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+
+  const entt::entity food_front = registry.create();
+  registry.emplace<TransformComponent>(
+      food_front, TransformComponent{Vec3{1.4, 0.0, 0.0}});
+  registry.emplace<PlantComponent>(food_front, PlantComponent{.energy = 20.0,
+                                                              .max_energy = 20.0,
+                                                              .radius = 0.5,
+                                                              .alive = true});
+
+  refresh_derived_state(registry, &world);
+
+  VisionSystem system;
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                            FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(context);
+
+  const auto *snap = context.perception().try_get(observer);
+  ASSERT_NE(snap, nullptr);
+  EXPECT_GT(snap->reachable_food_strength, 0.0);
+  EXPECT_GT(snap->reachable_food_confidence, 0.0);
+  EXPECT_LT(snap->reachable_food_dist_norm, 0.2);
+  EXPECT_NEAR(snap->reachable_food_bearing_rel, 0.0, 0.1);
+}
+
+TEST(VisionSystem, FoodPayoffSensorCanBeDisabled) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+  const entt::entity observer =
+      make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+  const entt::entity plant = registry.create();
+  registry.emplace<TransformComponent>(plant,
+                                       TransformComponent{Vec3{4.0, 0.0, 0.0}});
+  registry.emplace<PlantComponent>(plant, PlantComponent{.energy = 20.0,
+                                                         .max_energy = 20.0,
+                                                         .radius = 0.5,
+                                                         .alive = true});
+
+  refresh_derived_state(registry, &world);
+
+  VisionSystem system;
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                            FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(context);
+
+  const auto *snap = context.perception().try_get(observer);
+  ASSERT_NE(snap, nullptr);
+  EXPECT_DOUBLE_EQ(snap->food_payoff_strength, 0.0);
+  EXPECT_DOUBLE_EQ(snap->positive_food_confidence, 0.0);
+  EXPECT_DOUBLE_EQ(snap->nearest_positive_food_dist_norm, 1.0);
+  EXPECT_DOUBLE_EQ(snap->reachable_food_strength, 0.0);
+  EXPECT_DOUBLE_EQ(snap->reachable_food_confidence, 0.0);
+  EXPECT_DOUBLE_EQ(snap->reachable_food_dist_norm, 1.0);
 }
 
 TEST(VisionSystem, FovClippingExcludesTargetBehindObserver) {

@@ -304,6 +304,7 @@ std::string hash_entity_state(entt::registry& registry) {
         const auto& lc = lifecycle_view.get<LifecycleComponent>(entity);
         lifecycles.emplace_back(entity,
                                 lc.age * 0.1 + lc.base_max_energy * 0.01 +
+                                lc.base_basal_rate * 0.1 +
                                 lc.energy_scale * 10.0 + lc.size_scale * 100.0 +
                                 static_cast<double>(lc.stage_index) * 1000.0 +
                                 static_cast<double>(lc.reproduction_allowed) * 10000.0);

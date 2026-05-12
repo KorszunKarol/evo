@@ -155,6 +155,46 @@ TEST(IntegrationSystemOrdering, FeedingAfterPlantGrowth) {
     EXPECT_GT(metab.energy, initial_herb_energy) << "Herbivore should gain energy";
 }
 
+TEST(IntegrationSystemOrdering, SuccessfulFeedsRequireMeaningfulNetGain) {
+    auto run_feed = [](double plant_energy) {
+        SimulationFixture fixture;
+        auto config = create_test_env_config(2025);
+        initialize_environment(fixture.app().registry(), fixture.app().world(), config);
+
+        auto& registry = fixture.app().registry();
+        const GenomeId genome_id = fixture.create_test_genome(12345);
+        const entt::entity herbivore = fixture.spawn_herbivore(Vec3{10, 0, 10}, genome_id);
+        const entt::entity plant = fixture.spawn_plant(Vec3{10.5, 0, 10}, 0, plant_energy);
+        registry.get<PlantComponent>(plant).max_energy = std::max(plant_energy, 20.0);
+
+        auto& metabolism = registry.get<MetabolismComponent>(herbivore);
+        metabolism.energy = metabolism.max_energy * 0.5;
+        auto& intent = registry.get<FeedingIntent>(herbivore);
+        intent.request_eat = true;
+        intent.rate = 100.0;
+
+        DerivedStateRefreshSystem refresh;
+        SimulationContext refresh_context(
+            registry, 0.1, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &fixture.app().world());
+        refresh.tick(refresh_context);
+
+        FeedingSystem feeding_system;
+        SimulationContext context(
+            registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &fixture.app().world());
+        feeding_system.tick(context);
+
+        return registry.get<EcologicalFitnessLedgerComponent>(herbivore);
+    };
+
+    const auto tiny_feed_ledger = run_feed(0.01);
+    EXPECT_GT(tiny_feed_ledger.feeding_events, 0U);
+    EXPECT_EQ(tiny_feed_ledger.successful_feeds, 0U)
+        << "Tiny positive gains should not satisfy reproduction feeding experience";
+
+    const auto meaningful_feed_ledger = run_feed(20.0);
+    EXPECT_GT(meaningful_feed_ledger.successful_feeds, 0U);
+}
+
 TEST(IntegrationSystemOrdering, FitnessAfterFeeding) {
     SimulationFixture fixture;
     auto config = create_test_env_config(2025);

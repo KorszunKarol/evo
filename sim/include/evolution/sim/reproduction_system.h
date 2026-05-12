@@ -81,6 +81,12 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void set_asexual_fallback(bool enabled) noexcept { asexual_fallback_ = enabled; }
+    void set_density_gate_enabled(bool enabled) noexcept { density_gate_enabled_ = enabled; }
+    void set_min_successful_feeds(std::uint32_t count) noexcept { min_successful_feeds_ = count; }
+    void set_recent_successful_feed_gate(std::uint32_t count, std::uint32_t window_ticks) noexcept {
+        min_recent_successful_feeds_ = count;
+        successful_feed_window_ticks_ = window_ticks;
+    }
 
 private:
     struct CandidateMate {
@@ -95,7 +101,8 @@ private:
         const Vec3& seeker_pos,
         double radius,
         const CreatureSpatialIndex* creature_index,
-        const EcologicalSelectionConfig& selection_config) const;
+        const EcologicalSelectionConfig& selection_config,
+        std::uint64_t current_tick) const;
 
     [[nodiscard]] double EvaluatePreference(
         const evolution::genome::Genome& evaluator_genome,
@@ -113,6 +120,10 @@ private:
     genetics::ReproConfig config_;
     std::uint64_t global_seed_;
     bool asexual_fallback_{false};
+    bool density_gate_enabled_{true};
+    std::uint32_t min_successful_feeds_{0};
+    std::uint32_t min_recent_successful_feeds_{0};
+    std::uint32_t successful_feed_window_ticks_{0};
     std::vector<CandidateMate> candidate_buffer_{};
     mutable std::vector<double> preference_input_buffer_{};
     mutable std::vector<double> preference_output_buffer_{};

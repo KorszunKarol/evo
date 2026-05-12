@@ -1,5 +1,6 @@
 #include "evolution/sim/brain_inference_system.h"
 
+#include "evolution/sim/evolution_tuning.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +11,7 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/species_index_system.h"
 #include "evolution/sim/telemetry_system.h"
@@ -20,15 +22,18 @@ namespace evolution::sim {
 namespace {
 
 constexpr double kImpulseClamp = 1.0;
+constexpr double kPi = 3.14159265358979323846;
 constexpr std::size_t kContextFeatureCount = 6;
 constexpr std::size_t kCoreProprioFeatureCount = 8;
 constexpr std::size_t kContactFeatureCount = 4;
 constexpr std::size_t kThreatFeatureCount = 1;
 constexpr std::size_t kPursuitFeatureCount = 2;
-constexpr std::size_t kAggregateFeatureCount = 16;
+constexpr std::size_t kVisionRayFeatureSlots = 16 * 3;
+constexpr std::size_t kAggregateFeatureCount = 24;
 constexpr std::size_t kMemoryFeatureCount = 18;
 constexpr std::size_t kPatchMemoryFeatureCount = 8;
-constexpr std::size_t kEcoInformationalFeatureCount = 8;
+constexpr std::size_t kPatchEcologyFeatureCount = 10;
+constexpr std::size_t kEcoInformationalFeatureCount = 10;
 constexpr std::size_t kWaterEcologyFeatureCount = 15;
 
 [[nodiscard]] double SafeDivide(double numerator, double denominator, double default_value) noexcept {
@@ -48,6 +53,17 @@ constexpr std::size_t kWaterEcologyFeatureCount = 15;
     const double cross = heading_forward.x * world_dir.z - heading_forward.z * world_dir.x;
     const double angle = std::atan2(cross, dot);
     return std::clamp(angle / M_PI, -1.0, 1.0);
+}
+
+[[nodiscard]] Vec3 NormalizePlanar(Vec3 v) noexcept {
+    const double len = std::sqrt(v.x * v.x + v.z * v.z);
+    if (len <= 1e-9 || !std::isfinite(len)) {
+        return Vec3{0.0, 0.0, 0.0};
+    }
+    v.x /= len;
+    v.y = 0.0;
+    v.z /= len;
+    return v;
 }
 
 [[nodiscard]] Vec3 HeadingRelativeDirection(const Vec3& heading_forward,
@@ -337,10 +353,12 @@ BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
 BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
                                              ForagingScaffoldMode foraging_scaffold,
                                              Timing timing,
-                                             ForagingScaffoldMode water_scaffold) noexcept
+                                             ForagingScaffoldMode water_scaffold,
+                                             bool egocentric_locomotion_outputs) noexcept
     : storage_(storage),
       foraging_scaffold_(foraging_scaffold),
       water_scaffold_(water_scaffold),
+      egocentric_locomotion_outputs_(egocentric_locomotion_outputs),
       timing_(timing) {}
 
 BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
@@ -468,8 +486,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         const bool perception_is_usable =
             perception_snap != nullptr && perception_snap->meta.valid &&
             perception_snap->meta.age_s <= timing_.max_perception_age_s;
-        const std::size_t vision_feature_count =
-            perception_is_usable ? static_cast<std::size_t>(perception_snap->active_ray_count) * 3 : 0;
         const double contact_count_norm =
             perception_is_usable ? perception_snap->contact_count_norm : 0.0;
         const Vec3 contact_normal =
@@ -499,10 +515,11 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                                                   kContactFeatureCount +
                                                   kThreatFeatureCount +
                                                   kPursuitFeatureCount +
-                                                  vision_feature_count +
+                                                  kVisionRayFeatureSlots +
                                                   kAggregateFeatureCount +
                                                   kMemoryFeatureCount +
                                                   kPatchMemoryFeatureCount +
+                                                  kPatchEcologyFeatureCount +
                                                   kEcoInformationalFeatureCount +
                                                   kWaterEcologyFeatureCount;
         const std::size_t sensor_count = std::max<std::size_t>(static_cast<std::size_t>(brain.input_count),
@@ -536,28 +553,47 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(pursuit_distance_norm);
         write_feature(pursuit_bearing);
 
+        const bool expose_foraging_inputs = foraging_scaffold_ != ForagingScaffoldMode::Off;
         if (perception_is_usable) {
-            const std::size_t active_vision = static_cast<std::size_t>(perception_snap->active_ray_count) * 3;
-            for (std::size_t i = 0; i < active_vision; ++i) {
-                write_feature(perception_snap->vision_buffer[i]);
+            const std::size_t active_rays =
+                std::min<std::size_t>(static_cast<std::size_t>(perception_snap->active_ray_count), 16U);
+            for (std::size_t ray = 0; ray < 16U; ++ray) {
+                if (ray < active_rays) {
+                    const std::size_t base = ray * 3U;
+                    write_feature(perception_snap->vision_buffer[base + 0U]);
+                    write_feature(perception_snap->vision_buffer[base + 1U]);
+                    write_feature(perception_snap->vision_buffer[base + 2U]);
+                } else {
+                    write_feature(1.0);
+                    write_feature(0.0);
+                    write_feature(0.0);
+                }
             }
             // Aggregate perceptual features (heading-relative, easy to learn)
-            write_feature(perception_snap->nearest_plant_bearing_rel);
-            write_feature(perception_snap->nearest_plant_dist_norm);
-            write_feature(perception_snap->plant_ray_fraction);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_plant_bearing_rel : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_plant_dist_norm : 1.0);
+            write_feature(expose_foraging_inputs ? perception_snap->plant_ray_fraction : 0.0);
             write_feature(perception_snap->nearest_prey_bearing_rel);
             write_feature(perception_snap->nearest_prey_dist_norm);
             write_feature(perception_snap->prey_ray_fraction);
-            write_feature(perception_snap->nearest_easy_food_dist_norm);
-            write_feature(perception_snap->nearest_easy_food_bearing_rel);
-            write_feature(perception_snap->nearest_high_energy_food_dist_norm);
-            write_feature(perception_snap->nearest_high_energy_food_bearing_rel);
-            write_feature(perception_snap->nearest_toxic_food_dist_norm);
-            write_feature(perception_snap->nearest_toxic_food_bearing_rel);
-            write_feature(perception_snap->local_food_toxicity_mean);
-            write_feature(perception_snap->local_food_hardness_mean);
-            write_feature(perception_snap->local_food_energy_mean);
-            write_feature(perception_snap->local_competition_pressure);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_easy_food_dist_norm : 1.0);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_easy_food_bearing_rel : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_high_energy_food_dist_norm : 1.0);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_high_energy_food_bearing_rel : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_toxic_food_dist_norm : 1.0);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_toxic_food_bearing_rel : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->local_food_toxicity_mean : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->local_food_hardness_mean : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->local_food_energy_mean : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->local_competition_pressure : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->food_payoff_bearing_rel : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->food_payoff_strength : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->nearest_positive_food_dist_norm : 1.0);
+            write_feature(expose_foraging_inputs ? perception_snap->positive_food_confidence : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->reachable_food_bearing_rel : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->reachable_food_strength : 0.0);
+            write_feature(expose_foraging_inputs ? perception_snap->reachable_food_dist_norm : 1.0);
+            write_feature(expose_foraging_inputs ? perception_snap->reachable_food_confidence : 0.0);
             write_feature(perception_snap->memory_local_traffic);
             write_feature(perception_snap->memory_local_grazing);
             write_feature(perception_snap->memory_local_danger);
@@ -575,25 +611,14 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             write_feature(perception_snap->memory_nearest_corpse_dist_norm);
         } else {
             // No perception: write neutral values
+            for (std::size_t ray = 0; ray < 16U; ++ray) {
+                write_feature(1.0);
+                write_feature(0.0);
+                write_feature(0.0);
+            }
             for (std::size_t i = 0; i < kAggregateFeatureCount; ++i) write_feature(0.0);
-            for (int i = 0; i < 15; ++i) write_feature(0.0);
+            for (std::size_t i = 0; i < kMemoryFeatureCount; ++i) write_feature(0.0);
         }
-
-        write_feature(hydration_frac);
-        write_feature(thirst_signal);
-        write_feature(perception_is_usable ? perception_snap->local_water_zone_norm : 1.0);
-        write_feature(perception_is_usable ? perception_snap->local_water_depth_norm : 0.0);
-        write_feature(perception_is_usable ? perception_snap->shore_distance_norm : 1.0);
-        write_feature(perception_is_usable ? perception_snap->water_availability_norm : 0.0);
-        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_bearing_rel : 0.0);
-        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_dist_norm : 1.0);
-        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_confidence : 0.0);
-        write_feature(perception_is_usable ? perception_snap->nearest_shoreline_bearing_rel : 0.0);
-        write_feature(perception_is_usable ? perception_snap->nearest_shoreline_dist_norm : 1.0);
-        write_feature(perception_is_usable ? perception_snap->water_gradient_bearing_rel : 0.0);
-        write_feature(perception_is_usable ? perception_snap->water_gradient_magnitude : 0.0);
-        write_feature(perception_is_usable ? perception_snap->terrain_slope_bearing_rel : 0.0);
-        write_feature(perception_is_usable ? perception_snap->terrain_slope_magnitude : 0.0);
 
         const auto* heading = registry.try_get<HeadingComponent>(entity);
         const auto* patch_memory = registry.try_get<PatchMemoryComponent>(entity);
@@ -606,6 +631,45 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         for (double feature : patch_summary.features) {
             write_feature(feature);
         }
+
+        PatchForageSignal patch_signal{};
+        PatchGrowthFactors local_patch_sample{};
+        EcoPatchId local_patch_id = kInvalidEcoPatchId;
+        const auto* tuning = world.evolution_tuning();
+        if ((tuning == nullptr || tuning->enable_patch_sensors) &&
+            (world.eco_patch_grid() != nullptr && world.eco_patch_grid()->enabled())) {
+            const auto* patch_grid = world.eco_patch_grid();
+            local_patch_id = patch_grid->patch_at(transform.position);
+            local_patch_sample = patch_grid->sample(local_patch_id, 0);
+            patch_signal = patch_grid->best_patch_near(transform.position,
+                                                       std::max(8.0, world.forage_radius() * 3.0),
+                                                       0);
+        }
+        const double patch_bearing =
+            heading != nullptr ? WorldToHeadingBearing(heading->forward, patch_signal.direction) : 0.0;
+        const double capacity_norm = std::clamp(local_patch_sample.total_biomass / 80.0, 0.0, 1.0);
+        const double local_patch_grazing =
+            std::clamp((local_patch_sample.grazing_short + local_patch_sample.grazing_long) / 6.0, 0.0, 1.0);
+        const double local_patch_corpse = std::clamp(local_patch_sample.corpse_nutrients / 6.0, 0.0, 1.0);
+        const double local_patch_danger = std::clamp(local_patch_sample.danger / 6.0, 0.0, 1.0);
+        const double local_patch_moisture = std::clamp(local_patch_sample.moisture / 2.0, 0.0, 1.0);
+        const double local_patch_stage =
+            local_patch_id == kInvalidEcoPatchId ? 0.0
+                                                 : std::clamp(static_cast<double>(
+                                                                  static_cast<std::uint8_t>(local_patch_sample.stage)) /
+                                                                  6.0,
+                                                              0.0,
+                                                              1.0);
+        write_feature(capacity_norm);
+        write_feature(local_patch_grazing);
+        write_feature(local_patch_corpse);
+        write_feature(local_patch_danger);
+        write_feature(local_patch_moisture);
+        write_feature(local_patch_stage);
+        write_feature(patch_signal.recovery_score);
+        write_feature(patch_bearing);
+        write_feature(patch_signal.distance_norm);
+        write_feature(std::clamp(patch_signal.score / 3.0, -1.0, 1.0));
 
         const double safe_heading_count =
             perception_is_usable
@@ -663,6 +727,49 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(health_frac);
         write_feature(fatigue_norm);
         write_feature(reproduction_readiness);
+
+        double boundary_return_bearing = 0.0;
+        double boundary_proximity = 0.0;
+        if (const auto* terrain = world.terrain(); terrain != nullptr && heading != nullptr) {
+            const double max_x = std::max(0.0, static_cast<double>(terrain->width() - 1) *
+                                                   terrain->cell_size());
+            const double max_z = std::max(0.0, static_cast<double>(terrain->height_cells() - 1) *
+                                                   terrain->cell_size());
+            const double margin = std::clamp(std::min(max_x, max_z) * 0.16, 12.0, 36.0);
+            const double edge_dist = std::min({transform.position.x,
+                                               transform.position.z,
+                                               max_x - transform.position.x,
+                                               max_z - transform.position.z});
+            boundary_proximity = std::clamp((margin - edge_dist) / std::max(1.0, margin), 0.0, 1.0);
+            if (boundary_proximity > 0.0) {
+                const Vec3 to_center{0.5 * max_x - transform.position.x,
+                                     0.0,
+                                     0.5 * max_z - transform.position.z};
+                const double len_sq = to_center.x * to_center.x + to_center.z * to_center.z;
+                if (len_sq > 1e-9) {
+                    boundary_return_bearing =
+                        boundary_proximity * WorldToHeadingBearing(heading->forward, NormalizePlanar(to_center));
+                }
+            }
+        }
+        write_feature(boundary_return_bearing);
+        write_feature(boundary_proximity);
+
+        write_feature(hydration_frac);
+        write_feature(thirst_signal);
+        write_feature(perception_is_usable ? perception_snap->local_water_zone_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->local_water_depth_norm : 0.0);
+        write_feature(perception_is_usable ? perception_snap->shore_distance_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->water_availability_norm : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_dist_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_drinkable_water_confidence : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_shoreline_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->nearest_shoreline_dist_norm : 1.0);
+        write_feature(perception_is_usable ? perception_snap->water_gradient_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->water_gradient_magnitude : 0.0);
+        write_feature(perception_is_usable ? perception_snap->terrain_slope_bearing_rel : 0.0);
+        write_feature(perception_is_usable ? perception_snap->terrain_slope_magnitude : 0.0);
 
         // Memory features (last feed bearing, time since feed, last threat bearing)
         if (memory != nullptr) {
@@ -868,6 +975,19 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         if (outputs.size() > 4) {
             attack = SafeFinite(outputs[4]) > 0.5;
         }
+        if (egocentric_locomotion_outputs_) {
+            if (const auto* heading_for_command = registry.try_get<HeadingComponent>(entity)) {
+                const Vec3 left{-heading_for_command->forward.z, 0.0, heading_for_command->forward.x};
+                const double local_forward = impulse_x;
+                const double local_lateral = impulse_z;
+                impulse_x = std::clamp(heading_for_command->forward.x * local_forward + left.x * local_lateral,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+                impulse_z = std::clamp(heading_for_command->forward.z * local_forward + left.z * local_lateral,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+            }
+        }
         raw_impulse_x = impulse_x;
         raw_impulse_z = impulse_z;
         if (const auto* heading_for_command = registry.try_get<HeadingComponent>(entity)) {
@@ -999,9 +1119,35 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                                        -kImpulseClamp,
                                        kImpulseClamp);
             }
-            if (forage_option > 0.72 && hunger_signal > 0.18 &&
-                perception_is_usable && perception_snap->nearest_plant_dist_norm < 0.20) {
+            if (forage_option > 0.55 && hunger_signal > 0.12 && perception_is_usable &&
+                (perception_snap->reachable_food_confidence > 0.05 ||
+                 perception_snap->nearest_plant_dist_norm < 0.20)) {
                 eat = true;
+            }
+            if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
+                foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
+                patch_signal.patch_id != kInvalidEcoPatchId && hunger_signal > 0.10) {
+                const auto* strategy = registry.try_get<PatchStrategyTraitsComponent>(entity);
+                const double recovery_sense =
+                    strategy != nullptr ? std::clamp(strategy->recovery_gradient_sensitivity, 0.10, 2.25) : 1.0;
+                const double danger_avoid =
+                    strategy != nullptr ? std::clamp(strategy->danger_avoidance_bias, 0.10, 2.25) : 1.0;
+                const double corpse_pull =
+                    strategy != nullptr ? std::clamp(strategy->corpse_bloom_attraction, 0.10, 2.25) : 1.0;
+                const double patch_drive = std::clamp(
+                    hunger_signal *
+                        (0.12 * recovery_sense * patch_signal.recovery_score +
+                         0.06 * corpse_pull * local_patch_corpse -
+                         0.10 * danger_avoid * local_patch_danger) *
+                        (1.0 - 0.70 * patch_signal.distance_norm),
+                    -0.18,
+                    0.18);
+                impulse_x = std::clamp(impulse_x + patch_signal.direction.x * patch_drive,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
+                impulse_z = std::clamp(impulse_z + patch_signal.direction.z * patch_drive,
+                                       -kImpulseClamp,
+                                       kImpulseClamp);
             }
         }
 
@@ -1378,6 +1524,32 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             bd.current_patch_id = patch_memory != nullptr ? patch_memory->current_patch_id : PlantComponent::kNoPatch;
             bd.best_patch_id = patch_summary.best_patch_id;
             bd.best_patch_score = static_cast<float>(patch_summary.best_score);
+            const double food_bearing =
+                perception_is_usable ? perception_snap->food_payoff_bearing_rel : 0.0;
+            const double movement_bearing =
+                heading != nullptr ? WorldToHeadingBearing(heading->forward, Vec3{impulse_x, 0.0, impulse_z}) : 0.0;
+            const double food_bearing_error =
+                perception_is_usable && perception_snap->positive_food_confidence > 0.0
+                    ? std::abs(std::remainder((movement_bearing - food_bearing) * kPi, 2.0 * kPi)) / kPi
+                    : 1.0;
+            bd.food_payoff_bearing_rel = static_cast<float>(food_bearing);
+            bd.food_payoff_strength =
+                static_cast<float>(perception_is_usable ? perception_snap->food_payoff_strength : 0.0);
+            bd.nearest_positive_food_dist_norm =
+                static_cast<float>(perception_is_usable ? perception_snap->nearest_positive_food_dist_norm : 1.0);
+            bd.positive_food_confidence =
+                static_cast<float>(perception_is_usable ? perception_snap->positive_food_confidence : 0.0);
+            bd.reachable_food_bearing_rel =
+                static_cast<float>(perception_is_usable ? perception_snap->reachable_food_bearing_rel : 0.0);
+            bd.reachable_food_strength =
+                static_cast<float>(perception_is_usable ? perception_snap->reachable_food_strength : 0.0);
+            bd.reachable_food_dist_norm =
+                static_cast<float>(perception_is_usable ? perception_snap->reachable_food_dist_norm : 1.0);
+            bd.reachable_food_confidence =
+                static_cast<float>(perception_is_usable ? perception_snap->reachable_food_confidence : 0.0);
+            bd.food_payoff_bearing_error = static_cast<float>(food_bearing_error);
+            bd.food_payoff_aligned = bd.positive_food_confidence > 0.05f && food_bearing_error <= 0.25;
+            bd.food_payoff_anti_aligned = bd.positive_food_confidence > 0.05f && food_bearing_error >= 0.75;
             bd.water_bearing_rel =
                 static_cast<float>(perception_is_usable ? perception_snap->nearest_drinkable_water_bearing_rel : 0.0);
             bd.water_dist_norm =

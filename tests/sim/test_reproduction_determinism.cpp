@@ -139,6 +139,22 @@ TEST(ReproductionDeterminism, EnergyCostDeducted) {
 
     // Offspring should be created
     EXPECT_GT(registry.storage<entt::entity>().in_use(), initial_entities);
+
+    const double expected_child_energy =
+        repro_a.energy_threshold * 0.4 + repro_b.energy_threshold * 0.4;
+    bool found_child = false;
+    auto child_view = registry.view<GenomeHandleComponent, MetabolismComponent>();
+    for (auto entity : child_view) {
+        if (entity == parent_a || entity == parent_b) {
+            continue;
+        }
+        found_child = true;
+        const auto& child_metabolism = child_view.get<MetabolismComponent>(entity);
+        EXPECT_NEAR(child_metabolism.energy, expected_child_energy, 1e-6)
+            << "Offspring starting energy should come from parent investment";
+        EXPECT_LE(child_metabolism.energy, child_metabolism.max_energy);
+    }
+    EXPECT_TRUE(found_child);
 }
 
 TEST(ReproductionDeterminism, CooldownRespected) {

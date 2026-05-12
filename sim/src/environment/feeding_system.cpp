@@ -12,6 +12,7 @@
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/ecology.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/hot/feeding_claims.h"
 #include "evolution/sim/lineage_registry.h"
@@ -22,6 +23,13 @@
 namespace evolution::sim {
 
 namespace {
+
+constexpr double kSuccessfulFeedMinNetGain = 0.05;
+
+void record_successful_feed(EcologicalFitnessLedgerComponent& ledger,
+                            std::uint64_t tick) noexcept {
+    ledger.record_successful_feed(tick);
+}
 
 [[nodiscard]] bool is_valid_prey(entt::registry& registry,
                                  entt::entity predator,
@@ -34,6 +42,10 @@ namespace {
     }
     const auto& prey_health = registry.get<HealthComponent>(prey);
     if (prey_health.health <= 0.0) {
+        return false;
+    }
+    if (const auto* lifecycle = registry.try_get<LifecycleComponent>(prey);
+        lifecycle != nullptr && !lifecycle->reproduction_allowed) {
         return false;
     }
     if (registry.all_of<CarnivoreTag>(prey)) {
@@ -302,8 +314,10 @@ void FeedingSystem::tick(SimulationContext& context) {
     auto* counters = world.population_event_counters();
     auto* lineage_registry = world.lineage_registry();
     auto* ecological_memory = world.ecological_memory();
+    auto* patch_grid = world.eco_patch_grid();
     const auto* tuning = world.evolution_tuning();
     const double competition_alpha = tuning != nullptr ? tuning->niche_competition_alpha : 0.08;
+    const bool enable_plant_defense_costs = tuning == nullptr || tuning->enable_plant_defense_costs;
 
     if (stats != nullptr) {
         stats->energy_transferred_last_tick = 0.0;
@@ -495,8 +509,15 @@ void FeedingSystem::tick(SimulationContext& context) {
                 if (transferable <= 0.0) {
                     continue;
                 }
+                PlantSpeciesTraits feeding_traits = species.traits;
+                if (!enable_plant_defense_costs) {
+                    feeding_traits.hardness = 0.0;
+                    feeding_traits.toxicity = 0.0;
+                    feeding_traits.thorn_damage = 0.0;
+                    feeding_traits.handling_time = 0.0;
+                }
                 FeedingCompatibility feeding = compute_trait_mediated_feeding(
-                    *ecology_traits, species.traits, plant->energy, intent.rate, dt);
+                    *ecology_traits, feeding_traits, plant->energy, intent.rate, dt);
                 feeding.base_transfer = std::min(feeding.base_transfer, transferable);
                 const double raw_net_gain = std::max(0.0, feeding.net_gain);
                 const double planned_net_gain =
@@ -626,14 +647,34 @@ void FeedingSystem::tick(SimulationContext& context) {
             const double danger_rate = in_attack_range ? 0.35 : 0.08;
             ecological_memory->deposit(EcologicalMemoryTrace::Danger, prey_transform.position, danger_rate * dt);
         }
+        if (patch_grid != nullptr && patch_grid->enabled()) {
+            const EcoPatchId prey_patch = patch_grid->patch_at(prey_transform.position);
+            patch_grid->queue_impact(PatchImpact{
+                .tick = context.tick_count(),
+                .patch_id = prey_patch,
+                .kind = PatchImpactKind::PredationDanger,
+                .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(entity)),
+                .source_stable_id = registry.all_of<EntityStableIdComponent>(entity)
+                                        ? registry.get<EntityStableIdComponent>(entity).id
+                                        : static_cast<std::uint64_t>(entt::to_integral(entity)),
+                .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(prey)),
+                .target_stable_id = registry.all_of<EntityStableIdComponent>(prey)
+                                        ? registry.get<EntityStableIdComponent>(prey).id
+                                        : static_cast<std::uint64_t>(entt::to_integral(prey)),
+                .damage_milli = static_cast<std::int32_t>((in_attack_range ? 1000.0 : 200.0)),
+            });
+        }
 
         if (!wants_attack || !in_attack_range || combat->attack_timer > 0.0) {
             continue;
         }
 
+        const double cooldown_scale = std::clamp(tuning_.attack_cooldown_scale, 0.2, 5.0);
+        const double attack_window_s =
+            std::clamp(std::max(dt, combat->attack_cooldown * cooldown_scale), dt, 0.20);
         const double damage = std::max(
             0.0,
-            combat->attack_power * std::clamp(tuning_.predation_damage_scale, 0.1, 5.0) * dt);
+            combat->attack_power * std::clamp(tuning_.predation_damage_scale, 0.1, 5.0) * attack_window_s);
         if (damage <= 0.0) {
             continue;
         }
@@ -644,7 +685,7 @@ void FeedingSystem::tick(SimulationContext& context) {
         }
         combat->damage_dealt += damage;
         combat->attack_timer =
-            std::max(0.01, combat->attack_cooldown * std::clamp(tuning_.attack_cooldown_scale, 0.2, 5.0));
+            std::max(0.01, combat->attack_cooldown * cooldown_scale);
 
         if (prey_health.health > 0.0) {
             continue;
@@ -654,6 +695,23 @@ void FeedingSystem::tick(SimulationContext& context) {
             ecological_memory->deposit(EcologicalMemoryTrace::CorpseNutrients,
                                        prey_transform.position,
                                        std::max(0.5, prey_metabolism.energy * 0.20));
+        }
+        if (patch_grid != nullptr && patch_grid->enabled()) {
+            const EcoPatchId prey_patch = patch_grid->patch_at(prey_transform.position);
+            patch_grid->queue_impact(PatchImpact{
+                .tick = context.tick_count(),
+                .patch_id = prey_patch,
+                .kind = PatchImpactKind::CorpseNutrientPulse,
+                .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(entity)),
+                .source_stable_id = registry.all_of<EntityStableIdComponent>(entity)
+                                        ? registry.get<EntityStableIdComponent>(entity).id
+                                        : static_cast<std::uint64_t>(entt::to_integral(entity)),
+                .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(prey)),
+                .target_stable_id = registry.all_of<EntityStableIdComponent>(prey)
+                                        ? registry.get<EntityStableIdComponent>(prey).id
+                                        : static_cast<std::uint64_t>(entt::to_integral(prey)),
+                .energy_milli = static_cast<std::int32_t>(std::max(0.0, prey_metabolism.energy) * 1000.0),
+            });
         }
         if (auto* soil = context.world().soil_volume()) {
             soil->mark_soil_water_active_region(prey_transform.position, 2);
@@ -674,7 +732,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             if (auto* predator_ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
                 predator_ledger->prey_energy_gained += transferable;
                 ++predator_ledger->feeding_events;
-                ++predator_ledger->successful_feeds;
+                record_successful_feed(*predator_ledger, context.tick_count());
             }
 
             if (auto* memory = registry.try_get<MemoryComponent>(entity)) {
@@ -697,6 +755,17 @@ void FeedingSystem::tick(SimulationContext& context) {
                 if (const auto* transform_ptr = registry.try_get<TransformComponent>(entity)) {
                     fd.x = static_cast<float>(transform_ptr->position.x);
                     fd.z = static_cast<float>(transform_ptr->position.z);
+                }
+                if (patch_grid != nullptr && patch_grid->enabled()) {
+                    const auto sample = patch_grid->sample(prey_transform.position, 0);
+                    fd.eco_patch_id = patch_grid->patch_at(prey_transform.position);
+                    fd.patch_stage = static_cast<std::uint8_t>(sample.stage);
+                    fd.patch_total_biomass = sample.total_biomass;
+                    fd.patch_grazing_short = sample.grazing_short;
+                    fd.patch_grazing_long = sample.grazing_long;
+                    fd.patch_corpse_nutrients = sample.corpse_nutrients;
+                    fd.patch_danger = sample.danger;
+                    fd.patch_moisture = sample.moisture;
                 }
                 if (const auto* g = registry.try_get<GenomeHandleComponent>(entity)) {
                     fd.actor_genome = g->id;
@@ -744,13 +813,20 @@ void FeedingSystem::tick(SimulationContext& context) {
         const PlantSpecies fallback_species{};
         const PlantSpecies& species =
             species_registry != nullptr ? species_registry->get(plant->species_id) : fallback_species;
+        PlantSpeciesTraits feeding_traits = species.traits;
+        if (!enable_plant_defense_costs) {
+            feeding_traits.hardness = 0.0;
+            feeding_traits.toxicity = 0.0;
+            feeding_traits.thorn_damage = 0.0;
+            feeding_traits.handling_time = 0.0;
+        }
         FeedingCompatibility feeding =
-            compute_trait_mediated_feeding(*ecology_traits, species.traits, plant->energy, queued_claim.intent_rate, dt);
+            compute_trait_mediated_feeding(*ecology_traits, feeding_traits, plant->energy, queued_claim.intent_rate, dt);
         feeding.base_transfer = std::min(feeding.base_transfer, transferable);
         if (feeding.base_transfer < transferable) {
             feeding = compute_trait_mediated_feeding(
                 *ecology_traits,
-                species.traits,
+                feeding_traits,
                 feeding.base_transfer,
                 feeding.base_transfer / std::max(dt, 1e-9),
                 dt);
@@ -767,10 +843,40 @@ void FeedingSystem::tick(SimulationContext& context) {
         const double target_energy_before = plant->energy;
         metabolism->energy = std::clamp(metabolism->energy + net_gain, 0.0, metabolism->max_energy);
         plant->energy -= applied_transfer;
+        const double plant_hazard_damage = feeding.toxin_damage + feeding.thorn_damage;
+        const EcoPatchId eco_patch_id =
+            patch_grid != nullptr && patch_grid->enabled()
+                ? patch_grid->patch_at(plant_transform->position)
+                : kInvalidEcoPatchId;
+        PatchGrowthFactors patch_sample{};
+        if (patch_grid != nullptr && patch_grid->enabled()) {
+            patch_sample = patch_grid->sample(eco_patch_id, plant->species_id);
+            const auto* source_stable = registry.try_get<EntityStableIdComponent>(queued_claim.claim.source);
+            const auto* target_stable = registry.try_get<EntityStableIdComponent>(queued_claim.claim.target);
+            const auto* lineage = registry.try_get<LineageComponent>(queued_claim.claim.source);
+            patch_grid->queue_impact(PatchImpact{
+                .tick = context.tick_count(),
+                .patch_id = eco_patch_id,
+                .kind = PatchImpactKind::Graze,
+                .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.source)),
+                .source_stable_id = source_stable != nullptr ? source_stable->id
+                                                             : static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.source)),
+                .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.target)),
+                .target_stable_id = target_stable != nullptr ? target_stable->id
+                                                             : static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.target)),
+                .lineage_id = lineage != nullptr ? lineage->lineage_id : 0,
+                .founder_lineage = lineage != nullptr ? lineage->founder_lineage : 0,
+                .generation = lineage != nullptr ? lineage->generation : 0,
+                .plant_species_id = plant->species_id,
+                .resource_guild = static_cast<std::uint8_t>(plant->species_id % kEcoPatchGuildCount),
+                .amount_milli = static_cast<std::int32_t>(applied_transfer * 1000.0),
+                .energy_milli = static_cast<std::int32_t>(net_gain * 1000.0),
+                .damage_milli = static_cast<std::int32_t>(plant_hazard_damage * 1000.0),
+            });
+        }
         if (auto* soil = context.world().soil_volume()) {
             soil->mark_soil_water_active_region(plant_transform->position);
         }
-        const double plant_hazard_damage = feeding.toxin_damage + feeding.thorn_damage;
 
         if (ecological_memory != nullptr && ecological_memory->enabled()) {
             ecological_memory->deposit(EcologicalMemoryTrace::Grazing,
@@ -808,8 +914,8 @@ void FeedingSystem::tick(SimulationContext& context) {
             ledger->competition_integral += queued_claim.local_pressure;
             ledger->access_integral += feeding.access;
             ++ledger->feeding_events;
-            if (net_gain > 0.0) {
-                ++ledger->successful_feeds;
+            if (net_gain >= kSuccessfulFeedMinNetGain) {
+                record_successful_feed(*ledger, context.tick_count());
             }
         }
 
@@ -820,7 +926,9 @@ void FeedingSystem::tick(SimulationContext& context) {
                     : 0.0;
             const double plant_density = std::clamp(plant->energy / std::max(1.0, plant->max_energy), 0.0, 1.0);
             const PatchMemoryUpdate patch_event = UpdatePatchMemory(*patch_memory,
-                                                                     plant->patch_id,
+                                                                     eco_patch_id != kInvalidEcoPatchId
+                                                                         ? static_cast<std::uint32_t>(eco_patch_id)
+                                                                         : plant->patch_id,
                                                                      plant_transform->position,
                                                                      context.tick_count(),
                                                                      net_gain,
@@ -870,6 +978,50 @@ void FeedingSystem::tick(SimulationContext& context) {
             fd.target_energy_before = static_cast<float>(target_energy_before);
             fd.plant_species_id = plant->species_id;
             fd.plant_patch_id = plant->patch_id;
+            fd.eco_patch_id = eco_patch_id == kInvalidEcoPatchId ? 0 : eco_patch_id;
+            fd.patch_stage = static_cast<std::uint8_t>(patch_sample.stage);
+            fd.resource_guild = static_cast<std::uint8_t>(plant->species_id % kEcoPatchGuildCount);
+            fd.pre_patch_total_biomass = patch_sample.total_biomass;
+            fd.post_patch_total_biomass =
+                std::max(0.0, patch_sample.total_biomass - applied_transfer * 0.015);
+            fd.pre_patch_grazing_short = patch_sample.grazing_short;
+            fd.pre_patch_grazing_long = patch_sample.grazing_long;
+            fd.pre_patch_corpse = patch_sample.corpse_nutrients;
+            fd.pre_patch_danger = patch_sample.danger;
+            fd.patch_total_biomass = patch_sample.total_biomass;
+            fd.patch_grazing_short = patch_sample.grazing_short;
+            fd.patch_grazing_long = patch_sample.grazing_long;
+            fd.patch_corpse_nutrients = patch_sample.corpse_nutrients;
+            fd.patch_danger = patch_sample.danger;
+            fd.patch_moisture = patch_sample.moisture;
+            fd.patch_recovery_score =
+                std::clamp(0.35 * patch_sample.moisture +
+                               0.25 * patch_sample.corpse_nutrients +
+                               0.20 * patch_sample.total_biomass / 80.0 -
+                               0.15 * patch_sample.grazing_short -
+                               0.10 * patch_sample.grazing_long,
+                           0.0,
+                           1.0);
+            if (patch_grid != nullptr && patch_grid->enabled()) {
+                if (const auto* life_history =
+                        registry.try_get<PatchLifeHistoryComponent>(queued_claim.claim.source);
+                    life_history != nullptr &&
+                    life_history->birth_patch_id != PlantComponent::kNoPatch) {
+                    const Vec3 birth_center = patch_grid->patch_center(life_history->birth_patch_id);
+                    const Vec3 delta{queued_claim.actor_position.x - birth_center.x,
+                                     0.0,
+                                     queued_claim.actor_position.z - birth_center.z};
+                    fd.distance_from_birth_patch = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+                }
+                if (const auto* patch_memory =
+                        registry.try_get<PatchMemoryComponent>(queued_claim.claim.source);
+                    patch_memory != nullptr && patch_memory->previous_patch_id != PlantComponent::kNoPatch &&
+                    eco_patch_id != kInvalidEcoPatchId) {
+                    fd.distance_from_last_feed_patch =
+                        patch_memory->previous_patch_id == static_cast<std::uint32_t>(eco_patch_id) ? 0.0
+                                                                                                    : 1.0;
+                }
+            }
             fd.feeding_access = feeding.access;
             fd.local_competition_pressure = queued_claim.local_pressure;
             fd.toxin_damage = feeding.toxin_damage;
@@ -907,6 +1059,24 @@ void FeedingSystem::tick(SimulationContext& context) {
             plant->energy = 0.0;
             plant->alive = false;
             plant->time_since_depleted = 0.0;
+            if (patch_grid != nullptr && patch_grid->enabled()) {
+                const auto* source_stable = registry.try_get<EntityStableIdComponent>(queued_claim.claim.source);
+                const auto* target_stable = registry.try_get<EntityStableIdComponent>(queued_claim.claim.target);
+                patch_grid->queue_impact(PatchImpact{
+                    .tick = context.tick_count(),
+                    .patch_id = eco_patch_id,
+                    .kind = PatchImpactKind::PlantDepleted,
+                    .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.source)),
+                    .source_stable_id = source_stable != nullptr ? source_stable->id
+                                                                 : static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.source)),
+                    .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.target)),
+                    .target_stable_id = target_stable != nullptr ? target_stable->id
+                                                                 : static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.target)),
+                    .plant_species_id = plant->species_id,
+                    .resource_guild = static_cast<std::uint8_t>(plant->species_id % kEcoPatchGuildCount),
+                    .amount_milli = 1000,
+                });
+            }
         }
     }
 
@@ -921,11 +1091,46 @@ void FeedingSystem::tick(SimulationContext& context) {
                 }
             }
         }
-        context.commands().queue_destroy(dead, [counters](entt::registry& apply_registry, entt::entity) {
-            if (counters != nullptr) {
-                ++counters->deaths_total;
-            }
-        });
+        context.commands().queue_destroy(dead,
+                                         [counters,
+                                          telemetry,
+                                          species_index,
+                                          sim_time = context.simulation_time()](
+                                             entt::registry& apply_registry,
+                                             entt::entity doomed) {
+                                             if (telemetry != nullptr) {
+                                                 DeathEventData d;
+                                                 d.entity_id = static_cast<std::uint32_t>(doomed);
+                                                 d.cause = DeathCause::PREDATION;
+                                                 if (const auto* metabolism =
+                                                         apply_registry.try_get<MetabolismComponent>(doomed)) {
+                                                     d.energy = metabolism->energy;
+                                                     d.max_energy = metabolism->max_energy;
+                                                     d.age = metabolism->age;
+                                                 }
+                                                 if (const auto* genome =
+                                                         apply_registry.try_get<GenomeHandleComponent>(doomed)) {
+                                                     d.genome_id = genome->id;
+                                                     if (species_index != nullptr) {
+                                                         d.species_id = species_index->get_species(genome->id);
+                                                     }
+                                                 }
+                                                 if (const auto* transform =
+                                                         apply_registry.try_get<TransformComponent>(doomed)) {
+                                                     d.x = static_cast<float>(transform->position.x);
+                                                     d.z = static_cast<float>(transform->position.z);
+                                                 }
+                                                 if (const auto* fitness =
+                                                         apply_registry.try_get<FitnessComponent>(doomed)) {
+                                                     d.offspring_count = fitness->offspring_count;
+                                                     d.fitness = fitness->last_fitness;
+                                                 }
+                                                 telemetry->emit_death(sim_time, d);
+                                             }
+                                             if (counters != nullptr) {
+                                                 ++counters->deaths_total;
+                                             }
+                                         });
     }
 
     if (fed_count > 0) {

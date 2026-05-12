@@ -236,11 +236,16 @@ void setup_scenario(SimulationApp& app,
         tuning.basal_rate_scale = scenario.basal_rate_scale;
         tuning.max_age_seconds = scenario.max_age_seconds;
         tuning.starting_energy_fraction = scenario.starting_energy_fraction;
+        tuning.feeding_rate_scale = scenario.feeding_rate_scale;
+        tuning.reproduction_energy_threshold_scale = scenario.reproduction_energy_threshold_scale;
         tuning.heritable_diet = scenario.heritable_diet;
         tuning.forage_radius = scenario.forage_radius;
         tuning.niche_competition_alpha = scenario.niche_competition_alpha;
         tuning.enable_personal_patch_memory = scenario.enable_personal_patch_memory;
         tuning.enable_option_persistence = scenario.enable_option_persistence;
+        tuning.enable_patch_sensors = scenario.enable_patch_sensors;
+        tuning.enable_food_payoff_sensors = scenario.enable_food_payoff_sensors;
+        tuning.enable_plant_defense_costs = scenario.enable_plant_defense_costs;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
                      tuning.basal_rate_scale, scenario.plant_growth_scale,
@@ -273,6 +278,17 @@ void setup_scenario(SimulationApp& app,
                      memory_config.telemetry_interval_ticks);
     }
 
+    if (scenario.patch_ecology.enabled) {
+        auto patch_config = scenario.patch_ecology;
+        auto grid = std::make_unique<EcoPatchGrid>(patch_config);
+        grid->resize_for_world(static_cast<double>(terrain->width()) * terrain->cell_size(),
+                               static_cast<double>(terrain->height_cells()) * terrain->cell_size());
+        app.world().set_eco_patch_grid(std::move(grid));
+        spdlog::info("Patch ecology enabled: cell_size={} interval_ticks={}",
+                     patch_config.cell_size,
+                     patch_config.telemetry_interval_ticks);
+    }
+
     SimplePhysicsConfig physics_config{};
     physics_config.gravity = -9.81;
     physics_config.ground_height = terrain->min_y();
@@ -294,6 +310,10 @@ void setup_scenario(SimulationApp& app,
     if (scenario.water_ecology.enabled && scenario.water_ecology.plant_water.enabled) {
         app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
                                    std::make_unique<SoilWaterSystem>(scenario.water_ecology.plant_water));
+    }
+    if (scenario.patch_ecology.enabled) {
+        app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
+                                   std::make_unique<PatchResourceSystem>(scenario.patch_ecology));
     }
     app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
                                 std::make_unique<PlantGrowthSystem>(scenario.plant_growth_scale,
@@ -337,12 +357,14 @@ void setup_scenario(SimulationApp& app,
                                         .bucket_salt = 0xB0A17U,
                                         .max_perception_age_s = scenario.max_perception_age_s,
                                     },
-                                    scenario.water_movement_scaffold));
+                                    scenario.water_movement_scaffold,
+                                    scenario.movement_model == MovementModel::LocomotionV1));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<MotorSystem>(35.0,
                                                              90.0,
                                                              scenario.motor_blend,
-                                                             scenario.movement_model));
+                                                             scenario.movement_model,
+                                                             scenario.predation_locomotion_pursuit_blend));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<FeedingSystem>(feeding_tuning));
     if (scenario.water_ecology.enabled && scenario.water_ecology.creature_hydration.enabled) {
@@ -353,7 +375,16 @@ void setup_scenario(SimulationApp& app,
     auto reproduction_system =
         std::make_unique<ReproductionSystem>(storage, scenario.reproduction, scenario.reproduction_seed);
     reproduction_system->set_asexual_fallback(scenario.asexual_fallback);
+    reproduction_system->set_density_gate_enabled(scenario.enable_reproduction_density_gate);
+    reproduction_system->set_min_successful_feeds(scenario.min_successful_feeds_for_reproduction);
+    reproduction_system->set_recent_successful_feed_gate(
+        scenario.min_recent_successful_feeds_for_reproduction,
+        scenario.successful_feed_window_ticks);
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::move(reproduction_system));
+    if (scenario.patch_ecology.enabled) {
+        app.scheduler().add_system(Scheduler::SystemStage::CommitEcology,
+                                   std::make_unique<PatchImpactResolveSystem>());
+    }
     if (scenario.enable_population_system) {
         app.scheduler().add_system(Scheduler::SystemStage::RefreshPopulationState,
                                    std::make_unique<PopulationSystem>(storage,
@@ -475,6 +506,11 @@ SimulationScenario make_default_scenario() {
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.25;
+    s.patch_ecology.enabled = true;
+    s.patch_ecology.cell_size = 8.0;
+    s.patch_ecology.telemetry_interval_ticks = 300;
+    s.patch_ecology.telemetry_top_patch_count = 24;
+    s.patch_ecology.carrying_capacity_per_patch = 80.0;
 
     return s;
 }
@@ -829,6 +865,251 @@ SimulationScenario make_water_food_tradeoff_scenario() {
     s.water_ecology.plant_water.min_growth_multiplier = 0.22;
     s.water_ecology.plant_water.max_growth_multiplier = 1.08;
     s.water_ecology.plant_water.drought_stress_threshold = 0.62;
+    return s;
+}
+
+namespace {
+
+void configure_patch_validation_base(SimulationScenario& s, std::string run_id) {
+    s.telemetry.enabled = true;
+    s.telemetry.profile = TelemetryProfile::Sampled;
+    s.telemetry.run_id = std::move(run_id);
+    s.telemetry.flush_interval_ticks = 30;
+    s.telemetry.entity_snapshot_interval_ticks = 60;
+    s.telemetry.feeding_event_sample_rate = 0.35;
+    s.telemetry.debug_event_sample_rate = 0.10;
+    s.telemetry.movement_trace_sample_rate = 0.08;
+    s.telemetry.brain_trace_sample_rate = 0.04;
+
+    s.patch_ecology.enabled = true;
+    s.patch_ecology.affect_plant_growth = true;
+    s.patch_ecology.affect_plant_seeding = true;
+    s.patch_ecology.cell_size = 6.0;
+    s.patch_ecology.carrying_capacity_per_patch = 52.0;
+    s.patch_ecology.nutrient_regen_rate = 0.030;
+    s.patch_ecology.moisture_regen_rate = 0.018;
+    s.patch_ecology.biomass_regrowth_rate = 0.070;
+    s.patch_ecology.grazing_short_half_life_s = 24.0;
+    s.patch_ecology.grazing_long_half_life_s = 180.0;
+    s.patch_ecology.corpse_half_life_s = 160.0;
+    s.patch_ecology.danger_half_life_s = 90.0;
+    s.patch_ecology.telemetry_interval_ticks = 120;
+    s.patch_ecology.telemetry_top_patch_count = 40;
+
+    s.environment.terrain.width_cells = 120;
+    s.environment.terrain.height_cells = 120;
+    s.environment.terrain.cell_size = 1.5;
+    s.environment.terrain.elevation_scale = 7.0;
+    s.environment.terrain.octaves = 3;
+    s.environment.terrain.base_frequency = 0.012;
+    s.environment.soil.width_cells = 60;
+    s.environment.soil.height_cells = 60;
+    s.environment.soil.cell_size = 3.0;
+    s.environment.soil.baseline_nutrient = 7.5F;
+    s.environment.soil.regeneration_rate = 0.12F;
+    s.environment.plant_spatial_cell_size = 3.0;
+    s.environment.plants.initial_count = 360;
+    s.environment.plants.min_initial_energy = 9.0;
+    s.environment.plants.max_initial_energy = 22.0;
+    s.environment.plants.patch_count = 4;
+    s.environment.plants.patch_radius = 15.0;
+    s.environment.plants.patch_margin_fraction = 0.18;
+    s.environment.plants.patch_species_ids = {0, 3, 6, 7};
+
+    s.initial_population = 96;
+    s.population.hard_cap = 650;
+    s.population.target_cap = 360;
+    s.population.max_carry_capacity = 420;
+    s.population.rescue_batch_size = 0;
+    s.population.plant_soft_capacity = 900;
+    s.population.plant_high_pressure_capacity = 1400;
+    s.adaptive_control.enabled = false;
+    s.enable_population_system = true;
+    s.enable_species_index = true;
+    s.species_index_interval_s = 3.0;
+    s.stats_interval_s = 3.0;
+    s.heritable_diet = false;
+    s.basal_rate_scale = 2.10;
+    s.plant_growth_scale = 0.20;
+    s.max_age_seconds = 190.0;
+    s.starting_energy_fraction = 0.70;
+    s.forage_radius = 76.0;
+    s.niche_competition_alpha = 0.12;
+    s.predation_damage_scale = 0.95;
+    s.predation_conversion_efficiency_scale = 1.0;
+    s.pursuit_timeout_scale = 1.15;
+    s.attack_cooldown_scale = 1.0;
+    s.predation_locomotion_pursuit_blend = 0.65;
+    s.motor_blend = 0.0;
+    s.brain_foraging = true;
+    s.asexual_fallback = true;
+    s.vision_interval_ticks = 1;
+    s.brain_interval_ticks = 1;
+    s.max_perception_age_s = 0.20;
+    s.ecological_memory.enabled = true;
+    s.ecological_memory.width_cells = 0;
+    s.ecological_memory.height_cells = 0;
+    s.ecological_memory.cell_size = 3.0;
+    s.ecological_memory.telemetry_interval_ticks = 180;
+    s.ecological_memory.perception_influence = 0.75;
+    s.ecological_memory.plant_growth_influence = 0.05;
+    s.ecological_memory.behavior_influence = 0.08;
+}
+
+}  // namespace
+
+SimulationScenario make_patch_succession_microcosm_scenario() {
+    SimulationScenario s = make_default_scenario();
+    configure_patch_validation_base(s, "patch_succession_microcosm");
+    return s;
+}
+
+SimulationScenario make_patch_overgraze_recovery_scenario() {
+    SimulationScenario s = make_patch_succession_microcosm_scenario();
+    s.telemetry.run_id = "patch_overgraze_recovery";
+    s.initial_population = 140;
+    s.environment.plants.initial_count = 320;
+    s.population.target_cap = 430;
+    s.patch_ecology.carrying_capacity_per_patch = 42.0;
+    s.patch_ecology.grazing_short_half_life_s = 18.0;
+    s.patch_ecology.grazing_long_half_life_s = 260.0;
+    s.patch_ecology.biomass_regrowth_rate = 0.050;
+    s.plant_growth_scale = 0.17;
+    s.basal_rate_scale = 2.25;
+    return s;
+}
+
+SimulationScenario make_patch_mosaic_validation_scenario() {
+    SimulationScenario s = make_patch_succession_microcosm_scenario();
+    s.telemetry.run_id = "patch_mosaic_validation";
+    s.environment.terrain.width_cells = 144;
+    s.environment.terrain.height_cells = 144;
+    s.environment.soil.width_cells = 72;
+    s.environment.soil.height_cells = 72;
+    s.environment.plants.initial_count = 560;
+    s.environment.plants.patch_count = 6;
+    s.environment.plants.patch_radius = 13.0;
+    s.environment.plants.patch_species_ids = {0, 1, 3, 5, 6, 7};
+    s.initial_population = 160;
+    s.population.hard_cap = 900;
+    s.population.target_cap = 520;
+    s.population.max_carry_capacity = 680;
+    s.population.plant_soft_capacity = 1300;
+    s.population.plant_high_pressure_capacity = 2000;
+    s.patch_ecology.cell_size = 6.5;
+    s.patch_ecology.telemetry_top_patch_count = 56;
+    s.forage_radius = 92.0;
+    return s;
+}
+
+SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_autonomous_strategy_validation";
+    s.movement_model = MovementModel::LocomotionV1;
+    s.initial_brain_kind = InitialBrainKind::EvoRnn;
+    s.initial_population = 64;
+    s.environment.plants.initial_count = 900;
+    s.motor_blend = 1.0;
+    s.brain_foraging = true;
+    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::InputOnly;
+    s.water_movement_scaffold = BrainInferenceSystem::ForagingScaffoldMode::Off;
+    s.enable_patch_sensors = true;
+    s.enable_food_payoff_sensors = true;
+    s.enable_personal_patch_memory = true;
+    s.enable_option_persistence = true;
+    s.population.rescue_batch_size = 0;
+    s.adaptive_control.enabled = false;
+    s.basal_rate_scale = 1.6;
+    s.feeding_rate_scale = 2.0;
+    s.reproduction_energy_threshold_scale = 0.65;
+    s.max_age_seconds = 260.0;
+    s.min_successful_feeds_for_reproduction = 3;
+    s.min_recent_successful_feeds_for_reproduction = 2;
+    s.successful_feed_window_ticks = 1200;
+    s.forage_radius = 96.0;
+    s.predation_damage_scale = 1.20;
+    s.attack_cooldown_scale = 0.90;
+    s.predation_locomotion_pursuit_blend = 0.70;
+    s.telemetry.feeding_event_sample_rate = 0.40;
+    s.telemetry.movement_trace_sample_rate = 0.12;
+    s.telemetry.brain_trace_sample_rate = 0.06;
+    return s;
+}
+
+SimulationScenario make_patch_autonomous_strategy_no_scaffold_scenario() {
+    SimulationScenario s = make_patch_autonomous_strategy_validation_scenario();
+    s.telemetry.run_id = "patch_autonomous_strategy_no_scaffold";
+    s.brain_foraging = false;
+    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::Off;
+    s.motor_blend = 1.0;
+    return s;
+}
+
+SimulationScenario make_uniform_resource_negative_control_scenario() {
+    SimulationScenario s = make_patch_succession_microcosm_scenario();
+    s.telemetry.run_id = "uniform_resource_negative_control";
+    s.environment.plants.patch_count = 0;
+    s.environment.plants.patch_species_ids.clear();
+    s.environment.plants.initial_count = 420;
+    s.niche_competition_alpha = 0.02;
+    s.ecological_memory.enabled = false;
+    s.patch_ecology.enabled = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_depletion_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_depletion";
+    s.patch_ecology.enable_depletion = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_recovery_lag_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_recovery_lag";
+    s.patch_ecology.enable_recovery_lag = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_succession_stage_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_succession_stage";
+    s.patch_ecology.enable_succession_stage = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_corpse_nutrients_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_corpse_nutrients";
+    s.patch_ecology.enable_corpse_nutrients = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_patch_sensors_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_patch_sensors";
+    s.enable_patch_sensors = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_personal_patch_memory_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_personal_patch_memory";
+    s.enable_personal_patch_memory = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_plant_defense_costs_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_plant_defense_costs";
+    s.enable_plant_defense_costs = false;
+    return s;
+}
+
+SimulationScenario make_patch_no_reproduction_density_gate_scenario() {
+    SimulationScenario s = make_patch_mosaic_validation_scenario();
+    s.telemetry.run_id = "patch_no_reproduction_density_gate";
+    s.enable_reproduction_density_gate = false;
     return s;
 }
 

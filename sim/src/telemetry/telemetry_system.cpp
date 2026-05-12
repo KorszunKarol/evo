@@ -235,7 +235,8 @@ CREATE TABLE IF NOT EXISTS reproduction_funnel (
     succeeded INTEGER NOT NULL,
     blocked_density INTEGER NOT NULL,
     blocked_mate INTEGER NOT NULL,
-    blocked_energy INTEGER NOT NULL
+    blocked_energy INTEGER NOT NULL,
+    blocked_feeding INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS memory_grid_summaries (
@@ -268,6 +269,82 @@ CREATE TABLE IF NOT EXISTS plant_patch_summaries (
     max_energy REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS patch_snapshots (
+    run_id TEXT NOT NULL,
+    tick INTEGER NOT NULL,
+    window_id INTEGER NOT NULL,
+    sim_time REAL NOT NULL,
+    patch_id INTEGER NOT NULL,
+    ix INTEGER NOT NULL,
+    iz INTEGER NOT NULL,
+    biome_id INTEGER NOT NULL,
+    water_zone INTEGER NOT NULL,
+    stage TEXT NOT NULL,
+    nutrient_fast REAL NOT NULL,
+    nutrient_slow REAL NOT NULL,
+    moisture REAL NOT NULL,
+    grazing_short REAL NOT NULL,
+    grazing_long REAL NOT NULL,
+    traffic REAL NOT NULL,
+    danger REAL NOT NULL,
+    corpse_nutrients REAL NOT NULL,
+    disturbance REAL NOT NULL,
+    total_biomass REAL NOT NULL,
+    biomass_g0 REAL NOT NULL,
+    biomass_g1 REAL NOT NULL,
+    biomass_g2 REAL NOT NULL,
+    biomass_g3 REAL NOT NULL,
+    biomass_g4 REAL NOT NULL,
+    biomass_g5 REAL NOT NULL,
+    biomass_g6 REAL NOT NULL,
+    biomass_g7 REAL NOT NULL,
+    seed_bank_g0 REAL NOT NULL,
+    seed_bank_g1 REAL NOT NULL,
+    seed_bank_g2 REAL NOT NULL,
+    seed_bank_g3 REAL NOT NULL,
+    seed_bank_g4 REAL NOT NULL,
+    seed_bank_g5 REAL NOT NULL,
+    seed_bank_g6 REAL NOT NULL,
+    seed_bank_g7 REAL NOT NULL,
+    biomass_json TEXT NOT NULL,
+    seed_bank_json TEXT NOT NULL,
+    plant_count INTEGER NOT NULL,
+    creature_density REAL NOT NULL,
+    recent_visits REAL NOT NULL,
+    recent_food_gain REAL NOT NULL,
+    recent_births REAL NOT NULL,
+    recent_deaths REAL NOT NULL,
+    patch_carrying_capacity REAL NOT NULL,
+    patch_version INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS patch_events (
+    tick INTEGER NOT NULL,
+    sim_time REAL NOT NULL,
+    patch_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    source_entity_id INTEGER NOT NULL,
+    source_stable_id INTEGER NOT NULL,
+    target_entity_id INTEGER NOT NULL,
+    target_stable_id INTEGER NOT NULL,
+    lineage_id INTEGER NOT NULL,
+    founder_lineage INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    plant_species_id INTEGER NOT NULL,
+    resource_guild INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    energy_delta REAL NOT NULL,
+    damage_delta REAL NOT NULL,
+    pre_stage TEXT NOT NULL,
+    post_stage TEXT NOT NULL,
+    pre_total_biomass REAL NOT NULL,
+    post_total_biomass REAL NOT NULL,
+    pre_grazing REAL NOT NULL,
+    post_grazing REAL NOT NULL,
+    pre_corpse REAL NOT NULL,
+    post_corpse REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS anomalies (
     tick INTEGER NOT NULL,
     severity TEXT NOT NULL,
@@ -283,6 +360,8 @@ CREATE INDEX IF NOT EXISTS idx_events_tick ON events(tick);
 CREATE INDEX IF NOT EXISTS idx_events_entity_tick ON events(entity_id, tick);
 CREATE INDEX IF NOT EXISTS idx_events_type_tick ON events(type, tick);
 CREATE INDEX IF NOT EXISTS idx_snapshots_tick ON entity_snapshots(tick);
+CREATE INDEX IF NOT EXISTS idx_patch_snapshots_tick ON patch_snapshots(tick);
+CREATE INDEX IF NOT EXISTS idx_patch_events_tick ON patch_events(tick);
 CREATE INDEX IF NOT EXISTS idx_snapshots_entity_tick ON entity_snapshots(entity_id, tick);
 CREATE INDEX IF NOT EXISTS idx_brain_traces_entity_tick ON brain_traces(entity_id, tick);
 CREATE INDEX IF NOT EXISTS idx_brain_prediction_entity_tick ON brain_prediction_samples(entity_id, tick);
@@ -325,10 +404,38 @@ TelemetryDensityPressure(entt::registry &registry,
 }
 
 [[nodiscard]] bool
+TelemetryMeetsFeedingGate(entt::registry &registry, entt::entity entity,
+                          const ReproductionComponent &reproduction,
+                          std::uint64_t current_tick) {
+  const bool requires_lifetime = reproduction.min_successful_feeds > 0;
+  const bool requires_recent = reproduction.min_recent_successful_feeds > 0 &&
+                               reproduction.successful_feed_window_ticks > 0;
+  if (!requires_lifetime && !requires_recent) {
+    return true;
+  }
+  const auto *ledger =
+      registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+  if (ledger == nullptr) {
+    return false;
+  }
+  if (requires_lifetime &&
+      ledger->successful_feeds < reproduction.min_successful_feeds) {
+    return false;
+  }
+  if (requires_recent) {
+    return ledger->recent_successful_feeds(
+               current_tick, reproduction.successful_feed_window_ticks) >=
+           reproduction.min_recent_successful_feeds;
+  }
+  return true;
+}
+
+[[nodiscard]] bool
 TelemetryHasEligibleMate(entt::registry &registry,
                          const CreatureSpatialIndex *index, entt::entity seeker,
                          const Vec3 &seeker_pos,
-                         const ReproductionComponent &seeker_reproduction) {
+                         const ReproductionComponent &seeker_reproduction,
+                         std::uint64_t current_tick) {
   bool found = false;
   auto evaluate = [&](entt::entity candidate, double) {
     if (found || candidate == seeker ||
@@ -340,6 +447,9 @@ TelemetryHasEligibleMate(entt::registry &registry,
     const auto &reproduction = registry.get<ReproductionComponent>(candidate);
     const auto &metabolism = registry.get<MetabolismComponent>(candidate);
     const auto &transform = registry.get<TransformComponent>(candidate);
+    if (!TelemetryMeetsFeedingGate(registry, candidate, reproduction, current_tick)) {
+      return;
+    }
     const double density_pressure = TelemetryDensityPressure(
         registry, index, candidate, transform.position, reproduction);
     if (density_pressure >= reproduction.critical_density_pressure) {
@@ -593,6 +703,8 @@ struct TelemetrySystem::Impl {
   Statement insert_funnel;
   Statement insert_memory_grid;
   Statement insert_plant_patch;
+  Statement insert_patch_snapshot;
+  Statement insert_patch_event;
   Statement insert_anomaly;
 
   ~Impl() {
@@ -617,6 +729,16 @@ struct TelemetrySystem::Impl {
     }
   }
 
+  void try_exec(const char *sql) noexcept {
+    char *err = nullptr;
+    const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &err);
+    if (rc != SQLITE_OK && err != nullptr) {
+      sqlite3_free(err);
+      return;
+    }
+    sqlite3_free(err);
+  }
+
   void open(const std::filesystem::path &path) {
     const int rc = sqlite3_open(path.string().c_str(), &db);
     if (rc != SQLITE_OK) {
@@ -628,8 +750,10 @@ struct TelemetrySystem::Impl {
     exec("PRAGMA foreign_keys=ON;");
     exec("PRAGMA temp_store=MEMORY;");
     exec(kSchemaSql);
+    try_exec("ALTER TABLE reproduction_funnel ADD COLUMN blocked_feeding "
+             "INTEGER NOT NULL DEFAULT 0;");
     exec("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', "
-         "'8');");
+         "'9');");
     prepare_statements();
     begin();
     start_writer();
@@ -779,8 +903,8 @@ struct TelemetrySystem::Impl {
         db,
         "INSERT OR REPLACE INTO reproduction_funnel(tick, juveniles, adults, "
         "energy_ok, timer_ok, ready, "
-        "attempted, succeeded, blocked_density, blocked_mate, blocked_energy) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+        "attempted, succeeded, blocked_density, blocked_mate, blocked_energy, blocked_feeding) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_memory_grid.prepare(
         db, "INSERT INTO memory_grid_summaries(tick, sim_time, trace, mean, "
             "max, p95, deposited, "
@@ -793,6 +917,21 @@ struct TelemetrySystem::Impl {
             "live_plants, dormant_plants, "
             "total_energy, mean_energy, max_energy) VALUES (?, ?, ?, ?, ?, ?, "
             "?, ?);");
+    insert_patch_snapshot.prepare(
+        db, "INSERT INTO patch_snapshots(run_id, tick, window_id, sim_time, patch_id, ix, iz, "
+            "biome_id, water_zone, stage, nutrient_fast, nutrient_slow, moisture, grazing_short, "
+            "grazing_long, traffic, danger, corpse_nutrients, disturbance, "
+            "total_biomass, biomass_g0, biomass_g1, biomass_g2, biomass_g3, biomass_g4, biomass_g5, biomass_g6, biomass_g7, "
+            "seed_bank_g0, seed_bank_g1, seed_bank_g2, seed_bank_g3, seed_bank_g4, seed_bank_g5, seed_bank_g6, seed_bank_g7, "
+            "biomass_json, seed_bank_json, plant_count, creature_density, recent_visits, recent_food_gain, "
+            "recent_births, recent_deaths, patch_carrying_capacity, patch_version) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+    insert_patch_event.prepare(
+        db, "INSERT INTO patch_events(tick, sim_time, patch_id, event_type, "
+            "source_entity_id, source_stable_id, target_entity_id, target_stable_id, lineage_id, founder_lineage, generation, plant_species_id, "
+            "resource_guild, amount, energy_delta, damage_delta, pre_stage, post_stage, pre_total_biomass, "
+            "post_total_biomass, pre_grazing, post_grazing, pre_corpse, post_corpse) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_anomaly.prepare(db,
                            "INSERT INTO anomalies(tick, severity, code, "
                            "message, payload_json) VALUES (?, ?, ?, ?, ?);");
@@ -897,8 +1036,12 @@ std::string_view to_string(TelemetryEventType type) noexcept {
     return "reproduction_funnel";
   case TelemetryEventType::SELECTION_SUMMARY:
     return "selection_summary";
+  case TelemetryEventType::OFFSPRING_MATURED:
+    return "offspring_matured";
   case TelemetryEventType::DRINK_EVENT:
     return "drink_event";
+  case TelemetryEventType::PATCH_EVENT:
+    return "patch_event";
   case TelemetryEventType::ANOMALY:
     return "anomaly";
   }
@@ -1071,6 +1214,63 @@ void TelemetrySystem::tick(SimulationContext &context) {
   RecordSystemTimings(context);
   RecordRuntimeMetrics(context);
   RecordReproductionFunnel(context);
+  if (auto *grid = context.world().eco_patch_grid();
+      grid != nullptr && grid->enabled()) {
+    const auto& patch_config = grid->config();
+    const std::uint64_t interval = std::max<std::uint64_t>(1, patch_config.telemetry_interval_ticks);
+    if (context.tick_count() % interval == 0) {
+      for (const PatchImpact& impact : grid->last_resolved_impacts()) {
+        emit_patch_event(context.simulation_time(), impact);
+      }
+      std::vector<std::uint32_t> plant_counts(grid->patch_count(), 0);
+      std::vector<std::uint32_t> creature_counts(grid->patch_count(), 0);
+      auto plant_view = context.registry().view<TransformComponent, PlantComponent>();
+      for (auto entity : plant_view) {
+        const auto& transform = plant_view.get<TransformComponent>(entity);
+        const auto& plant = plant_view.get<PlantComponent>(entity);
+        if (!plant.alive) {
+          continue;
+        }
+        const EcoPatchId patch_id = grid->patch_at(transform.position);
+        if (patch_id != kInvalidEcoPatchId && patch_id < plant_counts.size()) {
+          ++plant_counts[patch_id];
+        }
+      }
+      auto creature_view = context.registry().view<TransformComponent, MetabolismComponent>();
+      for (auto entity : creature_view) {
+        const auto& transform = creature_view.get<TransformComponent>(entity);
+        const EcoPatchId patch_id = grid->patch_at(transform.position);
+        if (patch_id != kInvalidEcoPatchId && patch_id < creature_counts.size()) {
+          ++creature_counts[patch_id];
+        }
+      }
+
+      auto rows = grid->collect_telemetry(context.tick_count(),
+                                          context.simulation_time(),
+                                          std::max<std::uint32_t>(1, patch_config.telemetry_top_patch_count));
+      const auto* biome_map = context.world().biome_map();
+      const auto* water_map = context.world().water_map();
+      const double patch_area = std::max(1e-6, grid->cell_size() * grid->cell_size());
+      for (PatchTelemetrySnapshot& row : rows) {
+        row.window_id = context.tick_count() / interval;
+        if (row.patch_id != kInvalidEcoPatchId && row.patch_id < plant_counts.size()) {
+          row.plant_count = plant_counts[row.patch_id];
+          row.creature_density = static_cast<double>(creature_counts[row.patch_id]) / patch_area;
+        }
+        row.recent_visits = row.traffic;
+        row.carrying_capacity = patch_config.carrying_capacity_per_patch;
+        const Vec3 center = grid->patch_center(row.patch_id);
+        if (biome_map != nullptr) {
+          row.biome_id = static_cast<std::uint8_t>(biome_map->sample(center.x, center.z));
+        }
+        if (water_map != nullptr) {
+          row.water_zone = static_cast<std::uint8_t>(classify_water_zone(*water_map, center.x, center.z));
+        }
+        record_patch_snapshot(row);
+      }
+      grid->clear_interval_counters();
+    }
+  }
 
   const bool periodic_snapshot =
       config_.entity_snapshot_interval_ticks > 0 &&
@@ -1160,7 +1360,18 @@ void TelemetrySystem::emit_spawn(double sim_time, const SpawnEventData &d) {
                {"parent_b", d.parent_b},
                {"asexual", d.asexual},
                {"x", d.x},
-               {"z", d.z}};
+               {"z", d.z},
+               {"birth_patch_id", d.birth_patch_id},
+               {"parent_a_patch_id", d.parent_a_patch_id},
+               {"parent_b_patch_id", d.parent_b_patch_id},
+               {"birth_patch_stage", d.birth_patch_stage},
+               {"birth_patch_food_density", d.birth_patch_food_density},
+               {"birth_patch_grazing", d.birth_patch_grazing},
+               {"birth_patch_danger", d.birth_patch_danger},
+               {"offspring_investment_energy", d.offspring_investment_energy},
+               {"lineage_id", d.lineage_id},
+               {"founder_lineage", d.founder_lineage},
+               {"generation", d.generation}};
   record_event(TelemetryEventType::ENTITY_SPAWN, tick_counter_, sim_time,
                d.entity_id, 0, d.genome_id, d.species_id, "info",
                payload.dump());
@@ -1198,6 +1409,24 @@ void TelemetrySystem::emit_feeding(double sim_time, const FeedingEventData &d) {
   Json payload{{"is_carnivore", d.is_carnivore},
                {"plant_species_id", d.plant_species_id},
                {"plant_patch_id", d.plant_patch_id},
+               {"eco_patch_id", d.eco_patch_id},
+               {"patch_stage", d.patch_stage},
+               {"resource_guild", d.resource_guild},
+               {"pre_patch_total_biomass", d.pre_patch_total_biomass},
+               {"post_patch_total_biomass", d.post_patch_total_biomass},
+               {"pre_patch_grazing_short", d.pre_patch_grazing_short},
+               {"pre_patch_grazing_long", d.pre_patch_grazing_long},
+               {"pre_patch_corpse", d.pre_patch_corpse},
+               {"pre_patch_danger", d.pre_patch_danger},
+               {"patch_total_biomass", d.patch_total_biomass},
+               {"patch_grazing_short", d.patch_grazing_short},
+               {"patch_grazing_long", d.patch_grazing_long},
+               {"patch_corpse_nutrients", d.patch_corpse_nutrients},
+               {"patch_danger", d.patch_danger},
+               {"patch_moisture", d.patch_moisture},
+               {"patch_recovery_score", d.patch_recovery_score},
+               {"distance_from_birth_patch", d.distance_from_birth_patch},
+               {"distance_from_last_feed_patch", d.distance_from_last_feed_patch},
                {"energy_transferred", d.energy_transferred},
                {"feeding_access", d.feeding_access},
                {"local_competition_pressure", d.local_competition_pressure},
@@ -1292,6 +1521,17 @@ void TelemetrySystem::emit_brain_output(double sim_time,
                {"current_patch_id", d.current_patch_id},
                {"best_patch_id", d.best_patch_id},
                {"best_patch_score", d.best_patch_score},
+               {"food_payoff_bearing_rel", d.food_payoff_bearing_rel},
+               {"food_payoff_strength", d.food_payoff_strength},
+               {"nearest_positive_food_dist_norm", d.nearest_positive_food_dist_norm},
+               {"positive_food_confidence", d.positive_food_confidence},
+               {"reachable_food_bearing_rel", d.reachable_food_bearing_rel},
+               {"reachable_food_strength", d.reachable_food_strength},
+               {"reachable_food_dist_norm", d.reachable_food_dist_norm},
+               {"reachable_food_confidence", d.reachable_food_confidence},
+               {"food_payoff_bearing_error", d.food_payoff_bearing_error},
+               {"food_payoff_aligned", d.food_payoff_aligned},
+               {"food_payoff_anti_aligned", d.food_payoff_anti_aligned},
                {"water_bearing_rel", d.water_bearing_rel},
                {"water_dist_norm", d.water_dist_norm},
                {"water_confidence", d.water_confidence}};
@@ -1545,12 +1785,53 @@ void TelemetrySystem::emit_cull(double sim_time, const CullEventData &d) {
 void TelemetrySystem::emit_lineage(double sim_time, genetics::GenomeId child,
                                    genetics::GenomeId parent_a,
                                    genetics::GenomeId parent_b, bool asexual) {
-  Json payload{{"child", child},
-               {"parent_a", parent_a},
-               {"parent_b", parent_b},
-               {"asexual", asexual}};
+  emit_lineage(sim_time, LineageLinkEventData{.child_genome_id = child,
+                                              .parent_a_genome_id = parent_a,
+                                              .parent_b_genome_id = parent_b,
+                                              .asexual = asexual});
+}
+
+void TelemetrySystem::emit_lineage(double sim_time,
+                                   const LineageLinkEventData &data) {
+  Json payload{{"child_genome_id", data.child_genome_id},
+               {"parent_a_genome_id", data.parent_a_genome_id},
+               {"parent_b_genome_id", data.parent_b_genome_id},
+               {"child", data.child_genome_id},
+               {"parent_a", data.parent_a_genome_id},
+               {"parent_b", data.parent_b_genome_id},
+               {"asexual", data.asexual},
+               {"lineage_id", data.lineage_id},
+               {"founder_lineage", data.founder_lineage},
+               {"generation", data.generation},
+               {"birth_patch_id", data.birth_patch_id},
+               {"parent_a_patch_id", data.parent_a_patch_id},
+               {"parent_b_patch_id", data.parent_b_patch_id},
+               {"birth_patch_stage", data.birth_patch_stage},
+               {"birth_patch_food_density", data.birth_patch_food_density},
+               {"birth_patch_danger", data.birth_patch_danger},
+               {"birth_patch_grazing", data.birth_patch_grazing},
+               {"offspring_investment_energy", data.offspring_investment_energy}};
   record_event(TelemetryEventType::LINEAGE_LINK, tick_counter_, sim_time, 0, 0,
-               child, 0, "info", payload.dump());
+               data.child_genome_id, 0, "info", payload.dump());
+}
+
+void TelemetrySystem::emit_offspring_matured(
+    double sim_time, const OffspringMaturedEventData &data) {
+  Json payload{{"entity_id", data.entity_id},
+               {"genome_id", data.genome_id},
+               {"lineage_id", data.lineage_id},
+               {"founder_lineage", data.founder_lineage},
+               {"generation", data.generation},
+               {"birth_patch_id", data.birth_patch_id},
+               {"birth_patch_stage", data.birth_patch_stage},
+               {"birth_patch_food_density", data.birth_patch_food_density},
+               {"birth_patch_grazing", data.birth_patch_grazing},
+               {"birth_patch_danger", data.birth_patch_danger},
+               {"offspring_investment_energy", data.offspring_investment_energy},
+               {"age_at_maturity", data.age_at_maturity},
+               {"energy_at_maturity", data.energy_at_maturity}};
+  record_event(TelemetryEventType::OFFSPRING_MATURED, tick_counter_, sim_time,
+               data.entity_id, 0, data.genome_id, 0, "info", payload.dump());
 }
 
 void TelemetrySystem::emit_traits(double sim_time, genetics::GenomeId genome_id,
@@ -1612,6 +1893,131 @@ void TelemetrySystem::record_memory_grid(
     }
   } catch (const std::exception &e) {
     HandleError("record memory grid summary", e.what());
+  }
+}
+
+void TelemetrySystem::emit_patch_event(double sim_time, const PatchImpact &impact) {
+  if (!config_.enabled || impl_ == nullptr || config_.event_mode == TelemetryCaptureMode::Off) {
+    return;
+  }
+  Json payload{{"patch_id", impact.patch_id},
+               {"event_type", to_string(impact.kind)},
+               {"source_entity_id", impact.source_entity_id},
+               {"source_stable_id", impact.source_stable_id},
+               {"target_entity_id", impact.target_entity_id},
+               {"target_stable_id", impact.target_stable_id},
+               {"lineage_id", impact.lineage_id},
+               {"founder_lineage", impact.founder_lineage},
+               {"generation", impact.generation},
+               {"plant_species_id", impact.plant_species_id},
+               {"resource_guild", impact.resource_guild},
+               {"amount", static_cast<double>(impact.amount_milli) / 1000.0},
+               {"energy_delta", static_cast<double>(impact.energy_milli) / 1000.0},
+               {"damage_delta", static_cast<double>(impact.damage_milli) / 1000.0},
+               {"pre_stage", to_string(impact.pre_stage)},
+               {"post_stage", to_string(impact.post_stage)},
+               {"pre_total_biomass", impact.pre_total_biomass},
+               {"post_total_biomass", impact.post_total_biomass},
+               {"pre_grazing", impact.pre_grazing},
+               {"post_grazing", impact.post_grazing},
+               {"pre_corpse", impact.pre_corpse},
+               {"post_corpse", impact.post_corpse}};
+  record_event(TelemetryEventType::PATCH_EVENT,
+               impact.tick,
+               sim_time,
+               0,
+               0,
+               0,
+               0,
+               "debug",
+               payload.dump());
+  try {
+    std::lock_guard db_lock(impl_->db_mutex);
+    auto *stmt = impl_->insert_patch_event.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(impact.tick));
+    BindReal(stmt, 2, sim_time);
+    sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(impact.patch_id));
+    BindText(stmt, 4, to_string(impact.kind));
+    sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(impact.source_entity_id));
+    sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(impact.source_stable_id));
+    sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(impact.target_entity_id));
+    sqlite3_bind_int64(stmt, 8, static_cast<sqlite3_int64>(impact.target_stable_id));
+    sqlite3_bind_int64(stmt, 9, static_cast<sqlite3_int64>(impact.lineage_id));
+    sqlite3_bind_int64(stmt, 10, static_cast<sqlite3_int64>(impact.founder_lineage));
+    sqlite3_bind_int64(stmt, 11, static_cast<sqlite3_int64>(impact.generation));
+    sqlite3_bind_int64(stmt, 12, static_cast<sqlite3_int64>(impact.plant_species_id));
+    sqlite3_bind_int64(stmt, 13, static_cast<sqlite3_int64>(impact.resource_guild));
+    BindReal(stmt, 14, static_cast<double>(impact.amount_milli) / 1000.0);
+    BindReal(stmt, 15, static_cast<double>(impact.energy_milli) / 1000.0);
+    BindReal(stmt, 16, static_cast<double>(impact.damage_milli) / 1000.0);
+    BindText(stmt, 17, to_string(impact.pre_stage));
+    BindText(stmt, 18, to_string(impact.post_stage));
+    BindReal(stmt, 19, impact.pre_total_biomass);
+    BindReal(stmt, 20, impact.post_total_biomass);
+    BindReal(stmt, 21, impact.pre_grazing);
+    BindReal(stmt, 22, impact.post_grazing);
+    BindReal(stmt, 23, impact.pre_corpse);
+    BindReal(stmt, 24, impact.post_corpse);
+    impl_->insert_patch_event.step("insert patch event");
+    ++impl_->buffered_writes;
+  } catch (const std::exception &e) {
+    HandleError("record patch event", e.what());
+  }
+}
+
+void TelemetrySystem::record_patch_snapshot(const PatchTelemetrySnapshot &snapshot) {
+  if (!config_.enabled || impl_ == nullptr) {
+    return;
+  }
+  Json biomass = Json::array();
+  Json seed_bank = Json::array();
+  for (std::size_t i = 0; i < snapshot.biomass.size(); ++i) {
+    biomass.push_back(snapshot.biomass[i]);
+    seed_bank.push_back(snapshot.seed_bank[i]);
+  }
+  try {
+    std::lock_guard db_lock(impl_->db_mutex);
+    auto *stmt = impl_->insert_patch_snapshot.get();
+    BindText(stmt, 1, config_.run_id);
+    sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(snapshot.tick));
+    sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(snapshot.window_id));
+    BindReal(stmt, 4, snapshot.sim_time);
+    sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(snapshot.patch_id));
+    sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(snapshot.ix));
+    sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(snapshot.iz));
+    sqlite3_bind_int64(stmt, 8, static_cast<sqlite3_int64>(snapshot.biome_id));
+    sqlite3_bind_int64(stmt, 9, static_cast<sqlite3_int64>(snapshot.water_zone));
+    BindText(stmt, 10, to_string(snapshot.stage));
+    BindReal(stmt, 11, snapshot.nutrient_fast);
+    BindReal(stmt, 12, snapshot.nutrient_slow);
+    BindReal(stmt, 13, snapshot.moisture);
+    BindReal(stmt, 14, snapshot.grazing_short);
+    BindReal(stmt, 15, snapshot.grazing_long);
+    BindReal(stmt, 16, snapshot.traffic);
+    BindReal(stmt, 17, snapshot.danger);
+    BindReal(stmt, 18, snapshot.corpse_nutrients);
+    BindReal(stmt, 19, snapshot.disturbance);
+    BindReal(stmt, 20, snapshot.total_biomass);
+    for (std::size_t i = 0; i < snapshot.biomass.size(); ++i) {
+      BindReal(stmt, static_cast<int>(21 + i), snapshot.biomass[i]);
+    }
+    for (std::size_t i = 0; i < snapshot.seed_bank.size(); ++i) {
+      BindReal(stmt, static_cast<int>(29 + i), snapshot.seed_bank[i]);
+    }
+    BindText(stmt, 37, biomass.dump());
+    BindText(stmt, 38, seed_bank.dump());
+    sqlite3_bind_int64(stmt, 39, static_cast<sqlite3_int64>(snapshot.plant_count));
+    BindReal(stmt, 40, snapshot.creature_density);
+    BindReal(stmt, 41, snapshot.recent_visits);
+    BindReal(stmt, 42, snapshot.recent_food_gain);
+    BindReal(stmt, 43, snapshot.recent_births);
+    BindReal(stmt, 44, snapshot.recent_deaths);
+    BindReal(stmt, 45, snapshot.carrying_capacity);
+    sqlite3_bind_int64(stmt, 46, static_cast<sqlite3_int64>(snapshot.version));
+    impl_->insert_patch_snapshot.step("insert patch snapshot");
+    ++impl_->buffered_writes;
+  } catch (const std::exception &e) {
+    HandleError("record patch snapshot", e.what());
   }
 }
 
@@ -1909,6 +2315,7 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
   int blocked_density = 0;
   int blocked_mate = 0;
   int blocked_energy = 0;
+  int blocked_feeding = 0;
 
   auto &registry = context.registry();
   const auto *creature_index = context.world().creature_spatial_index();
@@ -1933,6 +2340,8 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
         (1.0 + reproduction.density_sensitivity * density_pressure);
     const bool has_energy = metabolism.energy >= effective_threshold;
     const bool has_timer = reproduction.timer <= 0.0;
+    const bool has_feeding_experience =
+        TelemetryMeetsFeedingGate(registry, entity, reproduction, context.tick_count());
     if (!density_ok) {
       ++blocked_density;
     }
@@ -1941,10 +2350,14 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
     }
     energy_ok += BoolInt(has_energy);
     timer_ok += BoolInt(has_timer);
-    if (density_ok && has_energy && has_timer) {
+    if (density_ok && has_energy && has_timer && !has_feeding_experience) {
+      ++blocked_feeding;
+    }
+    if (density_ok && has_energy && has_timer && has_feeding_experience) {
       ++ready;
       if (!TelemetryHasEligibleMate(registry, creature_index, entity,
-                                    transform.position, reproduction)) {
+                                    transform.position, reproduction,
+                                    context.tick_count())) {
         ++blocked_mate;
       }
     }
@@ -1970,6 +2383,8 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
                          prev_reproduction_blocked_mate_total_);
     blocked_energy = delta(counters->reproduction_blocked_energy_total,
                            prev_reproduction_blocked_energy_total_);
+    blocked_feeding = delta(counters->reproduction_blocked_feeding_total,
+                            prev_reproduction_blocked_feeding_total_);
     const int attempts = delta(counters->reproduction_attempts_total,
                                prev_reproduction_attempts_total_);
     const int successes = delta(counters->reproduction_successes_total,
@@ -1990,6 +2405,7 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
       sqlite3_bind_int(stmt, 9, blocked_density);
       sqlite3_bind_int(stmt, 10, blocked_mate);
       sqlite3_bind_int(stmt, 11, blocked_energy);
+      sqlite3_bind_int(stmt, 12, blocked_feeding);
       impl_->insert_funnel.step("insert reproduction funnel");
       ++impl_->buffered_writes;
     } catch (const std::exception &e) {
@@ -2013,6 +2429,7 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
     sqlite3_bind_int(stmt, 9, blocked_density);
     sqlite3_bind_int(stmt, 10, blocked_mate);
     sqlite3_bind_int(stmt, 11, blocked_energy);
+    sqlite3_bind_int(stmt, 12, blocked_feeding);
     impl_->insert_funnel.step("insert reproduction funnel");
     ++impl_->buffered_writes;
   } catch (const std::exception &e) {
@@ -2038,6 +2455,8 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           registry.try_get<ReproductionComponent>(entity);
       const auto *actuation = registry.try_get<ActuationComponent>(entity);
       const auto *fitness = registry.try_get<FitnessComponent>(entity);
+      const auto *ledger =
+          registry.try_get<EcologicalFitnessLedgerComponent>(entity);
 
       Json payload;
       if (reproduction != nullptr) {
@@ -2089,6 +2508,20 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
              ecology->exploration_when_memory_flat},
         };
       }
+      if (const auto *patch_strategy =
+              registry.try_get<PatchStrategyTraitsComponent>(entity)) {
+        payload["patch_strategy_traits"] = {
+            {"patch_memory_sensitivity", patch_strategy->patch_memory_sensitivity},
+            {"grazing_avoidance_bias", patch_strategy->grazing_avoidance_bias},
+            {"corpse_bloom_attraction", patch_strategy->corpse_bloom_attraction},
+            {"danger_avoidance_bias", patch_strategy->danger_avoidance_bias},
+            {"traffic_following_bias", patch_strategy->traffic_following_bias},
+            {"recovery_gradient_sensitivity", patch_strategy->recovery_gradient_sensitivity},
+            {"resource_selectivity", patch_strategy->resource_selectivity},
+            {"juvenile_resource_need", patch_strategy->juvenile_resource_need},
+            {"offspring_investment_bias", patch_strategy->offspring_investment_bias},
+        };
+      }
       if (const auto *signature =
               registry.try_get<EcologySignatureComponent>(entity)) {
         const double event_count = static_cast<double>(
@@ -2110,8 +2543,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
             {"feeding_events", signature->feeding_events},
         };
       }
-      if (const auto *ledger =
-              registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+      if (ledger != nullptr) {
         const double event_count = static_cast<double>(
             std::max<std::uint32_t>(1, ledger->feeding_events));
         const double energy_return =
@@ -2135,6 +2567,8 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
             {"dehydration_time", ledger->dehydration_time},
             {"water_intake", ledger->water_intake},
             {"drink_events", ledger->drink_events},
+            {"successful_feeds", ledger->successful_feeds},
+            {"recent_successful_feeds_500", ledger->recent_successful_feeds(context.tick_count(), 500)},
             {"mean_competition", ledger->competition_integral / event_count},
             {"offspring_survival_credit", ledger->offspring_survival_credit},
         };
@@ -2156,12 +2590,61 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
               registry.try_get<PatchMemoryComponent>(entity)) {
         Json slots = Json::array();
         std::uint32_t total_visits = 0;
+        auto patch_entropy = [&](std::uint64_t window_ticks) {
+          double total = 0.0;
+          std::array<double, PatchMemoryComponent::kSlotCount> weights{};
+          for (std::size_t i = 0; i < patch_memory->slots.size(); ++i) {
+            const auto &slot = patch_memory->slots[i];
+            if (slot.patch_id == PlantComponent::kNoPatch ||
+                slot.visit_count == 0 ||
+                context.tick_count() < slot.last_visit_tick ||
+                context.tick_count() - slot.last_visit_tick > window_ticks) {
+              continue;
+            }
+            weights[i] = std::max(0.0, slot.last_energy_gain) +
+                         static_cast<double>(slot.visit_count) * 1e-3;
+            total += weights[i];
+          }
+          if (total <= 1e-12) {
+            return 0.0;
+          }
+          double entropy = 0.0;
+          std::size_t active = 0;
+          for (const double weight : weights) {
+            if (weight <= 0.0) {
+              continue;
+            }
+            ++active;
+            const double p = weight / total;
+            entropy -= p * std::log(p);
+          }
+          return active > 1 ? entropy / std::log(static_cast<double>(active)) : 0.0;
+        };
+        std::uint32_t dominant_patch_id = PlantComponent::kNoPatch;
+        double dominant_patch_weight = -1.0;
+        std::uint32_t depleted_revisits = 0;
+        std::uint32_t recovered_revisits = 0;
+        std::uint32_t danger_entries = 0;
+        std::uint32_t active_slots = 0;
         for (const auto &slot : patch_memory->slots) {
           if (slot.patch_id == PlantComponent::kNoPatch ||
               slot.visit_count == 0) {
             continue;
           }
+          ++active_slots;
           total_visits += slot.visit_count;
+          const double slot_weight = std::max(0.0, slot.last_energy_gain) +
+                                     static_cast<double>(slot.visit_count) * 1e-3;
+          if (slot_weight > dominant_patch_weight) {
+            dominant_patch_weight = slot_weight;
+            dominant_patch_id = slot.patch_id;
+          }
+          depleted_revisits += slot.last_grazing_level > 0.65 ? 1U : 0U;
+          recovered_revisits +=
+              (slot.last_grazing_level < 0.25 && slot.last_energy_gain > 0.0)
+                  ? 1U
+                  : 0U;
+          danger_entries += slot.last_hazard_damage > 0.05 ? 1U : 0U;
           slots.push_back({
               {"patch_id", slot.patch_id},
               {"last_visit_tick", slot.last_visit_tick},
@@ -2180,6 +2663,84 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
             {"last_patch_switch_tick", patch_memory->last_patch_switch_tick},
             {"total_visits", total_visits},
             {"slots", slots},
+        };
+        const double denom = static_cast<double>(std::max<std::uint32_t>(1, active_slots));
+        payload["patch_window_metrics"] = {
+            {"dominant_patch_id_window",
+             dominant_patch_id == PlantComponent::kNoPatch ? 0 : dominant_patch_id},
+            {"patch_use_entropy_300", patch_entropy(300)},
+            {"patch_use_entropy_1800", patch_entropy(1800)},
+            {"depleted_patch_revisit_rate",
+             static_cast<double>(depleted_revisits) / denom},
+            {"recovered_patch_revisit_rate",
+             static_cast<double>(recovered_revisits) / denom},
+            {"danger_patch_entry_rate", static_cast<double>(danger_entries) / denom},
+        };
+      }
+      if (const auto *grid = context.world().eco_patch_grid();
+          grid != nullptr && grid->enabled()) {
+        const EcoPatchId patch_id = grid->patch_at(transform.position);
+        const auto sample = grid->sample(patch_id, 0);
+        payload["patch_ecology"] = {
+            {"current_patch_id", patch_id == kInvalidEcoPatchId ? 0 : patch_id},
+            {"patch_stage", static_cast<std::uint8_t>(sample.stage)},
+            {"patch_food_density", sample.total_biomass},
+            {"patch_grazing", sample.grazing_short + sample.grazing_long},
+            {"patch_danger", sample.danger},
+            {"patch_corpse_nutrients", sample.corpse_nutrients},
+            {"patch_moisture", sample.moisture},
+        };
+        payload["patch_window_metrics"]["corpse_bloom_entry_rate"] =
+            sample.corpse_nutrients > 0.20 ? 1.0 : 0.0;
+      }
+      if (ledger != nullptr) {
+        auto resource_entropy = [&]() {
+          double total = 0.0;
+          for (const double value : ledger->net_resource_energy) {
+            total += std::max(0.0, value);
+          }
+          if (total <= 1e-12) {
+            return 0.0;
+          }
+          double entropy = 0.0;
+          std::size_t active = 0;
+          for (const double value : ledger->net_resource_energy) {
+            const double weight = std::max(0.0, value);
+            if (weight <= 0.0) {
+              continue;
+            }
+            ++active;
+            const double p = weight / total;
+            entropy -= p * std::log(p);
+          }
+          return active > 1 ? entropy / std::log(static_cast<double>(active)) : 0.0;
+        };
+        const double food_gain =
+            std::accumulate(ledger->net_resource_energy.begin(),
+                            ledger->net_resource_energy.end(), 0.0) +
+            ledger->prey_energy_gained;
+        const double movement_cost = std::max(0.0, ledger->movement_cost);
+        payload["patch_window_metrics"]["resource_use_entropy_300"] = resource_entropy();
+        payload["patch_window_metrics"]["resource_use_entropy_1800"] = resource_entropy();
+        payload["patch_window_metrics"]["food_gain_per_meter_300"] =
+            food_gain / std::max(1e-6, movement_cost);
+        payload["patch_window_metrics"]["movement_cost_per_food_300"] =
+            movement_cost / std::max(1e-6, food_gain);
+        payload["patch_window_metrics"]["mature_offspring_count"] =
+            ledger->offspring_survival_credit;
+      }
+      if (const auto *life_history =
+              registry.try_get<PatchLifeHistoryComponent>(entity)) {
+        payload["patch_life_history"] = {
+            {"birth_patch_id", life_history->birth_patch_id},
+            {"birth_patch_stage", life_history->birth_patch_stage},
+            {"birth_patch_food_density", life_history->birth_patch_food_density},
+            {"birth_patch_grazing", life_history->birth_patch_grazing},
+            {"birth_patch_danger", life_history->birth_patch_danger},
+            {"offspring_investment_energy", life_history->offspring_investment_energy},
+            {"offspring_survived_to_maturity", life_history->survived_to_maturity},
+            {"age_at_maturity", life_history->age_at_maturity},
+            {"energy_at_maturity", life_history->energy_at_maturity},
         };
       }
       if (const auto *lineage = registry.try_get<LineageComponent>(entity)) {
@@ -2234,6 +2795,23 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       const auto &transform = plant_view.get<TransformComponent>(entity);
       const auto &plant = plant_view.get<PlantComponent>(entity);
       Json payload{{"seed_timer", plant.seed_timer}, {"radius", plant.radius}};
+      if (const auto *grid = context.world().eco_patch_grid();
+          grid != nullptr && grid->enabled()) {
+        const EcoPatchId patch_id = grid->patch_at(transform.position);
+        const auto sample = grid->sample(patch_id, plant.species_id);
+        payload["patch_ecology"] = {
+            {"patch_id", patch_id == kInvalidEcoPatchId ? 0 : patch_id},
+            {"resource_guild", static_cast<std::uint8_t>(plant.species_id % kEcoPatchGuildCount)},
+            {"patch_stage", static_cast<std::uint8_t>(sample.stage)},
+            {"patch_grazing_short", sample.grazing_short},
+            {"patch_grazing_long", sample.grazing_long},
+            {"patch_moisture", sample.moisture},
+            {"patch_nutrient_fast", sample.nutrient_fast},
+            {"patch_corpse", sample.corpse_nutrients},
+            {"local_biomass_same_guild", sample.guild_biomass},
+            {"local_biomass_total", sample.total_biomass},
+        };
+      }
       if (const auto *water = registry.try_get<PlantWaterComponent>(entity)) {
         payload["plant_water"] = {
             {"availability", water->availability},

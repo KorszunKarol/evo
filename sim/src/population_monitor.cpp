@@ -212,6 +212,10 @@ void PopulationSystem::maybe_rescue(SimulationContext& context, PopulationMonito
     std::size_t spawned = 0;
     const std::size_t effective_batch = static_cast<std::size_t>(std::llround(
         static_cast<double>(monitor.config.rescue_batch_size) * std::clamp(1.0 + rescue_bias, 0.5, 2.0)));
+    if (effective_batch == 0) {
+        monitor.rescue_eligible_streak_ticks = 0;
+        return;
+    }
     for (; spawned < effective_batch; ++spawned) {
         const auto genome_seed = rng();
         const genetics::GenomeId genome_id = storage_.create_random(genome_seed);

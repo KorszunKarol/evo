@@ -19,10 +19,11 @@ constexpr std::size_t kCoreProprioFeatureCount = 8;
 constexpr std::size_t kContactFeatureCount = 4;
 constexpr std::size_t kThreatFeatureCount = 1;
 constexpr std::size_t kPursuitFeatureCount = 2;
-constexpr std::size_t kAggregateFeatureCount = 16;
+constexpr std::size_t kAggregateFeatureCount = 24;
 constexpr std::size_t kMemoryFeatureCount = 18;
 constexpr std::size_t kPatchMemoryFeatureCount = 8;
-constexpr std::size_t kEcoInformationalFeatureCount = 8;
+constexpr std::size_t kPatchEcologyFeatureCount = 10;
+constexpr std::size_t kEcoInformationalFeatureCount = 10;
 constexpr std::size_t kWaterEcologyFeatureCount = 15;
 constexpr std::size_t kFixedSensorFeatureCount = kCoreProprioFeatureCount +
                                                  kContactFeatureCount +
@@ -31,6 +32,7 @@ constexpr std::size_t kFixedSensorFeatureCount = kCoreProprioFeatureCount +
                                                  kAggregateFeatureCount +
                                                  kMemoryFeatureCount +
                                                  kPatchMemoryFeatureCount +
+                                                 kPatchEcologyFeatureCount +
                                                  kEcoInformationalFeatureCount +
                                                  kWaterEcologyFeatureCount;
 
@@ -205,6 +207,41 @@ void ConfigureEcologicalTraits(sim::EcologicalTraitComponent& ecology, const Der
                    1.85);
 }
 
+void ConfigurePatchStrategyTraits(sim::PatchStrategyTraitsComponent& patch,
+                                  const sim::EcologicalTraitComponent& ecology,
+                                  const DerivedTraits& traits) {
+    const double primary = traits.trait_latent[0];
+    const double elongation = traits.trait_latent[1];
+    const double density = traits.trait_latent[2];
+    const double color_g = traits.trait_latent[4];
+    const double color_b = traits.trait_latent[5];
+    const double brain_complexity = traits.trait_latent[6];
+    const double module_complexity = traits.trait_latent[7];
+
+    patch.patch_memory_sensitivity = std::clamp(ecology.memory_gradient_following, 0.20, 2.25);
+    patch.grazing_avoidance_bias = std::clamp(ecology.grazing_memory_avoidance, 0.20, 2.25);
+    patch.corpse_bloom_attraction = std::clamp(ecology.corpse_nutrient_attraction, 0.15, 2.25);
+    patch.danger_avoidance_bias = std::clamp(ecology.danger_memory_sensitivity, 0.20, 2.25);
+    patch.traffic_following_bias = std::clamp(ecology.traffic_following_bias, 0.15, 2.25);
+    patch.recovery_gradient_sensitivity =
+        std::clamp(1.0 + brain_complexity * 0.28 + color_g * 0.20 + module_complexity * 0.12,
+                   0.20,
+                   2.25);
+    patch.resource_selectivity =
+        std::clamp(1.0 + (1.0 - ecology.niche_width) * 0.45 + primary * 0.16 - color_g * 0.08,
+                   0.25,
+                   2.0);
+    patch.juvenile_resource_need =
+        std::clamp(1.0 + std::max(0.0, density) * 0.18 - ecology.movement_efficiency * 0.08 +
+                       elongation * 0.10,
+                   0.50,
+                   1.75);
+    patch.offspring_investment_bias =
+        std::clamp(1.0 + color_b * 0.18 + module_complexity * 0.14 - std::max(0.0, -primary) * 0.12,
+                   0.50,
+                   1.75);
+}
+
 void ConfigureLocomotionTraits(sim::LocomotionTraitsComponent& locomotion,
                                const sim::EcologicalTraitComponent& ecology,
                                const DerivedTraits& traits) {
@@ -321,10 +358,16 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
     auto& feeding = registry.emplace_or_replace<sim::FeedingIntent>(entity);
     ConfigureFeedingIntent(feeding, result.traits);
+    if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
+        feeding.rate *= std::clamp(tuning->feeding_rate_scale, 0.10, 8.0);
+    }
     registry.emplace_or_replace<sim::HydrationComponent>(entity);
     registry.emplace_or_replace<sim::DrinkIntent>(entity);
     auto& ecology = registry.emplace_or_replace<sim::EcologicalTraitComponent>(entity);
     ConfigureEcologicalTraits(ecology, result.traits);
+    auto& patch_strategy = registry.emplace_or_replace<sim::PatchStrategyTraitsComponent>(entity);
+    ConfigurePatchStrategyTraits(patch_strategy, ecology, result.traits);
+    registry.emplace_or_replace<sim::PatchLifeHistoryComponent>(entity);
     auto& locomotion_traits = registry.emplace_or_replace<sim::LocomotionTraitsComponent>(entity);
     ConfigureLocomotionTraits(locomotion_traits, ecology, result.traits);
     registry.emplace_or_replace<sim::LocomotionIntentComponent>(entity);
@@ -357,12 +400,16 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
 
     auto& reproduction = registry.emplace_or_replace<sim::ReproductionComponent>(entity);
     ConfigureReproduction(reproduction, result.traits);
+    if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
+        reproduction.energy_threshold *= std::clamp(tuning->reproduction_energy_threshold_scale, 0.10, 4.0);
+    }
     auto& health = registry.emplace_or_replace<sim::HealthComponent>(entity);
     ConfigureHealth(health, result.traits);
 
     auto& lifecycle = registry.emplace_or_replace<sim::LifecycleComponent>(entity);
     lifecycle.age = 0.0;
     lifecycle.base_max_energy = metabolism.max_energy;
+    lifecycle.base_basal_rate = metabolism.basal_rate;
     lifecycle.energy_scale = 1.0;
     lifecycle.size_scale = 1.0;
     lifecycle.max_stage_age = 60.0;
@@ -393,6 +440,10 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         lifecycle.gate_multipliers.assign(1, 1.0);
     }
     metabolism.max_energy = lifecycle.base_max_energy * lifecycle.energy_scale;
+    metabolism.basal_rate = std::max(
+        0.01,
+        lifecycle.base_basal_rate *
+            std::clamp(lifecycle.energy_scale * lifecycle.size_scale, 0.35, 1.25));
     // Preserve starting_energy_fraction after lifecycle scaling
     double start_frac = 1.0;
     if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {

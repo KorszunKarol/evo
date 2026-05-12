@@ -110,3 +110,70 @@ TEST(LocomotionSystem, InputOnlyDoesNotApplyHiddenPlantSteeringInLocomotionV1) {
     EXPECT_NEAR(force.x, 0.0, 1e-9);
     EXPECT_NEAR(force.z, 0.0, 1e-9);
 }
+
+TEST(LocomotionSystem, EatingReachableFoodBracesWithoutHiddenSteering) {
+    entt::registry registry;
+    RuntimeAiState ai;
+    const entt::entity entity = make_creature(registry);
+    registry.emplace<DietComponent>(entity, DietComponent{.type = DietType::Herbivore});
+    registry.emplace<FeedingIntent>(entity);
+    registry.get<MetabolismComponent>(entity).energy = 50.0;
+    registry.get<KinematicsComponent>(entity).linear_velocity = Vec3{5.0, 0.0, 0.0};
+
+    auto& decision = ai.decisions.get_or_create(entity);
+    decision.valid = true;
+    decision.eat = true;
+    decision.throttle = 1.0;
+    decision.desired_speed = 1.0;
+
+    auto& perception = ai.perception.get_or_create(entity);
+    perception.meta.valid = true;
+    perception.reachable_food_confidence = 1.0;
+    perception.reachable_food_strength = 1.0;
+    perception.reachable_food_dist_norm = 0.05;
+
+    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
+    motor.tick(context);
+
+    const auto& intent = registry.get<LocomotionIntentComponent>(entity);
+    EXPECT_LT(intent.throttle, 0.5);
+    EXPECT_LT(intent.desired_speed, 0.5);
+    EXPECT_GT(intent.brake, 0.6);
+    EXPECT_NEAR(intent.turn, 0.0, 1e-9);
+}
+
+TEST(LocomotionSystem, LocomotionV1PursuitAssistSteersCarnivoreTowardPrey) {
+    entt::registry registry;
+    RuntimeAiState ai;
+    const entt::entity predator = make_creature(registry);
+    registry.emplace<DietComponent>(predator, DietComponent{.type = DietType::Carnivore});
+    registry.get<MetabolismComponent>(predator).energy = 40.0;
+    registry.get<MetabolismComponent>(predator).max_energy = 100.0;
+    registry.emplace<CombatComponent>(predator, CombatComponent{.attack_reach = 1.5});
+
+    const entt::entity prey = registry.create();
+    registry.emplace<TransformComponent>(prey, TransformComponent{.position = Vec3{0.0, 0.0, 8.0}});
+    registry.emplace<MetabolismComponent>(prey);
+    registry.emplace<HealthComponent>(prey);
+    registry.emplace<DietComponent>(prey, DietComponent{.type = DietType::Herbivore});
+    registry.emplace<PursuitComponent>(
+        predator,
+        PursuitComponent{.target_entity = prey, .engage_distance = 16.0});
+
+    auto& decision = ai.decisions.get_or_create(predator);
+    decision.valid = true;
+    decision.turn = 0.0;
+    decision.throttle = 0.0;
+    decision.desired_speed = 0.0;
+
+    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1, 0.75);
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
+    motor.tick(context);
+
+    const auto* out = context.decisions().try_get(predator);
+    ASSERT_NE(out, nullptr);
+    EXPECT_TRUE(out->attack);
+    EXPECT_GT(registry.get<KinematicsComponent>(predator).accumulated_force.z, 0.0);
+    EXPECT_GT(registry.get<LocomotionIntentComponent>(predator).throttle, 0.0);
+}

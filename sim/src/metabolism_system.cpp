@@ -2,6 +2,7 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
@@ -58,9 +59,30 @@ void MetabolismSystem::tick(SimulationContext& context) {
     PopulationEventCounters* counters = world.population_event_counters();
     LineageRegistry* lineage_registry = world.lineage_registry();
     EcologicalMemoryField* ecological_memory = world.ecological_memory();
+    EcoPatchGrid* patch_grid = world.eco_patch_grid();
 
     for (std::size_t i = 0; i < recycle_bin_.size(); ++i) {
         const auto entity = recycle_bin_[i];
+        if (patch_grid != nullptr && patch_grid->enabled()) {
+            if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+                const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
+                const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+                const auto* lineage = registry.try_get<LineageComponent>(entity);
+                patch_grid->queue_impact(PatchImpact{
+                    .tick = context.tick_count(),
+                    .patch_id = patch_grid->patch_at(transform->position),
+                    .kind = PatchImpactKind::CorpseNutrientPulse,
+                    .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(entity)),
+                    .source_stable_id = stable != nullptr ? stable->id
+                                                          : static_cast<std::uint64_t>(entt::to_integral(entity)),
+                    .lineage_id = lineage != nullptr ? lineage->lineage_id : 0,
+                    .founder_lineage = lineage != nullptr ? lineage->founder_lineage : 0,
+                    .generation = lineage != nullptr ? lineage->generation : 0,
+                    .energy_milli = static_cast<std::int32_t>((metabolism != nullptr ? metabolism->energy : 0.0) * 1000.0),
+                    .damage_milli = recycle_deaths_[i].cause == DeathCause::PREDATION ? 1000 : 0,
+                });
+            }
+        }
         if (ecological_memory != nullptr && ecological_memory->enabled()) {
             if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
                 const auto* metabolism = registry.try_get<MetabolismComponent>(entity);

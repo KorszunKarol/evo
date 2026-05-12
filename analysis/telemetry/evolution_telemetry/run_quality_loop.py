@@ -205,6 +205,7 @@ def main() -> int:
     rolling_window = float(profile.get("rolling_window_sec", 20.0))
     proxy_thresholds = profile.get("proxy_thresholds", {})
     perf_thresholds = profile.get("perf_thresholds", {})
+    patch_ecology_report_enabled = bool(profile.get("patch_ecology_report", False))
     runs = profile.get("runs", [])
     if not isinstance(runs, list) or not runs:
         raise ValueError("Profile must define non-empty runs[]")
@@ -301,6 +302,23 @@ def main() -> int:
             ]
             atlas_rc = _run(atlas_cmd, log_path=run_dir / "ecology_atlas.log")
 
+            patch_report_rc = 0
+            patch_report_json = run_dir / "patch_ecology_report.json"
+            patch_report_md = run_dir / "patch_ecology_report.md"
+            if patch_ecology_report_enabled:
+                patch_report_cmd = [
+                    *_module_cmd("patch-ecology-report"),
+                    "--telemetry-dir",
+                    str(run_dir),
+                    "--run-id",
+                    run_name,
+                    "--out-json",
+                    str(patch_report_json),
+                    "--out-md",
+                    str(patch_report_md),
+                ]
+                patch_report_rc = _run(patch_report_cmd, log_path=run_dir / "patch_ecology_report.log")
+
             perf_summary = _make_perf_summary(run_name, wall_time, sim_steps, perf_thresholds)
             _save_json(run_dir / "perf_summary.json", perf_summary)
 
@@ -321,7 +339,9 @@ def main() -> int:
             proxy_pass = bool(inv_payload.get("proxies", {}).get("passed", False))
             perf_pass = bool(perf_summary.get("passed", False))
             atlas_pass = atlas_rc == 0
-            run_pass = sim_rc == 0 and report_rc == 0 and inv_rc == 0 and atlas_pass and inv_pass and proxy_pass and perf_pass
+            patch_report_pass = patch_report_rc == 0
+            run_pass = (sim_rc == 0 and report_rc == 0 and inv_rc == 0 and atlas_pass and
+                        patch_report_pass and inv_pass and proxy_pass and perf_pass)
 
             run_result = {
                 "name": run_name,
@@ -331,11 +351,13 @@ def main() -> int:
                 "report_exit_code": report_rc,
                 "invariants_exit_code": inv_rc,
                 "ecology_atlas_exit_code": atlas_rc,
+                "patch_ecology_report_exit_code": patch_report_rc if patch_ecology_report_enabled else None,
                 "tracy_exit_code": tracy_rc if args.with_tracy else None,
                 "tracy_exported": tracy_done,
                 "invariants_passed": inv_pass,
                 "proxies_passed": proxy_pass,
                 "ecology_atlas_passed": atlas_pass,
+                "patch_ecology_report_passed": patch_report_pass if patch_ecology_report_enabled else None,
                 "perf_passed": perf_pass,
                 "passed": run_pass,
                 "wall_time_s": wall_time,
@@ -346,6 +368,9 @@ def main() -> int:
                     "invariants": str((run_dir / "invariants.json").relative_to(out_dir)),
                     "proxies": str((run_dir / "quality_proxies.json").relative_to(out_dir)),
                     "ecology_atlas": str((run_dir / "ecology_atlas.json").relative_to(out_dir)),
+                    "patch_ecology_report": str(patch_report_json.relative_to(out_dir))
+                    if patch_ecology_report_enabled
+                    else None,
                     "perf": str((run_dir / "perf_summary.json").relative_to(out_dir)),
                 },
             }

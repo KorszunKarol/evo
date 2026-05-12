@@ -178,6 +178,7 @@ add_library(sim_environment
     sim/src/environment/soil_system.cpp
     sim/src/environment/soil_volume.cpp
     sim/src/environment/ecological_memory.cpp
+    sim/src/environment/patch_ecology.cpp
     sim/src/environment/plant_systems.cpp
     sim/src/environment/water_ecology_system.cpp
     sim/src/environment/creature_spatial_index.cpp
@@ -408,6 +409,7 @@ add_executable(sim_tests
     tests/sim/test_scaling_controls.cpp
     tests/sim/test_adaptive_control.cpp
     tests/sim/test_sim_api.cpp
+    tests/sim/ecology/test_patch_ecology.cpp
     tests/sim/ecology/test_niche_ecology.cpp
 )
 

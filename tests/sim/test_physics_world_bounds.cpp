@@ -61,3 +61,53 @@ TEST(PhysicsWorldBounds, ClampsDynamicBodyToTerrainDomainAndCapsPlanarSpeed) {
                                           kinematics.linear_velocity.z * kinematics.linear_velocity.z);
     EXPECT_LE(planar_speed, 12.000001);
 }
+
+TEST(PhysicsWorldBounds, SoftBoundaryReturnPushesBodiesBackIntoDomain) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+
+    TerrainConfig terrain_config{};
+    terrain_config.width_cells = 64;
+    terrain_config.height_cells = 64;
+    terrain_config.cell_size = 2.0;
+    terrain_config.elevation_scale = 0.0;
+    terrain_config.seed = 11;
+    world.set_terrain(std::make_unique<Terrain>(terrain_config));
+
+    const entt::entity min_edge = registry.create();
+    registry.emplace<TransformComponent>(min_edge, TransformComponent{Vec3{2.0, 0.0, 40.0}});
+    registry.emplace<KinematicsComponent>(
+        min_edge,
+        KinematicsComponent{
+            .linear_velocity = Vec3{-1.0, 0.0, 0.0},
+            .inverse_mass = 1.0,
+        });
+    ColliderComponent min_collider{};
+    min_collider.type = ShapeType::Sphere;
+    min_collider.sphere.radius = 0.6;
+    registry.emplace<ColliderComponent>(min_edge, min_collider);
+    registry.emplace<RigidbodyComponent>(min_edge);
+
+    const entt::entity max_edge = registry.create();
+    registry.emplace<TransformComponent>(max_edge, TransformComponent{Vec3{120.0, 0.0, 40.0}});
+    registry.emplace<KinematicsComponent>(
+        max_edge,
+        KinematicsComponent{
+            .linear_velocity = Vec3{1.0, 0.0, 0.0},
+            .inverse_mass = 1.0,
+        });
+    ColliderComponent max_collider{};
+    max_collider.type = ShapeType::Sphere;
+    max_collider.sphere.radius = 0.6;
+    registry.emplace<ColliderComponent>(max_edge, max_collider);
+    registry.emplace<RigidbodyComponent>(max_edge);
+
+    auto backend = std::make_unique<SimplePhysicsBackend>(SimplePhysicsConfig{});
+    PhysicsSystem physics(std::move(backend));
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 0, FramePhase::Physics, nullptr, &world);
+
+    physics.tick(context);
+
+    EXPECT_GT(registry.get<KinematicsComponent>(min_edge).linear_velocity.x, 0.0);
+    EXPECT_LT(registry.get<KinematicsComponent>(max_edge).linear_velocity.x, 0.0);
+}

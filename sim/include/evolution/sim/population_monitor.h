@@ -69,6 +69,7 @@ struct PopulationEventCounters {
     std::uint64_t reproduction_blocked_density_total{0};
     std::uint64_t reproduction_blocked_mate_total{0};
     std::uint64_t reproduction_blocked_energy_total{0};
+    std::uint64_t reproduction_blocked_feeding_total{0};
 };
 
 struct PopulationMonitor {

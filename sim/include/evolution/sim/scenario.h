@@ -11,6 +11,7 @@
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_app.h"
 #include "evolution/sim/telemetry_system.h"
@@ -93,11 +94,17 @@ struct SimulationScenario {
     double plant_growth_scale{0.18}; ///< Multiplier on plant nutrient-to-energy conversion.
     double max_age_seconds{160.0}; ///< Maximum creature age before death (0 = disabled).
     double starting_energy_fraction{0.70}; ///< Fraction of max_energy at birth.
+    double feeding_rate_scale{1.0}; ///< Multiplier on phenotype feeding transfer rate.
+    double reproduction_energy_threshold_scale{1.0}; ///< Multiplier on phenotype reproduction energy gate.
     bool heritable_diet{true}; ///< Use mass_density threshold for diet instead of hash.
     double forage_radius{128.0}; ///< Search radius for herbivore plant foraging (meters).
     double niche_competition_alpha{0.08}; ///< Strength of same-niche feeding competition (0 disables ablation).
     bool enable_personal_patch_memory{true}; ///< Attach bounded per-creature patch memory to new phenotypes.
     bool enable_option_persistence{true}; ///< Attach persistent option state to new phenotypes.
+    bool enable_patch_sensors{true}; ///< Expose EcoPatchGrid signals to brain inputs.
+    bool enable_food_payoff_sensors{false}; ///< Expose reachable plant payoff gradients to brain inputs.
+    bool enable_plant_defense_costs{true}; ///< Apply plant hardness/toxin/thorn costs in feeding.
+    bool enable_reproduction_density_gate{true}; ///< Enforce local/global density reproduction gates.
     double motor_blend{0.0}; ///< 0.0 = full hardcoded foraging, 1.0 = full brain control.
     MovementModel movement_model{MovementModel::LegacyImpulse}; ///< Movement/action execution contract.
     bool brain_foraging{true}; ///< When true, BrainInferenceSystem overrides herbivore movement toward plants.
@@ -106,10 +113,15 @@ struct SimulationScenario {
     BrainInferenceSystem::ForagingScaffoldMode water_movement_scaffold{
         BrainInferenceSystem::ForagingScaffoldMode::Off}; ///< Diagnostic water-navigation scaffold.
     bool asexual_fallback{true}; ///< When true, creatures clone themselves if no mate is found.
+    std::uint32_t min_successful_feeds_for_reproduction{0}; ///< Lifetime successful feeds required before reproduction.
+    std::uint32_t min_recent_successful_feeds_for_reproduction{0}; ///< Recent successful feeds required before reproduction.
+    std::uint32_t successful_feed_window_ticks{0}; ///< Tick window for the recent feeding gate; 0 disables it.
+    double predation_locomotion_pursuit_blend{0.0}; ///< LocomotionV1 predator steering assist, 0 keeps pure brain control.
     std::uint32_t vision_interval_ticks{1}; ///< Creature vision bucket interval; 1 updates every creature each tick.
     std::uint32_t brain_interval_ticks{1}; ///< Creature brain bucket interval; 1 preserves legacy brain accumulators.
     double max_perception_age_s{0.25}; ///< Maximum cached perception age accepted by brain consumers.
     EcologicalMemoryConfig ecological_memory{}; ///< Optional world-owned ecological trace field.
+    PatchEcologyConfig patch_ecology{}; ///< Successional patch ecology substrate.
     WaterEcologyConfig water_ecology{}; ///< Optional hydration and plant-water ecology loop.
 };
 
@@ -181,5 +193,19 @@ void seed_initial_population(entt::registry& registry,
 [[nodiscard]] SimulationScenario make_brain_no_depletion_scenario();
 [[nodiscard]] SimulationScenario make_water_ecology_scenario();
 [[nodiscard]] SimulationScenario make_water_food_tradeoff_scenario();
+[[nodiscard]] SimulationScenario make_patch_succession_microcosm_scenario();
+[[nodiscard]] SimulationScenario make_patch_overgraze_recovery_scenario();
+[[nodiscard]] SimulationScenario make_patch_mosaic_validation_scenario();
+[[nodiscard]] SimulationScenario make_patch_autonomous_strategy_validation_scenario();
+[[nodiscard]] SimulationScenario make_patch_autonomous_strategy_no_scaffold_scenario();
+[[nodiscard]] SimulationScenario make_uniform_resource_negative_control_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_depletion_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_recovery_lag_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_succession_stage_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_corpse_nutrients_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_patch_sensors_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_personal_patch_memory_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_plant_defense_costs_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_reproduction_density_gate_scenario();
 
 }  // namespace evolution::sim

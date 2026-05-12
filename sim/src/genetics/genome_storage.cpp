@@ -59,10 +59,93 @@ void PopulateBody(evolution::genome::BodyT& body, Pcg32& rng) {
 }
 
 // Genome input budget must cover the maximum phenotype sensor configuration.
-// 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 16 aggregates +
-// 18 memory features + 8 personal patch memory + 8 eco-informational signals
-// + 15 water/navigation ecology signals = 128.
-constexpr std::uint32_t kMinBrainInputs = 128;
+// 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 24 aggregates +
+// 18 memory features + 8 personal patch memory + 10 patch ecology features +
+// 8 eco-informational signals + 2 boundary-return signals +
+// 15 water/navigation ecology signals = 148.
+constexpr std::uint32_t kMinBrainInputs = 148;
+constexpr std::size_t kFoodPayoffBearingInput = 79;
+constexpr std::size_t kFoodPayoffStrengthInput = 80;
+constexpr std::size_t kNearestPositiveFoodDistInput = 81;
+constexpr std::size_t kPositiveFoodConfidenceInput = 82;
+constexpr std::size_t kReachableFoodBearingInput = 83;
+constexpr std::size_t kReachableFoodStrengthInput = 84;
+constexpr std::size_t kReachableFoodDistInput = 85;
+constexpr std::size_t kReachableFoodConfidenceInput = 86;
+constexpr std::size_t kHungerInput = 1;
+constexpr std::size_t kLocalPatchCapacityInput = 113;
+constexpr std::size_t kLocalPatchGrazingInput = 114;
+constexpr std::size_t kPatchRecoveryInput = 119;
+constexpr std::size_t kPatchBearingInput = 120;
+constexpr std::size_t kPatchDistanceInput = 121;
+constexpr std::size_t kPatchScoreInput = 122;
+constexpr std::size_t kInformationGainInput = 124;
+constexpr std::size_t kNoveltyInput = 125;
+constexpr std::size_t kEcologicalDepletionCostInput = 127;
+constexpr std::size_t kBoundaryReturnBearingInput = 131;
+constexpr std::size_t kBoundaryProximityInput = 132;
+
+void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
+    const std::size_t input_count = rnn.input_count;
+    const std::size_t hidden_count = rnn.hidden_count;
+    const std::size_t stride = input_count + hidden_count;
+    auto add_output_weight = [&](std::size_t output, std::size_t input, float delta) {
+        const std::size_t index = output * stride + input;
+        if (input < input_count && index < rnn.output_weights.size()) {
+            rnn.output_weights[index] += delta;
+        }
+    };
+
+    // Outputs 0/1 are interpreted as egocentric forward/lateral commands for
+    // LocomotionV1. This is a weak, mutable founder prior, not a runtime steer.
+    add_output_weight(0, kFoodPayoffStrengthInput, 1.20f);
+    add_output_weight(0, kPositiveFoodConfidenceInput, 0.90f);
+    add_output_weight(0, kHungerInput, 0.40f);
+    add_output_weight(0, kNearestPositiveFoodDistInput, -0.45f);
+    add_output_weight(0, kPatchRecoveryInput, 0.55f);
+    add_output_weight(0, kPatchScoreInput, 0.85f);
+    add_output_weight(0, kPatchDistanceInput, -0.35f);
+    add_output_weight(0, kBoundaryProximityInput, 0.75f);
+
+    add_output_weight(1, kFoodPayoffBearingInput, 2.05f);
+    add_output_weight(1, kFoodPayoffStrengthInput, 0.25f);
+    add_output_weight(1, kPatchBearingInput, 1.85f);
+    add_output_weight(1, kPatchScoreInput, 0.25f);
+    add_output_weight(1, kBoundaryReturnBearingInput, 1.65f);
+
+    add_output_weight(3, kPositiveFoodConfidenceInput, 1.35f);
+    add_output_weight(3, kFoodPayoffStrengthInput, 0.35f);
+    add_output_weight(3, kReachableFoodConfidenceInput, 1.85f);
+    add_output_weight(3, kReachableFoodStrengthInput, 0.65f);
+    add_output_weight(3, kReachableFoodDistInput, -1.15f);
+    add_output_weight(3, kHungerInput, 0.55f);
+    add_output_weight(3, kNearestPositiveFoodDistInput, -0.85f);
+
+    add_output_weight(5, kPositiveFoodConfidenceInput, 0.90f);
+    add_output_weight(5, kFoodPayoffStrengthInput, 0.75f);
+    add_output_weight(5, kReachableFoodConfidenceInput, 0.35f);
+    add_output_weight(5, kPatchScoreInput, 0.45f);
+
+    add_output_weight(6, kHungerInput, 0.35f);
+    add_output_weight(6, kLocalPatchGrazingInput, 0.90f);
+    add_output_weight(6, kEcologicalDepletionCostInput, 0.75f);
+    add_output_weight(6, kLocalPatchCapacityInput, -0.35f);
+    add_output_weight(6, kPositiveFoodConfidenceInput, -0.65f);
+    add_output_weight(6, kReachableFoodConfidenceInput, -0.45f);
+
+    add_output_weight(7, kPatchScoreInput, 1.20f);
+    add_output_weight(7, kPatchRecoveryInput, 0.85f);
+    add_output_weight(7, kPatchDistanceInput, -0.55f);
+    add_output_weight(7, kHungerInput, 0.45f);
+    add_output_weight(7, kEcologicalDepletionCostInput, 0.40f);
+    add_output_weight(7, kInformationGainInput, 0.25f);
+    add_output_weight(7, kReachableFoodConfidenceInput, -0.60f);
+
+    add_output_weight(9, kNoveltyInput, 0.55f);
+    add_output_weight(9, kInformationGainInput, 0.35f);
+    add_output_weight(9, kHungerInput, 0.20f);
+    add_output_weight(9, kPositiveFoodConfidenceInput, -0.25f);
+}
 
 void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
     mlp.input_count = kMinBrainInputs;
@@ -188,9 +271,19 @@ void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng) {
     if (rnn.output_biases.size() > 5) {
         rnn.output_biases[5] = static_cast<float>(rng.normal(0.85, 0.12));  // forage_here
     }
+    if (rnn.output_biases.size() > 6) {
+        rnn.output_biases[6] = static_cast<float>(rng.normal(-0.15, 0.10));  // leave_patch
+    }
+    if (rnn.output_biases.size() > 7) {
+        rnn.output_biases[7] = static_cast<float>(rng.normal(0.55, 0.12));  // travel_to_memory
+    }
     if (rnn.output_biases.size() > 8) {
         rnn.output_biases[8] = static_cast<float>(rng.normal(0.25, 0.10));  // avoid_danger
     }
+    if (rnn.output_biases.size() > 9) {
+        rnn.output_biases[9] = static_cast<float>(rng.normal(0.35, 0.12));  // explore
+    }
+    AddEvoRnnFounderForagingPrior(rnn);
 }
 
 flatbuffers::DetachedBuffer PackGenome(const evolution::genome::GenomeT& genome) {

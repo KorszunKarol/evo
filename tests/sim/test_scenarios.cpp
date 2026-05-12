@@ -256,6 +256,80 @@ TEST(ScenarioPresetTests, WaterFoodTradeoffEncodesEcologicalPressure) {
     EXPECT_EQ(tradeoff.telemetry.profile, TelemetryProfile::Sampled);
 }
 
+TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
+    const auto succession = make_patch_succession_microcosm_scenario();
+    const auto overgraze = make_patch_overgraze_recovery_scenario();
+    const auto mosaic = make_patch_mosaic_validation_scenario();
+    const auto autonomous = make_patch_autonomous_strategy_validation_scenario();
+    const auto autonomous_no_scaffold = make_patch_autonomous_strategy_no_scaffold_scenario();
+    const auto control = make_uniform_resource_negative_control_scenario();
+    const auto default_scenario = make_default_scenario();
+
+    EXPECT_TRUE(default_scenario.patch_ecology.enabled);
+    EXPECT_TRUE(succession.patch_ecology.enabled);
+    EXPECT_TRUE(succession.patch_ecology.affect_plant_growth);
+    EXPECT_TRUE(succession.patch_ecology.affect_plant_seeding);
+    EXPECT_EQ(succession.telemetry.profile, TelemetryProfile::Sampled);
+    EXPECT_GT(succession.patch_ecology.telemetry_top_patch_count, 0U);
+    EXPECT_EQ(succession.environment.plants.patch_count, 4U);
+    EXPECT_TRUE(succession.ecological_memory.enabled);
+
+    EXPECT_TRUE(overgraze.patch_ecology.enabled);
+    EXPECT_LT(overgraze.patch_ecology.carrying_capacity_per_patch,
+              succession.patch_ecology.carrying_capacity_per_patch);
+    EXPECT_GT(overgraze.initial_population, succession.initial_population);
+
+    EXPECT_TRUE(mosaic.patch_ecology.enabled);
+    EXPECT_GT(mosaic.environment.plants.patch_count, succession.environment.plants.patch_count);
+    EXPECT_GT(mosaic.initial_population, succession.initial_population);
+    EXPECT_GT(mosaic.patch_ecology.telemetry_top_patch_count,
+              succession.patch_ecology.telemetry_top_patch_count);
+
+    EXPECT_TRUE(autonomous.patch_ecology.enabled);
+    EXPECT_EQ(autonomous.initial_brain_kind, InitialBrainKind::EvoRnn);
+    EXPECT_EQ(autonomous.initial_population, 64U);
+    EXPECT_EQ(autonomous.environment.plants.initial_count, 900U);
+    EXPECT_EQ(autonomous.movement_model, MovementModel::LocomotionV1);
+    EXPECT_DOUBLE_EQ(autonomous.motor_blend, 1.0);
+    EXPECT_TRUE(autonomous.brain_foraging);
+    EXPECT_EQ(autonomous.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
+    EXPECT_EQ(autonomous.water_movement_scaffold, BrainInferenceSystem::ForagingScaffoldMode::Off);
+    EXPECT_TRUE(autonomous.enable_patch_sensors);
+    EXPECT_TRUE(autonomous.enable_food_payoff_sensors);
+    EXPECT_TRUE(autonomous.enable_personal_patch_memory);
+    EXPECT_TRUE(autonomous.enable_option_persistence);
+    EXPECT_EQ(autonomous.population.rescue_batch_size, 0U);
+    EXPECT_FALSE(autonomous.adaptive_control.enabled);
+    EXPECT_DOUBLE_EQ(autonomous.basal_rate_scale, 1.6);
+    EXPECT_DOUBLE_EQ(autonomous.feeding_rate_scale, 2.0);
+    EXPECT_DOUBLE_EQ(autonomous.reproduction_energy_threshold_scale, 0.65);
+    EXPECT_DOUBLE_EQ(autonomous.max_age_seconds, 260.0);
+    EXPECT_EQ(autonomous.min_successful_feeds_for_reproduction, 3U);
+    EXPECT_EQ(autonomous.min_recent_successful_feeds_for_reproduction, 2U);
+    EXPECT_EQ(autonomous.successful_feed_window_ticks, 1200U);
+    EXPECT_DOUBLE_EQ(autonomous.predation_damage_scale, 1.20);
+    EXPECT_DOUBLE_EQ(autonomous.attack_cooldown_scale, 0.90);
+    EXPECT_DOUBLE_EQ(autonomous.predation_locomotion_pursuit_blend, 0.70);
+
+    EXPECT_TRUE(autonomous_no_scaffold.patch_ecology.enabled);
+    EXPECT_EQ(autonomous_no_scaffold.movement_model, MovementModel::LocomotionV1);
+    EXPECT_DOUBLE_EQ(autonomous_no_scaffold.motor_blend, 1.0);
+    EXPECT_FALSE(autonomous_no_scaffold.brain_foraging);
+    EXPECT_EQ(autonomous_no_scaffold.foraging_scaffold,
+              BrainInferenceSystem::ForagingScaffoldMode::Off);
+    EXPECT_TRUE(autonomous_no_scaffold.enable_patch_sensors);
+    EXPECT_TRUE(autonomous_no_scaffold.enable_food_payoff_sensors);
+    EXPECT_TRUE(autonomous_no_scaffold.enable_personal_patch_memory);
+    EXPECT_EQ(autonomous_no_scaffold.min_successful_feeds_for_reproduction, 3U);
+    EXPECT_EQ(autonomous_no_scaffold.min_recent_successful_feeds_for_reproduction, 2U);
+    EXPECT_EQ(autonomous_no_scaffold.successful_feed_window_ticks, 1200U);
+
+    EXPECT_FALSE(control.patch_ecology.enabled);
+    EXPECT_FALSE(control.ecological_memory.enabled);
+    EXPECT_EQ(control.environment.plants.patch_count, 0U);
+    EXPECT_LT(control.niche_competition_alpha, succession.niche_competition_alpha);
+}
+
 // 2. Predation Dynamics
 TEST_F(ScenarioTests, PredationDynamics) {
     fixture.Initialize();

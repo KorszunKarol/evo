@@ -97,7 +97,7 @@ namespace {
     return scenario;
 }
 
-constexpr std::array<ScenarioDefinition, 28> kScenarios{{
+constexpr std::array<ScenarioDefinition, 42> kScenarios{{
     {"default", ScenarioCategory::Product, ScenarioStability::Stable, "Interactive product default", "", make_default_scenario},
     {"product_viewer", ScenarioCategory::Product, ScenarioStability::Experimental, "Slower interactive viewer scenario", "", make_product_viewer_scenario},
     {"benchmark", ScenarioCategory::Benchmark, ScenarioStability::Stable, "Headless benchmark scenario", "", make_benchmark_scenario},
@@ -120,6 +120,20 @@ constexpr std::array<ScenarioDefinition, 28> kScenarios{{
     {"brain_no_depletion", ScenarioCategory::Research, ScenarioStability::Experimental, "No-depletion brain microcosm", "", make_brain_no_depletion_scenario},
     {"water_ecology", ScenarioCategory::Validation, ScenarioStability::Stable, "Water ecology scenario", "water_ecology", make_water_ecology_scenario},
     {"water_food_tradeoff", ScenarioCategory::Validation, ScenarioStability::Stable, "Water-food tradeoff validation scenario", "water_food_tradeoff_matrix", make_water_food_tradeoff_scenario},
+    {"patch_succession_microcosm", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch succession validation microcosm", "patch_ecology_validation", make_patch_succession_microcosm_scenario},
+    {"patch_overgraze_recovery", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch overgrazing and recovery validation", "patch_ecology_validation", make_patch_overgraze_recovery_scenario},
+    {"patch_mosaic_validation", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch mosaic downstream validation", "patch_ecology_validation", make_patch_mosaic_validation_scenario},
+    {"patch_autonomous_strategy_validation", ScenarioCategory::Validation, ScenarioStability::Experimental, "Costed autonomous patch strategy validation with input-only scaffold", "patch_ecology_validation", make_patch_autonomous_strategy_validation_scenario},
+    {"patch_autonomous_strategy_no_scaffold", ScenarioCategory::Validation, ScenarioStability::Experimental, "Costed autonomous patch strategy validation without foraging scaffold", "patch_ecology_validation", make_patch_autonomous_strategy_no_scaffold_scenario},
+    {"uniform_resource_negative_control", ScenarioCategory::Validation, ScenarioStability::Experimental, "Uniform resource negative control for patch ecology", "patch_ecology_validation", make_uniform_resource_negative_control_scenario},
+    {"patch_no_depletion", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without depletion", "patch_ecology_ablations", make_patch_no_depletion_scenario},
+    {"patch_no_recovery_lag", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without recovery lag", "patch_ecology_ablations", make_patch_no_recovery_lag_scenario},
+    {"patch_no_succession_stage", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without succession stages", "patch_ecology_ablations", make_patch_no_succession_stage_scenario},
+    {"patch_no_corpse_nutrients", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without corpse nutrients", "patch_ecology_ablations", make_patch_no_corpse_nutrients_scenario},
+    {"patch_no_patch_sensors", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without patch sensor inputs", "patch_ecology_ablations", make_patch_no_patch_sensors_scenario},
+    {"patch_no_personal_patch_memory", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without personal patch memory", "patch_ecology_ablations", make_patch_no_personal_patch_memory_scenario},
+    {"patch_no_plant_defense_costs", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without plant defense costs", "patch_ecology_ablations", make_patch_no_plant_defense_costs_scenario},
+    {"patch_no_reproduction_density_gate", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without reproduction density gates", "patch_ecology_ablations", make_patch_no_reproduction_density_gate_scenario},
     {"stability_low_resources", ScenarioCategory::Validation, ScenarioStability::Stable, "Low-resource stability validation", "", make_stability_low_resources_scenario},
     {"stability_high_density", ScenarioCategory::Benchmark, ScenarioStability::Stable, "High-density stability benchmark", "", make_stability_high_density_scenario},
     {"stability_predator_pressure", ScenarioCategory::Validation, ScenarioStability::Stable, "Predator-pressure stability validation", "", make_stability_predator_pressure_scenario},

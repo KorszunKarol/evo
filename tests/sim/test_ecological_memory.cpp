@@ -294,7 +294,33 @@ TEST(EcologicalMemorySystems, ForagingScaffoldModesSeparateHintFromOverride) {
     DerivedStateRefreshSystem refresh;
     refresh.tick(refresh_context);
 
-    SimulationContext soft_context(registry, 0.1, 0.0, 0, FramePhase::Decide, nullptr, &world);
+    SimulationContext off_context(registry, 0.1, 0.0, 0, FramePhase::Decide, nullptr, &world);
+    BrainInferenceSystem off_brain(
+        storage,
+        BrainInferenceSystem::ForagingScaffoldMode::Off,
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 1, .max_perception_age_s = 0.25});
+    off_brain.tick(off_context);
+    const auto* off_decision = off_context.decisions().try_get(creature);
+    ASSERT_NE(off_decision, nullptr);
+    EXPECT_TRUE(off_decision->valid);
+    EXPECT_FALSE(off_decision->eat);
+    EXPECT_NEAR(off_decision->impulse_x, 0.0, 1e-9);
+    EXPECT_NEAR(off_decision->impulse_z, 0.0, 1e-9);
+
+    SimulationContext input_context(registry, 0.1, 0.0, 1, FramePhase::Decide, nullptr, &world);
+    BrainInferenceSystem input_brain(
+        storage,
+        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 1, .max_perception_age_s = 0.25});
+    input_brain.tick(input_context);
+    const auto* input_decision = input_context.decisions().try_get(creature);
+    ASSERT_NE(input_decision, nullptr);
+    EXPECT_TRUE(input_decision->valid);
+    EXPECT_FALSE(input_decision->eat);
+    EXPECT_NEAR(input_decision->impulse_x, 0.0, 1e-9);
+    EXPECT_NEAR(input_decision->impulse_z, 0.0, 1e-9);
+
+    SimulationContext soft_context(registry, 0.1, 0.0, 2, FramePhase::Decide, nullptr, &world);
     BrainInferenceSystem soft_brain(
         storage,
         BrainInferenceSystem::ForagingScaffoldMode::SoftHint,
@@ -307,7 +333,7 @@ TEST(EcologicalMemorySystems, ForagingScaffoldModesSeparateHintFromOverride) {
     EXPECT_GT(soft_decision->impulse_x, 0.20);
     const double soft_impulse_x = soft_decision->impulse_x;
 
-    SimulationContext full_context(registry, 0.1, 0.0, 1, FramePhase::Decide, nullptr, &world);
+    SimulationContext full_context(registry, 0.1, 0.0, 3, FramePhase::Decide, nullptr, &world);
     BrainInferenceSystem full_brain(
         storage,
         BrainInferenceSystem::ForagingScaffoldMode::FullOverride,
