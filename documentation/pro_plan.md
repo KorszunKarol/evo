@@ -1,2636 +1,1494 @@
-Based on the 2026-04-29 architecture prompt, the right answer is **yes: the product runtime must be redesigned now around an asynchronous deterministic simulation runner, immutable render snapshots, explicit command queues, and separate time policies for visual motion, ecology/life-history acceleration, and headless throughput**. The file’s evidence is strong enough: paused rendering reaches about 118–123 FPS, while enabling one synchronous simulation tick in the Godot frame path drops the viewer toward 50–55 FPS, with `brain_inference`, `vision`, `motor`, and `soil` slow logs; the same prompt also shows telemetry where `brain_inference`, `vision`, `feeding`, `physics`, `motor`, `soil_water`, telemetry, and `species_index` spikes dominate tick wall time.  
+According to the uploaded 2026-04-29 repo packet, the best next move is **not** a standalone feature. It is a system cluster: **Successional Patch Ecology + Spatial Strategy Pressure + Biodiversity/Causal Validation**. In candidate terms, implement **A + E first**, design **B with the same state**, include only the minimum **C hooks needed to measure mature offspring and lineage consequences**, and defer most of **D** until the resource base proves it can sustain multi-generation diversity.
 
----
+# 1. What to implement first
 
-# 1. Blunt diagnosis
+Implement first:
 
-The current architecture is not product-grade for a high-FPS simulation game.
+**A. Resource depletion, recovery, and ecological succession**
+This is the strongest causal substrate. It changes what the world *is*, not just what creatures choose. It can make overgrazing, abandonment, patch recovery, corpse blooms, plant defenses, water stress, and exploration/exploitation tradeoffs matter.
 
-The simple renderer is not the primary blocker. WSL is not the primary blocker. Debug builds are making the problem worse, but they are not the root cause. The root cause is that the product viewer is letting expensive deterministic scientific simulation work run synchronously in Godot’s visual frame loop. The prompt states that `Main.gd` calls `sim_controller.advance_product(delta)` from `_process`, `SimController.gd` calls native `tick_steps` synchronously, and `EvolutionSimNode::build_snapshot` creates a new `WorldSnapshotResource` and copies C++ snapshot data into Godot arrays. That is the wrong shape for a serious 120 FPS product frontend. 
+**E. Biodiversity and causal validation layer**
+This must ship in the same passes as A. The packet already has telemetry infrastructure for typed events, tick snapshots, system timings, feeding ecology fields, lineage links, patch-memory events, movement metrics, reproduction funnels, and ecological selection summaries. The new ecology system should extend that system rather than create a side-channel analytics stack.
 
-The current runtime has three coupled costs on the render path:
+Design together:
 
-1. **Simulation ticking** blocks Godot’s `_process`.
-2. **Snapshot extraction** can block the same frame.
-3. **Snapshot conversion into Godot PackedArrays** allocates/copies in the product frame path.
+**B. Home range, territoriality, and spatial strategy pressure**
+Do not build explicit ownership or “territory components” yet. Build the patch dynamics, patch memory, trails, depletion/recovery, local density, danger, corpse nutrients, and reproduction context that make repeated use of space valuable or costly. Territoriality should emerge as a strategy over patch economics.
 
-That makes frame time equal to:
+Add only as hooks now:
 
-```text
-Godot render + UI + input + native sim tick + snapshot build + Godot array copy + MultiMesh update
-```
+**C. Life-history evolution and reproductive strategy**
+Do not start with full gestation, parental care, clutch semantics, or senescence tuning. First add the minimum needed for ecology to matter evolutionarily: birth patch, juvenile/maturity survival, offspring investment counters, lineage persistence, mature-offspring survival, and patch-quality-at-birth telemetry. The current reproduction system already has energy gates, cooldowns, density sensitivity, spatial mate search, lineage events, asexual fallback, and lifecycle gating, so the next layer should make ecological context measurable before expanding life history mechanics.
 
-It needs to become:
+Defer:
 
-```text
-Godot render + UI + input + latest immutable snapshot consume + cheap MultiMesh update
-```
+**D. Multispecies escalation**
+Do not add disease, parasites, mutualism, complex symbiosis, or a broad food-web model yet. Fold the safe part of D into A: plant defense/resource tradeoffs, herbivore specialization, predator danger deposits, scavenging/corpse nutrients, and niche competition. The repo already has trait-mediated herbivore feeding, plant species traits, toxicity, thorns, competition pressure, predator danger traces, and ecological selection hooks, so broad interaction escalation would be premature until patch succession proves long-run downstream effects.
 
-Simulation should run on its own deterministic thread. Rendering should never wait for a tick. Snapshot production should happen after sim ticks on the sim side, then be published through a lock-light or lock-free ring buffer. Godot should consume the newest safe snapshot and interpolate.
+# 2. What is subtly wrong or risky in the candidates
 
-The second diagnosis is that the hot systems are genuinely expensive and will become scaling blockers even after decoupling. The telemetry shows `brain_inference` averaging about 7.4 ms in one live run, `vision` about 5.2 ms, `feeding` about 4.4 ms, and large spikes in `species_index` and telemetry. The existing job system is present, but the prompt explicitly shows that it is not enough by itself. 
+**A is right, but dangerous if implemented per-plant only.**
+A naive implementation that gives every plant complex local state will be expensive, noisy, and hard to validate. The plant entities should remain edible/renderable affordances, while the deeper ecological state should live in a compact patch field. Plants should sample and modify patch state; patch state should own succession, depletion pressure, seed-bank pressure, nutrients, corpse pulses, and recovery lag.
 
-So the correct product strategy is:
+**B is wrong if it becomes hard-coded territory.**
+No ownership flags, no “defend my polygon” rule, no hardcoded migration behavior. Repeated space use should emerge from incentives: a patch remembers grazing, corpse nutrients, traffic, danger, local crowding, plant recovery stage, and reproductive outcomes. A lineage that revisits productive patches should win only if that behavior survives ablation.
 
-```text
-First: remove simulation/snapshot blocking from the render thread.
-Second: make snapshots cheap and immutable.
-Third: optimize hot systems with data-oriented working sets, temporal bucketing, deterministic parallelism, and amortized background-safe work.
-Fourth: validate on Windows-native Release/RelWithDebInfo, not only WSL Debug.
-```
+**C is wrong if it becomes family narrative.**
+The project does not need story-like parenting yet. It needs evolvable tradeoffs with measurable selection consequences. Start with maturation, juvenile vulnerability, energy investment, offspring survival, and lineage persistence. Birth counts alone are not enough; the packet explicitly warns that births can increase while plants crash or mature offspring do not improve.
 
-Do **not** wait for more profiling before decoupling. The architecture is already proven wrong by the paused-vs-ticking FPS delta.
+**D is too broad now.**
+Arms races, disease, parasites, and mutualism can easily create complexity without causal depth. The safer version is to strengthen existing plant-defense and resource-use tradeoffs. Toxicity, thorns, hardness, digestibility, water affinity, and regrowth efficiency are already present as plant traits; use them as the first coevolutionary surface.
 
----
+**E is not optional and not merely reporting.**
+The validation layer is part of the simulation feature. A patch succession system that cannot prove it changes movement, feeding, reproduction, lineage persistence, plant turnover, and trait distributions is not done.
 
-# 2. Target runtime architecture
+# 3. Winning system cluster: Successional Patch Ecology
 
-## 2.1 New top-level ownership model
+## Core idea
 
-Introduce a Godot-independent product runtime in `sim_api`, then expose it through the GDExtension.
+Add an **EcoPatchGrid**: a coarse, deterministic, cache-friendly spatial field that tracks resource state and ecological history. Plant entities continue to exist, but patch cells become the ecological substrate.
 
-Recommended files:
+A creature does not just eat “a plant.” It eats from a plant species inside a patch with a current depletion state, regrowth history, local competition pressure, corpse nutrient pulse, water context, and successional stage. The same feeding act changes the future value of that patch. This creates real exploration/exploitation pressure.
 
-```text
-sim/include/evolution/sim_api/product_runtime.h
-sim/include/evolution/sim_api/product_runtime_policy.h
-sim/include/evolution/sim_api/simulation_runner.h
-sim/include/evolution/sim_api/render_snapshot.h
-sim/include/evolution/sim_api/snapshot_ring_buffer.h
-sim/include/evolution/sim_api/command_queue.h
-sim/include/evolution/sim_api/runtime_stats.h
+## State variables
 
-sim/src/sim_api/product_runtime.cpp
-sim/src/sim_api/simulation_runner.cpp
-sim/src/sim_api/render_snapshot_builder.cpp
-sim/src/sim_api/command_queue.cpp
+Use a fixed grid aligned with terrain/ecological memory, likely 4 m or 8 m cells. Keep hot state as SoA arrays, not `struct PatchState` arrays in the inner loop.
 
-game/native/evolution_sim/include/evolution_sim_node.h
-game/native/evolution_sim/src/evolution_sim_node.cpp
-game/native/evolution_sim/src/world_snapshot_resource.cpp
-
-game/scripts/SimController.gd
-game/scripts/Main.gd
-```
-
-The central idea:
-
-```text
-Godot main thread owns visuals and UI.
-SimulationRunner thread owns EvolutionSim / SimulationApp / EnTT / Scheduler.
-SnapshotRingBuffer bridges sim producer to render consumer.
-CommandQueue bridges Godot producer to sim consumer.
-```
-
-## 2.2 Thread affinity table
-
-| Object / system                                        |                                                  Owner thread | Rule                                                                                                |
-| ------------------------------------------------------ | ------------------------------------------------------------: | --------------------------------------------------------------------------------------------------- |
-| `Main.gd`, `SimController.gd`, camera, UI, MultiMeshes |                                             Godot main thread | Never ticks simulation directly. Never mutates ECS.                                                 |
-| `EvolutionSimNode` Godot object                        |             Godot main thread, with thread-safe runtime calls | May submit commands and acquire snapshot views. Must not call sim internals while runner is active. |
-| `ProductRuntime`                                       | Created from Godot main thread; internally thread-safe facade | Owns runner, command queue, snapshot ring, runtime policy.                                          |
-| `SimulationRunner`                                     |                                          Dedicated sim thread | Sole owner of `EvolutionSim`, `SimulationApp`, `Scheduler`, EnTT registry, `FrameCommandBuffer`.    |
-| `EvolutionSim` / `SimulationApp`                       |                               Sim thread only in product mode | No concurrent access.                                                                               |
-| Existing `JobSystem`                                   |                  Worker pool used by sim thread during phases | May parallelize deterministic per-index work. No Godot calls. No nondeterministic reductions.       |
-| `CommandQueue`                                         |                             Godot main producer, sim consumer | MPSC or mutex-backed vector swap. Stable sequence numbers.                                          |
-| `SnapshotRingBuffer`                                   |                                  Sim producer, Godot consumer | Immutable published snapshots. Acquire/release semantics.                                           |
-| Telemetry writer                                       |                                     Optional telemetry thread | Receives records asynchronously. Must not affect sim outcomes.                                      |
-| Detailed inspection                                    |       Sim thread request/response, or snapshot-only fast path | No blocking registry read from Godot frame.                                                         |
-
-## 2.3 Component diagram
-
-```mermaid
-flowchart LR
-    subgraph GodotMain["Godot main thread"]
-        MainGD["Main.gd\n_process: input/render only"]
-        SimController["SimController.gd\nruntime controls"]
-        Renderer["WorldRenderer / MultiMeshes\nterrain, water, plants, creatures"]
-        UI["Inspector, overlays, god tools"]
-        Node["EvolutionSimNode\nGDExtension facade"]
-    end
-
-    subgraph NativeRuntime["sim_api product runtime"]
-        Runtime["ProductRuntime"]
-        CmdQ["CommandQueue\nMPSC deterministic sequence"]
-        SnapRing["SnapshotRingBuffer\ntriple/quad immutable snapshots"]
-        Stats["RuntimeStats\nframe/sim/snapshot metrics"]
-    end
-
-    subgraph SimThread["Simulation thread"]
-        Runner["SimulationRunner"]
-        Sim["EvolutionSim"]
-        App["SimulationApp"]
-        Scheduler["Scheduler\n13 phases"]
-        World["SimulationWorld\nservices"]
-        ECS["EnTT registry"]
-        Builder["RenderSnapshotBuilder"]
-    end
-
-    subgraph Workers["Deterministic sim workers"]
-        JobSystem["JobSystem"]
-    end
-
-    MainGD --> SimController
-    SimController --> Node
-    Renderer --> Node
-    UI --> Node
-
-    Node --> Runtime
-    Runtime --> CmdQ
-    Runtime --> SnapRing
-    Runtime --> Stats
-
-    CmdQ --> Runner
-    Runner --> Sim
-    Sim --> App
-    App --> Scheduler
-    App --> World
-    App --> ECS
-    Scheduler --> JobSystem
-    Runner --> Builder
-    Builder --> SnapRing
-
-    SnapRing --> Node
-    Node --> Renderer
-```
-
-## 2.4 Class ownership
-
-```text
-ProductRuntime
-  owns ProductRuntimePolicy
-  owns CommandQueue
-  owns SnapshotRingBuffer<RenderSnapshot>
-  owns SimulationRunner
-  owns RuntimeStats
-  exposes thread-safe facade to GDExtension
-
-SimulationRunner
-  owns std::jthread sim_thread_
-  owns std::unique_ptr<EvolutionSim> sim_
-  borrows CommandQueue&
-  borrows SnapshotRingBuffer&
-  owns RenderSnapshotBuilder
-  owns fixed-step accumulator / product time policy state
-  owns pause/stop/rate atomics
-
-RenderSnapshotBuilder
-  sim-thread only
-  reads EvolutionSim / SimulationApp after tick
-  writes into an unpublished snapshot slot
-  never exposes registry pointers
-
-SnapshotRingBuffer
-  owns N preallocated RenderSnapshot slots
-  sim thread obtains write slot
-  sim thread publishes with release barrier
-  Godot thread acquires immutable read handle with acquire barrier
-
-CommandQueue
-  Godot thread pushes ProductCommand / SimCommand with monotonically increasing sequence
-  sim thread drains at deterministic tick boundary
-```
-
----
-
-# 3. Explicit answers to the main questions
-
-## Q1. Should simulation ticking be decoupled from Godot frame rendering?
-
-**Yes. Immediately.**
-
-The product path should never call `tick_steps` from `_process`. The new shape:
-
-```text
-Godot _process(delta):
-  read input
-  submit commands
-  acquire latest snapshot pair
-  compute interpolation alpha
-  update render buffers
-  update UI
-  return
-
-Simulation thread:
-  while running:
-    drain deterministic command batch
-    run zero or more fixed simulation ticks according to runtime policy
-    after selected ticks, build immutable RenderSnapshot
-    publish snapshot
-    sleep/yield only according to product policy
-```
-
-Godot can run at 120+ FPS. Simulation can run at 60 fixed ticks/s, 30 ticks/s, 120 ticks/s, catch-up, or max-throughput headless depending on policy. These are separate modes.
-
-## Q2. What should the product time model be?
-
-Use **three separate clocks**, not one crude `time_scale`.
-
-### Clock A — visual/render clock
-
-This is Godot frame time. It controls camera motion, UI animation, particle effects, shader animation, screen-space overlays, selection reticles, and visual interpolation.
-
-It must never affect scientific state.
+Hot arrays:
 
 ```cpp
-struct RenderClock {
-    double wall_time_s;
-    double frame_dt_s;
+struct EcoPatchGridHot {
+    uint32_t width;
+    uint32_t height;
+    float cell_size;
+
+    std::vector<float> nutrient_fast;
+    std::vector<float> nutrient_slow;
+    std::vector<float> moisture;
+
+    std::vector<float> grazing_short;
+    std::vector<float> grazing_long;
+    std::vector<float> traffic;
+    std::vector<float> danger;
+    std::vector<float> corpse_nutrients;
+    std::vector<float> disturbance;
+
+    // K <= 8 to align with existing feeding-stat resource arrays.
+    std::array<std::vector<float>, kPlantGuilds> biomass;
+    std::array<std::vector<float>, kPlantGuilds> seed_bank;
+
+    std::vector<float> creature_density;
+    std::vector<float> recent_food_gain;
+    std::vector<float> recent_births;
+    std::vector<float> recent_deaths;
+
+    std::vector<uint8_t> successional_stage;
+    std::vector<uint8_t> dirty;
+    std::vector<uint16_t> version;
 };
 ```
 
-### Clock B — simulation locomotion/physics clock
-
-This is the fixed simulation tick used for creature movement, physics, collision, and motor integration.
-
-Default:
-
-```text
-sim_fixed_dt = 1 / 60 seconds
-locomotion_rate = 1.0
-```
-
-This preserves believable creature speed. A creature should not sprint across the world just because the product wants faster generations.
+Cold patch descriptors:
 
 ```cpp
-struct SimulationClock {
-    std::uint64_t tick;
-    double sim_time_s;
-    double fixed_dt_s;        // normally 1/60
-    double locomotion_dt_s;   // fixed_dt_s * locomotion_rate
+struct EcoPatchDescriptor {
+    uint8_t biome_id;
+    uint8_t water_zone;
+    float water_recharge;
+    float nutrient_regen;
+    float carrying_capacity;
+    float slope_penalty;
+    float shade_or_cover;
+    uint32_t terrain_material_id;
 };
 ```
 
-For product runtime, keep `locomotion_rate` near `1.0`. Do not use it as the main acceleration lever.
-
-### Clock C — ecology/life-history clock
-
-This is the acceleration lever for product pacing.
-
-It affects:
-
-```text
-age progression
-maturity
-reproduction cooldowns
-gestation / seed timers
-plant growth
-metabolic basal drain
-water/hydration ecology
-ecological memory decay
-soil/water regeneration
-```
-
-It does **not** directly multiply translational velocity.
+Patch impact events:
 
 ```cpp
-struct BiologicalClock {
-    double life_dt_s;       // fixed_dt_s * life_history_rate
-    double ecology_dt_s;    // fixed_dt_s * ecology_rate
-    double reproduction_dt_s;
-    double plant_dt_s;
-    double soil_dt_s;
+enum class PatchImpactKind : uint8_t {
+    Visit,
+    Graze,
+    PlantDamage,
+    PlantDepleted,
+    Death,
+    CorpseNutrientPulse,
+    Birth,
+    ReproductionAttempt,
+    PredationDanger,
+    SeedDispersal,
+    Colonization
+};
+
+struct PatchImpact {
+    uint64_t tick;
+    uint32_t patch_id;
+    PatchImpactKind kind;
+    uint64_t source_stable_id;
+    uint64_t target_stable_id;
+    uint64_t lineage_id;
+    uint8_t plant_species_id;
+    uint8_t resource_guild;
+    int32_t amount_milli;       // deterministic accumulation
+    int32_t energy_milli;
+    int32_t damage_milli;
 };
 ```
 
-Product defaults:
+Use fixed-point deltas for event accumulation where possible. Convert to float only after deterministic reduction.
+
+## Update equations
+
+Let patch `i`, plant guild `k`, timestep `dt`.
+
+**Grazing memory**
 
 ```text
-locomotion_rate        = 1.0
-life_history_rate      = 4.0 to 12.0
-ecology_rate           = 2.0 to 8.0
-plant_growth_rate      = 2.0 to 8.0
-reproduction_rate      = 4.0 to 12.0
-brain_rate             = cadence-based, not dt-scaled
-vision_rate            = cadence-based, not dt-scaled
+grazing_short_i(t+dt)
+  = grazing_short_i(t) * exp(-dt / tau_g_short)
+    + graze_deposit_i
+
+grazing_long_i(t+dt)
+  = grazing_long_i(t) * exp(-dt / tau_g_long)
+    + graze_deposit_i * long_fraction
 ```
 
-Headless/research mode:
+Short grazing creates immediate depletion pressure. Long grazing encodes chronic overuse.
+
+**Corpse nutrient pulse**
 
 ```text
-render_clock           = none
-simulation loop        = max throughput
-fixed_dt               = deterministic scenario value
-rate multipliers       = explicit in scenario / experiment config
-snapshots              = off or sampled every N ticks
-telemetry              = lean/sampled/async
+corpse_i(t+dt)
+  = corpse_i(t) * exp(-dt / tau_corpse)
+    + death_energy_i * corpse_return_rate
 ```
 
-This gives product-scale evolution without tying generation speed to visible meters-per-second.
+Corpse nutrients should not be instant free food. They mineralize through nutrients and seed-bank/growth multipliers.
 
-## Q3. What should the sim/render snapshot contract look like?
-
-Use immutable C++ snapshots with previous/current state and stable IDs. Godot should consume a snapshot frame view, not pull registry data.
+**Nutrients**
 
 ```text
-RenderSnapshot
-  header
-  creatures SoA
-  plants SoA
-  terrain/water/soil overlay versions
-  removed ids
-  dirty ranges / dirty ids
-  optional event stream for fades and UI
+nutrient_fast_i(t+dt)
+  = nutrient_fast_i
+    + regen_i * dt
+    + mineralization_rate * corpse_i * dt
+    - uptake_i * dt
+    - leaching_i * moisture_i * dt
+    + diffusion_fast_i
+
+nutrient_slow_i(t+dt)
+  = nutrient_slow_i
+    + slow_regen_i * dt
+    + humification_rate * corpse_i * dt
+    - slow_release_i * dt
+    + diffusion_slow_i
 ```
 
-A render acquisition returns:
-
-```cpp
-struct SnapshotFrameView {
-    std::shared_ptr<const RenderSnapshot> previous;
-    std::shared_ptr<const RenderSnapshot> current;
-    float interpolation_alpha;
-    std::uint64_t render_sequence;
-};
-```
-
-The renderer interpolates:
+**Moisture**
 
 ```text
-visual_position = lerp(previous.position[id], current.position[id], alpha)
-visual_heading  = normalized lerp/slerp previous/current heading
+moisture_i(t+dt)
+  = moisture_i
+    + water_recharge_i * dt
+    - evap_i * dt
+    - plant_water_use_i * dt
+    + water_diffusion_i
 ```
 
-For new entities:
+WaterMap should feed recharge/zone context; do not build a second hydrology system yet.
+
+**Guild biomass**
 
 ```text
-previous = current
-flag = Spawned
-```
+total_biomass_i = sum_k biomass_i,k
 
-For removed entities:
-
-```text
-entity omitted from current
-removed_ids contains stable id
-Godot may fade corpse/poof viewer-only
-```
-
-Use triple buffering at minimum. I recommend **four slots** for the first robust implementation:
-
-```text
-slot 0: current published
-slot 1: previous published / maybe read by Godot
-slot 2: next write slot
-slot 3: spare if Godot holds a read handle across a long frame
-```
-
-This avoids sim stalling if Godot holds a snapshot for one frame longer than expected.
-
-## Q4. Which work belongs in C++ vs GDScript/Godot scene code?
-
-### C++
-
-Put all high-volume, deterministic, or data-heavy work in C++:
-
-```text
-simulation ticking
-fixed-step scheduling
-command validation/materialization
-stable id mapping
-snapshot building
-snapshot diffing
-snapshot interpolation packing if needed
-hot-path creature/plant/soil/vision/brain systems
-spatial indexes
-selection hit testing against snapshot data for large worlds
-telemetry enqueue
-runtime performance counters
-```
-
-### GDScript / Godot
-
-Put product presentation and ergonomics in Godot:
-
-```text
-camera feel
-input mapping
-UI panels
-inspector layout
-overlay toggles
-god-tool UX
-shader/material animation
-sound triggers
-visual-only particles/fades
-MultiMeshInstance3D ownership
-terrain/water scene composition
-```
-
-GDScript must not:
-
-```text
-call C++ once per entity per frame
-create one Node per creature/plant at scale
-call tick_steps from _process
-read or mutate EnTT
-perform expensive interpolation loops if C++ can pack arrays faster
-```
-
-## Q5. How should brain/vision/motor/soil hot systems be optimized?
-
-Use a data-oriented model:
-
-```text
-ECS registry remains source of truth.
-At phase boundaries, build compact SoA working sets.
-Hot systems process compact arrays.
-Outputs are written to per-index arrays.
-Commit back to ECS in deterministic stable order.
-```
-
-Do not let every hot system repeatedly chase sparse components through EnTT views if the same hot entity set is needed by brain, vision, motor, feeding, and snapshot extraction.
-
-Introduce:
-
-```text
-CreatureFrameTable
-PlantFrameTable
-BrainInputSoA
-VisionWorkingSet
-MotorOutputSoA
-FeedingClaimBuffer
-SnapshotVisualCache
-```
-
-Use temporal bucketing for expensive sensory and brain work:
-
-```text
-vision bucket = stable_id % vision_interval_ticks
-brain bucket  = stable_id % brain_interval_ticks
-```
-
-The prompt already shows config fields for `vision_interval_ticks`, `brain_interval_ticks`, and `max_perception_age_s`, so this direction fits existing runtime policy. 
-
-Use deterministic job parallelism only where each worker writes to disjoint output indices. Never use unordered floating-point reductions for sim-affecting results.
-
-## Q6. Should we use temporal bucketing, LOD, async workers, job-system parallelism, SoA caches, or derived compact working sets?
-
-Use all of them, but not everywhere.
-
-| Technique                    | Use where                                                                                    | Determinism rule                                                   |
-| ---------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Temporal bucketing           | vision, brain, species index, soil tiles, telemetry sampling                                 | bucket by stable ID or fixed tile index, never wall clock          |
-| Visual LOD                   | Godot renderer, snapshot visual categories, overlay resolution                               | viewer-only LOD cannot alter sim                                   |
-| Sim LOD / biological cadence | perception/brain cadence, plant/soil update cadence                                          | explicit scenario/runtime policy, deterministic                    |
-| Async workers                | telemetry writing, snapshot-to-Godot packing, optional non-authoritative analysis            | cannot mutate ECS directly                                         |
-| Job-system parallelism       | brain batch inference, vision candidate scans, motor integration, soil tile updates, physics | fixed chunking, per-index outputs, stable serial commit            |
-| SoA caches                   | creature, plant, brain inputs, visual snapshot arrays                                        | rebuilt or incrementally maintained in deterministic order         |
-| Derived compact working sets | all hot cross-system creature/plant loops                                                    | ECS remains authoritative; working set is a tick-local/cache layer |
-
-## Q7. What budgets should be enforced?
-
-See section 10 for a full matrix. Core targets:
-
-```text
-Godot main thread product frame:
-  p95 <= 8.3 ms for simple/product_viewer target
-  p99 <= 12 ms
-  no normal runtime frame > 16.7 ms
-
-Simulation product tick:
-  p95 <= 6 ms for product_viewer
-  p99 <= 12 ms
-  no recurring tick backlog at 60 sim ticks/s
-
-Snapshot publication:
-  p95 <= 1 ms
-  p99 <= 3 ms
-  no Godot allocation storm per snapshot
-
-Telemetry:
-  sim-thread enqueue p95 <= 0.1 ms
-  SQLite flush never on render thread
-  product mode may drop low-priority telemetry rather than stalling frames
-```
-
-## Q8. What should be built first?
-
-First pass: runtime decoupling and snapshot ring.
-
-Second pass: data-oriented hot caches and temporal buckets.
-
-Third pass: snapshot diff/MultiMesh buffer optimization and Windows-native performance gate.
-
-Details are in section 8.
-
-## Q9. What stale or poor architecture should be removed?
-
-Remove or deprecate:
-
-```text
-Main.gd -> sim_controller.advance_product(delta) from _process
-SimController.gd -> native tick_steps from frame loop
-EvolutionSimNode::build_snapshot allocating/copying full WorldSnapshotResource per refresh
-one crude product time_scale controlling both visible movement and evolution speed
-synchronous SQLite telemetry flush in sim tick
-full species clustering spikes on product tick path
-per-frame full Godot PackedArray rebuilds for unchanged entities
-any product path that exposes raw tick_steps as normal runtime control
-any direct/implicit Godot access to registry internals
-```
-
-## Q10. What tests/profiling gates prove it works?
-
-Add runtime contract tests for:
-
-```text
-render thread can acquire snapshots while sim thread ticks
-commands are applied in deterministic sequence order
-same seed + same command log = same snapshot hash
-Godot product path does not call tick_steps in _process
-snapshot slots are never mutated while held by renderer
-pause/step/resume semantics are deterministic
-telemetry cannot alter simulation result
-```
-
-Add perf gates:
-
-```text
-viewer paused
-viewer async sim running
-viewer async sim + snapshots + commands
-headless release product_viewer
-headless release high-density
-snapshot extraction microbench
-hot system p95/p99 telemetry query
-```
-
----
-
-# 4. Product time policy design
-
-## 4.1 Runtime policies
-
-Define explicit policies:
-
-```cpp
-enum class RuntimeMode {
-    ProductRealtime,
-    ProductEcologyAccelerated,
-    ProductPaused,
-    ProductStep,
-    HeadlessDeterministic,
-    HeadlessMaxThroughput
-};
-
-struct ProductTimePolicy {
-    RuntimeMode mode{RuntimeMode::ProductRealtime};
-
-    double fixed_dt_s{1.0 / 60.0};
-
-    // Wall-clock pacing of sim ticks in interactive product mode.
-    double target_sim_ticks_per_second{60.0};
-    std::uint32_t max_catchup_ticks_per_loop{4};
-
-    // Scientific clocks.
-    double locomotion_rate{1.0};
-    double physics_rate{1.0};
-    double brain_rate{1.0};
-
-    // Product acceleration clocks.
-    double life_history_rate{6.0};
-    double ecology_rate{4.0};
-    double reproduction_rate{6.0};
-    double plant_growth_rate{4.0};
-    double soil_rate{2.0};
-    double water_rate{2.0};
-
-    // Snapshot cadence.
-    std::uint32_t snapshot_every_n_ticks{1}; // 60 Hz if sim is 60 Hz
-    std::uint32_t max_snapshot_hz{60};
-
-    // Headless.
-    bool sleep_to_realtime{true};
-    bool publish_snapshots{true};
-};
-```
-
-## 4.2 System clock mapping
-
-Each system should stop receiving only a generic `fixed_dt` when it semantically needs a biological rate. Add a tick-local derived clock to `SimulationContext`.
-
-```cpp
-struct TickRates {
-    double fixed_dt_s;
-    double locomotion_dt_s;
-    double physics_dt_s;
-    double life_dt_s;
-    double ecology_dt_s;
-    double reproduction_dt_s;
-    double plant_dt_s;
-    double soil_dt_s;
-    double water_dt_s;
-};
+growth_i,k =
+    r_k
+  * biomass_i,k
+  * (1 - total_biomass_i / carrying_capacity_i)
+  * f_nutrient(nutrient_fast_i, nutrient_slow_i, guild_k)
+  * f_moisture(moisture_i, guild_k)
+  * f_succession(stage_i, guild_k)
+  * f_defense_cost(guild_k)
+  * f_grazing_recovery(grazing_short_i, grazing_long_i, guild_k)
 ```
 
 Then:
 
 ```text
-MotorSystem:              locomotion_dt_s
-PhysicsSystem:            physics_dt_s
-LifecycleUpdateSystem:    life_dt_s
-MetabolismSystem:         life_dt_s for basal drain, locomotion_dt_s for movement cost
-ReproductionSystem:       reproduction_dt_s
-PlantGrowthSystem:        plant_dt_s
-SoilSystem / water:       soil_dt_s / water_dt_s
-EcologicalMemory:         ecology_dt_s
-VisionSystem:             fixed cadence, not accelerated by life rate
-BrainInferenceSystem:     fixed cadence, not accelerated by life rate
+biomass_i,k(t+dt)
+  = clamp(
+      biomass_i,k
+      + growth_i,k * dt
+      - consumed_i,k
+      - disturbance_loss_i,k,
+      0,
+      guild_capacity_i,k
+    )
 ```
 
-This is the key design choice: **accelerate generations, not creature foot speed**.
-
-## 4.3 Headless mode
-
-Headless must remain a peer, not a second-class path.
+**Seed bank and colonization**
 
 ```text
-HeadlessDeterministic:
-  same SimulationApp
-  same Scheduler
-  same command log support
-  no Godot
-  optional snapshots every N ticks
-  telemetry lean/sampled/full
-  can run paced or max-throughput
-
-HeadlessMaxThroughput:
-  no sleep
-  no render snapshots unless requested
-  no viewer interpolation
-  telemetry batched/async
+seed_bank_i,k(t+dt)
+  = seed_bank_i,k * exp(-dt / tau_seed_k)
+    + local_seed_input_i,k
+    + dispersal_from_neighbors_i,k
+    - establishment_i,k
 ```
 
-The same command log should replay in product and headless if the same runtime policy and scenario are used.
-
----
-
-# 5. Sim/render threading and buffering design
-
-## 5.1 Frame timeline
-
-Assume Godot renders at 120 FPS and simulation ticks at 60 Hz.
+Establishment probability:
 
 ```text
-Time →
-Godot main thread:
-R100  input -> submit cmd #41 -> acquire snapshots T200/T201 alpha .25 -> render
-R101  input -> no cmd      -> acquire snapshots T200/T201 alpha .75 -> render
-R102  input -> submit cmd #42 -> acquire snapshots T201/T202 alpha .20 -> render
-R103  input -> no cmd      -> acquire snapshots T201/T202 alpha .70 -> render
-
-Simulation thread:
-      drain cmds <= T201 -> tick T201 -> build snapshot S201 -> publish
-                                drain cmds <= T202 -> tick T202 -> build snapshot S202 -> publish
-                                                            drain cmds <= T203 -> tick T203 -> publish
-
-Command ordering:
-cmd #41 submitted during R100
-  receives sequence 41
-  target_tick = next sim tick not yet started, e.g. T202
-  applied at start of T202 before systems tick
-
-cmd #42 submitted during R102
-  sequence 42
-  target_tick = T203
-  applied at start of T203
+P_establish_i,k =
+    base_establish_k
+  * f_biome(i, k)
+  * f_water_zone(i, k)
+  * f_nutrient(i, k)
+  * f_moisture(i, k)
+  * f_disturbance(i, k)
+  * f_competition(total_biomass_i)
 ```
 
-Rendering never waits for T202 to complete. If T202 is late, Godot keeps rendering T200/T201 with alpha clamped or uses tiny viewer-only extrapolation.
+**Successional stage**
 
-## 5.2 Snapshot production
-
-Snapshot production happens on the sim thread after a completed tick:
+Do not script cycles. Compute stage from continuous state:
 
 ```text
-Simulation tick completes
-  -> all command buffers flushed
-  -> authoritative ECS is stable
-  -> RenderSnapshotBuilder extracts compact state
-  -> SnapshotRingBuffer publishes immutable snapshot
+stage_i =
+  argmax_s score_s(
+      total_biomass_i,
+      nutrient_slow_i,
+      disturbance_i,
+      grazing_long_i,
+      moisture_i,
+      dominant_guild_i
+  )
 ```
 
-Do not build snapshots from another thread by reading EnTT concurrently. `SimulationApp` and EnTT are not thread-safe. A future optimization can maintain render caches during sim phases, but the extraction still occurs at a safe tick boundary.
+Example stages: bare, pioneer, grass/forb, shrub/defended, mature mixed, degraded overgrazed, corpse bloom. These are labels for telemetry, rendering, and trait interactions; the dynamics remain continuous.
 
-## 5.3 Snapshot ring behavior
+## Plant entity integration
 
-Use RCU-style ownership.
-
-```text
-write slot:
-  only sim thread can mutate
-published slot:
-  immutable
-read handle:
-  Godot holds shared/slot ref for one frame
-overwrite rule:
-  never overwrite a slot with read_count > 0
-fallback:
-  if all slots busy, skip snapshot publication rather than blocking render or mutating an in-use snapshot
-```
-
-Skipping one snapshot is acceptable. Blocking Godot is not.
-
----
-
-# 6. Snapshot data contract
-
-## 6.1 RenderSnapshot structure
+Plant entities should remain in the ECS:
 
 ```cpp
-using StableId = std::uint64_t;
-
-enum class SnapshotFlags : std::uint32_t {
-    None = 0,
-    FullRefresh = 1 << 0,
-    TerrainChanged = 1 << 1,
-    WaterOverlayChanged = 1 << 2,
-    SoilOverlayChanged = 1 << 3,
-};
-
-enum class EntityVisualFlags : std::uint32_t {
-    None = 0,
-    Spawned = 1 << 0,
-    Removed = 1 << 1,
-    Dead = 1 << 2,
-    Selected = 1 << 3,
-    InWater = 1 << 4,
-    Sleeping = 1 << 5,
-};
-
-struct SnapshotHeader {
-    std::uint64_t snapshot_seq{};
-    std::uint64_t tick{};
-    double sim_time_s{};
-    double fixed_dt_s{};
-    std::uint32_t flags{};
-    std::uint32_t creature_count{};
-    std::uint32_t plant_count{};
-    std::uint32_t terrain_version{};
-    std::uint32_t water_version{};
-    std::uint32_t soil_overlay_version{};
+PlantComponent {
+    species_id;
+    energy;
+    max_energy;
+    growth_rate;
+    radius;
+    seed_interval;
+    seed_timer;
+    time_since_depleted;
+    cleanup_delay;
+    alive;
 };
 ```
 
-Use SoA, not arrays of structs, for hot rendering paths.
+But plant growth and seeding should sample patch coefficients:
+
+```text
+effective_growth =
+    plant.growth_rate
+  * scenario.plant_growth_scale
+  * species.regrowth_efficiency
+  * patch_growth_multiplier(patch_id, species)
+  * soil_sample_multiplier
+  * water_stress_multiplier
+```
+
+Feeding should write both plant energy deltas and patch impact events. Plant cleanup should not erase ecological consequences; depleted plants should leave grazing pressure, disturbance, and sometimes seed-bank/corpse/litter effects.
+
+## Creature perception links
+
+Expose patch information as **signals**, not commands:
+
+```text
+local_patch_food_by_guild[compressed]
+local_grazing_short
+local_grazing_long
+local_corpse_nutrients
+local_danger
+local_traffic
+local_moisture
+local_recovery_gradient
+local_competition_pressure
+bearing_to_best_visible_patch_signal
+distance_to_best_visible_patch_signal
+```
+
+These should enter existing perception/brain inputs through compact normalized channels. Do not add hardcoded “move to best patch” behavior as the default. Diagnostic scaffolds are acceptable only as shadow/positive-control modes and must be logged separately.
+
+## Genome and trait links
+
+Reuse existing ecological traits first:
+
+```text
+reach
+bite_force
+gut_efficiency
+detox_capacity
+armor
+water_mobility
+movement_efficiency
+sensory_acuity
+niche_width
+```
+
+The existing feeding model already uses sigmoid access and soft penalties from plant traits, with local same-niche competition pressure. That is exactly the right foundation.
+
+Add heritable coefficients only after the patch field is telemetry-visible:
 
 ```cpp
-struct CreatureVisualSoA {
-    std::vector<StableId> stable_id;
-
-    std::vector<float> prev_x, prev_y, prev_z;
-    std::vector<float> curr_x, curr_y, curr_z;
-
-    std::vector<float> vel_x, vel_y, vel_z;
-
-    std::vector<float> prev_heading_x, prev_heading_z;
-    std::vector<float> curr_heading_x, curr_heading_z;
-
-    std::vector<float> radius;
-    std::vector<float> height;
-    std::vector<float> energy_frac;
-    std::vector<float> health_frac;
-    std::vector<float> age_frac;
-
-    std::vector<std::uint32_t> species_id;
-    std::vector<std::uint16_t> visual_archetype;
-    std::vector<std::uint8_t> diet;
-    std::vector<std::uint8_t> lod_hint;
-    std::vector<std::uint32_t> flags;
-
-    // Index into previous snapshot if available; UINT32_MAX for spawned/new.
-    std::vector<std::uint32_t> previous_index;
-};
-
-struct PlantVisualSoA {
-    std::vector<StableId> stable_id;
-
-    std::vector<float> x, y, z;
-    std::vector<float> scale;
-    std::vector<float> energy_frac;
-    std::vector<float> water_stress_frac;
-
-    std::vector<std::uint16_t> species_id;
-    std::vector<std::uint8_t> lod_hint;
-    std::vector<std::uint32_t> flags;
+struct PatchStrategyTraitsComponent {
+    float patch_memory_sensitivity;
+    float grazing_avoidance_bias;
+    float corpse_bloom_attraction;
+    float danger_avoidance_bias;
+    float traffic_following_bias;
+    float recovery_gradient_sensitivity;
+    float resource_selectivity;
+    float juvenile_resource_need;
+    float offspring_investment_bias;
 };
 ```
 
-Dirty tracking:
+Do not let these traits directly grant fitness. They should affect sensory weighting, cost tolerance, and strategy tendencies; downstream survival and reproduction decide whether they matter.
+
+## Feeding consequences
+
+A herbivore feeding event should now affect:
+
+```text
+plant.energy
+patch.biomass[guild]
+patch.grazing_short
+patch.grazing_long
+patch.disturbance
+patch.recent_food_gain
+creature.ecology_signature
+creature.ecological_fitness_ledger
+feeding telemetry payload
+```
+
+Predation should affect:
+
+```text
+prey.health
+prey.energy
+predator.energy
+patch.danger
+patch.corpse_nutrients if death
+threat/memory components
+death telemetry payload
+```
+
+The repo already deposits danger memory from predation and couples corpse/grazing memory into plant growth. The patch system should generalize that into a first-class resource field rather than leaving it as an auxiliary trace.
+
+## Reproduction consequences
+
+Reproduction should not be made “patch-scripted,” but patch context should be recorded and optionally used through existing gates.
+
+Add to spawn/lineage/reproduction telemetry:
+
+```text
+birth_patch_id
+parent_patch_id
+patch_stage_at_birth
+patch_food_density_at_birth
+patch_grazing_at_birth
+patch_danger_at_birth
+local_creature_density_at_birth
+lineage_id
+founder_lineage
+generation
+offspring_investment_energy
+```
+
+Add lifecycle monitor:
+
+```text
+offspring_survived_to_maturity
+age_at_maturity
+energy_at_maturity
+patch_entropy_before_maturity
+resource_entropy_before_maturity
+parent_patch_quality
+```
+
+Later, if validated, patch quality can affect juvenile growth or offspring viability indirectly via food availability and crowding. Avoid direct “good patch gives survival bonus.”
+
+# 4. Alternative architecture designs
+
+## Option 1: Entity-centric enhanced plant ecology
+
+Every plant gets richer state: local depletion, recovery timer, soil interaction, seed-bank, toxins, individual regrowth lag, succession marker.
+
+**Pros**
+
+* Smallest conceptual migration.
+* Easy to use existing `PlantComponent`.
+* Easy to visualize individual plants.
+
+**Cons**
+
+* Expensive at high plant counts.
+* Succession becomes noisy and local, not landscape-scale.
+* Harder to validate patch turnover and resource regions.
+* More ECS iteration and per-entity state churn.
+* Poor fit for spatial strategy and home-range metrics.
+
+## Option 2: Field-primary patch ecology
+
+The patch grid owns biomass, seed-bank, nutrients, grazing, disturbance, corpse pulses, and succession. Plant entities are generated visual/feeding affordances sampled from the field.
+
+**Pros**
+
+* Best performance and cache locality.
+* Strongest mathematical structure.
+* Easy to aggregate telemetry by patch.
+* Natural fit for matched-seed causal tests.
+* Makes home range and patch strategy measurable.
+
+**Cons**
+
+* Bigger migration.
+* Needs careful sync between plant entities and patch biomass.
+* Risk of making plants feel less individual unless renderer/inspection handles it well.
+
+## Option 3: Hybrid field-primary with entity affordances
+
+Patch grid owns slow ecological state; plant entities remain the fast edible/renderable objects. Feeding mutates plant entities immediately and emits deterministic patch impacts. Patch updates affect future plant growth, seed success, and local resource composition.
+
+**Choose this.**
+
+It gives most of the depth/performance benefits of option 2 while minimizing migration risk. ECS plants remain compatible with existing feeding, spatial indexes, Godot snapshots, and telemetry. Patch fields give the world memory, succession, and validation structure.
+
+# 5. Deterministic scheduling
+
+Current pipeline stages include WorldUpdate, ResolveWorld, RefreshDerivedState, Decide, ResolveEcology, Physics, population phases, and Accounting. Spatial indexes are rebuilt before vision and ecology-critical systems, which is good for this design.
+
+Recommended schedule:
+
+```text
+WorldUpdate
+  SoilSystem
+  PatchResourceSystem
+  PatchSuccessionSystem, bucketed
+  PlantGrowthSystem
+
+ResolveWorld
+  PlantSeedingSystem
+  PlantCleanupSystem
+
+RefreshDerivedState
+  DerivedStateRefreshSystem
+  VisionSystem / patch perception sampling
+
+Decide
+  LifecycleUpdateSystem
+  BrainInferenceSystem
+
+ResolveEcology
+  MotorSystem
+  FeedingSystem        -> emits PatchImpact events
+  MetabolismSystem     -> emits death/corpse PatchImpact events
+  ReproductionSystem   -> emits birth/reproduction PatchImpact events
+
+CommitEcology
+  PatchImpactResolveSystem
+
+Physics
+  PhysicsSystem
+
+Accounting
+  DerivedStateRefreshSystem
+  SpeciesIndexSystem
+  FitnessUpdateSystem
+  PatchTelemetrySystem or TelemetrySystem extension
+  PatchQualityMonitor
+  StatsSystem
+  AdaptiveControlSystem
+  TelemetrySystem
+```
+
+The key is that feeding, death, and reproduction produce **events**, not immediate unordered patch mutations. `PatchImpactResolveSystem` sorts and merges them deterministically.
+
+Deterministic merge order:
+
+```text
+sort by:
+  tick
+  patch_id
+  impact_kind
+  source_stable_id
+  target_stable_id
+  plant_species_id
+  local_sequence
+```
+
+Floating-point rule:
+
+```text
+event deltas: fixed-point integers
+patch state update: fixed deterministic loop order
+parallel workers: write disjoint output arrays
+commit: stable serial or fixed-range deterministic merge
+```
+
+# 6. Performance design
+
+## Hot/cold split
+
+Hot patch state:
+
+```text
+nutrient_fast
+nutrient_slow
+moisture
+grazing_short
+grazing_long
+corpse_nutrients
+danger
+traffic
+disturbance
+biomass[guild]
+seed_bank[guild]
+dirty/version/stage
+```
+
+Cold patch metadata:
+
+```text
+biome
+water zone
+terrain material
+debug labels
+scenario coefficients
+visual overlay color
+```
+
+Creature and plant hot data should continue moving toward compact working sets. The packet already identifies data-oriented working sets, temporal bucketing, deterministic job output, and stable commits as the right direction for hot systems.
+
+## Complexity
+
+Let:
+
+```text
+P = patch count
+A = active/dirty patch count
+K = plant guild count, target <= 8
+E = patch impact events this tick
+C = creature count
+L = local plant candidates per herbivore
+```
+
+Expected costs:
+
+```text
+Patch decay/update:       O(A * K)
+Patch diffusion:          O(A * neighbors) or bucketed O(P / interval)
+Patch event merge:        O(E log E), usually E small; later radix/counting by patch_id
+Plant growth:             O(plant_count), with O(1) patch lookup
+Feeding:                  O(C * L + local competition), using spatial indexes
+Telemetry snapshots:      O(sampled_patches), not O(P) every tick
+```
+
+## Cadence
+
+Recommended defaults:
+
+```text
+Patch impact resolve: every tick
+Patch decay: every tick for dirty patches
+Nutrient/moisture diffusion: every 4-8 ticks, bucketed by patch_id
+Succession classification: every 32-64 ticks
+Patch telemetry summaries: every 256 or 300 ticks
+Patch snapshots: sampled, stratified by activity and stage
+Full patch snapshot: validation only, every 1024-1800 ticks
+```
+
+## Dirty regions
+
+Maintain:
 
 ```cpp
-struct DirtyRange {
-    std::uint32_t begin;
-    std::uint32_t end; // exclusive
-};
-
-struct SnapshotDiff {
-    bool full_refresh{true};
-
-    std::vector<DirtyRange> dirty_creature_ranges;
-    std::vector<DirtyRange> dirty_plant_ranges;
-
-    std::vector<StableId> spawned_creatures;
-    std::vector<StableId> removed_creatures;
-    std::vector<StableId> spawned_plants;
-    std::vector<StableId> removed_plants;
-
-    std::vector<DirtyRect> terrain_dirty_rects;
-    std::vector<DirtyRect> water_dirty_rects;
-    std::vector<DirtyRect> soil_dirty_rects;
-};
+std::vector<uint32_t> dirty_patch_indices;
+std::vector<uint32_t> active_patch_indices;
+BitSet dirty_bit;
+BitSet active_bit;
 ```
 
-Full first pass can set `full_refresh = true` every snapshot. The contract should still include diffs from day one so the renderer path does not need redesign later.
-
-## 6.2 Stable ordering
-
-Choose one deterministic ordering and stick to it.
-
-Recommended:
+A patch becomes dirty when:
 
 ```text
-Snapshot arrays sorted by stable_id ascending.
+feeding occurs
+death/corpse deposit occurs
+birth/reproduction event occurs
+plant depleted or seeded
+biomass crosses threshold
+neighbor diffusion reaches it
+water/soil context changes materially
 ```
 
-Godot renderer maintains:
+For diffusion, mark four/eight neighbors dirty deterministically.
 
-```text
-stable_id -> MultiMesh instance index
-stable_id -> previous visual state for fade/removal
-```
+## Memory layout
 
-When full refresh is acceptable, rebuild instance buffers in stable-id order. When incremental updates land, update dirty ranges and handle spawn/remove lists.
-
-## 6.3 Interpolation contract
-
-Return this to Godot:
+Use contiguous vectors and fixed guild arrays:
 
 ```cpp
-struct RenderFrameView {
-    std::shared_ptr<const RenderSnapshot> previous;
-    std::shared_ptr<const RenderSnapshot> current;
-    float alpha;
-    bool has_pair;
-};
+std::array<std::vector<float>, 8> biomass_by_guild;
 ```
 
-Rules:
+Avoid:
 
 ```text
-alpha in [0, 1] for interpolation
-if no previous snapshot: alpha = 1, use current
-if sim falls behind: alpha clamps to 1
-optional tiny viewer-only extrapolation max 100 ms, never fed back to sim
+std::vector<std::vector<entt::entity>> in hot patch loops
+unordered_map in sim-affecting updates
+allocations inside feeding/patch update loops
+virtual dispatch per patch
+per-patch heap objects
 ```
 
-Godot can ask C++ to pack interpolated transforms:
+## Parallelism
 
-```cpp
-PackedFloat32Array EvolutionSimNode::get_creature_multimesh_buffer();
-PackedFloat32Array EvolutionSimNode::get_creature_color_buffer();
-PackedFloat32Array EvolutionSimNode::get_plant_multimesh_buffer();
-```
-
-Better: C++ fills reusable Godot arrays or returns a `WorldSnapshotResource` that internally references a native immutable snapshot and only materializes arrays when needed.
-
----
-
-# 7. Command pipeline
-
-## 7.1 Requirements
-
-Godot/product tools must not mutate EnTT. They submit commands.
-
-Commands must be:
+Safe parallel jobs:
 
 ```text
-typed
-stable-id based
-sequence-numbered
-validated on sim thread
-applied at deterministic tick boundary
-replayable
-logged if needed
+patch decay/update by fixed patch ranges
+diffusion from current[] to next[] buffers
+per-creature patch perception sampling
+plant growth coefficient precomputation
+telemetry summary over fixed ranges
 ```
 
-## 7.2 Command structure
-
-```cpp
-enum class ProductCommandKind : std::uint16_t {
-    SpawnPlant,
-    KillEntity,
-    AddEnergy,
-    RemoveEnergy,
-    TagEntity,
-    SetRuntimePolicy,
-    SetSelectedEntity,      // viewer/UI only unless intentionally sim-visible
-    RequestInspection,
-    Unsupported
-};
-
-struct ProductCommand {
-    ProductCommandKind kind{ProductCommandKind::Unsupported};
-
-    std::uint64_t sequence{};
-    std::uint64_t target_tick{}; // 0 means assign next tick
-    std::uint32_t source_player{0};
-
-    StableId stable_id{};
-    float x{}, y{}, z{};
-    float amount{};
-    std::uint32_t tag{};
-    ProductTimePolicy policy{};
-
-    // Viewer-only metadata; not used for sim determinism.
-    double submitted_wall_time_s{};
-};
-```
-
-## 7.3 Deterministic ordering
-
-On submission:
+Unsafe unless carefully staged:
 
 ```text
-Godot thread atomically assigns sequence = next_sequence++
-target_tick = 0
-push to CommandQueue
+parallel feeding mutating plant/patch state directly
+parallel reproduction mutating genome storage
+parallel event accumulation into shared floats
+unordered reductions affecting simulation
 ```
 
-On sim thread before tick N:
+# 7. Exact telemetry additions
+
+The packet already has `runs`, `ticks`, `system_timings`, `events`, `entity_snapshots`, brain traces, prediction samples, option events, patch memory events, feeding events, lineage events, movement metrics, reproduction funnel, anomaly rows, and water ecology fields. Extend those with patch ecology tables and payload fields.
+
+## New table: `patch_snapshots`
+
+One row per sampled patch per window.
+
+Fields:
 
 ```text
-drain all queued commands
-assign target_tick = N if 0
-sort by (target_tick, sequence)
-for each command with target_tick <= N:
-    validate stable id
-    materialize to sim_api::SimCommand
-    submit to EvolutionSim
-run tick N
-store command result
+run_id
+tick
+window_id
+patch_id
+ix
+iz
+biome_id
+water_zone
+successional_stage
+nutrient_fast
+nutrient_slow
+moisture
+grazing_short
+grazing_long
+traffic
+danger
+corpse_nutrients
+disturbance
+total_biomass
+biomass_g0 ... biomass_g7
+seed_bank_g0 ... seed_bank_g7
+plant_count
+creature_density
+recent_visits
+recent_food_gain
+recent_births
+recent_deaths
+patch_carrying_capacity
+patch_version
 ```
 
-Important invariant:
+Sampling policy:
 
 ```text
-same seed + same scenario + same ordered command log + same runtime policy = same result
+Always include:
+  top N grazed patches
+  top N corpse patches
+  top N birth patches
+  top N depleted patches
+  stratified random patches by stage
+  a fixed deterministic sentinel patch set
+
+Validation mode:
+  full patch dump every 1024 or 1800 ticks
 ```
 
-## 7.4 Command result queue
+## New table or event type: `patch_events`
 
-```cpp
-enum class CommandStatus {
-    Accepted,
-    Applied,
-    RejectedInvalidEntity,
-    RejectedUnsupported,
-    RejectedInvalidPayload
-};
-
-struct CommandResult {
-    std::uint64_t sequence;
-    std::uint64_t applied_tick;
-    CommandStatus status;
-};
-```
-
-Godot polls results asynchronously for UI feedback. It does not block a frame waiting for a command to apply.
-
----
-
-# 8. Implementation plan
-
-## Pass 1 — decouple runtime and snapshots
-
-Goal: stop sim tick and snapshot build from blocking Godot frames.
-
-Files to add:
+Fields:
 
 ```text
-sim/include/evolution/sim_api/product_runtime.h
-sim/include/evolution/sim_api/product_runtime_policy.h
-sim/include/evolution/sim_api/simulation_runner.h
-sim/include/evolution/sim_api/render_snapshot.h
-sim/include/evolution/sim_api/snapshot_ring_buffer.h
-sim/include/evolution/sim_api/command_queue.h
-sim/include/evolution/sim_api/runtime_stats.h
-
-sim/src/sim_api/product_runtime.cpp
-sim/src/sim_api/simulation_runner.cpp
-sim/src/sim_api/render_snapshot_builder.cpp
-sim/src/sim_api/command_queue.cpp
+tick
+patch_id
+event_type
+source_entity_id
+source_stable_id
+target_entity_id
+target_stable_id
+lineage_id
+founder_lineage
+generation
+plant_species_id
+resource_guild
+amount
+energy_delta
+damage_delta
+pre_stage
+post_stage
+pre_total_biomass
+post_total_biomass
+pre_grazing
+post_grazing
+pre_corpse
+post_corpse
 ```
 
-Files to modify:
+Event types:
 
 ```text
-CMakeLists.txt
-sim/src/sim_api/evolution_sim.cpp
-sim/include/evolution/sim_api/evolution_sim.h
-game/native/evolution_sim/src/evolution_sim_node.cpp
-game/native/evolution_sim/src/world_snapshot_resource.cpp
-game/scripts/SimController.gd
-game/scripts/Main.gd
-tests/sim/test_sim_api.cpp
-tests/sim/test_runtime_contracts.cpp
+PATCH_GRAZED
+PATCH_DEPLETED
+PATCH_RECOVERED
+PATCH_COLONIZED
+PATCH_STAGE_TRANSITION
+PATCH_CORPSE_PULSE
+PATCH_BIRTH_SITE
+PATCH_DEATH_SITE
+PATCH_DANGER_DEPOSIT
+PATCH_TRAFFIC_DEPOSIT
+PATCH_SEED_DISPERSAL
 ```
 
-Public API:
+## Add to feeding event payload
 
-```cpp
-class ProductRuntime {
-public:
-    SimResult start(const SimConfig& config, ProductTimePolicy policy);
-    void stop();
-
-    void set_paused(bool paused);
-    void step_one_tick();
-    void set_time_policy(ProductTimePolicy policy);
-
-    std::uint64_t submit_command(ProductCommand command);
-
-    bool acquire_render_frame(RenderFrameView& out);
-    RuntimeStats stats() const;
-};
-```
-
-GDScript change:
-
-```gdscript
-# Before:
-func _process(delta):
-    sim_controller.advance_product(delta)
-    refresh_snapshot_if_due()
-
-# After:
-func _process(delta):
-    sim_controller.submit_pending_input_commands()
-    sim_controller.update_render_from_latest_snapshot(delta)
-```
-
-Acceptance gate for pass 1:
+The current feeding payload already includes plant species, feeding access, local competition, toxin damage, and thorn damage. Add:
 
 ```text
-With sim running, Godot FPS should be close to paused FPS for the simple scene.
-The sim may fall behind internally, but Godot frame time must not include tick wall time.
+patch_id
+patch_stage
+resource_guild
+pre_patch_total_biomass
+post_patch_total_biomass
+pre_patch_grazing_short
+pre_patch_grazing_long
+pre_patch_corpse
+pre_patch_danger
+patch_food_density
+patch_recovery_score
+distance_from_birth_patch
+distance_from_last_feed_patch
 ```
 
-## Pass 2 — hot-path data-oriented optimization
+## Add to `entity_snapshots`
 
-Goal: reduce sim tick time and spikes.
-
-Add:
+For creatures:
 
 ```text
-sim/include/evolution/sim/hot/creature_frame_table.h
-sim/include/evolution/sim/hot/plant_frame_table.h
-sim/include/evolution/sim/hot/brain_working_set.h
-sim/include/evolution/sim/hot/feeding_claims.h
-
-sim/src/hot/creature_frame_table.cpp
-sim/src/hot/plant_frame_table.cpp
+current_patch_id
+birth_patch_id
+dominant_patch_id_window
+patch_use_entropy_300
+patch_use_entropy_1800
+resource_use_entropy_300
+resource_use_entropy_1800
+food_gain_per_meter_300
+movement_cost_per_food_300
+depleted_patch_revisit_rate
+recovered_patch_revisit_rate
+danger_patch_entry_rate
+corpse_bloom_entry_rate
+offspring_survived_to_maturity
+mature_offspring_count
 ```
 
-Modify:
+For plants:
 
 ```text
-sim/src/derived_state_refresh_system.cpp
-sim/src/brain_inference_system.cpp
-sim/src/perception/vision_system.cpp
-sim/src/motor_system.cpp
-sim/src/environment/feeding_system.cpp
-sim/src/environment/soil_system.cpp
-sim/src/environment/soil_volume.cpp
-sim/src/species_index_system.cpp
+patch_id
+resource_guild
+patch_stage
+patch_grazing_short
+patch_grazing_long
+patch_moisture
+patch_nutrient_fast
+patch_corpse
+local_biomass_same_guild
+local_biomass_total
+```
+
+## Add to `lineage_link` / lineage summaries
+
+The existing telemetry emits lineage links and genome traits. Add generation/founder fields and patch context:
+
+```text
+child_genome_id
+parent_a_genome_id
+parent_b_genome_id
+asexual
+lineage_id
+founder_lineage
+generation
+birth_patch_id
+parent_a_patch_id
+parent_b_patch_id
+birth_patch_stage
+birth_patch_food_density
+birth_patch_danger
+birth_patch_grazing
+offspring_investment_energy
+```
+
+## New derived report: `patch_ecology_report`
+
+For each run and matched-seed pair:
+
+```text
+final_population
+births
+mature_offspring
+offspring_maturity_rate
+lineage_persistence
+effective_founder_count
+top_founder_share
+plant_biomass_final
+plant_biomass_min
+plant_crash_tick
+patch_use_entropy
+resource_use_entropy
+patch_turnover_rate
+successional_stage_entropy
+grazing_to_depletion_lag_correlation
+corpse_to_regrowth_lag_correlation
+depletion_to_patch_exit_lag_correlation
+recovery_to_patch_revisit_lag_correlation
+births_per_biomass_lost
+mature_offspring_per_biomass_lost
+food_gain_per_meter
+movement_cost_per_food
+rescue_count
+cull_count
+system_timing_p95/p99
+```
+
+# 8. Metrics that distinguish real depth from activity
+
+## Patch-use entropy
+
+```text
+p_i = food_energy_consumed_in_patch_i / total_food_energy_consumed
+H_patch = -sum_i p_i log(p_i) / log(active_patch_count)
+```
+
+Why it can be gamed: random wandering can increase entropy.
+
+Pair it with:
+
+```text
+food_gain_per_meter
+mature_offspring_per_biomass_lost
+lagged recovery-to-revisit correlation
+```
+
+## Resource-use entropy
+
+```text
+p_k = energy_consumed_from_resource_guild_k / total_consumed_energy
+H_resource = -sum_k p_k log(p_k) / log(K_active)
+```
+
+Why it can be gamed: eating tiny amounts of every resource.
+
+Pair it with:
+
+```text
+net_energy_by_resource_guild
+mature_offspring_by_resource_guild
+trait-resource covariance
+```
+
+## Patch turnover
+
+```text
+top_patch_set_t = top 20% patches by biomass or feeding value
+turnover = 1 - Jaccard(top_patch_set_t, top_patch_set_t+window)
+```
+
+Why it matters: succession should move ecological opportunity through space.
+
+Pair it with:
+
+```text
+creature centroid shift
+patch revisit timing
+birth-site shift
+```
+
+## Lagged causal checks
+
+Required lag relationships:
+
+```text
+grazing at t         -> lower biomass / higher depletion at t + W
+corpse nutrients at t -> higher regrowth / colonization at t + W
+depletion at t       -> increased patch exits at t + W
+recovery at t        -> increased revisits at t + W
+danger at t          -> avoidance or higher mortality at t + W
+```
+
+This catches “telemetry-only ecology,” where fields change but behavior does not.
+
+## Mature offspring, not births
+
+Track:
+
+```text
+births
+offspring_survived_to_maturity
+mature_offspring_per_birth
+mature_offspring_per_biomass_lost
+mature_offspring_per_parent_energy_spent
+```
+
+Births alone can reward overexploitation. Mature offspring survival ties ecology to selection.
+
+## Lineage persistence
+
+Track:
+
+```text
+effective_founder_count
+top_founder_share
+lineages_with_mature_descendants
+mean_generation
+generation_entropy
+lineage_half_life_ticks
+```
+
+This catches monoculture and single exploit dominance.
+
+## Trait-resource covariance
+
+For each window:
+
+```text
+cov(detox_capacity, toxic_resource_energy_gain)
+cov(reach, tall/hard_resource_energy_gain)
+cov(water_mobility, aquatic/shore_resource_energy_gain)
+cov(niche_width, resource_entropy)
+cov(memory_sensitivity, recovered_patch_revisit_success)
+cov(movement_efficiency, food_gain_per_meter)
+```
+
+A real ecological system should create repeatable trait-performance relationships under the right scenario.
+
+# 9. Degeneracy alarms
+
+Add these as monitor checks that emit `ANOMALY` rows and fail validation reports.
+
+## One-action policy collapse
+
+Alarm when:
+
+```text
+eat/attack/rest/move action entropy < 0.25
+and dominant action fraction > 0.85
+for >= 3 consecutive windows
+while population is nontrivial
+```
+
+Pair with raw/post-scaffold brain output comparisons where scaffolds are enabled.
+
+## Everyone camping one resource
+
+Alarm when:
+
+```text
+top_5_patches_consumption_share > 0.60
+or top_1_patch_birth_share > 0.35
+for >= 2 windows
+and patch_use_entropy < 0.35
+```
+
+Not always bad in a tiny test, but a default ecology should not collapse into permanent camping.
+
+## Runaway plant monoculture
+
+Alarm when:
+
+```text
+top_plant_guild_biomass_share > 0.85
+and resource_use_entropy < 0.20
+for >= 2 medium windows
+```
+
+Pair with plant biomass crash detection.
+
+## Founder monoculture
+
+Alarm when:
+
+```text
+top_founder_share_mature_population > 0.70
+after generation >= 3
+```
+
+Unless the scenario is explicitly a selective sweep test.
+
+## Movement without payoff
+
+Alarm when:
+
+```text
+movement_distance_window increases > 25%
+but food_gain_per_meter does not improve
+and mature_offspring does not improve
+```
+
+This catches visually plausible roaming that is not adaptive.
+
+## Reproduction without mature offspring
+
+Alarm when:
+
+```text
+births increase > 20%
+but mature_offspring_per_birth drops > 20%
+or offspring_survival_to_maturity < 0.20
+```
+
+## Event-count fallacy
+
+Alarm when:
+
+```text
+patch_events_per_tick increases
+but lagged grazing->depletion correlation,
+corpse->regrowth correlation,
+and depletion->movement response are all weak
+```
+
+A busy ecology is not necessarily a causal ecology.
+
+## Plant crash exploit
+
+Alarm when:
+
+```text
+total_plant_biomass_final < 0.30 * carrying_capacity_total
+or plant_count_final < configured collapse threshold
+```
+
+Pair with:
+
+```text
+births_per_biomass_lost
+mature_offspring_per_biomass_lost
+time_to_collapse
+```
+
+## Memory saturation
+
+Alarm when:
+
+```text
+active_patch_fraction > 0.75 and hotspot_p95_mean_ratio < 1.25
+```
+
+Also alarm for the opposite:
+
+```text
+active_patch_fraction < 0.05 in a memory-favorable microcosm
+```
+
+Saturation means memory is no longer local; too sparse means creatures cannot use it.
+
+## Scaffold dependence
+
+Alarm when:
+
+```text
+effect exists only with foraging_override or direct patch steering
+and disappears when raw brain control receives the same sensory inputs
+```
+
+The packet already notes that full override paths should not be mistaken for emergent cognition.
+
+# 10. Headless validation gates before default runtime
+
+## Gate 0: deterministic and performance smoke
+
+Run:
+
+```text
+5 seeds
+1800 ticks
+patch_succession_microcosm
+telemetry profile: lean + patch summaries
+```
+
+Pass:
+
+```text
+same seed replay produces identical final hash
+patch event counts identical
+patch snapshots identical excluding wall-time
+no NaN/Inf patch values
+patch update p95 <= 0.5 ms
+patch impact resolve p95 <= 0.3 ms
+feeding p95 regression <= 15%
+```
+
+## Gate 1: causal patch mechanics
+
+Run:
+
+```text
+5 seeds
+3600 ticks
+patch_overgraze_recover_microcosm
+```
+
+Required:
+
+```text
+grazing -> biomass decline lag correlation positive in >= 4/5 seeds
+corpse -> regrowth/colonization lag correlation positive in >= 4/5 seeds
+abandonment -> recovery detectable in >= 4/5 seeds
+overgrazed patches have lower near-future feeding return than recovered patches
+```
+
+Fail if:
+
+```text
+plant crash in >= 3/5 seeds
+or no stage transitions occur
+or all patches converge to same state
+```
+
+## Gate 2: behavior precursor before reproduction divergence
+
+Run matched seeds:
+
+```text
+patch ecology ON
+patch ecology shadow/no-effect
+same terrain
+same initial creatures/plants
+5 seeds
+7200 ticks
+```
+
+Pass:
+
+```text
+patch exit/revisit metrics diverge by tick 1800 in >= 4/5 seeds
+feeding distribution by patch/resource diverges by tick 3600 in >= 4/5 seeds
+mature offspring or lineage persistence improves by tick 7200 in >= 4/5 seeds
+```
+
+This prevents claiming success from late stochastic population drift.
+
+## Gate 3: biodiversity and sustainability
+
+Run:
+
+```text
+10 seeds
+7200 ticks minimum
+14400 ticks preferred for promotion
+patch_mosaic_validation
+```
+
+Pass bands:
+
+```text
+resource_use_entropy +15% over baseline median
+patch_use_entropy within healthy band: 0.35 to 0.85
+mature_offspring_per_birth not worse than baseline by > 10%
+mature_offspring_per_biomass_lost +10% in >= 6/10 seeds
+effective_founder_count not worse than baseline
+top_founder_share < 0.70 by generation 3+
+plant_biomass_final > 0.35 carrying capacity in >= 8/10 seeds
+no rescue/cull dependence for success
+```
+
+## Gate 4: negative controls
+
+Uniform world:
+
+```text
+uniform_resource_negative_control
+5 seeds
+3600-7200 ticks
+```
+
+Expected:
+
+```text
+patch ecology should not create a large fake advantage
+birth/mature offspring delta within +/- 10%
+patch strategy metrics low or neutral
+```
+
+Randomized patch labels:
+
+```text
+same resources, scrambled patch telemetry labels
+```
+
+Expected:
+
+```text
+causal correlations disappear
+behavior/outcome should follow actual resources, not labels
+```
+
+## Gate 5: ablations
+
+Run matched seeds:
+
+```text
+full_patch_ecology
+no_depletion
+no_recovery_lag
+no_succession_stage
+no_corpse_nutrients
+no_patch_sensors
+no_personal_patch_memory
+no_plant_defense_costs
+no_reproduction_density_gate
+```
+
+Expected causal signatures:
+
+```text
+no_depletion:
+  camping increases, patch turnover decreases
+
+no_recovery_lag:
+  exploration pressure decreases
+
+no_succession_stage:
+  plant/resource turnover decreases
+
+no_corpse_nutrients:
+  death-site bloom/revisit effect disappears
+
+no_patch_sensors:
+  behavior precursor weakens before offspring outcomes weaken
+
+no_personal_patch_memory:
+  revisit timing and recovered-patch use decline
+
+no_plant_defense_costs:
+  trait-resource covariance weakens
+```
+
+# 11. Implementation passes
+
+## Pass 1: patch field, impact buffer, and telemetry shadow mode
+
+Likely files:
+
+```text
+sim/include/evolution/sim/environment/patch_ecology.h
+sim/src/environment/patch_ecology.cpp
+sim/include/evolution/sim/environment/patch_ecology_system.h
+sim/src/environment/patch_ecology_system.cpp
+sim/include/evolution/sim/environment/patch_impact_buffer.h
+sim/src/environment/patch_impact_buffer.cpp
+sim/include/evolution/sim/simulation_world.h
+sim/src/simulation_world.cpp
+sim/include/evolution/sim/scenario.h
+sim/src/scenario.cpp
+sim/include/evolution/sim/telemetry_system.h
 sim/src/telemetry/telemetry_system.cpp
+CMakeLists.txt
 ```
 
-Key changes:
+Contracts:
 
-```text
-Build compact creature/plant working sets once per relevant phase.
-Brain runs bucketed and batched.
-Vision runs bucketed and spatial-index driven.
-Motor runs every tick from compact arrays.
-Feeding uses candidate shortlists and deterministic claim resolution.
-Soil/water uses tile cadence and dirty active regions.
-Species index becomes amortized/incremental.
-Telemetry writes asynchronously.
+```cpp
+class EcoPatchGrid {
+public:
+    PatchId patch_at(Vec3 position) const noexcept;
+    PatchSample sample(Vec3 position) const noexcept;
+    PatchGrowthFactors growth_factors(PatchId, uint8_t plant_species_id) const noexcept;
+    void apply_impacts_deterministic(std::span<const PatchImpact> impacts);
+    void update_resources(double dt, TickBucket bucket);
+};
 ```
-
-Acceptance gate for pass 2:
-
-```text
-No single normal product tick should spike above 16.7 ms in Release product_viewer.
-brain_inference p95 <= 1.5 ms
-vision p95 <= 2.0 ms
-feeding p95 <= 1.5 ms
-motor p95 <= 1.0 ms
-soil/water p95 <= 0.5 ms
-species_index per-tick p99 <= 2.0 ms
-telemetry sim-thread p99 <= 0.5 ms
-```
-
-## Pass 3 — render snapshot and Godot buffer optimization
-
-Goal: leave headroom for richer visuals.
 
 Modify:
 
 ```text
-game/native/evolution_sim/src/world_snapshot_resource.cpp
-game/native/evolution_sim/src/evolution_sim_node.cpp
-game/scripts/Main.gd
-game/scripts/SimController.gd
+FeedingSystem:
+  emit PatchImpact::Graze / PlantDepleted
+  add patch_id to feeding payload
+
+MetabolismSystem / death path:
+  emit PatchImpact::Death / CorpseNutrientPulse
+
+ReproductionSystem:
+  add birth patch telemetry
+  do not yet change reproduction outcome
+
+TelemetrySystem:
+  add patch snapshot/event support
+```
+
+Tests:
+
+```text
+PatchGrid.DeterministicSameSeed
+PatchGrid.EventMergeOrderIndependentInputOrder
+PatchGrid.GrazingReducesBiomass
+PatchGrid.CorpsePulseIncreasesFutureNutrient
+PatchTelemetry.WritesPatchSnapshots
+FeedingTelemetry.IncludesPatchContext
+```
+
+Pass 1 should default to **shadow mode**: collect patch state and telemetry but only lightly influence plant growth, or influence disabled by config. This makes it reviewable.
+
+## Pass 2: active plant growth, seeding, depletion, and succession
+
+Modify:
+
+```text
+sim/src/environment/plant_systems.cpp
+sim/src/environment/feeding_system.cpp
+sim/src/environment/environment_bootstrap.cpp
+sim/src/scenario.cpp
+analysis/telemetry/evolution_telemetry/
 ```
 
 Add:
 
 ```text
-game/scripts/WorldRenderer.gd
-game/scripts/CreatureRenderer.gd
-game/scripts/PlantRenderer.gd
+PatchResourceSystem
+PatchSuccessionSystem
+PatchQualityMonitor
+patch_succession_microcosm preset
+patch_mosaic_validation preset
+uniform_resource_negative_control preset
+overgraze_recovery_control preset
 ```
 
-Changes:
+Behavior changes:
 
 ```text
-Use persistent MultiMesh resources.
-Use C++-packed transform/color/custom buffers.
-Avoid one PackedArray allocation per snapshot if possible.
-Apply dirty ranges for transforms.
-Separate LOD MultiMeshes by visual archetype.
-Do terrain/water overlays as versioned textures/dirty rects.
+PlantGrowthSystem samples patch growth factors.
+PlantSeedingSystem uses seed_bank and colonization probability.
+PlantCleanupSystem leaves depletion/disturbance effects.
+FeedingSystem reduces patch biomass by resource guild.
+Corpse/death events feed delayed nutrient recovery.
 ```
 
-Acceptance gate:
+Tests:
 
 ```text
-Snapshot consume + MultiMesh update p95 <= 1.5 ms for product_viewer.
-No per-entity Godot calls in the normal path.
-No recurring PackedArray allocation storm visible in profiler.
+PlantGrowth.PatchNutrientMultiplierChangesGrowth
+PlantSeeding.SeedBankControlsColonization
+PatchSuccession.StageTransitionsFromStateNotScript
+PatchEcology.MassBoundsNoNegativeBiomass
+Scenario.PatchMicrocosmDeterministic
 ```
 
----
+## Pass 3: strategy sensors, heritable coefficients, and quality gates
 
-# 9. Code sketches
-
-These are implementation sketches, not final drop-in code.
-
-## 9.1 `RenderSnapshot`
-
-```cpp
-// sim/include/evolution/sim_api/render_snapshot.h
-#pragma once
-
-#include <cstdint>
-#include <memory>
-#include <vector>
-
-namespace evolution::sim_api {
-
-using StableId = std::uint64_t;
-
-struct DirtyRange {
-    std::uint32_t begin{};
-    std::uint32_t end{};
-};
-
-struct SnapshotHeader {
-    std::uint64_t snapshot_seq{};
-    std::uint64_t tick{};
-    double sim_time_s{};
-    double fixed_dt_s{1.0 / 60.0};
-
-    std::uint32_t flags{};
-    std::uint32_t creature_count{};
-    std::uint32_t plant_count{};
-
-    std::uint32_t terrain_version{};
-    std::uint32_t water_version{};
-    std::uint32_t soil_overlay_version{};
-};
-
-struct CreatureVisualSoA {
-    std::vector<StableId> stable_id;
-
-    std::vector<float> prev_x, prev_y, prev_z;
-    std::vector<float> curr_x, curr_y, curr_z;
-    std::vector<float> vel_x, vel_y, vel_z;
-
-    std::vector<float> prev_heading_x, prev_heading_z;
-    std::vector<float> curr_heading_x, curr_heading_z;
-
-    std::vector<float> radius;
-    std::vector<float> height;
-    std::vector<float> energy_frac;
-    std::vector<float> health_frac;
-    std::vector<float> age_frac;
-
-    std::vector<std::uint32_t> species_id;
-    std::vector<std::uint16_t> visual_archetype;
-    std::vector<std::uint8_t> diet;
-    std::vector<std::uint8_t> lod_hint;
-    std::vector<std::uint32_t> flags;
-    std::vector<std::uint32_t> previous_index;
-
-    void clear_keep_capacity() {
-        stable_id.clear();
-        prev_x.clear(); prev_y.clear(); prev_z.clear();
-        curr_x.clear(); curr_y.clear(); curr_z.clear();
-        vel_x.clear(); vel_y.clear(); vel_z.clear();
-        prev_heading_x.clear(); prev_heading_z.clear();
-        curr_heading_x.clear(); curr_heading_z.clear();
-        radius.clear(); height.clear();
-        energy_frac.clear(); health_frac.clear(); age_frac.clear();
-        species_id.clear(); visual_archetype.clear();
-        diet.clear(); lod_hint.clear(); flags.clear(); previous_index.clear();
-    }
-
-    std::size_t size() const noexcept { return stable_id.size(); }
-};
-
-struct PlantVisualSoA {
-    std::vector<StableId> stable_id;
-
-    std::vector<float> x, y, z;
-    std::vector<float> scale;
-    std::vector<float> energy_frac;
-    std::vector<float> water_stress_frac;
-
-    std::vector<std::uint16_t> species_id;
-    std::vector<std::uint8_t> lod_hint;
-    std::vector<std::uint32_t> flags;
-
-    void clear_keep_capacity() {
-        stable_id.clear();
-        x.clear(); y.clear(); z.clear();
-        scale.clear();
-        energy_frac.clear();
-        water_stress_frac.clear();
-        species_id.clear();
-        lod_hint.clear();
-        flags.clear();
-    }
-
-    std::size_t size() const noexcept { return stable_id.size(); }
-};
-
-struct SnapshotDiff {
-    bool full_refresh{true};
-
-    std::vector<DirtyRange> dirty_creature_ranges;
-    std::vector<DirtyRange> dirty_plant_ranges;
-
-    std::vector<StableId> spawned_creatures;
-    std::vector<StableId> removed_creatures;
-    std::vector<StableId> spawned_plants;
-    std::vector<StableId> removed_plants;
-
-    void clear_keep_capacity() {
-        full_refresh = true;
-        dirty_creature_ranges.clear();
-        dirty_plant_ranges.clear();
-        spawned_creatures.clear();
-        removed_creatures.clear();
-        spawned_plants.clear();
-        removed_plants.clear();
-    }
-};
-
-struct RenderSnapshot {
-    SnapshotHeader header{};
-    CreatureVisualSoA creatures{};
-    PlantVisualSoA plants{};
-    SnapshotDiff diff{};
-
-    void clear_keep_capacity() {
-        header = {};
-        creatures.clear_keep_capacity();
-        plants.clear_keep_capacity();
-        diff.clear_keep_capacity();
-    }
-};
-
-struct RenderFrameView {
-    std::shared_ptr<const RenderSnapshot> previous;
-    std::shared_ptr<const RenderSnapshot> current;
-    float alpha{1.0f};
-    bool has_pair{false};
-
-    explicit operator bool() const noexcept {
-        return static_cast<bool>(current);
-    }
-};
-
-} // namespace evolution::sim_api
-```
-
-## 9.2 `SnapshotRingBuffer`
-
-First implementation can use `std::shared_ptr` for correctness. Later, replace with intrusive slot ref-counting if needed.
-
-```cpp
-// sim/include/evolution/sim_api/snapshot_ring_buffer.h
-#pragma once
-
-#include "evolution/sim_api/render_snapshot.h"
-
-#include <array>
-#include <atomic>
-#include <cstddef>
-#include <memory>
-#include <mutex>
-
-namespace evolution::sim_api {
-
-class SnapshotRingBuffer {
-public:
-    static constexpr std::size_t kSlotCount = 4;
-
-    SnapshotRingBuffer() {
-        for (auto& slot : slots_) {
-            slot = std::make_shared<RenderSnapshot>();
-        }
-    }
-
-    std::shared_ptr<RenderSnapshot> acquire_write_slot() {
-        std::lock_guard lock(mutex_);
-
-        // Prefer a slot not currently published as latest/previous and uniquely held.
-        for (auto& slot : slots_) {
-            if (slot.use_count() == 1) {
-                slot->clear_keep_capacity();
-                return slot;
-            }
-        }
-
-        // If Godot is holding all slots, skip publication rather than blocking render.
-        return {};
-    }
-
-    void publish(std::shared_ptr<RenderSnapshot> snapshot) {
-        if (!snapshot) {
-            return;
-        }
-
-        std::lock_guard lock(mutex_);
-        previous_ = current_;
-        current_ = std::move(snapshot);
-        published_seq_.fetch_add(1, std::memory_order_release);
-    }
-
-    bool acquire_latest_pair(RenderFrameView& out, double render_time_s) const {
-        std::lock_guard lock(mutex_);
-
-        if (!current_) {
-            return false;
-        }
-
-        out.previous = previous_;
-        out.current = current_;
-        out.has_pair = static_cast<bool>(previous_);
-
-        if (!previous_) {
-            out.alpha = 1.0f;
-            return true;
-        }
-
-        const double prev_t = previous_->header.sim_time_s;
-        const double curr_t = current_->header.sim_time_s;
-        const double denom = curr_t - prev_t;
-
-        if (denom <= 0.0) {
-            out.alpha = 1.0f;
-            return true;
-        }
-
-        // render_time_s should be mapped to the sim presentation timeline by ProductRuntime.
-        double alpha = (render_time_s - prev_t) / denom;
-        if (alpha < 0.0) alpha = 0.0;
-        if (alpha > 1.0) alpha = 1.0;
-        out.alpha = static_cast<float>(alpha);
-        return true;
-    }
-
-    std::uint64_t published_sequence() const noexcept {
-        return published_seq_.load(std::memory_order_acquire);
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::array<std::shared_ptr<RenderSnapshot>, kSlotCount> slots_{};
-
-    std::shared_ptr<const RenderSnapshot> previous_;
-    std::shared_ptr<const RenderSnapshot> current_;
-
-    std::atomic<std::uint64_t> published_seq_{0};
-};
-
-} // namespace evolution::sim_api
-```
-
-This is not the final fastest ring, but it is safe, simple, and enough to remove frame blocking. Once stable, replace the mutex with slot states:
+Modify:
 
 ```text
-Free -> Writing -> Published -> Reading -> Free
+sim/include/evolution/sim/components.h
+sim/src/genetics/phenotype_builder.cpp
+sim/src/genetics/derived_traits.cpp
+sim/src/perception/vision_system.cpp
+sim/src/brain_inference_system.cpp
+sim/src/fitness_update_system.cpp
+sim/src/evolution_pressure_system.cpp
+analysis/telemetry/evolution_telemetry/reports/patch_ecology.py
+analysis/telemetry/evolution_telemetry/quality_gates.py
 ```
 
-## 9.3 `CommandQueue`
-
-```cpp
-// sim/include/evolution/sim_api/command_queue.h
-#pragma once
-
-#include <atomic>
-#include <cstdint>
-#include <mutex>
-#include <vector>
-
-namespace evolution::sim_api {
-
-using StableId = std::uint64_t;
-
-enum class ProductCommandKind : std::uint16_t {
-    SpawnPlant,
-    KillEntity,
-    AddEnergy,
-    RemoveEnergy,
-    TagEntity,
-    SetRuntimePolicy,
-    RequestInspection
-};
-
-struct ProductCommand {
-    ProductCommandKind kind{};
-    std::uint64_t sequence{};
-    std::uint64_t target_tick{};
-
-    StableId stable_id{};
-    float x{}, y{}, z{};
-    float amount{};
-    std::uint32_t tag{};
-
-    // Not used for scientific ordering.
-    double submitted_wall_time_s{};
-};
-
-enum class CommandStatus : std::uint8_t {
-    Accepted,
-    Applied,
-    RejectedInvalidEntity,
-    RejectedUnsupported,
-    RejectedInvalidPayload
-};
-
-struct CommandResult {
-    std::uint64_t sequence{};
-    std::uint64_t applied_tick{};
-    CommandStatus status{CommandStatus::Accepted};
-};
-
-class CommandQueue {
-public:
-    std::uint64_t push(ProductCommand command) {
-        command.sequence = next_sequence_.fetch_add(1, std::memory_order_relaxed);
-
-        {
-            std::lock_guard lock(mutex_);
-            pending_.push_back(command);
-        }
-
-        return command.sequence;
-    }
-
-    void drain_into(std::vector<ProductCommand>& out) {
-        std::lock_guard lock(mutex_);
-        out.insert(out.end(), pending_.begin(), pending_.end());
-        pending_.clear();
-    }
-
-private:
-    std::atomic<std::uint64_t> next_sequence_{1};
-
-    std::mutex mutex_;
-    std::vector<ProductCommand> pending_;
-};
-
-} // namespace evolution::sim_api
-```
-
-## 9.4 `SimulationRunner`
-
-```cpp
-// sim/include/evolution/sim_api/simulation_runner.h
-#pragma once
-
-#include "evolution/sim_api/command_queue.h"
-#include "evolution/sim_api/product_runtime_policy.h"
-#include "evolution/sim_api/snapshot_ring_buffer.h"
-#include "evolution/sim_api/evolution_sim.h"
-
-#include <atomic>
-#include <chrono>
-#include <memory>
-#include <thread>
-#include <vector>
-
-namespace evolution::sim_api {
-
-class RenderSnapshotBuilder;
-
-class SimulationRunner {
-public:
-    SimulationRunner(CommandQueue& commands, SnapshotRingBuffer& snapshots);
-    ~SimulationRunner();
-
-    SimResult start(const SimConfig& config, ProductTimePolicy policy);
-    void stop();
-
-    void set_paused(bool paused) noexcept;
-    void request_step() noexcept;
-    void set_policy(ProductTimePolicy policy);
-
-    RuntimeStats stats() const;
-
-private:
-    void thread_main(SimConfig config);
-    void run_one_tick();
-    void drain_commands_for_tick(std::uint64_t tick);
-    void maybe_publish_snapshot();
-
-    CommandQueue& commands_;
-    SnapshotRingBuffer& snapshots_;
-
-    std::jthread thread_;
-    std::unique_ptr<EvolutionSim> sim_;
-    std::unique_ptr<RenderSnapshotBuilder> snapshot_builder_;
-
-    mutable std::mutex policy_mutex_;
-    ProductTimePolicy policy_{};
-
-    std::atomic<bool> running_{false};
-    std::atomic<bool> paused_{false};
-    std::atomic<std::uint32_t> requested_steps_{0};
-
-    std::vector<ProductCommand> command_staging_;
-
-    std::uint64_t tick_{0};
-};
-
-} // namespace evolution::sim_api
-```
-
-```cpp
-// sim/src/sim_api/simulation_runner.cpp
-void SimulationRunner::thread_main(SimConfig config) {
-    sim_ = std::make_unique<EvolutionSim>();
-    sim_->reset(config);
-
-    snapshot_builder_ = std::make_unique<RenderSnapshotBuilder>();
-
-    auto next_tick_time = std::chrono::steady_clock::now();
-
-    while (running_.load(std::memory_order_acquire)) {
-        ProductTimePolicy policy;
-        {
-            std::lock_guard lock(policy_mutex_);
-            policy = policy_;
-        }
-
-        const bool do_step =
-            requested_steps_.load(std::memory_order_relaxed) > 0;
-
-        if (paused_.load(std::memory_order_relaxed) && !do_step) {
-            maybe_publish_snapshot();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            continue;
-        }
-
-        if (do_step) {
-            requested_steps_.fetch_sub(1, std::memory_order_relaxed);
-            run_one_tick();
-            maybe_publish_snapshot();
-            continue;
-        }
-
-        if (policy.mode == RuntimeMode::HeadlessMaxThroughput ||
-            !policy.sleep_to_realtime) {
-            run_one_tick();
-            maybe_publish_snapshot();
-            continue;
-        }
-
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= next_tick_time) {
-            std::uint32_t ticks_run = 0;
-
-            while (ticks_run < policy.max_catchup_ticks_per_loop &&
-                   std::chrono::steady_clock::now() >= next_tick_time) {
-                run_one_tick();
-                maybe_publish_snapshot();
-
-                next_tick_time += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                    std::chrono::duration<double>(1.0 / policy.target_sim_ticks_per_second));
-                ++ticks_run;
-            }
-        } else {
-            std::this_thread::sleep_until(next_tick_time);
-        }
-    }
-
-    sim_.reset();
-    snapshot_builder_.reset();
-}
-
-void SimulationRunner::run_one_tick() {
-    const std::uint64_t next_tick = tick_ + 1;
-
-    drain_commands_for_tick(next_tick);
-
-    // EvolutionSim remains sim-thread only.
-    sim_->tick_steps(1);
-
-    tick_ = next_tick;
-}
-
-void SimulationRunner::drain_commands_for_tick(std::uint64_t tick) {
-    command_staging_.clear();
-    commands_.drain_into(command_staging_);
-
-    for (auto& command : command_staging_) {
-        if (command.target_tick == 0) {
-            command.target_tick = tick;
-        }
-    }
-
-    std::stable_sort(
-        command_staging_.begin(),
-        command_staging_.end(),
-        [](const ProductCommand& a, const ProductCommand& b) {
-            if (a.target_tick != b.target_tick) {
-                return a.target_tick < b.target_tick;
-            }
-            return a.sequence < b.sequence;
-        });
-
-    for (const ProductCommand& command : command_staging_) {
-        if (command.target_tick > tick) {
-            // Keep future commands in a future-command queue in the real version.
-            continue;
-        }
-
-        // Convert ProductCommand to existing sim_api::SimCommand.
-        // Validate stable ids here. Submit before tick.
-        sim_->submit_command(materialize_sim_command(command));
-    }
-}
-
-void SimulationRunner::maybe_publish_snapshot() {
-    ProductTimePolicy policy;
-    {
-        std::lock_guard lock(policy_mutex_);
-        policy = policy_;
-    }
-
-    if (!policy.publish_snapshots) {
-        return;
-    }
-
-    if (policy.snapshot_every_n_ticks > 1 &&
-        (tick_ % policy.snapshot_every_n_ticks) != 0) {
-        return;
-    }
-
-    auto slot = snapshots_.acquire_write_slot();
-    if (!slot) {
-        return; // skip, do not block
-    }
-
-    snapshot_builder_->build(*sim_, *slot);
-    snapshots_.publish(std::move(slot));
-}
-```
-
-## 9.5 `ProductRuntime`
-
-```cpp
-// sim/include/evolution/sim_api/product_runtime.h
-#pragma once
-
-#include "evolution/sim_api/command_queue.h"
-#include "evolution/sim_api/render_snapshot.h"
-#include "evolution/sim_api/simulation_runner.h"
-#include "evolution/sim_api/snapshot_ring_buffer.h"
-
-namespace evolution::sim_api {
-
-class ProductRuntime {
-public:
-    ProductRuntime();
-    ~ProductRuntime();
-
-    SimResult start(const SimConfig& config, ProductTimePolicy policy) {
-        return runner_.start(config, policy);
-    }
-
-    void stop() {
-        runner_.stop();
-    }
-
-    void set_paused(bool paused) {
-        runner_.set_paused(paused);
-    }
-
-    void step_one_tick() {
-        runner_.request_step();
-    }
-
-    void set_time_policy(ProductTimePolicy policy) {
-        runner_.set_policy(policy);
-    }
-
-    std::uint64_t submit_command(ProductCommand command) {
-        return commands_.push(command);
-    }
-
-    bool acquire_render_frame(RenderFrameView& out, double presentation_time_s) {
-        return snapshots_.acquire_latest_pair(out, presentation_time_s);
-    }
-
-    RuntimeStats stats() const {
-        return runner_.stats();
-    }
-
-private:
-    CommandQueue commands_;
-    SnapshotRingBuffer snapshots_;
-    SimulationRunner runner_;
-};
-
-} // namespace evolution::sim_api
-```
-
-## 9.6 Godot-facing methods
-
-```cpp
-// game/native/evolution_sim/src/evolution_sim_node.cpp
-
-void EvolutionSimNode::start_product_runtime(Dictionary config_dict) {
-    evolution::sim_api::SimConfig config = parse_config(config_dict);
-
-    evolution::sim_api::ProductTimePolicy policy;
-    policy.mode = RuntimeMode::ProductRealtime;
-    policy.target_sim_ticks_per_second = 60.0;
-    policy.snapshot_every_n_ticks = 1;
-    policy.locomotion_rate = 1.0;
-    policy.life_history_rate = 6.0;
-    policy.ecology_rate = 4.0;
-
-    runtime_ = std::make_unique<evolution::sim_api::ProductRuntime>();
-    auto result = runtime_->start(config, policy);
-
-    if (!result.ok()) {
-        UtilityFunctions::push_error(String(result.message.c_str()));
-    }
-}
-
-void EvolutionSimNode::stop_product_runtime() {
-    if (runtime_) {
-        runtime_->stop();
-        runtime_.reset();
-    }
-}
-
-void EvolutionSimNode::set_paused(bool paused) {
-    if (runtime_) {
-        runtime_->set_paused(paused);
-    }
-}
-
-void EvolutionSimNode::step_one_tick() {
-    if (runtime_) {
-        runtime_->step_one_tick();
-    }
-}
-
-uint64_t EvolutionSimNode::submit_spawn_plant(Vector3 position) {
-    evolution::sim_api::ProductCommand command;
-    command.kind = ProductCommandKind::SpawnPlant;
-    command.x = position.x;
-    command.y = position.y;
-    command.z = position.z;
-    return runtime_ ? runtime_->submit_command(command) : 0;
-}
-
-bool EvolutionSimNode::poll_render_snapshot(double presentation_time_s) {
-    if (!runtime_) {
-        current_frame_ = {};
-        return false;
-    }
-
-    evolution::sim_api::RenderFrameView frame;
-    if (!runtime_->acquire_render_frame(frame, presentation_time_s)) {
-        current_frame_ = {};
-        return false;
-    }
-
-    current_frame_ = std::move(frame);
-    return true;
-}
-
-PackedFloat32Array EvolutionSimNode::build_creature_transform_buffer() const {
-    PackedFloat32Array buffer;
-
-    if (!current_frame_.current) {
-        return buffer;
-    }
-
-    const auto& current = *current_frame_.current;
-    const auto* previous = current_frame_.previous.get();
-    const float alpha = current_frame_.alpha;
-
-    const std::size_t count = current.creatures.size();
-
-    // Godot MultiMesh 3D transform format can be packed as needed by the chosen API.
-    // This sketch assumes 12 floats per Transform3D.
-    buffer.resize(static_cast<int64_t>(count * 12));
-
-    auto writer = buffer.ptrw();
-
-    for (std::size_t i = 0; i < count; ++i) {
-        const float cx = current.creatures.curr_x[i];
-        const float cy = current.creatures.curr_y[i];
-        const float cz = current.creatures.curr_z[i];
-
-        float px = current.creatures.prev_x[i];
-        float py = current.creatures.prev_y[i];
-        float pz = current.creatures.prev_z[i];
-
-        const float x = px + (cx - px) * alpha;
-        const float y = py + (cy - py) * alpha;
-        const float z = pz + (cz - pz) * alpha;
-
-        // Fill basis + origin. Real code should build from heading/radius/archetype.
-        const std::size_t base = i * 12;
-        writer[base + 0] = 1.0f; writer[base + 1] = 0.0f; writer[base + 2] = 0.0f; writer[base + 3] = x;
-        writer[base + 4] = 0.0f; writer[base + 5] = 1.0f; writer[base + 6] = 0.0f; writer[base + 7] = y;
-        writer[base + 8] = 0.0f; writer[base + 9] = 0.0f; writer[base + 10] = 1.0f; writer[base + 11] = z;
-    }
-
-    return buffer;
-}
-```
-
-## 9.7 GDScript shape
-
-```gdscript
-# game/scripts/SimController.gd
-
-extends Node
-
-@export var native: Node
-var running := false
-
-func _ready() -> void:
-    var config := {
-        "scenario_name": "product_viewer",
-        "telemetry_profile": "off"
-    }
-    native.start_product_runtime(config)
-    running = true
-
-func _exit_tree() -> void:
-    if running:
-        native.stop_product_runtime()
-
-func submit_pending_input_commands() -> void:
-    if Input.is_action_just_pressed("god_spawn_plant"):
-        var pos := _cursor_world_position()
-        native.submit_spawn_plant(pos)
-
-    if Input.is_action_just_pressed("pause"):
-        native.set_paused(true)
-
-    if Input.is_action_just_pressed("step"):
-        native.step_one_tick()
-
-func update_render_from_latest_snapshot(delta: float) -> void:
-    var presentation_time := Time.get_ticks_usec() / 1000000.0
-
-    if not native.poll_render_snapshot(presentation_time):
-        return
-
-    var creature_buffer: PackedFloat32Array = native.build_creature_transform_buffer()
-    if creature_buffer.size() > 0:
-        $"../World/CreatureMultiMesh".multimesh.buffer = creature_buffer
-
-    var plant_buffer: PackedFloat32Array = native.build_plant_transform_buffer()
-    if plant_buffer.size() > 0:
-        $"../World/PlantMultiMesh".multimesh.buffer = plant_buffer
-```
-
-```gdscript
-# game/scripts/Main.gd
-
-func _process(delta: float) -> void:
-    sim_controller.submit_pending_input_commands()
-    sim_controller.update_render_from_latest_snapshot(delta)
-    _update_camera(delta)
-    _update_ui(delta)
-    _log_viewer_perf_if_due(delta)
-```
-
-No `advance_product(delta)` call. No frame-loop `tick_steps`.
-
----
-
-# 10. Hot-path optimization plan
-
-## 10.1 Shared hot working sets
-
-Add a compact creature table:
-
-```cpp
-struct CreatureFrameTable {
-    std::vector<entt::entity> entity;
-    std::vector<StableId> stable_id;
-
-    std::vector<float> pos_x, pos_y, pos_z;
-    std::vector<float> vel_x, vel_y, vel_z;
-    std::vector<float> heading_x, heading_z;
-
-    std::vector<float> energy;
-    std::vector<float> max_energy;
-    std::vector<float> age;
-    std::vector<float> radius;
-    std::vector<float> mass;
-    std::vector<float> vision_range;
-    std::vector<float> fov;
-
-    std::vector<std::uint32_t> genome_id;
-    std::vector<std::uint16_t> brain_type;
-    std::vector<std::uint8_t> diet;
-    std::vector<std::uint8_t> vision_bucket;
-    std::vector<std::uint8_t> brain_bucket;
-};
-```
-
-Build order:
+Add:
 
 ```text
-DerivedStateRefreshSystem:
-  gather living creatures
-  sort by stable_id or entity id
-  fill CreatureFrameTable
-  rebuild spatial indexes
+PatchStrategyTraitsComponent
+PatchSenseComponent or patch channels in perception cache
+lineage_patch_use summaries
+matched-seed patch validation runner
 ```
 
-For sim-affecting calculations:
+Pass condition:
 
 ```text
-workers write outputs[index]
-main sim thread commits outputs in table order
+full validation gates pass
+degeneracy alarms quiet or explained
+system timings within budget
+same-seed determinism preserved
 ```
 
-## 10.2 `brain_inference`
+# 12. What not to build yet
 
-Problem: highest total wall time in the prompt’s telemetry.
-
-Replace per-creature scattered inference with batched inference.
-
-Plan:
+Do not build these yet:
 
 ```text
-1. Build BrainInputSoA for due brain bucket.
-2. Group due creatures by brain implementation and topology:
-   - MLP same layer dimensions
-   - NEAT compiled program hash
-   - recurrent/non-recurrent mode
-3. For MLP:
-   - store weights contiguous per genome/phenotype
-   - batch creatures with same topology
-   - vectorize activation loops
-   - avoid allocations
-4. For NEAT:
-   - compile genome to flat op program once at phenotype build
-   - no virtual dispatch per node
-   - stable op order
-5. Write decisions to DecisionBuffer[index].
-6. Motor and feeding consume last valid decision every tick.
+explicit territory ownership polygons
+hardcoded territorial defense behaviors
+disease/parasites
+mutualism/symbiosis networks
+full gestation and parenting
+complex seasonal climate
+detailed hydrology/weather simulation
+per-plant genetics
+microbial soil chemistry
+large food-web editor
+plastic within-lifetime learning as default
+GPU simulation
+Godot-side ecology mutation tools that bypass sim commands
 ```
 
-Cadence:
+Each sounds exciting, but each can create spectacle without proving causal ecological depth. The core missing substrate is still: **resources change under use, recovery has memory, spatial strategy matters, and those effects survive matched-seed validation into mature offspring and lineage persistence.**
+
+# Final recommendation
+
+Build **Successional Patch Ecology** as the next major system cluster:
 
 ```text
-product_viewer:
-  brain_interval_ticks = 2 or 3
-  max_decision_age <= 0.25 s
-
-headless science:
-  default may stay 1 unless scenario opts into cadence
+A: yes, first and central
+E: yes, same passes, mandatory
+B: yes, designed through the same patch state, not as ownership
+C: minimal maturity/lineage hooks now, deeper life history later
+D: only plant defense/resource tradeoff now, broader escalation later
 ```
 
-Determinism:
+Promotion to default runtime should require not just more births, but this causal chain:
 
 ```text
-grouping key sorted deterministically
-no shared RNG
-no unordered reductions
-same inputs produce same outputs
+patch use changes resource state
+resource state changes movement/feeding decisions
+movement/feeding changes energy and risk
+energy/risk changes mature offspring survival
+mature offspring changes lineage persistence and trait distributions
+the effect survives ablation and does not collapse the plant/resource base
 ```
 
-## 10.3 `vision`
-
-Problem: expensive and scales badly if every creature raycasts every tick.
-
-Plan:
-
-```text
-1. Run only the due vision bucket each tick.
-2. Use creature/plant spatial indexes to find candidate entities within max vision range.
-3. Sort candidates by deterministic key: distance bucket, angle, stable_id.
-4. Fill angular bins / ray results from candidate shortlists.
-5. Terrain/water/soil samples use cached grid lookups.
-6. Store PerceptionCache with tick stamp.
-7. Brain accepts perception if age <= max_perception_age_s.
-```
-
-Avoid:
-
-```text
-all plants per creature
-all creatures per creature
-allocating vision buffers per creature per tick
-branch-heavy ray object model
-```
-
-A later scientific version can choose between:
-
-```text
-ExactRayVision
-AngularBinVision
-HybridCandidateVision
-```
-
-But the product policy must be explicit. Do not silently change research behavior.
-
-## 10.4 `motor`
-
-Problem: not always the top system, but it appears in slow logs and runs every tick.
-
-Plan:
-
-```text
-1. Keep motor every tick.
-2. Read compact CreatureFrameTable + DecisionBuffer.
-3. Precompute locomotion constants from phenotype:
-   - max force
-   - turn rate
-   - drag
-   - aquatic/terrain coefficients
-   - inverse mass
-4. Avoid trig in inner loop where possible.
-5. Write MotorOutputSoA:
-   - desired force
-   - desired turn
-   - animation gait phase for snapshot
-6. Commit in stable order.
-```
-
-Determinism:
-
-```text
-each creature output is independent
-parallelize only per-index writes
-commit stable
-```
-
-## 10.5 `soil_water` / soil volume
-
-Problem: prompt telemetry shows `soil_water` around 2 ms in one live run; separate docs suggest optimized soil can be much lower in some Release configs, but product must enforce the cheap path.
-
-Plan:
-
-```text
-1. Product default uses surface/root-layer soil unless a scenario explicitly requires full 3D volume.
-2. Update soil/water by deterministic tile buckets:
-   tile_bucket = tile_index % soil_interval_ticks
-3. Maintain active dirty tile list:
-   - near plants
-   - near water changes
-   - near feeding/corpse nutrient events
-4. Use double-buffered SoA grids:
-   nutrients_current[]
-   nutrients_next[]
-   moisture_current[]
-   moisture_next[]
-5. Vectorize tile loops.
-6. Generate visual overlay dirty rects directly from dirty tiles.
-```
-
-Determinism:
-
-```text
-tile order is fixed
-buffer swap at phase boundary
-no unordered accumulation
-event contributions sorted by tile, then source stable id
-```
-
-## 10.6 `feeding`
-
-Problem: high average and huge tick-0 spike in the prompt.
-
-Plan:
-
-```text
-1. Build PlantFrameTable from spatial index.
-2. For each herbivore, query nearby plants by grid cell.
-3. Limit candidates deterministically:
-   - max candidates per creature
-   - sorted by distance, energy desc, stable_id
-4. Compute desired consumption claims per creature.
-5. Sort claims by target plant stable_id, then source creature stable_id.
-6. Resolve plant energy reductions serially or by target partition with deterministic merge.
-7. For predation, reuse physics/broad-phase overlaps or creature spatial index.
-```
-
-Avoid:
-
-```text
-creature x plant scanning
-mutating plant energy inside parallel creature loop
-unordered claim resolution
-```
-
-## 10.7 `species_index`
-
-Problem: spikes of 67–78 ms are unacceptable for product.
-
-Plan:
-
-```text
-1. Species index must become amortized.
-2. Maintain genome hash -> species assignment cache.
-3. Process at most a fixed budget per tick:
-   - max genomes
-   - max compatibility comparisons
-   - max wall-independent work units
-4. Publish a new species assignment generation only after a complete deterministic pass.
-5. Product UI may display stale species labels with generation number.
-6. If species labels affect reproduction, use the last completed generation only.
-```
-
-Better algorithm:
-
-```text
-new genome:
-  compare to representative cache first
-  if ambiguous, queue for full comparison
-  union-find or cluster assignment updates in deterministic order
-```
-
-Absolutely do not run full O(N²) clustering synchronously on a product tick.
-
-## 10.8 Telemetry spikes
-
-Problem: telemetry shows large spikes, including tick-0 SQLite cost.
-
-Plan:
-
-```text
-1. Move SQLite writes to a telemetry writer thread.
-2. Sim thread only enqueues compact telemetry records.
-3. Initialize schema before ticking.
-4. Batch transactions.
-5. Use WAL mode.
-6. Product default telemetry off or lean.
-7. Research can use full telemetry but still writer-threaded.
-8. If product telemetry queue is full:
-   - drop low-priority records
-   - increment dropped counter
-   - never stall render
-9. If research telemetry queue is full:
-   - either block after tick boundary or fail the run explicitly
-   - do not silently alter sim
-```
-
-Telemetry must remain side-effect free with respect to simulation outcomes, matching the project’s stated non-negotiables. 
-
----
-
-# 11. Benchmark matrix and budgets
-
-## 11.1 Claims already proven by the prompt
-
-Proven enough to act:
-
-```text
-Paused simple Godot scene can hit about 118–123 FPS.
-Enabling synchronous sim ticking drops toward about 50–55 FPS.
-Synchronous sim work on Godot frame loop is the dominant current architecture problem.
-brain_inference, vision, feeding, motor, soil_water, telemetry, and species_index need attention.
-The existing job system alone is not sufficient.
-```
-
-## 11.2 Claims not yet proven
-
-Need Windows/Release measurement for:
-
-```text
-Windows-native Godot frame pacing.
-Release GDExtension snapshot copy cost.
-Release hot-system p95/p99 under product_viewer.
-Whether the current soil optimization is active in product_viewer.
-Actual rich-renderer GPU budget.
-Cross-platform deterministic replay under MSVC vs Clang/GCC.
-```
-
-Important: the shown root CMake config uses aggressive Release flags including `-ffast-math` for non-MSVC builds. That is a risk for cross-platform scientific determinism. Keep fast math only in explicitly approved performance/product builds, or create a deterministic Release preset with strict floating-point settings for replay gates.
-
-## 11.3 Product runtime budgets
-
-For target Windows-native RelWithDebInfo on RTX 3070 Laptop-class hardware:
-
-| Area                                |       Target |           Hard fail |
-| ----------------------------------- | -----------: | ------------------: |
-| Godot simple paused frame p95       |     ≤ 8.3 ms |             > 12 ms |
-| Godot async sim running frame p95   |     ≤ 8.8 ms |             > 12 ms |
-| Godot async sim running frame p99   |      ≤ 12 ms |           > 16.7 ms |
-| Main-thread native snapshot acquire | ≤ 0.2 ms p95 |              > 1 ms |
-| Snapshot consume + MultiMesh update | ≤ 1.5 ms p95 |              > 4 ms |
-| Sim product tick p95                |       ≤ 6 ms |             > 12 ms |
-| Sim product tick p99                |      ≤ 12 ms | > 16.7 ms recurring |
-| Snapshot build p95                  |       ≤ 1 ms |              > 3 ms |
-| Command submit                      |    ≤ 0.05 ms |            > 0.5 ms |
-| Telemetry enqueue p95               |     ≤ 0.1 ms |            > 0.5 ms |
-
-## 11.4 Hot-system Release budgets
-
-For `product_viewer`, roughly 50–150 creatures and 500–2,000 plants:
-
-| System                    |     Target p95 |    Hard fail p99 |
-| ------------------------- | -------------: | ---------------: |
-| `brain_inference`         |       ≤ 1.5 ms |           > 4 ms |
-| `vision`                  |       ≤ 2.0 ms |           > 5 ms |
-| `feeding`                 |       ≤ 1.5 ms |           > 4 ms |
-| `motor`                   |       ≤ 1.0 ms |           > 3 ms |
-| `physics`                 |       ≤ 2.0 ms |           > 5 ms |
-| `soil_water`              |       ≤ 0.5 ms |           > 2 ms |
-| `species_index` amortized | ≤ 0.25 ms/tick | > 2 ms recurring |
-| telemetry sim side        |       ≤ 0.1 ms |         > 0.5 ms |
-
-For high-density research scenarios, allow larger ticks, but require no pathological spikes:
-
-```text
-high-density headless Release p95 tick <= 10 ms
-high-density headless Release p99 tick <= 20 ms
-no system spike > 50 ms except explicitly marked one-time setup outside measured ticking
-```
-
-## 11.5 Benchmark commands
-
-Linux Release build:
-
-```bash
-cmake --preset linux-release
-cmake --build --preset linux-release -j 8
-ctest --test-dir build/linux-release --output-on-failure
-```
-
-Windows MSVC RelWithDebInfo:
-
-```powershell
-cmake --preset windows-msvc-relwithdebinfo
-cmake --build --preset windows-msvc-relwithdebinfo --config RelWithDebInfo
-ctest --test-dir build/windows-msvc-relwithdebinfo -C RelWithDebInfo --output-on-failure
-```
-
-Windows clang-cl RelWithDebInfo:
-
-```powershell
-cmake --preset windows-clangcl-relwithdebinfo
-cmake --build --preset windows-clangcl-relwithdebinfo
-ctest --test-dir build/windows-clangcl-relwithdebinfo --output-on-failure
-```
-
-Headless product-viewer timing:
-
-```bash
-env \
-  EVOL_LOG_LEVEL=error \
-  SIM_PRESET=product_viewer \
-  SIM_STEPS=3600 \
-  SIM_TELEMETRY_PROFILE=lean \
-  SIM_OUTPUT_DIR=/tmp/evolution_product_perf \
-  SIM_RUN_ID=product_viewer_release \
-  build/linux-release/bin/sim_app
-```
-
-High-density timing:
-
-```bash
-env \
-  EVOL_LOG_LEVEL=error \
-  SIM_PRESET=stability_high_density \
-  SIM_STEPS=3600 \
-  SIM_TELEMETRY_PROFILE=lean \
-  SIM_OUTPUT_DIR=/tmp/evolution_high_density_perf \
-  SIM_RUN_ID=high_density_release \
-  build/linux-release/bin/sim_app
-```
-
-SQLite p95/p99 query:
-
-```bash
-sqlite3 -header -column /tmp/evolution_product_perf/product_viewer_release/telemetry.sqlite "
-with ordered as (
-  select system_name, duration_ms,
-         row_number() over (partition by system_name order by duration_ms) rn,
-         count(*) over (partition by system_name) cnt
-  from system_timings
-),
-agg as (
-  select system_name,
-         count(*) samples,
-         avg(duration_ms) avg_ms,
-         max(duration_ms) max_ms,
-         sum(duration_ms) total_ms
-  from system_timings
-  group by system_name
-),
-p95 as (
-  select system_name, duration_ms p95_ms
-  from ordered
-  where rn = cast(cnt * 0.95 as int)
-),
-p99 as (
-  select system_name, duration_ms p99_ms
-  from ordered
-  where rn = cast(cnt * 0.99 as int)
-)
-select agg.system_name, samples,
-       round(avg_ms,4) avg_ms,
-       round(p95_ms,4) p95_ms,
-       round(p99_ms,4) p99_ms,
-       round(max_ms,4) max_ms,
-       round(total_ms,2) total_ms
-from agg
-left join p95 using(system_name)
-left join p99 using(system_name)
-order by total_ms desc;
-"
-```
-
-WSL Godot smoke:
-
-```bash
-EVOL_VIEWER_PERF_SECONDS=60 \
-EVOL_VIEWER_PERF_LOG_INTERVAL=1 \
-tools/measure_godot_wsl_perf.sh
-```
-
-Windows Godot product gate should mirror the WSL tool but run native Godot and native GDExtension.
-
----
-
-# 12. Tests and validation gates
-
-Add or extend:
-
-```text
-tests/sim/test_product_runtime.cpp
-tests/sim/test_snapshot_ring_buffer.cpp
-tests/sim/test_command_queue.cpp
-tests/sim/test_sim_api.cpp
-tests/sim/test_runtime_contracts.cpp
-tests/sim/test_job_system.cpp
-tests/sim/test_performance_cadence.cpp
-```
-
-## 12.1 Runtime tests
-
-```text
-ProductRuntime.StartStopDoesNotLeakThread
-ProductRuntime.PausePublishesStableSnapshot
-ProductRuntime.StepWhilePausedAdvancesOneTick
-ProductRuntime.RenderAcquireDoesNotTickSimulation
-ProductRuntime.SameCommandLogSameSnapshotHash
-ProductRuntime.SnapshotImmutableWhileHeld
-ProductRuntime.SkipsSnapshotInsteadOfBlockingWhenSlotsHeld
-ProductRuntime.CommandSequenceDeterministic
-ProductRuntime.ResetStopsAndJoinsRunner
-```
-
-## 12.2 Snapshot tests
-
-```text
-RenderSnapshot.ContainsStableIds
-RenderSnapshot.SortedByStableId
-RenderSnapshot.SpawnedEntityHasPrevEqualsCurrent
-RenderSnapshot.RemovedIdsPublished
-RenderSnapshot.InterpolationAlphaClamped
-RenderSnapshot.NoRegistryPointers
-RenderSnapshot.NoGodotTypesInSimApi
-```
-
-## 12.3 Hot-system tests
-
-```text
-BrainInference.BucketedMatchesEveryTickWithinPolicy
-Vision.BucketAssignmentStableByStableId
-Motor.ParallelOutputEqualsSerial
-Feeding.ClaimResolutionDeterministic
-Soil.TileBucketingDeterministic
-SpeciesIndex.AmortizedNoLargeSpike
-Telemetry.AsyncWriterDoesNotChangeSnapshotHash
-```
-
-## 12.4 Determinism gates
-
-Run same seed twice:
-
-```text
-same scenario
-same runtime policy
-same command log
-same compiler/config where bitwise determinism is expected
-compare:
-  final population
-  stable entity IDs
-  snapshot hash every N ticks
-  telemetry summary hash excluding wall-time fields
-```
-
-Cross-platform determinism should be a separate gate because compiler FP behavior matters.
-
----
-
-# 13. Thread-safety contract for GDExtension API
-
-## Main-thread only
-
-```text
-Godot object construction/destruction
-Godot PackedArray creation
-MultiMesh buffer assignment
-UI updates
-camera/input handling
-start_product_runtime
-stop_product_runtime
-```
-
-`start_product_runtime` and `stop_product_runtime` are main-thread only because they interact with Godot object lifetime and should be simple to reason about.
-
-## Thread-safe facade methods
-
-```text
-submit_command
-set_paused
-step_one_tick
-set_time_policy
-poll_runtime_stats
-poll_command_results
-```
-
-These must only touch atomics or thread-safe queues.
-
-## Snapshot acquisition
-
-`poll_render_snapshot` is main-thread callable and must not block on the sim thread. It can take a small mutex in pass 1, but the design target is RCU/atomic snapshot handles.
-
-## Sim-thread only
-
-```text
-EvolutionSim::tick_steps
-SimulationApp::tick
-Scheduler::tick_systems
-FrameCommandBuffer apply/flush
-RenderSnapshotBuilder reading ECS
-detailed registry inspection
-scenario reset/materialization
-```
-
-Godot should never call these directly in product mode.
-
-## Inspection
-
-Use two paths:
-
-```text
-Fast inspection:
-  read from latest RenderSnapshot
-  enough for hover labels, species, energy, health, age, position
-
-Deep inspection:
-  Godot submits RequestInspection(stable_id)
-  sim thread handles at tick boundary or safe point
-  returns EntityInspection payload asynchronously
-```
-
-Never block the render frame waiting for a registry inspection.
-
----
-
-# 14. What to deprecate/remove soon
-
-Deprecate immediately:
-
-```text
-SimController.gd.advance_product(delta) as product path
-Main.gd calling advance_product from _process
-EvolutionSimNode::tick_steps exposed as normal product frame control
-EvolutionSimNode::build_snapshot as synchronous full-copy frame function
-WorldSnapshotResource full PackedArray rebuild every refresh
-single time_scale controlling tick rate, movement, ecology, and evolution pacing
-```
-
-Refactor soon:
-
-```text
-TelemetrySystem synchronous SQLite writes
-SpeciesIndexSystem full synchronous clustering cadence
-BrainInferenceSystem scattered per-entity inference path
-VisionSystem all-entity/all-ray every-tick path
-FeedingSystem candidate scans without deterministic claim buffers
-Soil full-grid every-tick updates in product configs
-any job-system use that creates overhead for tiny counts
-any product scenario inheriting rescue/population churn from research presets
-```
-
-Do not reintroduce the old OpenGL client as a compatibility path. The project direction is Godot product frontend plus deterministic C++ core. 
-
----
-
-# 15. Risks and what not to do
-
-## Risks
-
-1. **Snapshot copy cost can move the bottleneck from sim tick to snapshot publication.**
-   Mitigation: immutable SoA snapshots, preallocated buffers, publish at 30/60 Hz, diff support, C++ packed transform buffers.
-
-2. **Threading can break determinism if jobs mutate ECS directly.**
-   Mitigation: workers write per-index outputs; stable serial commit.
-
-3. **Species labels may become stale with amortized indexing.**
-   Mitigation: version species assignments; UI displays generation; sim-affecting species logic uses last completed deterministic generation.
-
-4. **Product ecology acceleration can distort science.**
-   Mitigation: policies are explicit. Research presets use research rates. Product presets can accelerate life/ecology while documenting that policy.
-
-5. **Cross-platform deterministic replay can be undermined by floating-point flags.**
-   Mitigation: add deterministic build profile; avoid `-ffast-math` for strict replay gates.
-
-6. **Godot API thread misuse can crash or corrupt state.**
-   Mitigation: all Godot objects and PackedArrays on main thread; sim thread uses only sim_api/core data.
-
-## Do not do these
-
-```text
-Do not keep ticking simulation from _process.
-Do not solve this by lowering graphics quality.
-Do not solve product pacing with one global time_scale.
-Do not make creatures visually sprint to accelerate evolution.
-Do not let camera distance or visual LOD alter scientific sim behavior.
-Do not let telemetry writes stall render or sim product ticks.
-Do not parallelize by letting workers mutate EnTT arbitrarily.
-Do not use unordered floating-point reductions for sim-affecting values.
-Do not create one Godot Node per creature or plant at scale.
-Do not call native C++ once per entity per frame from GDScript.
-Do not block Godot while waiting for a newer snapshot.
-Do not hide spikes by logging less; fix or amortize the work.
-```
-
----
-
-# 16. Final target state
-
-The target product runtime should feel like this:
-
-```text
-Godot:
-  always smooth
-  always interactive
-  renders latest immutable state
-  can interpolate at 120+ FPS
-  submits commands but never mutates sim
-
-Simulation:
-  deterministic
-  fixed-step
-  single authoritative owner thread
-  hot systems optimized through compact data
-  parallel only with deterministic write/commit rules
-  publishes snapshots without blocking rendering
-
-Headless:
-  same core
-  no Godot
-  max-throughput capable
-  telemetry-backed
-  replayable
-```
-
-The immediate implementation priority is not a prettier renderer and not another local brain tweak. The first serious product move is to put a hard asynchronous boundary between the Godot product shell and the deterministic simulation core. After that, the measured hot systems should be converted to compact working sets, deterministic temporal buckets, amortized expensive maintenance, and async telemetry. That is the architecture that gives both a polished simulation game and a serious scientific simulator.
+That is the highest-leverage path toward a deep, performant, deterministic, evolvable ecology rather than a visually busy sandbox.
