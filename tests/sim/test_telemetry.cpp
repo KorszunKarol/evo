@@ -111,6 +111,49 @@ TEST(TelemetrySystem, CreatesSqliteDatabaseAndWritesEvents) {
   std::filesystem::remove_all(temp_dir);
 }
 
+TEST(TelemetrySystem, BrainOutputIncludesPatchFoodGradientFields) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "brain_gradient";
+  config.profile = evolution::sim::TelemetryProfile::Forensic;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  evolution::sim::BrainOutputData data{};
+  data.entity_id = 7;
+  data.genome_id = 42;
+  data.impulse_x = 1.0f;
+  data.patch_food_gradient_bearing_rel = 0.25f;
+  data.patch_food_gradient_strength = 0.75f;
+  data.patch_food_gradient_improvement = 0.20f;
+  data.patch_food_gradient_dist_norm = 0.40f;
+  data.patch_food_gradient_bearing_error = 0.10f;
+  data.patch_food_gradient_aligned = true;
+  telemetry.emit_brain_output(0.5, data);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "brain_gradient" / "telemetry.sqlite");
+  EXPECT_EQ(
+      db.scalar_int("SELECT COUNT(*) FROM events WHERE type='brain_output';"),
+      1);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT json_extract(payload_json, '$.patch_food_gradient_strength') "
+                     "FROM events WHERE type='brain_output' LIMIT 1;"),
+      0.75);
+  EXPECT_NEAR(
+      db.scalar_real("SELECT json_extract(payload_json, '$.patch_food_gradient_improvement') "
+                     "FROM events WHERE type='brain_output' LIMIT 1;"),
+      0.20,
+      1e-6);
+  EXPECT_EQ(
+      db.scalar_int("SELECT json_extract(payload_json, '$.patch_food_gradient_aligned') "
+                    "FROM events WHERE type='brain_output' LIMIT 1;"),
+      1);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
 TEST(TelemetrySystem, WritesResolvedScenarioProvenance) {
   const auto temp_dir = make_temp_dir();
 

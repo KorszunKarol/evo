@@ -11,6 +11,7 @@ COMMANDS = {
     "analyze-energy": "analyze_energy_flow",
     "analyze-population": "analyze_population",
     "analyze-species": "analyze_species",
+    "autonomous-control-matrix": "autonomous_control_matrix",
     "autonomy-control-report": "autonomy_control_report",
     "brain-matrix-analysis": "brain_matrix_analysis",
     "check-invariants": "check_invariants",

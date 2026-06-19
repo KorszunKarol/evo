@@ -126,7 +126,7 @@ TEST(ScenarioResolution, ProvenanceJsonContainsScenarioSeedsAndTelemetry) {
 
 TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
     ScopedEnv preset("SIM_PRESET", "patch_mosaic_validation");
-    ScopedEnv ablation("EVOL_PATCH_ABLATION", "no_depletion,no_patch_sensors,no_food_payoff_sensors,no_plant_defense_costs");
+    ScopedEnv ablation("EVOL_PATCH_ABLATION", "no_depletion,no_patch_sensors,no_patch_food_gradient_sensors,no_food_payoff_sensors,no_plant_defense_costs");
     ScopedEnv density("EVOL_REPRODUCTION_DENSITY_GATE", "0");
     ScopedEnv min_feeds("EVOL_REPRODUCTION_MIN_SUCCESSFUL_FEEDS", "7");
     ScopedEnv min_recent_feeds("EVOL_REPRODUCTION_MIN_RECENT_SUCCESSFUL_FEEDS", "3");
@@ -141,6 +141,7 @@ TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
 
     EXPECT_FALSE(resolved.scenario.patch_ecology.enable_depletion);
     EXPECT_FALSE(resolved.scenario.enable_patch_sensors);
+    EXPECT_FALSE(resolved.scenario.enable_patch_food_gradient_sensors);
     EXPECT_FALSE(resolved.scenario.enable_food_payoff_sensors);
     EXPECT_FALSE(resolved.scenario.enable_plant_defense_costs);
     EXPECT_FALSE(resolved.scenario.enable_reproduction_density_gate);
@@ -152,12 +153,35 @@ TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
     EXPECT_FALSE(patch.at("enable_plant_defense_costs").get<bool>());
     EXPECT_FALSE(patch.at("enable_reproduction_density_gate").get<bool>());
     EXPECT_FALSE(brain.at("enable_patch_sensors").get<bool>());
+    EXPECT_FALSE(brain.at("enable_patch_food_gradient_sensors").get<bool>());
     EXPECT_FALSE(brain.at("enable_food_payoff_sensors").get<bool>());
     EXPECT_EQ(reproduction.at("min_successful_feeds_for_reproduction").get<std::uint32_t>(), 7U);
     EXPECT_EQ(reproduction.at("min_recent_successful_feeds_for_reproduction").get<std::uint32_t>(), 3U);
     EXPECT_EQ(reproduction.at("successful_feed_window_ticks").get<std::uint32_t>(), 400U);
     EXPECT_DOUBLE_EQ(json.at("scenario").at("tuning").at("predation_locomotion_pursuit_blend").get<double>(),
                      0.42);
+}
+
+TEST(ScenarioResolution, PatchFoodGradientSensorEnvOverrideReachesProvenance) {
+    ScopedEnv preset("SIM_PRESET", "patch_autonomous_strategy_validation");
+    ScopedEnv gradient_sensors("EVOL_PATCH_FOOD_GRADIENT_SENSORS", "0");
+
+    const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
+    const auto json = nlohmann::json::parse(resolved.provenance.json);
+    const auto& brain = json.at("scenario").at("brain_and_movement");
+
+    bool found_override = false;
+    for (const ScenarioOverrideRecord& override_record : resolved.provenance.applied_overrides) {
+        if (override_record.name == "EVOL_PATCH_FOOD_GRADIENT_SENSORS") {
+            found_override = true;
+            EXPECT_EQ(override_record.value, "0");
+            EXPECT_EQ(override_record.source, "environment");
+        }
+    }
+
+    EXPECT_TRUE(found_override);
+    EXPECT_FALSE(resolved.scenario.enable_patch_food_gradient_sensors);
+    EXPECT_FALSE(brain.at("enable_patch_food_gradient_sensors").get<bool>());
 }
 
 }  // namespace evolution::sim

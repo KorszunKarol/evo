@@ -25,6 +25,7 @@ constexpr std::size_t kPatchMemoryFeatureCount = 8;
 constexpr std::size_t kPatchEcologyFeatureCount = 10;
 constexpr std::size_t kEcoInformationalFeatureCount = 10;
 constexpr std::size_t kWaterEcologyFeatureCount = 15;
+constexpr std::size_t kPatchFoodGradientFeatureCount = 2;
 constexpr std::size_t kFixedSensorFeatureCount = kCoreProprioFeatureCount +
                                                  kContactFeatureCount +
                                                  kThreatFeatureCount +
@@ -34,7 +35,8 @@ constexpr std::size_t kFixedSensorFeatureCount = kCoreProprioFeatureCount +
                                                  kPatchMemoryFeatureCount +
                                                  kPatchEcologyFeatureCount +
                                                  kEcoInformationalFeatureCount +
-                                                 kWaterEcologyFeatureCount;
+                                                 kWaterEcologyFeatureCount +
+                                                 kPatchFoodGradientFeatureCount;
 
 [[nodiscard]] DerivedTraits TraitsFromCache(const evolution::genome::TraitsCache* cache) noexcept {
     if (cache == nullptr) {

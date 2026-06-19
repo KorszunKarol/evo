@@ -102,6 +102,36 @@ TEST(PatchEcologyGrid, GrazingDepressesNearFutureGrowthAndMarksDegradedStage) {
     EXPECT_EQ(sample.stage, EcoPatchStage::DegradedOvergrazed);
 }
 
+TEST(PatchEcologyGrid, FoodGradientPointsTowardLocalOpportunityImprovement) {
+    EcoPatchGrid grid = make_grid();
+    const Vec3 position{1.0, 0.0, 1.0};
+
+    const auto flat = grid.food_gradient_near(position, 8.0, 0);
+    EXPECT_EQ(flat.target_patch_id, grid.patch_at(position));
+    EXPECT_DOUBLE_EQ(flat.strength, 0.0);
+    EXPECT_DOUBLE_EQ(flat.improvement, 0.0);
+
+    for (int i = 0; i < 80; ++i) {
+        grid.queue_impact(PatchImpact{
+            .tick = 1,
+            .patch_id = 0,
+            .kind = PatchImpactKind::Graze,
+            .plant_species_id = 0,
+            .amount_milli = 5000,
+            .energy_milli = 1000});
+    }
+    grid.apply_queued_impacts();
+    grid.update_resources(1.0 / 60.0, 1);
+
+    const auto gradient = grid.food_gradient_near(position, 8.0, 0);
+    EXPECT_EQ(gradient.target_patch_id, 1U);
+    EXPECT_GT(gradient.strength, 0.0);
+    EXPECT_GT(gradient.improvement, 0.0);
+    EXPECT_GT(gradient.target_opportunity, gradient.local_opportunity);
+    EXPECT_GT(gradient.direction.x, 0.0);
+    EXPECT_NEAR(gradient.direction.y, 0.0, 1e-9);
+}
+
 TEST(PatchEcologyGrid, CorpsePulseRaisesNutrientsAndCorpseBloomStage) {
     EcoPatchGrid grid = make_grid();
     const double before = row_for_patch(snapshot(grid), 0).nutrient_fast;

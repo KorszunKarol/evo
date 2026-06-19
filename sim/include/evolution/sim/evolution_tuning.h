@@ -14,6 +14,7 @@ struct EvolutionTuning {
     bool enable_personal_patch_memory{true};
     bool enable_option_persistence{true};
     bool enable_patch_sensors{true};
+    bool enable_patch_food_gradient_sensors{true};
     bool enable_food_payoff_sensors{false};
     bool enable_plant_defense_costs{true};
 };

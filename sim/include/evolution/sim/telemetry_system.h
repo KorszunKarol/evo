@@ -284,6 +284,13 @@ struct BrainOutputData {
   float food_payoff_bearing_error{0.0f};
   bool food_payoff_aligned{false};
   bool food_payoff_anti_aligned{false};
+  float patch_food_gradient_bearing_rel{0.0f};
+  float patch_food_gradient_strength{0.0f};
+  float patch_food_gradient_improvement{0.0f};
+  float patch_food_gradient_dist_norm{1.0f};
+  float patch_food_gradient_bearing_error{0.0f};
+  bool patch_food_gradient_aligned{false};
+  bool patch_food_gradient_anti_aligned{false};
   float water_bearing_rel{0.0f};
   float water_dist_norm{1.0f};
   float water_confidence{0.0f};

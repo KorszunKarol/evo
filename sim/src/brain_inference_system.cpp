@@ -35,6 +35,8 @@ constexpr std::size_t kPatchMemoryFeatureCount = 8;
 constexpr std::size_t kPatchEcologyFeatureCount = 10;
 constexpr std::size_t kEcoInformationalFeatureCount = 10;
 constexpr std::size_t kWaterEcologyFeatureCount = 15;
+constexpr std::size_t kPatchFoodGradientFeatureCount = 2;
+constexpr double kPatchFoodGradientSearchRadiusScale = 3.0;
 
 [[nodiscard]] double SafeDivide(double numerator, double denominator, double default_value) noexcept {
     if (std::abs(denominator) < 1e-9) {
@@ -521,7 +523,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                                                   kPatchMemoryFeatureCount +
                                                   kPatchEcologyFeatureCount +
                                                   kEcoInformationalFeatureCount +
-                                                  kWaterEcologyFeatureCount;
+                                                  kWaterEcologyFeatureCount +
+                                                  kPatchFoodGradientFeatureCount;
         const std::size_t sensor_count = std::max<std::size_t>(static_cast<std::size_t>(brain.input_count),
                                                                 required_sensor_count);
         input_buffer_.assign(sensor_count, 0.0);
@@ -633,10 +636,14 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         }
 
         PatchForageSignal patch_signal{};
+        PatchFoodGradientSignal patch_food_gradient{};
         PatchGrowthFactors local_patch_sample{};
         EcoPatchId local_patch_id = kInvalidEcoPatchId;
         const auto* tuning = world.evolution_tuning();
-        if ((tuning == nullptr || tuning->enable_patch_sensors) &&
+        const bool patch_sensors_enabled = tuning == nullptr || tuning->enable_patch_sensors;
+        const bool patch_food_gradient_enabled =
+            patch_sensors_enabled && (tuning == nullptr || tuning->enable_patch_food_gradient_sensors);
+        if (patch_sensors_enabled &&
             (world.eco_patch_grid() != nullptr && world.eco_patch_grid()->enabled())) {
             const auto* patch_grid = world.eco_patch_grid();
             local_patch_id = patch_grid->patch_at(transform.position);
@@ -644,9 +651,34 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             patch_signal = patch_grid->best_patch_near(transform.position,
                                                        std::max(8.0, world.forage_radius() * 3.0),
                                                        0);
+            if (patch_food_gradient_enabled) {
+                patch_food_gradient = patch_grid->food_gradient_near(transform.position,
+                                                                     std::max(8.0,
+                                                                              world.forage_radius() *
+                                                                                  kPatchFoodGradientSearchRadiusScale),
+                                                                     0);
+            }
         }
         const double patch_bearing =
             heading != nullptr ? WorldToHeadingBearing(heading->forward, patch_signal.direction) : 0.0;
+        const double patch_food_gradient_bearing =
+            heading != nullptr ? WorldToHeadingBearing(heading->forward, patch_food_gradient.direction) : 0.0;
+        double patch_food_gradient_forward = 0.0;
+        double patch_food_gradient_lateral = 0.0;
+        if (heading != nullptr && patch_food_gradient.strength > 0.0) {
+            const Vec3 left{-heading->forward.z, 0.0, heading->forward.x};
+            patch_food_gradient_forward = std::clamp(
+                patch_food_gradient.strength *
+                    (heading->forward.x * patch_food_gradient.direction.x +
+                     heading->forward.z * patch_food_gradient.direction.z),
+                -1.0,
+                1.0);
+            patch_food_gradient_lateral = std::clamp(
+                patch_food_gradient.strength *
+                    (left.x * patch_food_gradient.direction.x + left.z * patch_food_gradient.direction.z),
+                -1.0,
+                1.0);
+        }
         const double capacity_norm = std::clamp(local_patch_sample.total_biomass / 80.0, 0.0, 1.0);
         const double local_patch_grazing =
             std::clamp((local_patch_sample.grazing_short + local_patch_sample.grazing_long) / 6.0, 0.0, 1.0);
@@ -770,6 +802,9 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(perception_is_usable ? perception_snap->water_gradient_magnitude : 0.0);
         write_feature(perception_is_usable ? perception_snap->terrain_slope_bearing_rel : 0.0);
         write_feature(perception_is_usable ? perception_snap->terrain_slope_magnitude : 0.0);
+
+        write_feature(patch_food_gradient_forward);
+        write_feature(patch_food_gradient_lateral);
 
         // Memory features (last feed bearing, time since feed, last threat bearing)
         if (memory != nullptr) {
@@ -1532,6 +1567,10 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 perception_is_usable && perception_snap->positive_food_confidence > 0.0
                     ? std::abs(std::remainder((movement_bearing - food_bearing) * kPi, 2.0 * kPi)) / kPi
                     : 1.0;
+            const double patch_food_gradient_bearing_error =
+                patch_food_gradient.strength > 0.0
+                    ? std::abs(std::remainder((movement_bearing - patch_food_gradient_bearing) * kPi, 2.0 * kPi)) / kPi
+                    : 1.0;
             bd.food_payoff_bearing_rel = static_cast<float>(food_bearing);
             bd.food_payoff_strength =
                 static_cast<float>(perception_is_usable ? perception_snap->food_payoff_strength : 0.0);
@@ -1550,6 +1589,15 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             bd.food_payoff_bearing_error = static_cast<float>(food_bearing_error);
             bd.food_payoff_aligned = bd.positive_food_confidence > 0.05f && food_bearing_error <= 0.25;
             bd.food_payoff_anti_aligned = bd.positive_food_confidence > 0.05f && food_bearing_error >= 0.75;
+            bd.patch_food_gradient_bearing_rel = static_cast<float>(patch_food_gradient_bearing);
+            bd.patch_food_gradient_strength = static_cast<float>(patch_food_gradient.strength);
+            bd.patch_food_gradient_improvement = static_cast<float>(patch_food_gradient.improvement);
+            bd.patch_food_gradient_dist_norm = static_cast<float>(patch_food_gradient.distance_norm);
+            bd.patch_food_gradient_bearing_error = static_cast<float>(patch_food_gradient_bearing_error);
+            bd.patch_food_gradient_aligned =
+                bd.patch_food_gradient_strength > 0.05f && patch_food_gradient_bearing_error <= 0.25;
+            bd.patch_food_gradient_anti_aligned =
+                bd.patch_food_gradient_strength > 0.05f && patch_food_gradient_bearing_error >= 0.75;
             bd.water_bearing_rel =
                 static_cast<float>(perception_is_usable ? perception_snap->nearest_drinkable_water_bearing_rel : 0.0);
             bd.water_dist_norm =

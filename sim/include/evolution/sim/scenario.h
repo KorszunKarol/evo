@@ -102,6 +102,7 @@ struct SimulationScenario {
     bool enable_personal_patch_memory{true}; ///< Attach bounded per-creature patch memory to new phenotypes.
     bool enable_option_persistence{true}; ///< Attach persistent option state to new phenotypes.
     bool enable_patch_sensors{true}; ///< Expose EcoPatchGrid signals to brain inputs.
+    bool enable_patch_food_gradient_sensors{true}; ///< Expose patch-grid food opportunity gradient to brain inputs.
     bool enable_food_payoff_sensors{false}; ///< Expose reachable plant payoff gradients to brain inputs.
     bool enable_plant_defense_costs{true}; ///< Apply plant hardness/toxin/thorn costs in feeding.
     bool enable_reproduction_density_gate{true}; ///< Enforce local/global density reproduction gates.

@@ -12,6 +12,10 @@ namespace evolution::sim {
 
 namespace {
 
+constexpr double kFoodGradientDistanceDiscount = 0.65;
+constexpr double kFoodGradientDistancePenalty = 0.12;
+constexpr double kFoodGradientStrengthScale = 0.30;
+
 [[nodiscard]] double decay_factor(double dt, double half_life) noexcept {
     if (half_life <= 1e-9) {
         return 0.0;
@@ -25,6 +29,38 @@ namespace {
 
 [[nodiscard]] std::uint8_t guild_for_species(std::uint8_t species_id) noexcept {
     return static_cast<std::uint8_t>(species_id % kEcoPatchGuildCount);
+}
+
+[[nodiscard]] double recovery_score_for(const PatchGrowthFactors& factors,
+                                        const PatchEcologyConfig& config) noexcept {
+    return std::clamp(0.35 * factors.moisture +
+                          0.25 * factors.corpse_nutrients +
+                          0.20 * factors.total_biomass / std::max(1.0, config.carrying_capacity_per_patch) -
+                          0.15 * factors.grazing_short -
+                          0.10 * factors.grazing_long,
+                      0.0,
+                      1.0);
+}
+
+[[nodiscard]] double food_opportunity_score(const PatchGrowthFactors& factors,
+                                            const PatchEcologyConfig& config) noexcept {
+    const double capacity = std::max(1.0, config.carrying_capacity_per_patch);
+    const double total_biomass_norm = std::clamp(factors.total_biomass / capacity, 0.0, 1.0);
+    const double guild_biomass_norm = std::clamp(factors.guild_biomass / std::max(1.0, capacity * 0.45), 0.0, 1.0);
+    const double growth_norm = std::clamp((factors.growth_multiplier - 0.25) / 1.50, 0.0, 1.0);
+    const double recovery = recovery_score_for(factors, config);
+    const double depletion_penalty = std::clamp(0.08 * factors.grazing_short +
+                                                    0.06 * factors.grazing_long +
+                                                    0.22 * factors.danger,
+                                                0.0,
+                                                1.0);
+    return std::clamp(0.42 * guild_biomass_norm +
+                          0.24 * total_biomass_norm +
+                          0.20 * growth_norm +
+                          0.14 * recovery -
+                          depletion_penalty,
+                      0.0,
+                      1.0);
 }
 
 }  // namespace
@@ -188,13 +224,7 @@ PatchForageSignal EcoPatchGrid::best_patch_near(const Vec3& position,
                 continue;
             }
             const auto factors = sample(id, plant_species_id);
-            const double recovery = std::clamp(0.35 * factors.moisture +
-                                                   0.25 * factors.corpse_nutrients +
-                                                   0.20 * factors.total_biomass / std::max(1.0, config_.carrying_capacity_per_patch) -
-                                                   0.15 * factors.grazing_short -
-                                                   0.10 * factors.grazing_long,
-                                               0.0,
-                                               1.0);
+            const double recovery = recovery_score_for(factors, config_);
             const double distance_penalty = std::sqrt(dist_sq) / distance_scale;
             const double score = factors.growth_multiplier +
                                  0.015 * factors.total_biomass +
@@ -213,6 +243,88 @@ PatchForageSignal EcoPatchGrid::best_patch_near(const Vec3& position,
                                             : Vec3{0.0, 0.0, 0.0};
             }
         }
+    }
+    return out;
+}
+
+PatchFoodGradientSignal EcoPatchGrid::food_gradient_near(const Vec3& position,
+                                                         double search_radius,
+                                                         std::uint8_t plant_species_id) const noexcept {
+    PatchFoodGradientSignal out{};
+    if (!enabled() || nutrient_fast_.empty() || width_ == 0 || height_ == 0) {
+        return out;
+    }
+
+    const EcoPatchId center_id = patch_at(position);
+    if (center_id == kInvalidEcoPatchId) {
+        return out;
+    }
+
+    const auto center_sample = sample(center_id, plant_species_id);
+    const double local_opportunity = food_opportunity_score(center_sample, config_);
+    out.target_patch_id = center_id;
+    out.local_opportunity = local_opportunity;
+    out.target_opportunity = local_opportunity;
+    out.distance_norm = 0.0;
+
+    const auto [cx, cz] = coords(center_id);
+    const std::int32_t radius_cells = static_cast<std::int32_t>(
+        std::max(1.0, std::ceil(search_radius / std::max(1e-6, config_.cell_size))));
+    const double distance_scale = std::max(config_.cell_size, search_radius);
+    double best_weighted_improvement = 0.0;
+
+    for (std::int32_t dz = -radius_cells; dz <= radius_cells; ++dz) {
+        const std::int32_t z = static_cast<std::int32_t>(cz) + dz;
+        if (z < 0 || z >= static_cast<std::int32_t>(height_)) {
+            continue;
+        }
+        for (std::int32_t dx = -radius_cells; dx <= radius_cells; ++dx) {
+            const std::int32_t x = static_cast<std::int32_t>(cx) + dx;
+            if (x < 0 || x >= static_cast<std::int32_t>(width_)) {
+                continue;
+            }
+            const EcoPatchId id = static_cast<EcoPatchId>(index(static_cast<std::uint32_t>(x),
+                                                               static_cast<std::uint32_t>(z)));
+            if (id == center_id) {
+                continue;
+            }
+            const Vec3 center = patch_center(id);
+            const Vec3 delta{center.x - position.x, 0.0, center.z - position.z};
+            const double dist_sq = delta.x * delta.x + delta.z * delta.z;
+            if (dist_sq > search_radius * search_radius) {
+                continue;
+            }
+            const double dist = std::sqrt(dist_sq);
+            const double distance_norm = std::clamp(dist / distance_scale, 0.0, 1.0);
+            const auto target_sample = sample(id, plant_species_id);
+            const double target_opportunity = food_opportunity_score(target_sample, config_);
+            const double improvement = std::max(0.0, target_opportunity - local_opportunity);
+            const double distance_discount =
+                std::clamp(1.0 - kFoodGradientDistanceDiscount * distance_norm, 0.20, 1.0);
+            const double weighted_improvement =
+                improvement * distance_discount - kFoodGradientDistancePenalty * distance_norm;
+            if (weighted_improvement > best_weighted_improvement ||
+                (std::abs(weighted_improvement - best_weighted_improvement) <= 1e-9 &&
+                 improvement > 0.0 &&
+                 id < out.target_patch_id)) {
+                best_weighted_improvement = weighted_improvement;
+                out.target_patch_id = id;
+                out.target_opportunity = target_opportunity;
+                out.improvement = improvement;
+                out.distance_norm = distance_norm;
+                out.direction = dist > 1e-9 ? Vec3{delta.x / dist, 0.0, delta.z / dist}
+                                            : Vec3{0.0, 0.0, 0.0};
+            }
+        }
+    }
+
+    out.strength = std::clamp(best_weighted_improvement / kFoodGradientStrengthScale, 0.0, 1.0);
+    if (out.strength <= 0.0) {
+        out.target_patch_id = center_id;
+        out.target_opportunity = local_opportunity;
+        out.improvement = 0.0;
+        out.distance_norm = 0.0;
+        out.direction = Vec3{0.0, 0.0, 0.0};
     }
     return out;
 }

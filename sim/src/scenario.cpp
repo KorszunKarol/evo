@@ -244,6 +244,7 @@ void setup_scenario(SimulationApp& app,
         tuning.enable_personal_patch_memory = scenario.enable_personal_patch_memory;
         tuning.enable_option_persistence = scenario.enable_option_persistence;
         tuning.enable_patch_sensors = scenario.enable_patch_sensors;
+        tuning.enable_patch_food_gradient_sensors = scenario.enable_patch_food_gradient_sensors;
         tuning.enable_food_payoff_sensors = scenario.enable_food_payoff_sensors;
         tuning.enable_plant_defense_costs = scenario.enable_plant_defense_costs;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
@@ -1024,7 +1025,7 @@ SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
     s.reproduction_energy_threshold_scale = 0.65;
     s.max_age_seconds = 260.0;
     s.min_successful_feeds_for_reproduction = 3;
-    s.min_recent_successful_feeds_for_reproduction = 2;
+    s.min_recent_successful_feeds_for_reproduction = 1;
     s.successful_feed_window_ticks = 1200;
     s.forage_radius = 96.0;
     s.predation_damage_scale = 1.20;

@@ -295,6 +295,7 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_EQ(autonomous.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
     EXPECT_EQ(autonomous.water_movement_scaffold, BrainInferenceSystem::ForagingScaffoldMode::Off);
     EXPECT_TRUE(autonomous.enable_patch_sensors);
+    EXPECT_TRUE(autonomous.enable_patch_food_gradient_sensors);
     EXPECT_TRUE(autonomous.enable_food_payoff_sensors);
     EXPECT_TRUE(autonomous.enable_personal_patch_memory);
     EXPECT_TRUE(autonomous.enable_option_persistence);
@@ -305,7 +306,7 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_DOUBLE_EQ(autonomous.reproduction_energy_threshold_scale, 0.65);
     EXPECT_DOUBLE_EQ(autonomous.max_age_seconds, 260.0);
     EXPECT_EQ(autonomous.min_successful_feeds_for_reproduction, 3U);
-    EXPECT_EQ(autonomous.min_recent_successful_feeds_for_reproduction, 2U);
+    EXPECT_EQ(autonomous.min_recent_successful_feeds_for_reproduction, 1U);
     EXPECT_EQ(autonomous.successful_feed_window_ticks, 1200U);
     EXPECT_DOUBLE_EQ(autonomous.predation_damage_scale, 1.20);
     EXPECT_DOUBLE_EQ(autonomous.attack_cooldown_scale, 0.90);
@@ -318,10 +319,11 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_EQ(autonomous_no_scaffold.foraging_scaffold,
               BrainInferenceSystem::ForagingScaffoldMode::Off);
     EXPECT_TRUE(autonomous_no_scaffold.enable_patch_sensors);
+    EXPECT_TRUE(autonomous_no_scaffold.enable_patch_food_gradient_sensors);
     EXPECT_TRUE(autonomous_no_scaffold.enable_food_payoff_sensors);
     EXPECT_TRUE(autonomous_no_scaffold.enable_personal_patch_memory);
     EXPECT_EQ(autonomous_no_scaffold.min_successful_feeds_for_reproduction, 3U);
-    EXPECT_EQ(autonomous_no_scaffold.min_recent_successful_feeds_for_reproduction, 2U);
+    EXPECT_EQ(autonomous_no_scaffold.min_recent_successful_feeds_for_reproduction, 1U);
     EXPECT_EQ(autonomous_no_scaffold.successful_feed_window_ticks, 1200U);
 
     EXPECT_FALSE(control.patch_ecology.enabled);

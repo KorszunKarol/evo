@@ -120,6 +120,16 @@ struct PatchForageSignal {
     PatchGrowthFactors sample{};
 };
 
+struct PatchFoodGradientSignal {
+    EcoPatchId target_patch_id{kInvalidEcoPatchId};
+    Vec3 direction{0.0, 0.0, 0.0};
+    double distance_norm{1.0};
+    double local_opportunity{0.0};
+    double target_opportunity{0.0};
+    double improvement{0.0};
+    double strength{0.0};
+};
+
 struct PatchTelemetrySnapshot {
     std::uint64_t tick{0};
     std::uint64_t window_id{0};
@@ -173,6 +183,9 @@ public:
     [[nodiscard]] PatchForageSignal best_patch_near(const Vec3& position,
                                                     double search_radius,
                                                     std::uint8_t plant_species_id = 0) const noexcept;
+    [[nodiscard]] PatchFoodGradientSignal food_gradient_near(const Vec3& position,
+                                                             double search_radius,
+                                                             std::uint8_t plant_species_id = 0) const noexcept;
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> coords(EcoPatchId patch_id) const noexcept;
     [[nodiscard]] Vec3 patch_center(EcoPatchId patch_id) const noexcept;
 

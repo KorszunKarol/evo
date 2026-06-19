@@ -90,6 +90,15 @@ def _dominant_share(counts: Counter[int]) -> dict[str, Any]:
     return {"patch_id": patch_id, "count": count, "share": count / total, "total": total}
 
 
+def _bearing_error_norm(a: float, b: float) -> float:
+    delta = (_as_float(a) - _as_float(b) + 1.0) % 2.0 - 1.0
+    return abs(delta)
+
+
+def _rate(numerator: int, denominator: int) -> float:
+    return float(numerator) / float(denominator) if denominator > 0 else 0.0
+
+
 def _percentile(values: list[float], pct: float) -> float:
     clean = sorted(v for v in values if math.isfinite(v))
     if not clean:
@@ -128,11 +137,15 @@ def _load_run(conn: sqlite3.Connection, db_path: Path) -> dict[str, Any]:
     if row is None:
         return {"run_id": db_path.parent.name, "profile": "unknown"}
     scenario = _safe_json(str(row["scenario_json"]))
-    patch_config = scenario.get("scenario", scenario).get("patch_ecology", {})
+    scenario_config = scenario.get("scenario", scenario)
+    patch_config = scenario_config.get("patch_ecology", {})
+    telemetry_config = scenario_config.get("telemetry", {})
     return {
         "run_id": str(row["run_id"]),
         "profile": str(row["telemetry_profile"]),
         "patch_ecology_enabled": bool(patch_config.get("enabled", False)),
+        "feeding_event_sample_rate": _as_float(telemetry_config.get("feeding_event_sample_rate"), 0.0),
+        "brain_trace_sample_rate": _as_float(telemetry_config.get("brain_trace_sample_rate"), 0.0),
     }
 
 
@@ -551,6 +564,169 @@ def _event_metrics(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _behavior_metrics(conn: sqlite3.Connection) -> dict[str, Any]:
+    metrics: dict[str, Any] = {
+        "brain_output_samples": 0,
+        "patch_gradient_samples": 0,
+        "patch_gradient_alignment_rate": 0.0,
+        "patch_gradient_anti_alignment_rate": 0.0,
+        "patch_gradient_mean_bearing_error": None,
+        "patch_gradient_early_samples": 0,
+        "patch_gradient_early_alignment_rate": 0.0,
+        "patch_gradient_early_anti_alignment_rate": 0.0,
+        "patch_gradient_early_mean_bearing_error": None,
+        "food_payoff_samples": 0,
+        "food_payoff_alignment_rate": 0.0,
+        "food_payoff_anti_alignment_rate": 0.0,
+        "hunger_low_samples": 0,
+        "hunger_high_samples": 0,
+        "eat_rate_low_hunger": 0.0,
+        "eat_rate_high_hunger": 0.0,
+        "hunger_eat_modulation": 0.0,
+        "eat_intent_samples": 0,
+        "eat_to_feed_within_10_ticks": 0,
+        "eat_to_feed_conversion_10": 0.0,
+        "offspring_births": 0,
+        "offspring_first_feeds": 0,
+        "offspring_first_feed_rate": 0.0,
+        "mature_offspring": 0,
+        "predation_deaths": 0,
+        "carnivore_feeds": 0,
+        "mature_offspring_under_predation": 0,
+    }
+    if not _table_exists(conn, "events"):
+        return metrics
+
+    feed_ticks_by_entity: dict[int, list[int]] = defaultdict(list)
+    eat_intent_ticks_by_entity: dict[int, list[int]] = defaultdict(list)
+    offspring_birth_ticks: dict[int, int] = {}
+    gradient_errors: list[float] = []
+    patch_gradient_aligned = 0
+    patch_gradient_anti = 0
+    early_gradient_errors: list[float] = []
+    early_patch_gradient_aligned = 0
+    early_patch_gradient_anti = 0
+    food_payoff_aligned = 0
+    food_payoff_anti = 0
+    low_eat = 0
+    high_eat = 0
+
+    for row in conn.execute("SELECT tick, entity_id, type, payload_json FROM events ORDER BY tick"):
+        tick = _as_int(row["tick"], 0)
+        entity_id = _as_int(row["entity_id"], 0)
+        event_type = str(row["type"])
+        payload = _safe_json(row["payload_json"])
+
+        if event_type == "feeding_event":
+            actor_id = _as_int(payload.get("actor_id"), entity_id)
+            if actor_id > 0:
+                feed_ticks_by_entity[actor_id].append(tick)
+            if bool(payload.get("is_carnivore", False)):
+                metrics["carnivore_feeds"] += 1
+        elif event_type == "entity_spawn":
+            generation = _as_int(payload.get("generation"), 0)
+            child_id = _as_int(payload.get("entity_id"), entity_id)
+            if generation > 0 and child_id > 0:
+                offspring_birth_ticks[child_id] = tick
+        elif event_type == "offspring_matured":
+            metrics["mature_offspring"] += 1
+        elif event_type == "entity_death":
+            if str(payload.get("cause", "")).lower() == "predation":
+                metrics["predation_deaths"] += 1
+        elif event_type == "brain_output":
+            metrics["brain_output_samples"] += 1
+            final_eat = bool(payload.get("final_eat", payload.get("eat", False)))
+            hunger = _as_float(payload.get("hunger"), math.nan)
+            if math.isfinite(hunger):
+                if hunger <= 0.30:
+                    metrics["hunger_low_samples"] += 1
+                    low_eat += int(final_eat)
+                elif hunger >= 0.70:
+                    metrics["hunger_high_samples"] += 1
+                    high_eat += int(final_eat)
+            if final_eat and entity_id > 0:
+                eat_intent_ticks_by_entity[entity_id].append(tick)
+
+            gradient_strength = _as_float(payload.get("patch_food_gradient_strength"))
+            if gradient_strength > 0.05:
+                metrics["patch_gradient_samples"] += 1
+                early_sample = tick <= 300
+                if early_sample:
+                    metrics["patch_gradient_early_samples"] += 1
+                if "patch_food_gradient_bearing_error" in payload:
+                    error = _as_float(payload.get("patch_food_gradient_bearing_error"), math.nan)
+                else:
+                    error = _bearing_error_norm(
+                        _as_float(payload.get("movement_bearing_rel")),
+                        _as_float(payload.get("patch_food_gradient_bearing_rel")),
+                    )
+                if math.isfinite(error):
+                    gradient_errors.append(error)
+                    if early_sample:
+                        early_gradient_errors.append(error)
+                aligned = bool(payload.get("patch_food_gradient_aligned", False))
+                anti = bool(payload.get("patch_food_gradient_anti_aligned", False))
+                patch_gradient_aligned += int(aligned)
+                patch_gradient_anti += int(anti)
+                if early_sample:
+                    early_patch_gradient_aligned += int(aligned)
+                    early_patch_gradient_anti += int(anti)
+
+            if _as_float(payload.get("positive_food_confidence")) > 0.05:
+                metrics["food_payoff_samples"] += 1
+                food_payoff_aligned += int(bool(payload.get("food_payoff_aligned", False)))
+                food_payoff_anti += int(bool(payload.get("food_payoff_anti_aligned", False)))
+
+    for ticks in feed_ticks_by_entity.values():
+        ticks.sort()
+
+    eat_samples = 0
+    eat_success = 0
+    for entity_id, eat_ticks in eat_intent_ticks_by_entity.items():
+        feeds = feed_ticks_by_entity.get(entity_id, [])
+        feed_cursor = 0
+        for eat_tick in eat_ticks:
+            eat_samples += 1
+            while feed_cursor < len(feeds) and feeds[feed_cursor] < eat_tick:
+                feed_cursor += 1
+            if feed_cursor < len(feeds) and feeds[feed_cursor] - eat_tick <= 10:
+                eat_success += 1
+
+    offspring_first_feeds = 0
+    for entity_id, birth_tick in offspring_birth_ticks.items():
+        if any(feed_tick > birth_tick for feed_tick in feed_ticks_by_entity.get(entity_id, [])):
+            offspring_first_feeds += 1
+
+    metrics["patch_gradient_alignment_rate"] = _rate(patch_gradient_aligned, metrics["patch_gradient_samples"])
+    metrics["patch_gradient_anti_alignment_rate"] = _rate(patch_gradient_anti, metrics["patch_gradient_samples"])
+    metrics["patch_gradient_mean_bearing_error"] = statistics.fmean(gradient_errors) if gradient_errors else None
+    metrics["patch_gradient_early_alignment_rate"] = _rate(
+        early_patch_gradient_aligned,
+        metrics["patch_gradient_early_samples"],
+    )
+    metrics["patch_gradient_early_anti_alignment_rate"] = _rate(
+        early_patch_gradient_anti,
+        metrics["patch_gradient_early_samples"],
+    )
+    metrics["patch_gradient_early_mean_bearing_error"] = (
+        statistics.fmean(early_gradient_errors) if early_gradient_errors else None
+    )
+    metrics["food_payoff_alignment_rate"] = _rate(food_payoff_aligned, metrics["food_payoff_samples"])
+    metrics["food_payoff_anti_alignment_rate"] = _rate(food_payoff_anti, metrics["food_payoff_samples"])
+    metrics["eat_rate_low_hunger"] = _rate(low_eat, metrics["hunger_low_samples"])
+    metrics["eat_rate_high_hunger"] = _rate(high_eat, metrics["hunger_high_samples"])
+    metrics["hunger_eat_modulation"] = metrics["eat_rate_high_hunger"] - metrics["eat_rate_low_hunger"]
+    metrics["eat_intent_samples"] = eat_samples
+    metrics["eat_to_feed_within_10_ticks"] = eat_success
+    metrics["eat_to_feed_conversion_10"] = _rate(eat_success, eat_samples)
+    metrics["offspring_births"] = len(offspring_birth_ticks)
+    metrics["offspring_first_feeds"] = offspring_first_feeds
+    metrics["offspring_first_feed_rate"] = _rate(offspring_first_feeds, len(offspring_birth_ticks))
+    if metrics["predation_deaths"] > 0 or metrics["carnivore_feeds"] > 0:
+        metrics["mature_offspring_under_predation"] = metrics["mature_offspring"]
+    return metrics
+
+
 def _trait_resource_metrics(conn: sqlite3.Connection) -> dict[str, Any]:
     metrics: dict[str, Any] = {
         "rows": 0,
@@ -741,13 +917,23 @@ def _life_support_metrics(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _degeneracy_alarms(
+    run: dict[str, Any],
     snapshot: dict[str, Any],
     events: dict[str, Any],
+    behavior: dict[str, Any],
     timings: dict[str, Any],
     life: dict[str, Any],
     memory: dict[str, Any],
 ) -> list[dict[str, str]]:
     alarms: list[dict[str, str]] = []
+    profile = str(run.get("profile", "")).lower()
+    behavior_capture_complete = (
+        profile == "forensic"
+        or (
+            _as_float(run.get("feeding_event_sample_rate")) >= 0.95
+            and _as_float(run.get("brain_trace_sample_rate")) >= 0.95
+        )
+    )
     if snapshot["rows"] == 0:
         alarms.append({"code": "no_patch_snapshots", "severity": "critical", "message": "patch_snapshots has no rows"})
     if (
@@ -794,8 +980,81 @@ def _degeneracy_alarms(
         or life.get("final_plants", 1) < max(20, 0.25 * life.get("max_plants", 0))
     ):
         alarms.append({"code": "plant_crash_exploit", "severity": "critical", "message": "final sampled patch biomass is below 30% of carrying capacity"})
-    if events.get("movement_cost_per_food", 0.0) > 10.0 and events.get("mature_offspring", 0) == 0 and events.get("feeding_events_with_patch", 0) >= 20:
+    if (
+        events.get("movement_cost_per_food", 0.0) > 10.0
+        and events.get("mature_offspring", 0) == 0
+        and events.get("eligible_birth_events_for_maturity", 0) >= 5
+        and events.get("feeding_events_with_patch", 0) >= 20
+    ):
         alarms.append({"code": "movement_without_payoff", "severity": "critical", "message": "movement cost per food is high without mature offspring"})
+    if behavior_capture_complete and behavior.get("brain_output_samples", 0) >= 50 and behavior.get("patch_gradient_samples", 0) < 20:
+        alarms.append({
+            "code": "patch_gradient_signal_missing",
+            "severity": "critical",
+            "message": "brain outputs do not contain enough patch food-gradient samples",
+        })
+    if (
+        behavior_capture_complete
+        and behavior.get("patch_gradient_samples", 0) >= 50
+        and behavior.get("patch_gradient_alignment_rate", 0.0)
+        <= behavior.get("patch_gradient_anti_alignment_rate", 0.0)
+    ):
+        early_aligned = (
+            behavior.get("patch_gradient_early_samples", 0) >= 50
+            and behavior.get("patch_gradient_early_alignment_rate", 0.0)
+            > behavior.get("patch_gradient_early_anti_alignment_rate", 0.0)
+        )
+        alarms.append({
+            "code": "patch_gradient_movement_unaligned",
+            "severity": "warning" if early_aligned else "critical",
+            "message": (
+                "early movement aligns with the patch food-gradient, but whole-run alignment later drifts"
+                if early_aligned
+                else "movement aligns with the patch food-gradient no more often than it moves against it"
+            ),
+        })
+    if (
+        behavior_capture_complete
+        and behavior.get("hunger_low_samples", 0) >= 20
+        and behavior.get("hunger_high_samples", 0) >= 20
+        and behavior.get("hunger_eat_modulation", 0.0) < 0.05
+    ):
+        alarms.append({
+            "code": "hunger_eat_unmodulated",
+            "severity": "critical",
+            "message": "eat intent does not increase for high-hunger brain samples",
+        })
+    if (
+        behavior_capture_complete
+        and behavior.get("eat_intent_samples", 0) >= 50
+        and behavior.get("eat_to_feed_conversion_10", 0.0) < 0.15
+    ):
+        alarms.append({
+            "code": "eat_intent_without_feeding_conversion",
+            "severity": "critical",
+            "message": "eat intent rarely converts into feeding within 10 ticks",
+        })
+    if (
+        behavior_capture_complete
+        and behavior.get("offspring_births", 0) >= 5
+        and behavior.get("offspring_first_feed_rate", 0.0) < 0.30
+    ):
+        alarms.append({
+            "code": "offspring_first_feed_collapse",
+            "severity": "critical",
+            "message": "too few offspring ever produce a sampled feeding event",
+        })
+    if (
+        behavior_capture_complete
+        and (behavior.get("predation_deaths", 0) > 0 or behavior.get("carnivore_feeds", 0) > 0)
+        and events.get("eligible_birth_events_for_maturity", 0) >= 5
+        and behavior.get("mature_offspring_under_predation", 0) == 0
+    ):
+        alarms.append({
+            "code": "no_mature_offspring_under_predation",
+            "severity": "critical",
+            "message": "predation is active but no offspring matured in eligible birth cohorts",
+        })
     if life["max_plants"] > 0 and life["final_plants"] == 0 and life["final_creatures"] > 0:
         alarms.append({
             "code": "plant_entity_collapse",
@@ -892,6 +1151,7 @@ def analyze(db_path: Path, *, write_anomalies: bool = False) -> dict[str, Any]:
         snapshots = _snapshot_metrics(snapshot_rows)
         lag = _lag_signals(snapshot_rows)
         events = _event_metrics(conn)
+        behavior = _behavior_metrics(conn)
         trait_resource = _trait_resource_metrics(conn)
         memory = _memory_saturation_metrics(conn)
         timings = _timing_metrics(conn)
@@ -911,6 +1171,7 @@ def analyze(db_path: Path, *, write_anomalies: bool = False) -> dict[str, Any]:
         },
         "patch_snapshots": snapshots,
         "patch_events": events,
+        "behavior_gates": behavior,
         "trait_resource_covariance": trait_resource,
         "memory_saturation": memory,
         "lag_signals": lag,
@@ -918,7 +1179,7 @@ def analyze(db_path: Path, *, write_anomalies: bool = False) -> dict[str, Any]:
         "life_support": life,
         "canonical_hash": canonical_run_hash(db_path),
     }
-    payload["degeneracy_alarms"] = _degeneracy_alarms(snapshots, events, timings, life, memory)
+    payload["degeneracy_alarms"] = _degeneracy_alarms(run, snapshots, events, behavior, timings, life, memory)
     if not run.get("patch_ecology_enabled", False):
         payload["degeneracy_alarms"] = [
             alarm
@@ -935,6 +1196,8 @@ def analyze(db_path: Path, *, write_anomalies: bool = False) -> dict[str, Any]:
                 "persistent_zero_plants",
                 "births_after_feeding_ceased",
                 "overpopulation_cull_active",
+                "patch_gradient_signal_missing",
+                "patch_gradient_movement_unaligned",
             }
         ]
         payload["degeneracy_alarms"].append({
@@ -960,6 +1223,7 @@ def _write_markdown(path: Path, payload: dict[str, Any]) -> None:
     run = payload["run"]
     snapshots = payload["patch_snapshots"]
     events = payload["patch_events"]
+    behavior = payload.get("behavior_gates", {})
     lag = payload["lag_signals"]
     timings = payload["system_timings"]
     life = payload["life_support"]
@@ -987,6 +1251,12 @@ def _write_markdown(path: Path, payload: dict[str, Any]) -> None:
         f"- Mature offspring per biomass lost: `{events.get('mature_offspring_per_biomass_lost', 0.0):.3f}`",
         f"- Food gain per movement cost: `{events.get('food_gain_per_meter', 0.0):.3f}`",
         f"- Movement cost per food: `{events.get('movement_cost_per_food', 0.0):.3f}`",
+        f"- Patch-gradient alignment / anti-alignment: `{behavior.get('patch_gradient_alignment_rate', 0.0):.3f}` / `{behavior.get('patch_gradient_anti_alignment_rate', 0.0):.3f}`",
+        f"- Early patch-gradient alignment / anti-alignment: `{behavior.get('patch_gradient_early_alignment_rate', 0.0):.3f}` / `{behavior.get('patch_gradient_early_anti_alignment_rate', 0.0):.3f}`",
+        f"- Hunger eat modulation: `{behavior.get('hunger_eat_modulation', 0.0):.3f}`",
+        f"- Eat-to-feed conversion <=10 ticks: `{behavior.get('eat_to_feed_conversion_10', 0.0):.3f}`",
+        f"- Offspring first-feed rate: `{behavior.get('offspring_first_feed_rate', 0.0):.3f}`",
+        f"- Mature offspring under predation: `{behavior.get('mature_offspring_under_predation', 0)}`",
         f"- Effective founder count: `{events['effective_founder_count']:.3f}`",
         f"- Top mature founder share: `{events['top_mature_founder_share']:.3f}`",
         f"- Mature offspring per birth: `{events['mature_offspring'] / max(1, events['birth_events_with_patch']):.3f}`",
@@ -1003,6 +1273,22 @@ def _write_markdown(path: Path, payload: dict[str, Any]) -> None:
         f"- Last feeding event tick: `{_fmt_optional(life['last_feeding_event_tick'], 0)}`",
         f"- Births after last feeding event: `{life['births_after_last_feeding_event']}`",
         f"- Overpopulation culls: `{life['overpopulation_cull_events']}` events / `{life['overpopulation_culled_total']}` entities",
+        "",
+        "## Behavior Gates",
+        "",
+        "| Gate | Samples | Value |",
+        "|---|---:|---:|",
+        f"| Patch food-gradient alignment | {behavior.get('patch_gradient_samples', 0)} | {behavior.get('patch_gradient_alignment_rate', 0.0):.3f} |",
+        f"| Patch food-gradient anti-alignment | {behavior.get('patch_gradient_samples', 0)} | {behavior.get('patch_gradient_anti_alignment_rate', 0.0):.3f} |",
+        f"| Patch food-gradient mean bearing error | {behavior.get('patch_gradient_samples', 0)} | {_fmt_optional(behavior.get('patch_gradient_mean_bearing_error'))} |",
+        f"| Early patch food-gradient alignment | {behavior.get('patch_gradient_early_samples', 0)} | {behavior.get('patch_gradient_early_alignment_rate', 0.0):.3f} |",
+        f"| Early patch food-gradient anti-alignment | {behavior.get('patch_gradient_early_samples', 0)} | {behavior.get('patch_gradient_early_anti_alignment_rate', 0.0):.3f} |",
+        f"| Early patch food-gradient mean bearing error | {behavior.get('patch_gradient_early_samples', 0)} | {_fmt_optional(behavior.get('patch_gradient_early_mean_bearing_error'))} |",
+        f"| High-hunger eat rate | {behavior.get('hunger_high_samples', 0)} | {behavior.get('eat_rate_high_hunger', 0.0):.3f} |",
+        f"| Low-hunger eat rate | {behavior.get('hunger_low_samples', 0)} | {behavior.get('eat_rate_low_hunger', 0.0):.3f} |",
+        f"| Eat intent to feed <=10 ticks | {behavior.get('eat_intent_samples', 0)} | {behavior.get('eat_to_feed_conversion_10', 0.0):.3f} |",
+        f"| Offspring first feed | {behavior.get('offspring_births', 0)} | {behavior.get('offspring_first_feed_rate', 0.0):.3f} |",
+        f"| Mature offspring under predation | {behavior.get('predation_deaths', 0)} predation deaths / {behavior.get('carnivore_feeds', 0)} carnivore feeds | {behavior.get('mature_offspring_under_predation', 0)} |",
         "",
         "## Timing",
         "",

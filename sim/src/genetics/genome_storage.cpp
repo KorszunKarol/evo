@@ -62,8 +62,8 @@ void PopulateBody(evolution::genome::BodyT& body, Pcg32& rng) {
 // 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 24 aggregates +
 // 18 memory features + 8 personal patch memory + 10 patch ecology features +
 // 8 eco-informational signals + 2 boundary-return signals +
-// 15 water/navigation ecology signals = 148.
-constexpr std::uint32_t kMinBrainInputs = 148;
+// 15 water/navigation ecology signals + 2 patch food-gradient vector signals = 150.
+constexpr std::uint32_t kMinBrainInputs = 150;
 constexpr std::size_t kFoodPayoffBearingInput = 79;
 constexpr std::size_t kFoodPayoffStrengthInput = 80;
 constexpr std::size_t kNearestPositiveFoodDistInput = 81;
@@ -84,6 +84,169 @@ constexpr std::size_t kNoveltyInput = 125;
 constexpr std::size_t kEcologicalDepletionCostInput = 127;
 constexpr std::size_t kBoundaryReturnBearingInput = 131;
 constexpr std::size_t kBoundaryProximityInput = 132;
+constexpr std::size_t kPatchFoodGradientForwardInput = 148;
+constexpr std::size_t kPatchFoodGradientLateralInput = 149;
+
+struct MlpLayout {
+    std::vector<std::uint32_t> sizes{};
+    std::vector<std::size_t> weight_offsets{};
+};
+
+[[nodiscard]] MlpLayout BuildMlpLayout(const evolution::genome::MLPT& mlp) {
+    MlpLayout layout{};
+    layout.sizes.push_back(mlp.input_count);
+    layout.sizes.insert(layout.sizes.end(), mlp.hidden_layers.begin(), mlp.hidden_layers.end());
+    layout.sizes.push_back(mlp.output_count);
+    if (layout.sizes.size() < 2) {
+        return layout;
+    }
+
+    layout.weight_offsets.reserve(layout.sizes.size() - 1);
+    std::size_t offset = 0;
+    for (std::size_t layer = 0; layer + 1 < layout.sizes.size(); ++layer) {
+        layout.weight_offsets.push_back(offset);
+        offset += static_cast<std::size_t>(layout.sizes[layer]) *
+                  static_cast<std::size_t>(layout.sizes[layer + 1]);
+    }
+    return layout;
+}
+
+void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp) {
+    const MlpLayout layout = BuildMlpLayout(mlp);
+    if (layout.sizes.size() < 2 || layout.weight_offsets.empty()) {
+        return;
+    }
+
+    auto add_weight = [&](std::size_t layer, std::size_t to, std::size_t from, float delta) {
+        if (layer >= layout.weight_offsets.size() ||
+            layer + 1 >= layout.sizes.size() ||
+            from >= layout.sizes[layer] ||
+            to >= layout.sizes[layer + 1]) {
+            return;
+        }
+        const std::size_t index = layout.weight_offsets[layer] +
+                                  to * static_cast<std::size_t>(layout.sizes[layer]) + from;
+        if (index < mlp.weights.size()) {
+            mlp.weights[index] += delta;
+        }
+    };
+
+    const std::size_t output_layer = layout.weight_offsets.size() - 1;
+    const bool has_hidden = layout.sizes.size() > 2;
+    if (!has_hidden) {
+        add_weight(output_layer, 0, kPatchFoodGradientForwardInput, 2.00f);
+        add_weight(output_layer, 1, kPatchFoodGradientLateralInput, 4.50f);
+        add_weight(output_layer, 0, kFoodPayoffStrengthInput, 0.90f);
+        add_weight(output_layer, 1, kFoodPayoffBearingInput, 0.80f);
+        add_weight(output_layer, 3, kReachableFoodConfidenceInput, 1.25f);
+        add_weight(output_layer, 3, kReachableFoodDistInput, -0.85f);
+        add_weight(output_layer, 5, kPatchScoreInput, 0.55f);
+        add_weight(output_layer, 6, kEcologicalDepletionCostInput, 0.65f);
+        add_weight(output_layer, 7, kPatchScoreInput, 0.75f);
+        return;
+    }
+
+    constexpr std::size_t kGradientForwardChannel = 0;
+    constexpr std::size_t kGradientLateralChannel = 1;
+    constexpr std::size_t kFoodBearingChannel = 2;
+    constexpr std::size_t kFoodStrengthChannel = 3;
+    constexpr std::size_t kPatchBearingChannel = 4;
+    constexpr std::size_t kPatchScoreChannel = 5;
+    constexpr std::size_t kBoundaryBearingChannel = 6;
+    constexpr std::size_t kBoundaryProximityChannel = 7;
+    constexpr std::size_t kGrazingChannel = 8;
+    constexpr std::size_t kDepletionChannel = 9;
+
+    add_weight(0, kGradientForwardChannel, kPatchFoodGradientForwardInput, 2.00f);
+    add_weight(0, kGradientLateralChannel, kPatchFoodGradientLateralInput, 2.40f);
+    add_weight(0, kFoodBearingChannel, kFoodPayoffBearingInput, 0.85f);
+    add_weight(0, kFoodStrengthChannel, kFoodPayoffStrengthInput, 1.20f);
+    add_weight(0, kFoodStrengthChannel, kReachableFoodConfidenceInput, 0.80f);
+    add_weight(0, kPatchBearingChannel, kPatchBearingInput, 0.80f);
+    add_weight(0, kPatchScoreChannel, kPatchScoreInput, 1.10f);
+    add_weight(0, kPatchScoreChannel, kPatchDistanceInput, -0.45f);
+    add_weight(0, kBoundaryBearingChannel, kBoundaryReturnBearingInput, 1.10f);
+    add_weight(0, kBoundaryProximityChannel, kBoundaryProximityInput, 1.00f);
+    add_weight(0, kGrazingChannel, kLocalPatchGrazingInput, 1.00f);
+    add_weight(0, kDepletionChannel, kEcologicalDepletionCostInput, 1.00f);
+
+    for (std::size_t layer = 1; layer < output_layer; ++layer) {
+        for (std::size_t channel = 0; channel <= kDepletionChannel; ++channel) {
+            add_weight(layer, channel, channel, 1.15f);
+        }
+    }
+
+    add_weight(output_layer, 0, kGradientForwardChannel, 2.00f);
+    add_weight(output_layer, 0, kFoodStrengthChannel, 0.90f);
+    add_weight(output_layer, 0, kPatchScoreChannel, 0.65f);
+    add_weight(output_layer, 0, kBoundaryProximityChannel, 0.50f);
+
+    add_weight(output_layer, 1, kGradientLateralChannel, 4.25f);
+    add_weight(output_layer, 1, kFoodBearingChannel, 0.75f);
+    add_weight(output_layer, 1, kPatchBearingChannel, 0.75f);
+    add_weight(output_layer, 1, kBoundaryBearingChannel, 1.25f);
+
+    add_weight(output_layer, 3, kFoodStrengthChannel, 1.35f);
+    add_weight(output_layer, 3, kHungerInput, 0.45f);
+
+    add_weight(output_layer, 5, kFoodStrengthChannel, 0.65f);
+    add_weight(output_layer, 5, kPatchScoreChannel, 0.45f);
+
+    add_weight(output_layer, 6, kDepletionChannel, 0.70f);
+    add_weight(output_layer, 6, kGrazingChannel, 0.65f);
+
+    add_weight(output_layer, 7, kPatchScoreChannel, 0.90f);
+    add_weight(output_layer, 7, kGradientForwardChannel, 0.40f);
+}
+
+void AddNeatFounderForagingPrior(evolution::genome::NEATT& neat) {
+    auto add_conn_weight = [&](std::size_t output, std::size_t input, float delta) {
+        if (input >= neat.input_count || output >= neat.output_count) {
+            return;
+        }
+        const std::uint32_t out_id = neat.input_count + static_cast<std::uint32_t>(output);
+        const std::uint32_t in_id = static_cast<std::uint32_t>(input);
+        for (auto& conn : neat.conns) {
+            if (conn && conn->in == in_id && conn->out == out_id) {
+                conn->weight += delta;
+                return;
+            }
+        }
+    };
+
+    add_conn_weight(0, kPatchFoodGradientForwardInput, 2.10f);
+    add_conn_weight(0, kFoodPayoffStrengthInput, 1.05f);
+    add_conn_weight(0, kPositiveFoodConfidenceInput, 0.80f);
+    add_conn_weight(0, kNearestPositiveFoodDistInput, -0.40f);
+    add_conn_weight(0, kPatchScoreInput, 0.75f);
+    add_conn_weight(0, kPatchDistanceInput, -0.35f);
+    add_conn_weight(0, kBoundaryProximityInput, 0.55f);
+
+    add_conn_weight(1, kPatchFoodGradientLateralInput, 4.75f);
+    add_conn_weight(1, kFoodPayoffBearingInput, 0.90f);
+    add_conn_weight(1, kPatchBearingInput, 0.85f);
+    add_conn_weight(1, kBoundaryReturnBearingInput, 1.35f);
+
+    add_conn_weight(3, kReachableFoodConfidenceInput, 1.60f);
+    add_conn_weight(3, kReachableFoodStrengthInput, 0.55f);
+    add_conn_weight(3, kReachableFoodDistInput, -0.95f);
+    add_conn_weight(3, kHungerInput, 0.45f);
+
+    add_conn_weight(5, kPositiveFoodConfidenceInput, 0.75f);
+    add_conn_weight(5, kFoodPayoffStrengthInput, 0.65f);
+    add_conn_weight(5, kPatchScoreInput, 0.40f);
+
+    add_conn_weight(6, kHungerInput, 0.30f);
+    add_conn_weight(6, kLocalPatchGrazingInput, 0.75f);
+    add_conn_weight(6, kEcologicalDepletionCostInput, 0.65f);
+    add_conn_weight(6, kPositiveFoodConfidenceInput, -0.50f);
+
+    add_conn_weight(7, kPatchScoreInput, 0.95f);
+    add_conn_weight(7, kPatchRecoveryInput, 0.65f);
+    add_conn_weight(7, kPatchDistanceInput, -0.45f);
+    add_conn_weight(7, kPatchFoodGradientForwardInput, 0.35f);
+    add_conn_weight(7, kHungerInput, 0.35f);
+}
 
 void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
     const std::size_t input_count = rnn.input_count;
@@ -105,12 +268,14 @@ void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
     add_output_weight(0, kPatchRecoveryInput, 0.55f);
     add_output_weight(0, kPatchScoreInput, 0.85f);
     add_output_weight(0, kPatchDistanceInput, -0.35f);
+    add_output_weight(0, kPatchFoodGradientForwardInput, 2.80f);
     add_output_weight(0, kBoundaryProximityInput, 0.75f);
 
-    add_output_weight(1, kFoodPayoffBearingInput, 2.05f);
+    add_output_weight(1, kFoodPayoffBearingInput, 0.90f);
     add_output_weight(1, kFoodPayoffStrengthInput, 0.25f);
-    add_output_weight(1, kPatchBearingInput, 1.85f);
+    add_output_weight(1, kPatchBearingInput, 0.90f);
     add_output_weight(1, kPatchScoreInput, 0.25f);
+    add_output_weight(1, kPatchFoodGradientLateralInput, 5.60f);
     add_output_weight(1, kBoundaryReturnBearingInput, 1.65f);
 
     add_output_weight(3, kPositiveFoodConfidenceInput, 1.35f);
@@ -120,6 +285,7 @@ void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
     add_output_weight(3, kReachableFoodDistInput, -1.15f);
     add_output_weight(3, kHungerInput, 0.55f);
     add_output_weight(3, kNearestPositiveFoodDistInput, -0.85f);
+    add_output_weight(3, kPatchFoodGradientForwardInput, 0.25f);
 
     add_output_weight(5, kPositiveFoodConfidenceInput, 0.90f);
     add_output_weight(5, kFoodPayoffStrengthInput, 0.75f);
@@ -136,6 +302,7 @@ void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
     add_output_weight(7, kPatchScoreInput, 1.20f);
     add_output_weight(7, kPatchRecoveryInput, 0.85f);
     add_output_weight(7, kPatchDistanceInput, -0.55f);
+    add_output_weight(7, kPatchFoodGradientForwardInput, 0.55f);
     add_output_weight(7, kHungerInput, 0.45f);
     add_output_weight(7, kEcologicalDepletionCostInput, 0.40f);
     add_output_weight(7, kInformationGainInput, 0.25f);
@@ -180,6 +347,7 @@ void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
     for (auto& bias : mlp.biases) {
         bias = static_cast<float>(rng.normal(0.0, 0.1));
     }
+    AddMlpFounderForagingPrior(mlp);
 }
 
 void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
@@ -221,6 +389,7 @@ void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
             neat.conns.push_back(std::move(conn));
         }
     }
+    AddNeatFounderForagingPrior(neat);
 }
 
 void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng) {
