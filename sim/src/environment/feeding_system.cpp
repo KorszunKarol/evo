@@ -1197,6 +1197,10 @@ void FeedingSystem::tick(SimulationContext& context) {
                     if (metabolism != nullptr) {
                         metabolism->energy += outcome.net_gain;
                     }
+                    if (auto* health = registry.try_get<HealthComponent>(consumer_it->second)) {
+                        health->health = std::max(0.0,
+                            health->health - outcome.toxin_damage - outcome.thorn_damage);
+                    }
                     const auto resource_it = food_by_stable_id.find(outcome.resource);
                     if (resource_it != food_by_stable_id.end()) {
                         auto* plant = registry.try_get<PlantComponent>(
@@ -1214,6 +1218,8 @@ void FeedingSystem::tick(SimulationContext& context) {
                     }
                     if (auto* signature = registry.try_get<EcologySignatureComponent>(consumer_it->second)) {
                         signature->grass_energy += outcome.net_gain;
+                        signature->toxin_damage_taken += outcome.toxin_damage;
+                        signature->thorn_damage_taken += outcome.thorn_damage;
                         ++signature->feeding_events;
                     }
                     if (auto* memory = registry.try_get<MemoryComponent>(consumer_it->second)) {
