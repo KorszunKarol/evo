@@ -45,6 +45,7 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
         ai->clear_feeding_buffers();
         if (const auto* plant_table = world.plant_frame_table(); plant_table != nullptr) {
             ai->feeding_foods.reserve(plant_table->size());
+            ai->feeding_contacts.reserve(plant_table->size());
             for (std::size_t i = 0; i < plant_table->size(); ++i) {
                 ai->feeding_foods.push_back(FoodRecord{
                     .stable_id = plant_table->stable_id[i],
@@ -62,6 +63,8 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
         }
         if (const auto* creature_table = world.creature_frame_table(); creature_table != nullptr) {
             ai->feeding_consumers.reserve(creature_table->size());
+            ai->feeding_proposals.reserve(creature_table->size() * 2U);
+            ai->feeding_outcomes.reserve(creature_table->size() * 2U);
             for (std::size_t i = 0; i < creature_table->size(); ++i) {
                 const auto entity = creature_table->entity[i];
                 const auto* intent = registry.try_get<FeedingIntent>(entity);
