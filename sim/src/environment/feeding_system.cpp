@@ -607,7 +607,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 : 0.0F;
 
             plant_candidates.clear();
-            plant_index->for_each_in_radius(
+            plant_index->for_each_entity_in_radius(
                 registry,
                 transform.position,
                 search_radius,
