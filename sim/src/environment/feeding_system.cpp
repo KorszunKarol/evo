@@ -1219,6 +1219,22 @@ void FeedingSystem::tick(SimulationContext& context) {
                             plant->energy = std::max(0.0, plant->energy - outcome.amount_harvested);
                             plant->nitrogen = std::max(0.0,
                                 plant->nitrogen - static_cast<double>(outcome.nitrogen_harvested));
+                            if (patch_grid != nullptr && patch_grid->enabled()) {
+                                const auto resource_entity = feeding_frame->feeding_foods[resource_index].entity;
+                                const auto* resource_transform = registry.try_get<TransformComponent>(resource_entity);
+                                if (resource_transform != nullptr) {
+                                    patch_grid->queue_impact(PatchImpact{
+                                        .tick = context.tick_count(),
+                                        .patch_id = patch_grid->patch_at(resource_transform->position),
+                                        .kind = PatchImpactKind::Graze,
+                                        .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(consumer_it->second)),
+                                        .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(resource_entity)),
+                                        .plant_species_id = plant->species_id,
+                                        .resource_guild = static_cast<std::uint8_t>(plant->species_id % kEcoPatchGuildCount),
+                                        .amount_milli = static_cast<std::int32_t>(outcome.amount_harvested * 1000.0F),
+                                        .energy_milli = static_cast<std::int32_t>(outcome.net_gain * 1000.0F)});
+                                }
+                            }
                         }
                     }
                     auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(consumer_it->second);
