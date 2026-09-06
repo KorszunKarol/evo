@@ -417,8 +417,6 @@ void PlantSpatialIndex::clear() noexcept {
     positions_.clear();
     positions_by_index_.clear();
     position_valid_.clear();
-    positions_by_index_.assign(registry.storage<entt::entity>().size(), Vec3{});
-    position_valid_.assign(positions_by_index_.size(), 0U);
 }
 
 void PlantSpatialIndex::rebuild(entt::registry& registry) {
@@ -426,6 +424,8 @@ void PlantSpatialIndex::rebuild(entt::registry& registry) {
         cell.clear();
     }
     positions_.clear();
+    positions_by_index_.assign(registry.storage<entt::entity>().size(), Vec3{});
+    position_valid_.assign(positions_by_index_.size(), 0U);
     auto view = registry.view<TransformComponent, struct PlantComponent>();
     std::size_t inserted = 0;
     for (auto entity : view) {
