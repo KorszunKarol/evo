@@ -46,8 +46,9 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
         if (const auto* plant_table = world.plant_frame_table(); plant_table != nullptr) {
             ai->feeding_foods.reserve(plant_table->size());
             ai->feeding_contacts.reserve(plant_table->size());
-            for (std::size_t i = 0; i < plant_table->size(); ++i) {
-                ai->feeding_foods.push_back(FoodRecord{
+            ai->feeding_foods.resize(plant_table->size());
+            auto fill_food = [&](std::size_t i) {
+                ai->feeding_foods[i] = FoodRecord{
                     .stable_id = plant_table->stable_id[i],
                     .entity = plant_table->entity[i],
                     .position = Vec3{plant_table->pos_x[i], plant_table->pos_y[i], plant_table->pos_z[i]},
@@ -58,7 +59,12 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
                         : 0.0F,
                     .species_id = plant_table->species_id[i],
                     .alive = registry.valid(plant_table->entity[i]),
-                });
+                };
+            };
+            if (auto* jobs = context.jobs(); jobs != nullptr && plant_table->size() >= 64U) {
+                jobs->parallel_for(plant_table->size(), 64U, fill_food);
+            } else {
+                for (std::size_t i = 0; i < plant_table->size(); ++i) fill_food(i);
             }
         }
         if (const auto* creature_table = world.creature_frame_table(); creature_table != nullptr) {
