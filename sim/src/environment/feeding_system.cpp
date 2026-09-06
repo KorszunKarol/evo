@@ -738,9 +738,13 @@ void FeedingSystem::tick(SimulationContext& context) {
                     feeding_traits.thorn_damage = 0.0;
                     feeding_traits.handling_time = 0.0;
                 }
+                const double strategy_scale = tuning_.mode == FeedingMode::ProbabilisticInteraction
+                    ? std::clamp(intent.interaction_rate, 0.1, 1.5) *
+                          std::clamp(0.5 + 0.5 * intent.bite_effort, 0.25, 1.0)
+                    : 1.0;
                 const double effective_feeding_rate =
-                    v2_active ? intent.rate * local_competition_multiplier
-                              : intent.rate;
+                    v2_active ? intent.rate * local_competition_multiplier * strategy_scale
+                              : intent.rate * strategy_scale;
                 FeedingCompatibility feeding =
                     v2_active
                         ? compute_v2_trait_mediated_feeding(
