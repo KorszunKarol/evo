@@ -55,6 +55,7 @@ struct FeedingProposal {
     float net_gain{0.0F};
     std::uint8_t species_id{0};
     std::uint32_t attempt_sequence{0};
+    std::uint32_t food_record_index{UINT32_MAX};
 };
 
 struct FeedingOutcome {

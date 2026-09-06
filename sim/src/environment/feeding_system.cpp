@@ -208,6 +208,7 @@ struct PlantFeedCandidate {
     std::uint8_t species_id{0};
     double distance_sq{0.0};
     double energy{0.0};
+    std::int32_t food_record_index{-1};
 };
 
 struct HerbivoreFeedingClaim {
@@ -683,6 +684,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                         .species_id = plant_species_id,
                         .distance_sq = distance_sq,
                         .energy = plant_energy,
+                        .food_record_index = record_index,
                     });
                 });
             sort_candidates_deterministic(plant_candidates);
@@ -797,6 +799,8 @@ void FeedingSystem::tick(SimulationContext& context) {
                         .net_gain = static_cast<float>(feeding.net_gain),
                         .species_id = candidate.species_id,
                         .attempt_sequence = attempt_sequence,
+                        .food_record_index = candidate.food_record_index >= 0
+                            ? static_cast<std::uint32_t>(candidate.food_record_index) : UINT32_MAX,
                     });
                     if (tuning_.mode == FeedingMode::ProbabilisticInteraction &&
                         deterministic_attempt_roll(source_id, candidate.stable_id,
@@ -1079,11 +1083,11 @@ void FeedingSystem::tick(SimulationContext& context) {
                     .success = false});
                 continue;
             }
-            const auto food_it = food_by_stable_id.find(proposal.resource);
-            if (food_it == food_by_stable_id.end()) {
-                continue;
-            }
-            const auto food_index = food_it->second;
+            const auto food_index = proposal.food_record_index < feeding_frame->feeding_foods.size()
+                ? static_cast<std::size_t>(proposal.food_record_index)
+                : (food_by_stable_id.find(proposal.resource) != food_by_stable_id.end()
+                    ? food_by_stable_id.find(proposal.resource)->second : feeding_frame->feeding_foods.size());
+            if (food_index >= feeding_frame->feeding_foods.size()) continue;
             const float amount = std::min(proposal.requested_amount,
                                           std::max(0.0F, remaining_energy[food_index]));
             if (amount <= 0.0F) {
