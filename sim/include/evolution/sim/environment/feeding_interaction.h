@@ -68,6 +68,7 @@ struct FeedingOutcome {
     float toxin_damage{0.0F};
     float thorn_damage{0.0F};
     bool success{false};
+    std::uint32_t food_record_index{UINT32_MAX};
 };
 
 }  // namespace evolution::sim

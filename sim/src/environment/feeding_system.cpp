@@ -1137,6 +1137,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 .toxin_damage = proposal.toxin_damage,
                 .thorn_damage = proposal.thorn_damage,
                 .success = true,
+                .food_record_index = proposal.food_record_index,
             });
         }
         if (stats != nullptr) {
@@ -1209,10 +1210,11 @@ void FeedingSystem::tick(SimulationContext& context) {
                                     ? DeathCause::PLANT_TOXIN : DeathCause::PLANT_THORNS);
                         }
                     }
-                    const auto resource_it = food_by_stable_id.find(outcome.resource);
-                    if (resource_it != food_by_stable_id.end()) {
+                    const auto resource_index = outcome.food_record_index < feeding_frame->feeding_foods.size()
+                        ? static_cast<std::size_t>(outcome.food_record_index) : feeding_frame->feeding_foods.size();
+                    if (resource_index < feeding_frame->feeding_foods.size()) {
                         auto* plant = registry.try_get<PlantComponent>(
-                            feeding_frame->feeding_foods[resource_it->second].entity);
+                            feeding_frame->feeding_foods[resource_index].entity);
                         if (plant != nullptr) {
                             plant->energy = std::max(0.0, plant->energy - outcome.amount_harvested);
                             plant->nitrogen = std::max(0.0,
@@ -1232,9 +1234,10 @@ void FeedingSystem::tick(SimulationContext& context) {
                     }
                     if (auto* memory = registry.try_get<MemoryComponent>(consumer_it->second)) {
                         memory->ticks_since_feed = 0;
-                        const auto resource_it = food_by_stable_id.find(outcome.resource);
-                        if (resource_it != food_by_stable_id.end()) {
-                            const auto resource_entity = feeding_frame->feeding_foods[resource_it->second].entity;
+                        const auto resource_index = outcome.food_record_index < feeding_frame->feeding_foods.size()
+                            ? static_cast<std::size_t>(outcome.food_record_index) : feeding_frame->feeding_foods.size();
+                        if (resource_index < feeding_frame->feeding_foods.size()) {
+                            const auto resource_entity = feeding_frame->feeding_foods[resource_index].entity;
                             if (const auto* resource_transform = registry.try_get<TransformComponent>(resource_entity)) {
                                 memory->last_feed_bearing = ComputeRelativeBearing(
                                     registry, consumer_it->second, resource_transform->position);
