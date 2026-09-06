@@ -7,6 +7,7 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/environment/feeding_interaction.h"
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim {
@@ -39,6 +40,10 @@ struct PerceptionSnapshot {
     double nearest_prey_bearing_rel{0.0};   // -1..1
     double nearest_prey_dist_norm{1.0};     // 0..1
     double prey_ray_fraction{0.0};          // 0..1
+    double nearest_ready_mate_bearing_rel{0.0}; // -1..1, previous-tick courtship cue
+    double nearest_ready_mate_dist_norm{1.0};   // 0..1; 1 means no signal-ready mate
+    double distant_food_bearing_rel{0.0};       // -1..1, local payoff or coarse biomass gradient
+    double distant_food_dist_norm{1.0};         // 0..1 confidence inverse; 1 means no food signal
     double nearest_easy_food_dist_norm{1.0};
     double nearest_easy_food_bearing_rel{0.0};
     double nearest_high_energy_food_dist_norm{1.0};
@@ -99,6 +104,8 @@ struct DecisionSnapshot {
     bool jump{false};
     bool eat{false};
     bool attack{false};
+    ActionSource eat_source{ActionSource::None};
+    ActionSource move_source{ActionSource::None};
     bool fresh_this_tick{false};
     bool valid{false};
     std::size_t last_update_tick{0};
@@ -110,6 +117,7 @@ public:
     void prepare(std::size_t registry_capacity) {
         if (entries_.size() < registry_capacity) {
             entries_.resize(registry_capacity);
+            owners_.resize(registry_capacity, entt::null);
         }
     }
 
@@ -117,17 +125,25 @@ public:
         const auto idx = entt::to_entity(entity);
         if (idx >= entries_.size()) {
             entries_.resize(idx + 1);
+            owners_.resize(idx + 1, entt::null);
+        }
+        if (owners_[idx] != entity) {
+            entries_[idx] = {};
+            owners_[idx] = entity;
         }
         return entries_[idx];
     }
 
     const PerceptionSnapshot* try_get(entt::entity entity) const {
         const auto idx = entt::to_entity(entity);
-        if (idx >= entries_.size()) return nullptr;
+        if (idx >= entries_.size() || owners_[idx] != entity) return nullptr;
         return &entries_[idx];
     }
 
-    void clear() { entries_.clear(); }
+    void clear() {
+        entries_.clear();
+        owners_.clear();
+    }
 
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
 
@@ -143,6 +159,7 @@ public:
 
 private:
     std::vector<PerceptionSnapshot> entries_{};
+    std::vector<entt::entity> owners_{};
 };
 
 class DecisionBuffer {
@@ -150,6 +167,7 @@ public:
     void prepare(std::size_t registry_capacity) {
         if (entries_.size() < registry_capacity) {
             entries_.resize(registry_capacity);
+            owners_.resize(registry_capacity, entt::null);
         }
     }
 
@@ -157,19 +175,24 @@ public:
         const auto idx = entt::to_entity(entity);
         if (idx >= entries_.size()) {
             entries_.resize(idx + 1);
+            owners_.resize(idx + 1, entt::null);
+        }
+        if (owners_[idx] != entity) {
+            entries_[idx] = {};
+            owners_[idx] = entity;
         }
         return entries_[idx];
     }
 
     const DecisionSnapshot* try_get(entt::entity entity) const {
         const auto idx = entt::to_entity(entity);
-        if (idx >= entries_.size()) return nullptr;
+        if (idx >= entries_.size() || owners_[idx] != entity) return nullptr;
         return &entries_[idx];
     }
 
     DecisionSnapshot* try_get_mut(entt::entity entity) {
         const auto idx = entt::to_entity(entity);
-        if (idx >= entries_.size()) return nullptr;
+        if (idx >= entries_.size() || owners_[idx] != entity) return nullptr;
         return &entries_[idx];
     }
 
@@ -192,17 +215,36 @@ public:
         }
     }
 
-    void clear() { entries_.clear(); }
+    void clear() {
+        entries_.clear();
+        owners_.clear();
+    }
 
     [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
 
 private:
     std::vector<DecisionSnapshot> entries_{};
+    std::vector<entt::entity> owners_{};
 };
 
 struct RuntimeAiState {
     PerceptionCache perception{};
     DecisionBuffer decisions{};
+    // Frame-local feeding buffers. They are deliberately value-only so worker
+    // proposal generation never retains pointers into mutable ECS storage.
+    std::vector<FoodRecord> feeding_foods{};
+    std::vector<ConsumerRecord> feeding_consumers{};
+    std::vector<FeedingProposal> feeding_proposals{};
+    std::vector<FeedingContact> feeding_contacts{};
+    std::vector<FeedingOutcome> feeding_outcomes{};
+
+    void clear_feeding_buffers() {
+        feeding_foods.clear();
+        feeding_consumers.clear();
+        feeding_proposals.clear();
+        feeding_contacts.clear();
+        feeding_outcomes.clear();
+    }
 };
 
 }  // namespace evolution::sim
