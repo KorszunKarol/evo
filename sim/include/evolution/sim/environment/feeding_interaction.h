@@ -62,6 +62,7 @@ struct FeedingOutcome {
     EntityStableId consumer{0};
     EntityStableId resource{0};
     float amount_harvested{0.0F};
+    float net_gain{0.0F};
     float nitrogen_harvested{0.0F};
     float handling_cost{0.0F};
     float toxin_damage{0.0F};

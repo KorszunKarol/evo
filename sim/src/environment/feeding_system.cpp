@@ -1128,6 +1128,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 .consumer = proposal.consumer,
                 .resource = proposal.resource,
                 .amount_harvested = amount,
+                .net_gain = std::max(0.0F, amount - proposal.handling_cost),
                 .nitrogen_harvested = nitrogen,
                 .handling_cost = proposal.handling_cost,
                 .toxin_damage = proposal.toxin_damage,
@@ -1194,7 +1195,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                     }
                     auto* metabolism = registry.try_get<MetabolismComponent>(consumer_it->second);
                     if (metabolism != nullptr) {
-                        metabolism->energy += outcome.amount_harvested;
+                        metabolism->energy += outcome.net_gain;
                     }
                     const auto resource_it = food_by_stable_id.find(outcome.resource);
                     if (resource_it != food_by_stable_id.end()) {
@@ -1212,14 +1213,14 @@ void FeedingSystem::tick(SimulationContext& context) {
                         ledger->feeding_events += 1;
                     }
                     if (auto* signature = registry.try_get<EcologySignatureComponent>(consumer_it->second)) {
-                        signature->grass_energy += outcome.amount_harvested;
+                        signature->grass_energy += outcome.net_gain;
                         ++signature->feeding_events;
                     }
                     if (auto* memory = registry.try_get<MemoryComponent>(consumer_it->second)) {
                         memory->ticks_since_feed = 0;
                     }
                     if (stats != nullptr) {
-                        stats->energy_transferred_last_tick += outcome.amount_harvested;
+                        stats->energy_transferred_last_tick += outcome.net_gain;
                     }
                 }
             }
