@@ -1224,6 +1224,14 @@ void FeedingSystem::tick(SimulationContext& context) {
                     }
                     if (auto* memory = registry.try_get<MemoryComponent>(consumer_it->second)) {
                         memory->ticks_since_feed = 0;
+                        const auto resource_it = food_by_stable_id.find(outcome.resource);
+                        if (resource_it != food_by_stable_id.end()) {
+                            const auto resource_entity = feeding_frame->feeding_foods[resource_it->second].entity;
+                            if (const auto* resource_transform = registry.try_get<TransformComponent>(resource_entity)) {
+                                memory->last_feed_bearing = ComputeRelativeBearing(
+                                    registry, consumer_it->second, resource_transform->position);
+                            }
+                        }
                     }
                     if (stats != nullptr) {
                         stats->energy_transferred_last_tick += outcome.net_gain;
