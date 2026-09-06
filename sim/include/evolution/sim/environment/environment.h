@@ -131,9 +131,14 @@ struct SoilConfig {
     double cell_size{2.0};         ///< World size per cell (meters).
     float max_nutrient{10.0F};     ///< Upper bound for stored nutrients per cell.
     float diffusion_rate{0.5F};    ///< Diffusion coefficient (units per second).
-    float regeneration_rate{0.05F};///< Baseline nutrient regeneration per second.
+    float regeneration_rate{0.05F};///< Fractional restoration toward baseline (1/s).
     float baseline_nutrient{4.0F}; ///< Floor value maintained by regeneration.
 };
+
+inline constexpr std::array<float, 4> kSoilBiomeRegenerationMultipliers{
+    1.20F, 1.60F, 2.00F, 0.80F};
+inline constexpr std::array<float, 4> kSoilBiomeBaselineMultipliers{
+    1.00F, 1.25F, 1.50F, 0.75F};
 
 // Forward declaration
 class BiomeMap;
@@ -295,6 +300,7 @@ public:
                             double radius,
                             Func&& func) const;
 
+
     struct CellKey {
         int ix{0};
         int iz{0};
@@ -331,6 +337,10 @@ struct FeedingStatistics {
     std::array<double, 8> resource_toxin_damage_last_tick{};
     std::array<double, 8> resource_competition_pressure_sum_last_tick{};
     std::array<std::uint32_t, 8> resource_feeding_events_last_tick{};
+    std::uint64_t proposals_last_tick{0};
+    std::uint64_t outcomes_last_tick{0};
+    double proposal_energy_last_tick{0.0};
+    double outcome_energy_last_tick{0.0};
 };
 
 /**
@@ -362,6 +372,7 @@ struct PlantSpeciesTraits {
  */
 struct PlantSpecies {
     std::uint8_t id{0};                    ///< Unique species ID.
+    EcologyResourceBucket resource_bucket{EcologyResourceBucket::Grass};
     double growth_rate{2.0};               ///< Energy/sec from soil.
     double max_energy{20.0};                ///< Maximum energy capacity.
     double radius{0.6};                     ///< Edible/contact radius (m).
@@ -392,7 +403,7 @@ public:
     /**
      * @brief Returns species definition by ID.
      *
-     * @param id std::uint8_t Species ID (0-4).
+     * @param id std::uint8_t Species ID (0-7).
      * @return const PlantSpecies& Species definition.
      * @warning Returns default species if ID is invalid.
      */
@@ -404,7 +415,7 @@ public:
     [[nodiscard]] std::size_t count() const noexcept { return species_.size(); }
 
 private:
-    std::array<PlantSpecies, 8> species_{};
+    std::array<PlantSpecies, kMaxPlantSpecies> species_{};
 };
 
 /**
