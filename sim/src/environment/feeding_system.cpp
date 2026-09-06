@@ -1110,10 +1110,13 @@ void FeedingSystem::tick(SimulationContext& context) {
                     .success = false});
                 continue;
             }
-            const auto food_index = proposal.food_record_index < feeding_frame->feeding_foods.size()
-                ? static_cast<std::size_t>(proposal.food_record_index)
-                : (food_by_stable_id.find(proposal.resource) != food_by_stable_id.end()
-                    ? food_by_stable_id.find(proposal.resource)->second : feeding_frame->feeding_foods.size());
+            std::size_t food_index = feeding_frame->feeding_foods.size();
+            if (proposal.food_record_index < feeding_frame->feeding_foods.size()) {
+                food_index = static_cast<std::size_t>(proposal.food_record_index);
+            } else if (const auto food_it = food_by_stable_id.find(proposal.resource);
+                       food_it != food_by_stable_id.end()) {
+                food_index = food_it->second;
+            }
             if (food_index >= feeding_frame->feeding_foods.size()) continue;
             const float amount = std::min(proposal.requested_amount,
                                           std::max(0.0F, remaining_energy[food_index]));
