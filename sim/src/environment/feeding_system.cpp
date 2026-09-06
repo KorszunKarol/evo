@@ -1148,6 +1148,36 @@ void FeedingSystem::tick(SimulationContext& context) {
                     }
                 }
             }
+            // Legacy-energy probabilistic interactions can commit directly from
+            // the resolved value records; V2 retains the compatibility resolver
+            // until gut-capacity semantics are migrated.
+            if (!v2_active) {
+                for (const auto& outcome : feeding_frame->feeding_outcomes) {
+                    if (!outcome.success || outcome.amount_harvested <= 0.0F) {
+                        continue;
+                    }
+                    const auto consumer_it = consumers.find(outcome.consumer);
+                    if (consumer_it == consumers.end() || !registry.valid(consumer_it->second)) {
+                        continue;
+                    }
+                    auto* metabolism = registry.try_get<MetabolismComponent>(consumer_it->second);
+                    if (metabolism != nullptr) {
+                        metabolism->energy += outcome.amount_harvested;
+                    }
+                    const auto resource_it = food_by_stable_id.find(outcome.resource);
+                    if (resource_it != food_by_stable_id.end()) {
+                        auto* plant = registry.try_get<PlantComponent>(
+                            feeding_frame->feeding_foods[resource_it->second].entity);
+                        if (plant != nullptr) {
+                            plant->energy = std::max(0.0, plant->energy - outcome.amount_harvested);
+                            plant->nitrogen = std::max(0.0,
+                                plant->nitrogen - static_cast<double>(outcome.nitrogen_harvested));
+                        }
+                    }
+                    auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(consumer_it->second);
+                    record_successful_feed(experience, context.tick_count());
+                }
+            }
         }
     }
     if (herbivore_claims.size() > 1U) {
@@ -1160,6 +1190,9 @@ void FeedingSystem::tick(SimulationContext& context) {
     }
     const auto* species_registry = world.plant_species_registry();
     for (const HerbivoreFeedingClaim& queued_claim : herbivore_claims) {
+        if (tuning_.mode == FeedingMode::ProbabilisticInteraction && !v2_active) {
+            continue;
+        }
         if (!registry.valid(queued_claim.claim.source) || !registry.valid(queued_claim.claim.target)) {
             continue;
         }
