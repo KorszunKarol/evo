@@ -1208,6 +1208,19 @@ void FeedingSystem::tick(SimulationContext& context) {
                     }
                     auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(consumer_it->second);
                     record_successful_feed(experience, context.tick_count());
+                    if (auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(consumer_it->second)) {
+                        ledger->feeding_events += 1;
+                    }
+                    if (auto* signature = registry.try_get<EcologySignatureComponent>(consumer_it->second)) {
+                        signature->grass_energy += outcome.amount_harvested;
+                        ++signature->feeding_events;
+                    }
+                    if (auto* memory = registry.try_get<MemoryComponent>(consumer_it->second)) {
+                        memory->ticks_since_feed = 0;
+                    }
+                    if (stats != nullptr) {
+                        stats->energy_transferred_last_tick += outcome.amount_harvested;
+                    }
                 }
             }
         }
