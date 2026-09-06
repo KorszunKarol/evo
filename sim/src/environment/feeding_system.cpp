@@ -239,7 +239,7 @@ void sort_candidates_deterministic(std::vector<PlantFeedCandidate>& candidates) 
     if (candidates.size() < 2U) {
         return;
     }
-    std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
         if (std::abs(a.distance_sq - b.distance_sq) > 1e-9) {
             return a.distance_sq < b.distance_sq;
         }
