@@ -1039,6 +1039,32 @@ void FeedingSystem::tick(SimulationContext& context) {
                 stats->outcome_energy_last_tick += outcome.amount_harvested;
             }
         }
+        if (tuning_.mode == FeedingMode::ProbabilisticInteraction) {
+            std::unordered_map<EntityStableId, entt::entity> consumers;
+            consumers.reserve(feeding_frame->feeding_consumers.size());
+            for (const auto& consumer : feeding_frame->feeding_consumers) {
+                consumers.emplace(consumer.stable_id, consumer.entity);
+            }
+            for (const auto& outcome : feeding_frame->feeding_outcomes) {
+                if (outcome.success) {
+                    continue;
+                }
+                const auto it = consumers.find(outcome.consumer);
+                if (it == consumers.end() || !registry.valid(it->second)) {
+                    continue;
+                }
+                const auto entity = it->second;
+                if (auto* metabolism = registry.try_get<MetabolismComponent>(entity)) {
+                    metabolism->energy = std::max(0.0, metabolism->energy - outcome.handling_cost);
+                }
+                if (auto* health = registry.try_get<HealthComponent>(entity)) {
+                    health->health = std::max(0.0, health->health - outcome.toxin_damage - outcome.thorn_damage);
+                }
+                auto& foraging = registry.get_or_emplace<ForagingState>(entity);
+                ++foraging.failed_attempts;
+                foraging.time_since_success += static_cast<float>(dt);
+            }
+        }
     }
     if (herbivore_claims.size() > 1U) {
     std::stable_sort(herbivore_claims.begin(), herbivore_claims.end(), [](const auto& a, const auto& b) {
