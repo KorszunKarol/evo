@@ -71,21 +71,28 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
             ai->feeding_consumers.reserve(creature_table->size());
             ai->feeding_proposals.reserve(creature_table->size() * 2U);
             ai->feeding_outcomes.reserve(creature_table->size() * 2U);
-            for (std::size_t i = 0; i < creature_table->size(); ++i) {
+            ai->feeding_consumers.resize(creature_table->size());
+            auto fill_consumer = [&](std::size_t i) {
                 const auto entity = creature_table->entity[i];
                 const auto* intent = registry.try_get<FeedingIntent>(entity);
                 if (intent == nullptr) {
-                    continue;
+                    ai->feeding_consumers[i] = ConsumerRecord{.entity = entt::null};
+                    return;
                 }
                 const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
-                ai->feeding_consumers.push_back(ConsumerRecord{
+                ai->feeding_consumers[i] = ConsumerRecord{
                     .stable_id = creature_table->stable_id[i],
                     .entity = entity,
                     .position = Vec3{creature_table->pos_x[i], creature_table->pos_y[i], creature_table->pos_z[i]},
                     .reach = static_cast<float>(intent->reach),
                     .capacity = metabolism != nullptr ? static_cast<float>(metabolism->max_energy - metabolism->energy) : 0.0F,
                     .intent = *intent,
-                });
+                };
+            };
+            if (auto* jobs = context.jobs(); jobs != nullptr && creature_table->size() >= 64U) {
+                jobs->parallel_for(creature_table->size(), 64U, fill_consumer);
+            } else {
+                for (std::size_t i = 0; i < creature_table->size(); ++i) fill_consumer(i);
             }
         }
     }
