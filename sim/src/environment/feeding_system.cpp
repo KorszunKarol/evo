@@ -693,6 +693,25 @@ void FeedingSystem::tick(SimulationContext& context) {
             const auto* source_stable = registry.try_get<EntityStableIdComponent>(entity);
             const EntityStableId source_id =
                 source_stable != nullptr ? source_stable->id : static_cast<EntityStableId>(entt::to_integral(entity));
+            if (tuning_.mode == FeedingMode::ProbabilisticInteraction && plant_candidates.size() > 1U) {
+                const double temperature = 0.25 + std::clamp(intent.exploration, 0.0, 1.0) * 2.0;
+                double total_weight = 0.0;
+                for (const auto& candidate : plant_candidates) {
+                    total_weight += std::exp(-candidate.distance_sq / std::max(1e-6, temperature));
+                }
+                double cursor = deterministic_attempt_roll(source_id, context.tick_count(),
+                                                             context.tick_count(), 0) * total_weight;
+                std::size_t selected = 0;
+                for (; selected + 1U < plant_candidates.size(); ++selected) {
+                    cursor -= std::exp(-plant_candidates[selected].distance_sq /
+                                       std::max(1e-6, temperature));
+                    if (cursor <= 0.0) break;
+                }
+                if (selected != 0U) {
+                    std::rotate(plant_candidates.begin(), plant_candidates.begin() + selected,
+                                plant_candidates.begin() + selected + 1U);
+                }
+            }
             auto* foraging_state = tuning_.mode == FeedingMode::ProbabilisticInteraction
                 ? registry.try_get<ForagingState>(entity) : nullptr;
             if (foraging_state != nullptr) {
