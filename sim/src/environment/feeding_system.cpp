@@ -1241,6 +1241,16 @@ void FeedingSystem::tick(SimulationContext& context) {
                     if (stats != nullptr) {
                         stats->energy_transferred_last_tick += outcome.net_gain;
                     }
+                    if (telemetry != nullptr) {
+                        FeedingEventData event;
+                        event.actor_id = static_cast<std::uint32_t>(outcome.consumer);
+                        event.target_id = static_cast<std::uint32_t>(outcome.resource);
+                        event.energy_transferred = outcome.net_gain;
+                        event.toxin_damage = outcome.toxin_damage;
+                        event.thorn_damage = outcome.thorn_damage;
+                        event.is_carnivore = false;
+                        telemetry->emit_feeding(context.simulation_time(), event);
+                    }
                 }
             }
         }
