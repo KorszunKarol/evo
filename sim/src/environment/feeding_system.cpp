@@ -651,6 +651,19 @@ void FeedingSystem::tick(SimulationContext& context) {
                     }
                     ++plant_candidates_in_reach;
                     if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction) {
+                        double alignment = 1.0;
+                        if (kinematics != nullptr && relative_speed > 1e-4F) {
+                            const auto* plant_transform = registry.try_get<TransformComponent>(plant_entity);
+                            if (plant_transform != nullptr) {
+                                const double dx = plant_transform->position.x - transform.position.x;
+                                const double dz = plant_transform->position.z - transform.position.z;
+                                const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
+                                alignment = std::clamp(
+                                    (kinematics->linear_velocity.x * dx + kinematics->linear_velocity.z * dz) /
+                                        (static_cast<double>(relative_speed) * distance), -1.0, 1.0);
+                                alignment = 0.5 * (alignment + 1.0);
+                            }
+                        }
                         feeding_frame->feeding_contacts.push_back(FeedingContact{
                             .consumer = registry.all_of<EntityStableIdComponent>(entity)
                                 ? registry.get<EntityStableIdComponent>(entity).id
@@ -659,7 +672,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                             .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
                             .relative_speed = relative_speed,
                             .contact_duration = static_cast<float>(dt),
-                            .alignment = 1.0F});
+                            .alignment = static_cast<float>(alignment)});
                     }
                     plant_candidates.push_back(PlantFeedCandidate{
                         .plant = plant_entity,
@@ -757,9 +770,13 @@ void FeedingSystem::tick(SimulationContext& context) {
                         feeding_traits.toxicity * 0.35 + feeding_traits.hardness * 0.20 +
                             feeding_traits.thorn_damage * 0.10, 0.0, 1.0);
                     const double movement_stability = 1.0 / (1.0 + 0.15 * relative_speed);
+                    const double contact_alignment = feeding_frame != nullptr &&
+                        !feeding_frame->feeding_contacts.empty()
+                        ? feeding_frame->feeding_contacts.back().alignment : 1.0;
                     const double probability = tuning_.mode == FeedingMode::ProbabilisticInteraction
                         ? std::clamp(feeding.access * (1.0 - defense) *
                                          movement_stability *
+                                         contact_alignment *
                                          std::clamp(local_competition_multiplier, 0.0, 1.0), 0.02, 0.98)
                         : 1.0;
                     feeding_frame->feeding_proposals.push_back(FeedingProposal{
