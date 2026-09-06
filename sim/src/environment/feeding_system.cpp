@@ -657,6 +657,22 @@ void FeedingSystem::tick(SimulationContext& context) {
             const auto* source_stable = registry.try_get<EntityStableIdComponent>(entity);
             const EntityStableId source_id =
                 source_stable != nullptr ? source_stable->id : static_cast<EntityStableId>(entt::to_integral(entity));
+            auto* foraging_state = tuning_.mode == FeedingMode::ProbabilisticInteraction
+                ? registry.try_get<ForagingState>(entity) : nullptr;
+            if (foraging_state != nullptr) {
+                foraging_state->target_age_ticks = std::min<std::uint32_t>(
+                    foraging_state->target_age_ticks + 1U, 30U);
+            }
+            if (foraging_state != nullptr && foraging_state->target != 0 &&
+                foraging_state->target_age_ticks < 30U) {
+                std::stable_sort(plant_candidates.begin(), plant_candidates.end(),
+                    [target = foraging_state->target](const PlantFeedCandidate& a,
+                                                       const PlantFeedCandidate& b) {
+                        const bool a_target = a.stable_id == target;
+                        const bool b_target = b.stable_id == target;
+                        return a_target != b_target ? a_target : false;
+                    });
+            }
             double planned_remaining_capacity = remaining_capacity;
             double planned_remaining_transfer = remaining_transfer;
             std::uint32_t attempt_sequence = 0;
@@ -760,6 +776,12 @@ void FeedingSystem::tick(SimulationContext& context) {
                     .local_pressure = local_pressure,
                     .local_competition_multiplier = local_competition_multiplier,
                 });
+                if (foraging_state != nullptr) {
+                    foraging_state->target = candidate.stable_id;
+                    foraging_state->target_age_ticks = 0;
+                    foraging_state->expected_gain = static_cast<float>(feeding.net_gain);
+                    foraging_state->expected_risk = static_cast<float>(feeding.toxin_damage + feeding.thorn_damage);
+                }
                 planned_remaining_transfer -= requested_transfer;
                 planned_remaining_capacity =
                     std::max(0.0, planned_remaining_capacity - planned_capacity_use);
