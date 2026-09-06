@@ -673,6 +673,11 @@ void FeedingSystem::tick(SimulationContext& context) {
                         return a_target != b_target ? a_target : false;
                     });
             }
+            if (foraging_state != nullptr) {
+                if (auto* mutable_intent = registry.try_get<FeedingIntent>(entity)) {
+                    mutable_intent->target_hint = foraging_state->target;
+                }
+            }
             double planned_remaining_capacity = remaining_capacity;
             double planned_remaining_transfer = remaining_transfer;
             std::uint32_t attempt_sequence = 0;
@@ -781,6 +786,9 @@ void FeedingSystem::tick(SimulationContext& context) {
                     foraging_state->target_age_ticks = 0;
                     foraging_state->expected_gain = static_cast<float>(feeding.net_gain);
                     foraging_state->expected_risk = static_cast<float>(feeding.toxin_damage + feeding.thorn_damage);
+                    if (auto* mutable_intent = registry.try_get<FeedingIntent>(entity)) {
+                        mutable_intent->target_hint = candidate.stable_id;
+                    }
                 }
                 planned_remaining_transfer -= requested_transfer;
                 planned_remaining_capacity =
