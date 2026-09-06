@@ -595,8 +595,11 @@ void FeedingSystem::tick(SimulationContext& context) {
             if (ecology_traits == nullptr) {
                 ecology_traits = &default_ecology;
             }
+            const auto* perception = context.perception().try_get(entity);
             const double local_pressure =
-                ComputeLocalNichePressure(registry, creature_index, entity, transform.position, *ecology_traits);
+                (tuning_.mode == FeedingMode::ProbabilisticInteraction && perception != nullptr)
+                    ? std::clamp(perception->local_competition_pressure * 8.0, 0.0, 1000.0)
+                    : ComputeLocalNichePressure(registry, creature_index, entity, transform.position, *ecology_traits);
             const double local_competition_multiplier = competition_multiplier(local_pressure, competition_alpha);
             const double search_radius = intent.reach + 2.0;
             const auto* kinematics = registry.try_get<KinematicsComponent>(entity);
