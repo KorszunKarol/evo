@@ -30,13 +30,25 @@ constexpr std::size_t kThreatFeatureCount = 1;
 constexpr std::size_t kPursuitFeatureCount = 2;
 constexpr std::size_t kVisionRayFeatureSlots = 16 * 3;
 constexpr std::size_t kAggregateFeatureCount = 24;
-constexpr std::size_t kMemoryFeatureCount = 18;
+constexpr std::size_t kEnvironmentalMemoryFeatureCount = 15;
+constexpr std::size_t kPersonalHistoryFeatureCount = 3;
+constexpr std::size_t kMemoryFeatureCount =
+    kEnvironmentalMemoryFeatureCount + kPersonalHistoryFeatureCount;
 constexpr std::size_t kPatchMemoryFeatureCount = 8;
 constexpr std::size_t kPatchEcologyFeatureCount = 10;
 constexpr std::size_t kEcoInformationalFeatureCount = 10;
 constexpr std::size_t kWaterEcologyFeatureCount = 15;
 constexpr std::size_t kPatchFoodGradientFeatureCount = 2;
-constexpr double kPatchFoodGradientSearchRadiusScale = 3.0;
+constexpr std::size_t kMateNavigationFeatureCount = 2;
+constexpr std::size_t kDistantFoodFeatureCount = 2;
+constexpr std::size_t kLocomotionFeedbackFeatureCount = 2;
+// Mild hunger floor for conversion-safe eat reflexes. These paths only set eat=true when
+// food is actually reachable, so they are not "if hungry then eat" overrides; the floor
+// prevents fully satiated grazing while preserving useful opportunistic feeding. Telemetry
+// treats this helper/reflex path separately from raw brain eat intent because all-sample
+// final eat is confounded by food opportunity (well-fed creatures are often near food).
+constexpr double kForagingReflexHungerFloor = 0.28;
+constexpr double kOverrideForceEatHungerFloor = 0.28;
 
 [[nodiscard]] double SafeDivide(double numerator, double denominator, double default_value) noexcept {
     if (std::abs(denominator) < 1e-9) {
@@ -451,17 +463,28 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         const double thirst_signal = 1.0 - hydration_frac;
         const double speed_norm = SpeedMagnitudeNormalized(kinematics);
         const auto* health = registry.try_get<HealthComponent>(entity);
-        const auto* reproduction = registry.try_get<ReproductionComponent>(entity);
+        const auto* reproduction_readiness_snapshot =
+            registry.try_get<ReproductionReadinessComponent>(entity);
         const double health_frac =
             health != nullptr
                 ? std::clamp(SafeDivide(health->health, std::max(1e-6, health->max_health), 1.0), 0.0, 1.0)
                 : 1.0;
-        const double reproduction_readiness =
-            reproduction != nullptr
-                ? std::clamp(SafeDivide(metabolism.energy, std::max(1e-6, reproduction->energy_threshold), 0.0),
-                             0.0,
-                             1.0)
-                : 0.0;
+        double reproduction_readiness = 0.0;
+        if (reproduction_readiness_snapshot != nullptr &&
+            reproduction_readiness_snapshot->lifecycle_allowed &&
+            reproduction_readiness_snapshot->density_allowed &&
+            reproduction_readiness_snapshot->timer_ready &&
+            reproduction_readiness_snapshot->feeding_ready) {
+            reproduction_readiness = reproduction_readiness_snapshot->ready
+                                         ? 1.0
+                                         : std::clamp(
+                                               SafeDivide(
+                                                   reproduction_readiness_snapshot->available_energy,
+                                                   reproduction_readiness_snapshot->required_energy,
+                                                   reproduction_readiness_snapshot->energy_ready ? 1.0 : 0.0),
+                                               0.0,
+                                               1.0);
+        }
         const double fatigue_norm = std::clamp(speed_norm * (0.35 + hunger_signal), 0.0, 1.0);
         const double homeostatic_deviation =
             std::clamp(0.45 * std::abs(0.70 - energy_frac) +
@@ -513,7 +536,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
-        const std::size_t required_sensor_count = kCoreProprioFeatureCount +
+        const std::size_t current_sensor_count = kCoreProprioFeatureCount +
                                                   kContactFeatureCount +
                                                   kThreatFeatureCount +
                                                   kPursuitFeatureCount +
@@ -524,7 +547,14 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                                                   kPatchEcologyFeatureCount +
                                                   kEcoInformationalFeatureCount +
                                                   kWaterEcologyFeatureCount +
-                                                  kPatchFoodGradientFeatureCount;
+                                                  kPatchFoodGradientFeatureCount +
+                                                  kMateNavigationFeatureCount +
+                                                  kDistantFoodFeatureCount +
+                                                  kLocomotionFeedbackFeatureCount;
+        const std::size_t required_sensor_count =
+            brain.input_count >= current_sensor_count
+                ? current_sensor_count
+                : (brain.input_count >= 154U ? 154U : 150U);
         const std::size_t sensor_count = std::max<std::size_t>(static_cast<std::size_t>(brain.input_count),
                                                                 required_sensor_count);
         input_buffer_.assign(sensor_count, 0.0);
@@ -545,6 +575,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(soil_factor);
         write_feature(density);
         write_feature(on_ground ? 1.0 : 0.0);
+        const auto* locomotion_state = registry.try_get<LocomotionStateComponent>(entity);
 
         write_feature(contact_count_norm);
         write_feature(std::clamp(contact_normal.x, -1.0, 1.0));
@@ -556,7 +587,11 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(pursuit_distance_norm);
         write_feature(pursuit_bearing);
 
-        const bool expose_foraging_inputs = foraging_scaffold_ != ForagingScaffoldMode::Off;
+        const auto* tuning = world.evolution_tuning();
+        const auto* diet = registry.try_get<DietComponent>(entity);
+        const bool plant_is_food = diet != nullptr && diet->type == DietType::Herbivore;
+        const bool expose_foraging_inputs =
+            plant_is_food && (tuning == nullptr || tuning->enable_food_payoff_sensors);
         if (perception_is_usable) {
             const std::size_t active_rays =
                 std::min<std::size_t>(static_cast<std::size_t>(perception_snap->active_ray_count), 16U);
@@ -620,7 +655,27 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 write_feature(0.0);
             }
             for (std::size_t i = 0; i < kAggregateFeatureCount; ++i) write_feature(0.0);
-            for (std::size_t i = 0; i < kMemoryFeatureCount; ++i) write_feature(0.0);
+            for (std::size_t i = 0; i < kEnvironmentalMemoryFeatureCount; ++i) {
+                write_feature(0.0);
+            }
+        }
+
+        // Personal feed/threat history completes the declared 18-feature memory block.
+        // Keep it here so every subsequent genome input index is independent of whether
+        // the current visual snapshot is usable.
+        if (memory != nullptr) {
+            write_feature(memory->last_feed_bearing);
+            constexpr std::uint32_t kMaxTicks = 1000;
+            write_feature(std::clamp(
+                static_cast<double>(std::min(memory->ticks_since_feed, kMaxTicks)) /
+                    static_cast<double>(kMaxTicks),
+                0.0,
+                1.0));
+            write_feature(memory->last_threat_bearing);
+        } else {
+            for (std::size_t i = 0; i < kPersonalHistoryFeatureCount; ++i) {
+                write_feature(0.0);
+            }
         }
 
         const auto* heading = registry.try_get<HeadingComponent>(entity);
@@ -635,11 +690,9 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             write_feature(feature);
         }
 
-        PatchForageSignal patch_signal{};
         PatchFoodGradientSignal patch_food_gradient{};
         PatchGrowthFactors local_patch_sample{};
         EcoPatchId local_patch_id = kInvalidEcoPatchId;
-        const auto* tuning = world.evolution_tuning();
         const bool patch_sensors_enabled = tuning == nullptr || tuning->enable_patch_sensors;
         const bool patch_food_gradient_enabled =
             patch_sensors_enabled && (tuning == nullptr || tuning->enable_patch_food_gradient_sensors);
@@ -647,20 +700,36 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             (world.eco_patch_grid() != nullptr && world.eco_patch_grid()->enabled())) {
             const auto* patch_grid = world.eco_patch_grid();
             local_patch_id = patch_grid->patch_at(transform.position);
-            local_patch_sample = patch_grid->sample(local_patch_id, 0);
-            patch_signal = patch_grid->best_patch_near(transform.position,
-                                                       std::max(8.0, world.forage_radius() * 3.0),
-                                                       0);
-            if (patch_food_gradient_enabled) {
-                patch_food_gradient = patch_grid->food_gradient_near(transform.position,
-                                                                     std::max(8.0,
-                                                                              world.forage_radius() *
-                                                                                  kPatchFoodGradientSearchRadiusScale),
-                                                                     0);
-            }
+            constexpr auto kAllPlantGuilds =
+                std::numeric_limits<std::uint8_t>::max();
+            local_patch_sample = patch_grid->sample(local_patch_id, kAllPlantGuilds);
+        }
+        if (patch_food_gradient_enabled && perception_is_usable &&
+            perception_snap->distant_food_dist_norm < 1.0 &&
+            heading != nullptr) {
+            patch_food_gradient.target_patch_id = local_patch_id;
+            patch_food_gradient.direction = HeadingRelativeDirection(
+                heading->forward, perception_snap->distant_food_bearing_rel);
+            patch_food_gradient.strength =
+                1.0 - perception_snap->distant_food_dist_norm;
+            patch_food_gradient.distance_norm =
+                perception_snap->distant_food_dist_norm;
+            patch_food_gradient.local_opportunity = std::clamp(
+                local_patch_sample.total_biomass / 80.0, 0.0, 1.0);
+            patch_food_gradient.target_opportunity = std::clamp(
+                patch_food_gradient.local_opportunity +
+                    patch_food_gradient.strength,
+                0.0,
+                1.0);
+            patch_food_gradient.improvement =
+                patch_food_gradient.target_opportunity -
+                patch_food_gradient.local_opportunity;
         }
         const double patch_bearing =
-            heading != nullptr ? WorldToHeadingBearing(heading->forward, patch_signal.direction) : 0.0;
+            heading != nullptr
+                ? WorldToHeadingBearing(heading->forward,
+                                        patch_food_gradient.direction)
+                : 0.0;
         const double patch_food_gradient_bearing =
             heading != nullptr ? WorldToHeadingBearing(heading->forward, patch_food_gradient.direction) : 0.0;
         double patch_food_gradient_forward = 0.0;
@@ -698,10 +767,10 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(local_patch_danger);
         write_feature(local_patch_moisture);
         write_feature(local_patch_stage);
-        write_feature(patch_signal.recovery_score);
+        write_feature(patch_food_gradient.target_opportunity);
         write_feature(patch_bearing);
-        write_feature(patch_signal.distance_norm);
-        write_feature(std::clamp(patch_signal.score / 3.0, -1.0, 1.0));
+        write_feature(patch_food_gradient.distance_norm);
+        write_feature(patch_food_gradient.strength);
 
         const double safe_heading_count =
             perception_is_usable
@@ -805,19 +874,38 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
 
         write_feature(patch_food_gradient_forward);
         write_feature(patch_food_gradient_lateral);
-
-        // Memory features (last feed bearing, time since feed, last threat bearing)
-        if (memory != nullptr) {
-            write_feature(memory->last_feed_bearing);
-            constexpr std::uint32_t kMaxTicks = 1000;
-            write_feature(std::clamp(static_cast<double>(std::min(memory->ticks_since_feed, kMaxTicks)) /
-                                         static_cast<double>(kMaxTicks),
-                                     0.0,
-                                     1.0));
-            write_feature(memory->last_threat_bearing);
-        } else {
-            for (int i = 0; i < 3; ++i) write_feature(0.0);
-        }
+        const double ready_mate_distance =
+            perception_is_usable ? perception_snap->nearest_ready_mate_dist_norm : 1.0;
+        const double ready_mate_bearing =
+            perception_is_usable ? perception_snap->nearest_ready_mate_bearing_rel : 0.0;
+        const double ready_mate_approach =
+            ready_mate_distance < 1.0
+                ? reproduction_readiness *
+                      std::sqrt(std::clamp(ready_mate_distance, 0.0, 1.0))
+                : 0.0;
+        write_feature(ready_mate_approach * std::cos(ready_mate_bearing * kPi));
+        write_feature(ready_mate_approach * std::sin(ready_mate_bearing * kPi));
+        const double distant_food_distance =
+            perception_is_usable ? perception_snap->distant_food_dist_norm : 1.0;
+        const double distant_food_bearing =
+            perception_is_usable ? perception_snap->distant_food_bearing_rel : 0.0;
+        const double distant_food_approach =
+            distant_food_distance < 1.0
+                ? hunger_signal *
+                      std::sqrt(1.0 -
+                                std::clamp(distant_food_distance, 0.0, 1.0))
+                : 0.0;
+        write_feature(distant_food_approach * std::cos(distant_food_bearing * kPi));
+        write_feature(distant_food_approach * std::sin(distant_food_bearing * kPi));
+        // Locomotion feedback is appended after the legacy distant-food tail.
+        const double stuck_signal = locomotion_state == nullptr
+                                         ? 0.0
+                                         : std::clamp(locomotion_state->stuck_time_s / 2.0, 0.0, 1.0);
+        const double path_efficiency = locomotion_state == nullptr
+                                           ? 0.0
+                                           : std::clamp(locomotion_state->path_efficiency_accum, 0.0, 1.0);
+        write_feature(stuck_signal);
+        write_feature(path_efficiency);
 
         const std::size_t output_count = static_cast<std::size_t>(brain.output_count);
         auto outputs = ensure_output_buffer(output_count);
@@ -876,6 +964,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         }
 
         module_buffer_.assign(output_count, 0.0);
+        module_weight_buffer_.assign(output_count, 0.0);
 
         bool used_genome_recurrent_core = false;
         if (modules_fb != nullptr && modules_fb->size() > 0) {
@@ -943,7 +1032,14 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                     const double adjusted = (module_buffer_[out] + plasticity_adjust.first) *
                                             plasticity_adjust.second;
                     outputs[out] += gate_value * adjusted;
+                    module_weight_buffer_[out] += gate_value;
                 }
+            }
+            // Gates select and blend behavioral experts; the number of active modules must
+            // not be an implicit actuator-gain trait. Preserve attenuation when total gate
+            // weight is below one, and otherwise form a bounded weighted mixture.
+            for (std::size_t out = 0; out < outputs.size(); ++out) {
+                outputs[out] /= std::max(1.0, module_weight_buffer_[out]);
             }
         } else {
             switch (brain.kind) {
@@ -1030,6 +1126,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         }
         raw_eat = eat;
         raw_attack = attack;
+        ActionSource eat_source = ActionSource::Brain;
+        ActionSource move_source = ActionSource::Brain;
 
         double forage_option = outputs.size() > 5 ? Sigmoid(SafeFinite(outputs[5])) : 0.0;
         double leave_option = outputs.size() > 6 ? Sigmoid(SafeFinite(outputs[6])) : 0.0;
@@ -1116,9 +1214,19 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
+        const auto positive_option_drive = [](double probability) noexcept {
+            // Option outputs are sigmoid probabilities for telemetry and persistence.
+            // Actuation is centered at the neutral 0.5 value so a zero-output
+            // controller can suppress every macro action.
+            return std::clamp(2.0 * probability - 1.0, 0.0, 1.0);
+        };
+        const double travel_drive = positive_option_drive(travel_option);
+        const double leave_drive = positive_option_drive(leave_option);
+        const double explore_drive = positive_option_drive(explore_option);
+
         if (heading != nullptr) {
             if (patch_summary.best_patch_id != PlantComponent::kNoPatch && hunger_signal > 0.12) {
-                const double travel_strength = 0.22 * travel_option * hunger_signal *
+                const double travel_strength = 0.22 * travel_drive * hunger_signal *
                                                (1.0 - 0.65 * patch_summary.best_distance_norm);
                 impulse_x = std::clamp(impulse_x + patch_summary.best_dir.x * travel_strength,
                                        -kImpulseClamp,
@@ -1126,42 +1234,57 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 impulse_z = std::clamp(impulse_z + patch_summary.best_dir.z * travel_strength,
                                        -kImpulseClamp,
                                        kImpulseClamp);
+                if (travel_strength > 1e-9) {
+                    move_source = ActionSource::MotorBlend;
+                }
             }
             if (patch_memory != nullptr &&
                 patch_memory->current_patch_id != PlantComponent::kNoPatch &&
                 (patch_summary.features[5] > 0.18 || patch_summary.features[4] < 0.08)) {
                 const double leave_strength =
-                    0.20 * leave_option * std::max(hunger_signal, patch_summary.features[5]);
+                    0.20 * leave_drive * std::max(hunger_signal, patch_summary.features[5]);
                 impulse_x = std::clamp(impulse_x - patch_summary.current_dir.x * leave_strength,
                                        -kImpulseClamp,
                                        kImpulseClamp);
                 impulse_z = std::clamp(impulse_z - patch_summary.current_dir.z * leave_strength,
                                        -kImpulseClamp,
                                        kImpulseClamp);
+                if (leave_strength > 1e-9) {
+                    move_source = ActionSource::MotorBlend;
+                }
             }
-            if (explore_option > 0.55) {
+            if (explore_drive > 0.10) {
                 const double phase = static_cast<double>(
                     (static_cast<std::uint32_t>(entity) * 747796405U +
                      context.tick_count() * 2891336453U) & 0xFFFFU) *
                                      (2.0 * M_PI / 65536.0);
                 const double lateral = std::sin(phase);
                 const Vec3 right{heading->forward.z, 0.0, -heading->forward.x};
-                const double explore_strength = 0.10 * explore_option * (0.35 + hunger_signal);
+                const double explore_strength = 0.10 * explore_drive * (0.35 + hunger_signal);
                 impulse_x = std::clamp(impulse_x + right.x * lateral * explore_strength,
                                        -kImpulseClamp,
                                        kImpulseClamp);
                 impulse_z = std::clamp(impulse_z + right.z * lateral * explore_strength,
                                        -kImpulseClamp,
                                        kImpulseClamp);
+                if (explore_strength > 1e-9) {
+                    move_source = ActionSource::MotorBlend;
+                }
             }
-            if (forage_option > 0.55 && hunger_signal > 0.12 && perception_is_usable &&
+            if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
+                foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
+                forage_option > 0.55 && hunger_signal > kForagingReflexHungerFloor && perception_is_usable &&
                 (perception_snap->reachable_food_confidence > 0.05 ||
                  perception_snap->nearest_plant_dist_norm < 0.20)) {
+                if (!raw_eat) {
+                    eat_source = ActionSource::ForagingReflex;
+                }
                 eat = true;
             }
             if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
                 foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
-                patch_signal.patch_id != kInvalidEcoPatchId && hunger_signal > 0.10) {
+                patch_food_gradient.target_patch_id != kInvalidEcoPatchId &&
+                hunger_signal > 0.10) {
                 const auto* strategy = registry.try_get<PatchStrategyTraitsComponent>(entity);
                 const double recovery_sense =
                     strategy != nullptr ? std::clamp(strategy->recovery_gradient_sensitivity, 0.10, 2.25) : 1.0;
@@ -1171,24 +1294,32 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                     strategy != nullptr ? std::clamp(strategy->corpse_bloom_attraction, 0.10, 2.25) : 1.0;
                 const double patch_drive = std::clamp(
                     hunger_signal *
-                        (0.12 * recovery_sense * patch_signal.recovery_score +
+                        (0.12 * recovery_sense *
+                             patch_food_gradient.target_opportunity +
                          0.06 * corpse_pull * local_patch_corpse -
                          0.10 * danger_avoid * local_patch_danger) *
-                        (1.0 - 0.70 * patch_signal.distance_norm),
+                        patch_food_gradient.strength,
                     -0.18,
                     0.18);
-                impulse_x = std::clamp(impulse_x + patch_signal.direction.x * patch_drive,
+                impulse_x = std::clamp(impulse_x +
+                                           patch_food_gradient.direction.x *
+                                               patch_drive,
                                        -kImpulseClamp,
                                        kImpulseClamp);
-                impulse_z = std::clamp(impulse_z + patch_signal.direction.z * patch_drive,
+                impulse_z = std::clamp(impulse_z +
+                                           patch_food_gradient.direction.z *
+                                               patch_drive,
                                        -kImpulseClamp,
                                        kImpulseClamp);
+                if (std::abs(patch_drive) > 1e-9) {
+                    move_source = ActionSource::ScaffoldSteer;
+                }
             }
         }
 
         if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
             foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
-            hunger_signal > 0.15 && plant_index != nullptr) {
+            hunger_signal > kOverrideForceEatHungerFloor && plant_index != nullptr) {
             const auto* diet = registry.try_get<DietComponent>(entity);
             if (diet != nullptr && diet->type == DietType::Herbivore) {
                 entt::entity nearest_plant = entt::null;
@@ -1223,9 +1354,13 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             impulse_z = std::clamp(impulse_z * (1.0 - kSteerBlend) + target_z * kSteerBlend,
                                                    -kImpulseClamp,
                                                    kImpulseClamp);
+                            move_source = ActionSource::ScaffoldSteer;
                             if (foraging_scaffold_ == ForagingScaffoldMode::FullOverride) {
                                 eat = true;
                                 foraging_forced_eat = true;
+                                if (!raw_eat) {
+                                    eat_source = ActionSource::ScaffoldForcedEat;
+                                }
                             }
                         }
                     }
@@ -1249,6 +1384,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             impulse_z = std::clamp(impulse_z * (1.0 - strength) + toward_water.z * strength,
                                    -kImpulseClamp,
                                    kImpulseClamp);
+            move_source = ActionSource::WaterScaffold;
         }
 
         if (perception_is_usable) {
@@ -1294,6 +1430,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                         impulse_z = std::clamp(impulse_z - toward_danger.z * danger_strength,
                                                -kImpulseClamp,
                                                kImpulseClamp);
+                        move_source = ActionSource::MotorBlend;
                     }
 
                     const auto* diet = registry.try_get<DietComponent>(entity);
@@ -1319,6 +1456,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             impulse_z = std::clamp(impulse_z - toward_grazed.z * grazing_strength,
                                                    -kImpulseClamp,
                                                    kImpulseClamp);
+                            move_source = ActionSource::MotorBlend;
                         }
                         const double corpse_proximity =
                             1.0 - perception_snap->memory_nearest_corpse_dist_norm;
@@ -1342,6 +1480,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             impulse_z = std::clamp(impulse_z + toward_corpse.z * corpse_strength,
                                                    -kImpulseClamp,
                                                    kImpulseClamp);
+                            move_source = ActionSource::MotorBlend;
                         }
 
                         const double memory_activity =
@@ -1363,6 +1502,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             impulse_z = std::clamp(impulse_z + right.z * lateral * explore_strength,
                                                    -kImpulseClamp,
                                                    kImpulseClamp);
+                            move_source = ActionSource::MotorBlend;
                         }
                     }
                 }
@@ -1383,7 +1523,17 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         decision.desired_speed = final_locomotion.desired_speed;
         decision.jump = jump;
         decision.eat = eat;
+        if (auto* feeding_intent = registry.try_get<FeedingIntent>(entity)) {
+            feeding_intent->food_drive = std::clamp(hunger_signal * 0.7 + thirst_signal * 0.2 +
+                                                        (1.0 - health_frac) * 0.1, 0.0, 1.0);
+            feeding_intent->risk_tolerance = std::clamp(health_frac * (1.0 - fatigue_norm), 0.0, 1.0);
+            feeding_intent->exploration = std::clamp(0.5 + 0.35 * (1.0 - energy_frac), 0.0, 1.0);
+            feeding_intent->bite_effort = std::clamp(0.35 + 0.5 * health_frac, 0.0, 1.0);
+            feeding_intent->interaction_rate = std::clamp(0.5 + feeding_intent->food_drive, 0.1, 1.5);
+        }
         decision.attack = attack;
+        decision.eat_source = eat_source;
+        decision.move_source = move_source;
         decision.fresh_this_tick = true;
         decision.valid = true;
         decision.last_update_tick = context.tick_count();
@@ -1404,6 +1554,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             debug_actuation->jump = jump;
             debug_actuation->eat = eat;
             debug_actuation->attack = attack;
+            debug_actuation->eat_source = eat_source;
+            debug_actuation->move_source = move_source;
             debug_actuation->update_skip = 0;
         }
 
@@ -1525,6 +1677,9 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
 
             BrainOutputData bd;
             bd.entity_id = static_cast<std::uint32_t>(entity);
+            bd.brain_kind = static_cast<std::uint8_t>(brain.kind);
+            bd.module_count = static_cast<std::uint16_t>(std::min<std::size_t>(
+                module_count, std::numeric_limits<std::uint16_t>::max()));
             bd.raw_impulse_x = static_cast<float>(raw_impulse_x);
             bd.raw_impulse_z = static_cast<float>(raw_impulse_z);
             bd.impulse_x = static_cast<float>(impulse_x);
@@ -1541,6 +1696,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             bd.jump = jump;
             bd.raw_eat = raw_eat;
             bd.eat = eat;
+            bd.eat_source = static_cast<std::uint8_t>(eat_source);
+            bd.move_source = static_cast<std::uint8_t>(move_source);
             bd.raw_attack = raw_attack;
             bd.attack = attack;
             bd.forage_option = static_cast<float>(forage_option);
@@ -1571,6 +1728,15 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 patch_food_gradient.strength > 0.0
                     ? std::abs(std::remainder((movement_bearing - patch_food_gradient_bearing) * kPi, 2.0 * kPi)) / kPi
                     : 1.0;
+            const double telemetry_distant_food_bearing =
+                perception_is_usable ? perception_snap->distant_food_bearing_rel : 0.0;
+            const double distant_food_bearing_error =
+                perception_is_usable && perception_snap->distant_food_dist_norm < 1.0
+                    ? std::abs(std::remainder(
+                          (movement_bearing - telemetry_distant_food_bearing) * kPi,
+                          2.0 * kPi)) /
+                          kPi
+                    : 1.0;
             bd.food_payoff_bearing_rel = static_cast<float>(food_bearing);
             bd.food_payoff_strength =
                 static_cast<float>(perception_is_usable ? perception_snap->food_payoff_strength : 0.0);
@@ -1589,6 +1755,16 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             bd.food_payoff_bearing_error = static_cast<float>(food_bearing_error);
             bd.food_payoff_aligned = bd.positive_food_confidence > 0.05f && food_bearing_error <= 0.25;
             bd.food_payoff_anti_aligned = bd.positive_food_confidence > 0.05f && food_bearing_error >= 0.75;
+            bd.distant_food_bearing_rel =
+                static_cast<float>(telemetry_distant_food_bearing);
+            bd.distant_food_dist_norm = static_cast<float>(
+                perception_is_usable ? perception_snap->distant_food_dist_norm : 1.0);
+            bd.distant_food_bearing_error =
+                static_cast<float>(distant_food_bearing_error);
+            bd.distant_food_aligned =
+                bd.distant_food_dist_norm < 1.0f && distant_food_bearing_error <= 0.25;
+            bd.distant_food_anti_aligned =
+                bd.distant_food_dist_norm < 1.0f && distant_food_bearing_error >= 0.75;
             bd.patch_food_gradient_bearing_rel = static_cast<float>(patch_food_gradient_bearing);
             bd.patch_food_gradient_strength = static_cast<float>(patch_food_gradient.strength);
             bd.patch_food_gradient_improvement = static_cast<float>(patch_food_gradient.improvement);
