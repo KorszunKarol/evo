@@ -1203,7 +1203,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                         if (health->health <= 0.0) {
                             hazard_deaths.emplace_back(consumer_it->second,
                                 outcome.toxin_damage >= outcome.thorn_damage
-                                    ? DeathCause::Toxin : DeathCause::Thorn);
+                                    ? DeathCause::PLANT_TOXIN : DeathCause::PLANT_THORNS);
                         }
                     }
                     const auto resource_it = food_by_stable_id.find(outcome.resource);
