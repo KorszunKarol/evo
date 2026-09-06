@@ -1121,6 +1121,15 @@ void FeedingSystem::tick(SimulationContext& context) {
                 auto& foraging = registry.get_or_emplace<ForagingState>(entity);
                 ++foraging.failed_attempts;
                 foraging.time_since_success += static_cast<float>(dt);
+                if (foraging.failed_attempts >= 3U) {
+                    foraging.target = 0;
+                    foraging.target_age_ticks = 30U;
+                    foraging.expected_gain = 0.0F;
+                    foraging.expected_risk = 0.0F;
+                    if (auto* intent = registry.try_get<FeedingIntent>(entity)) {
+                        intent->target_hint = 0;
+                    }
+                }
             }
         }
     }
