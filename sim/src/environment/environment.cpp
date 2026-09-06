@@ -12,6 +12,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/simulation_world.h"
 
@@ -413,12 +414,14 @@ void PlantSpatialIndex::clear() noexcept {
     for (auto& cell : grid_) {
         cell.clear();
     }
+    positions_.clear();
 }
 
 void PlantSpatialIndex::rebuild(entt::registry& registry) {
     for (auto& cell : grid_) {
         cell.clear();
     }
+    positions_.clear();
     auto view = registry.view<TransformComponent, struct PlantComponent>();
     std::size_t inserted = 0;
     for (auto entity : view) {
@@ -443,6 +446,7 @@ void PlantSpatialIndex::insert(entt::entity entity, const Vec3& position) {
     const int iz = static_cast<int>(std::floor(position.z * inv_cell_size_));
     const std::size_t idx = flat_index(ix, iz);
     grid_[idx].push_back(entity);
+    positions_[entity] = position;
 }
 
 namespace {
@@ -846,6 +850,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 0: Grass (plains/forest terrestrial)
     species_[0] = PlantSpecies{
         .id = 0,
+        .resource_bucket = EcologyResourceBucket::Grass,
         .growth_rate = 2.9,
         .max_energy = 15.0,
         .radius = 0.5,
@@ -872,6 +877,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 1: Reed (wetland/shoreline)
     species_[1] = PlantSpecies{
         .id = 1,
+        .resource_bucket = EcologyResourceBucket::Shoreline,
         .growth_rate = 2.0,
         .max_energy = 18.0,
         .radius = 0.6,
@@ -898,6 +904,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 2: Lily (aquatic)
     species_[2] = PlantSpecies{
         .id = 2,
+        .resource_bucket = EcologyResourceBucket::Aquatic,
         .growth_rate = 1.5,
         .max_energy = 25.0,
         .radius = 0.8,
@@ -924,6 +931,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 3: Fruiting shrub/tree (forest/plains terrestrial)
     species_[3] = PlantSpecies{
         .id = 3,
+        .resource_bucket = EcologyResourceBucket::TallFruit,
         .growth_rate = 1.45,
         .max_energy = 30.0,
         .radius = 0.7,
@@ -950,6 +958,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 4: Alpine Moss (alpine terrestrial)
     species_[4] = PlantSpecies{
         .id = 4,
+        .resource_bucket = EcologyResourceBucket::MossFungus,
         .growth_rate = 1.2,
         .max_energy = 12.0,
         .radius = 0.4,
@@ -976,6 +985,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 5: Hard shrub (forest/alpine terrestrial)
     species_[5] = PlantSpecies{
         .id = 5,
+        .resource_bucket = EcologyResourceBucket::HardShrub,
         .growth_rate = 1.6,
         .max_energy = 24.0,
         .radius = 0.65,
@@ -1002,6 +1012,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 6: Toxic fern (forest/wetland terrestrial and shoreline)
     species_[6] = PlantSpecies{
         .id = 6,
+        .resource_bucket = EcologyResourceBucket::ToxicFern,
         .growth_rate = 1.9,
         .max_energy = 21.0,
         .radius = 0.55,
@@ -1028,6 +1039,7 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
     // Species 7: Thorn bush (plains/forest terrestrial)
     species_[7] = PlantSpecies{
         .id = 7,
+        .resource_bucket = EcologyResourceBucket::ThornBush,
         .growth_rate = 1.7,
         .max_energy = 26.0,
         .radius = 0.75,
@@ -1130,6 +1142,8 @@ void update_environment_stats(entt::registry& registry, SimulationWorld& world) 
 
     if (auto* soil = world.soil_grid()) {
         stats.soil_mean = soil->mean_nutrient();
+    } else if (auto* soil = world.soil_volume()) {
+        stats.soil_mean = soil->mean_nitrogen();
     }
 
     const auto* biome_map = world.biome_map();
