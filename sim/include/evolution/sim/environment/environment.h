@@ -346,6 +346,7 @@ struct FeedingStatistics {
     std::array<double, 8> resource_competition_pressure_sum_last_tick{};
     std::array<std::uint32_t, 8> resource_feeding_events_last_tick{};
     std::uint64_t proposals_last_tick{0};
+    std::uint64_t contacts_last_tick{0};
     std::uint64_t outcomes_last_tick{0};
     double proposal_energy_last_tick{0.0};
     double outcome_energy_last_tick{0.0};

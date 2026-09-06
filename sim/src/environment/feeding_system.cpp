@@ -383,6 +383,7 @@ void FeedingSystem::tick(SimulationContext& context) {
         stats->resource_competition_pressure_sum_last_tick.fill(0.0);
         stats->resource_feeding_events_last_tick.fill(0);
         stats->proposals_last_tick = 0;
+        stats->contacts_last_tick = 0;
         stats->outcomes_last_tick = 0;
         stats->proposal_energy_last_tick = 0.0;
         stats->outcome_energy_last_tick = 0.0;
@@ -1117,6 +1118,7 @@ void FeedingSystem::tick(SimulationContext& context) {
         }
         if (stats != nullptr) {
             stats->proposals_last_tick = feeding_frame->feeding_proposals.size();
+            stats->contacts_last_tick = feeding_frame->feeding_contacts.size();
             stats->outcomes_last_tick = feeding_frame->feeding_outcomes.size();
             for (const auto& proposal : feeding_frame->feeding_proposals) {
                 stats->proposal_energy_last_tick += proposal.requested_amount;
