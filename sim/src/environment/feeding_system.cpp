@@ -689,6 +689,9 @@ void FeedingSystem::tick(SimulationContext& context) {
                     });
                 });
             sort_candidates_deterministic(plant_candidates);
+            if (tuning_.mode == FeedingMode::ProbabilisticInteraction && plant_candidates.size() > 64U) {
+                plant_candidates.resize(64U);
+            }
 
             const auto* source_stable = registry.try_get<EntityStableIdComponent>(entity);
             const EntityStableId source_id =
