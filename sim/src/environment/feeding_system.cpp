@@ -1200,6 +1200,11 @@ void FeedingSystem::tick(SimulationContext& context) {
                     if (auto* health = registry.try_get<HealthComponent>(consumer_it->second)) {
                         health->health = std::max(0.0,
                             health->health - outcome.toxin_damage - outcome.thorn_damage);
+                        if (health->health <= 0.0) {
+                            hazard_deaths.emplace_back(consumer_it->second,
+                                outcome.toxin_damage >= outcome.thorn_damage
+                                    ? DeathCause::Toxin : DeathCause::Thorn);
+                        }
                     }
                     const auto resource_it = food_by_stable_id.find(outcome.resource);
                     if (resource_it != food_by_stable_id.end()) {
