@@ -599,6 +599,12 @@ void FeedingSystem::tick(SimulationContext& context) {
                 ComputeLocalNichePressure(registry, creature_index, entity, transform.position, *ecology_traits);
             const double local_competition_multiplier = competition_multiplier(local_pressure, competition_alpha);
             const double search_radius = intent.reach + 2.0;
+            const auto* kinematics = registry.try_get<KinematicsComponent>(entity);
+            const float relative_speed = kinematics != nullptr
+                ? static_cast<float>(std::sqrt(std::max(0.0,
+                    kinematics->linear_velocity.x * kinematics->linear_velocity.x +
+                    kinematics->linear_velocity.z * kinematics->linear_velocity.z)))
+                : 0.0F;
 
             plant_candidates.clear();
             plant_index->for_each_in_radius(
@@ -651,7 +657,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                                 : static_cast<EntityStableId>(entt::to_integral(entity)),
                             .resource = plant_stable_id,
                             .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
-                            .relative_speed = 0.0F,
+                            .relative_speed = relative_speed,
                             .contact_duration = static_cast<float>(dt),
                             .alignment = 1.0F});
                     }
@@ -750,8 +756,10 @@ void FeedingSystem::tick(SimulationContext& context) {
                     const double defense = std::clamp(
                         feeding_traits.toxicity * 0.35 + feeding_traits.hardness * 0.20 +
                             feeding_traits.thorn_damage * 0.10, 0.0, 1.0);
+                    const double movement_stability = 1.0 / (1.0 + 0.15 * relative_speed);
                     const double probability = tuning_.mode == FeedingMode::ProbabilisticInteraction
                         ? std::clamp(feeding.access * (1.0 - defense) *
+                                         movement_stability *
                                          std::clamp(local_competition_multiplier, 0.0, 1.0), 0.02, 0.98)
                         : 1.0;
                     feeding_frame->feeding_proposals.push_back(FeedingProposal{
