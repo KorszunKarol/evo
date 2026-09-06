@@ -329,6 +329,8 @@ private:
     int grid_dim_z_{256};
     std::vector<std::vector<entt::entity>> grid_;
     std::unordered_map<entt::entity, Vec3> positions_;
+    std::vector<Vec3> positions_by_index_;
+    std::vector<std::uint8_t> position_valid_;
     std::size_t grid_size_{0};
 };
 
@@ -698,9 +700,9 @@ void evolution::sim::PlantSpatialIndex::for_each_entity_in_radius(
     const int max_iz = std::min(grid_dim_z_ - 1, static_cast<int>(std::floor(position.z * inv_cell_size_ + radius * inv_cell_size_)));
     for (int iz = min_iz; iz <= max_iz; ++iz) for (int ix = min_ix; ix <= max_ix; ++ix) {
         for (const entt::entity entity : grid_[flat_index(ix, iz)]) {
-            const auto position_it = positions_.find(entity);
-            if (position_it == positions_.end()) continue;
-            const Vec3 delta = position_it->second - position;
+            const auto entity_index = static_cast<std::size_t>(entt::to_entity(entity));
+            if (entity_index >= positions_by_index_.size() || !position_valid_[entity_index]) continue;
+            const Vec3 delta = positions_by_index_[entity_index] - position;
             const double dist_sq = delta.x * delta.x + delta.z * delta.z;
             if (dist_sq <= radius_sq) func(entity, dist_sq);
         }

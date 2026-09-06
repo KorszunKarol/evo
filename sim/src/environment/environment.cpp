@@ -415,6 +415,10 @@ void PlantSpatialIndex::clear() noexcept {
         cell.clear();
     }
     positions_.clear();
+    positions_by_index_.clear();
+    position_valid_.clear();
+    positions_by_index_.assign(registry.storage<entt::entity>().size(), Vec3{});
+    position_valid_.assign(positions_by_index_.size(), 0U);
 }
 
 void PlantSpatialIndex::rebuild(entt::registry& registry) {
@@ -447,6 +451,13 @@ void PlantSpatialIndex::insert(entt::entity entity, const Vec3& position) {
     const std::size_t idx = flat_index(ix, iz);
     grid_[idx].push_back(entity);
     positions_[entity] = position;
+    const auto entity_index = static_cast<std::size_t>(entt::to_entity(entity));
+    if (entity_index >= positions_by_index_.size()) {
+        positions_by_index_.resize(entity_index + 1U);
+        position_valid_.resize(entity_index + 1U, 0U);
+    }
+    positions_by_index_[entity_index] = position;
+    position_valid_[entity_index] = 1U;
 }
 
 namespace {
