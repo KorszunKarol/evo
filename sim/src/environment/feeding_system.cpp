@@ -988,10 +988,12 @@ void FeedingSystem::tick(SimulationContext& context) {
         // authority until parity is proven for all downstream side effects.
         feeding_frame->feeding_outcomes.clear();
         std::vector<float> remaining_energy(feeding_frame->feeding_foods.size(), 0.0F);
+        std::vector<float> remaining_nitrogen(feeding_frame->feeding_foods.size(), 0.0F);
         std::unordered_map<EntityStableId, std::size_t> food_by_stable_id;
         food_by_stable_id.reserve(feeding_frame->feeding_foods.size());
         for (std::size_t i = 0; i < feeding_frame->feeding_foods.size(); ++i) {
             remaining_energy[i] = feeding_frame->feeding_foods[i].energy;
+            remaining_nitrogen[i] = feeding_frame->feeding_foods[i].nitrogen;
             food_by_stable_id.emplace(feeding_frame->feeding_foods[i].stable_id, i);
         }
         for (const auto& proposal : feeding_frame->feeding_proposals) {
@@ -1019,10 +1021,17 @@ void FeedingSystem::tick(SimulationContext& context) {
                 continue;
             }
             remaining_energy[food_index] -= amount;
+            const float nitrogen = remaining_energy[food_index] + amount > 1e-6F
+                ? std::min(remaining_nitrogen[food_index],
+                           amount * (feeding_frame->feeding_foods[food_index].nitrogen /
+                                     std::max(1e-6F, feeding_frame->feeding_foods[food_index].energy)))
+                : 0.0F;
+            remaining_nitrogen[food_index] -= nitrogen;
             feeding_frame->feeding_outcomes.push_back(FeedingOutcome{
                 .consumer = proposal.consumer,
                 .resource = proposal.resource,
                 .amount_harvested = amount,
+                .nitrogen_harvested = nitrogen,
                 .handling_cost = proposal.handling_cost,
                 .toxin_damage = proposal.toxin_damage,
                 .thorn_damage = proposal.thorn_damage,
