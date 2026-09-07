@@ -1263,6 +1263,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             (probabilistic_batches.size() + kProposalBatchGrain - 1U) /
             kProposalBatchGrain;
         std::vector<ProbabilisticWorkerBuffer> worker_buffers(worker_buffer_count);
+        const std::uint64_t simulation_tick = context.tick_count();
         const auto generate_buffer = [&](std::size_t buffer_index) {
             const std::size_t begin = buffer_index * kProposalBatchGrain;
             const std::size_t end = std::min(begin + kProposalBatchGrain,
@@ -1272,7 +1273,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 const auto& batch = probabilistic_batches[batch_index];
                 generate_probabilistic_proposals(
                     batch, probabilistic_candidates.data() + batch.candidate_begin,
-                    batch.candidate_count, dt, context.tick_count(),
+                    batch.candidate_count, dt, simulation_tick,
                     enable_plant_defense_costs, buffer.proposals, buffer.claims,
                     buffer.target_updates);
             }
