@@ -655,30 +655,9 @@ void FeedingSystem::tick(SimulationContext& context) {
                         return;
                     }
                     ++plant_candidates_in_reach;
-                    if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction) {
-                        double alignment = 1.0;
-                        if (kinematics != nullptr && relative_speed > 1e-4F) {
-                            const auto* plant_transform = registry.try_get<TransformComponent>(plant_entity);
-                            if (plant_transform != nullptr) {
-                                const double dx = plant_transform->position.x - transform.position.x;
-                                const double dz = plant_transform->position.z - transform.position.z;
-                                const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
-                                alignment = std::clamp(
-                                    (kinematics->linear_velocity.x * dx + kinematics->linear_velocity.z * dz) /
-                                        (static_cast<double>(relative_speed) * distance), -1.0, 1.0);
-                                alignment = 0.5 * (alignment + 1.0);
-                            }
-                        }
-                        feeding_frame->feeding_contacts.push_back(FeedingContact{
-                            .consumer = registry.all_of<EntityStableIdComponent>(entity)
-                                ? registry.get<EntityStableIdComponent>(entity).id
-                                : static_cast<EntityStableId>(entt::to_integral(entity)),
-                            .resource = plant_stable_id,
-                            .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
-                            .relative_speed = relative_speed,
-                            .contact_duration = static_cast<float>(dt),
-                            .alignment = static_cast<float>(alignment)});
-                    }
+                    // Contacts are published by the post-physics contact phase. Do not
+                    // append candidate-search contacts here; that duplicated every
+                    // broad-phase hit and inflated the hot-path allocation/scan cost.
                     plant_candidates.push_back(PlantFeedCandidate{
                         .plant = plant_entity,
                         .stable_id = plant_stable_id,
