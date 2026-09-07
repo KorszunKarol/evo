@@ -1272,6 +1272,13 @@ void FeedingSystem::tick(SimulationContext& context) {
             const std::size_t end = std::min(begin + kProposalBatchGrain,
                                              probabilistic_batches.size());
             auto& buffer = worker_buffers[buffer_index];
+            std::size_t expected_output = 0;
+            for (std::size_t batch_index = begin; batch_index < end; ++batch_index) {
+                expected_output += probabilistic_batches[batch_index].candidate_count;
+            }
+            buffer.proposals.reserve(expected_output);
+            buffer.claims.reserve(expected_output);
+            buffer.target_updates.reserve(expected_output);
             for (std::size_t batch_index = begin; batch_index < end; ++batch_index) {
                 const auto& batch = probabilistic_batches[batch_index];
                 generate_probabilistic_proposals(
