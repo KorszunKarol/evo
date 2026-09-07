@@ -233,6 +233,7 @@ struct ProbabilisticFeedingBatch {
     double local_pressure{0.0};
     double local_competition_multiplier{1.0};
     float relative_speed{0.0F};
+    float contact_alignment{1.0F};
     std::size_t candidate_begin{0};
     std::size_t candidate_count{0};
     bool v2_active{false};
@@ -326,10 +327,9 @@ void generate_probabilistic_proposals(
             0.0, 1.0);
         const double movement_stability =
             1.0 / (1.0 + 0.15 * static_cast<double>(batch.relative_speed));
-        // Contact alignment is currently supplied by the post-physics contact
-        // phase. A missing record has the neutral value used by the old path.
         const double probability = std::clamp(
             feeding.access * (1.0 - defense) * movement_stability *
+                std::clamp(static_cast<double>(batch.contact_alignment), 0.0, 1.0) *
                 std::clamp(batch.local_competition_multiplier, 0.0, 1.0),
             0.02, 0.98);
         proposals.push_back(FeedingProposal{
@@ -918,6 +918,9 @@ void FeedingSystem::tick(SimulationContext& context) {
                         .local_pressure = local_pressure,
                         .local_competition_multiplier = local_competition_multiplier,
                         .relative_speed = relative_speed,
+                        .contact_alignment = feeding_frame->feeding_contacts.empty()
+                            ? 1.0F
+                            : feeding_frame->feeding_contacts.back().alignment,
                         .candidate_begin = candidate_begin,
                         .candidate_count = probabilistic_candidates.size() - candidate_begin,
                         .v2_active = v2_active,
