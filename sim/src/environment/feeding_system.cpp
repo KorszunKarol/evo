@@ -886,7 +886,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                     mutable_intent->target_hint = foraging_state->target;
                 }
             }
-            if (tuning_.mode == FeedingMode::ProbabilisticInteraction) {
+            if (tuning_.mode == FeedingMode::ProbabilisticInteraction && feeding_frame != nullptr) {
                 // Freeze all inputs needed by the pure proposal generator. The
                 // candidate search above remains the spatial broad phase; the
                 // expensive compatibility/probability loop is data-parallel.
