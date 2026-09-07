@@ -209,6 +209,8 @@ struct PlantFeedCandidate {
     double distance_sq{0.0};
     double energy{0.0};
     std::int32_t food_record_index{-1};
+    // Copied into the immutable proposal batch before worker execution.
+    PlantSpeciesTraits traits{};
 };
 
 struct HerbivoreFeedingClaim {
@@ -219,6 +221,171 @@ struct HerbivoreFeedingClaim {
     double local_pressure{0.0};
     double local_competition_multiplier{1.0};
 };
+
+struct ProbabilisticFeedingBatch {
+    entt::entity entity{entt::null};
+    EntityStableId source_id{0};
+    Vec3 actor_position{};
+    EcologicalTraitComponent ecology{};
+    FeedingIntent intent{};
+    double remaining_capacity{0.0};
+    double remaining_transfer{0.0};
+    double local_pressure{0.0};
+    double local_competition_multiplier{1.0};
+    float relative_speed{0.0F};
+    std::size_t candidate_begin{0};
+    std::size_t candidate_count{0};
+    bool v2_active{false};
+};
+
+struct ForagingTargetUpdate {
+    entt::entity entity{entt::null};
+    EntityStableId target{0};
+    float expected_gain{0.0F};
+    float expected_risk{0.0F};
+};
+
+struct ProbabilisticWorkerBuffer {
+    std::vector<FeedingProposal> proposals{};
+    std::vector<HerbivoreFeedingClaim> claims{};
+    std::vector<ForagingTargetUpdate> target_updates{};
+};
+
+void limit_v2_feeding_transfer(FeedingCompatibility& feeding,
+                               double max_transfer) noexcept;
+
+// This function is deliberately value-only. It may run on any worker because
+// it reads a frozen consumer batch and candidate snapshot and emits into a
+// private buffer; ECS state is committed after deterministic merging.
+void generate_probabilistic_proposals(
+    const ProbabilisticFeedingBatch& batch,
+    const PlantFeedCandidate* candidates,
+    std::size_t candidate_count,
+    double dt,
+    std::uint64_t tick,
+    bool enable_plant_defense_costs,
+    std::vector<FeedingProposal>& proposals,
+    std::vector<HerbivoreFeedingClaim>& claims,
+    std::vector<ForagingTargetUpdate>& target_updates) {
+    double planned_remaining_capacity = batch.remaining_capacity;
+    double planned_remaining_transfer = batch.remaining_transfer;
+    std::uint32_t attempt_sequence = 0;
+    for (std::size_t i = 0; i < candidate_count; ++i) {
+        if (planned_remaining_transfer <= 0.0 || planned_remaining_capacity <= 0.0) {
+            break;
+        }
+        const PlantFeedCandidate& candidate = candidates[i];
+        if (candidate.energy <= 1e-9) {
+            continue;
+        }
+        PlantSpeciesTraits feeding_traits = candidate.traits;
+        if (!enable_plant_defense_costs) {
+            feeding_traits.hardness = 0.0;
+            feeding_traits.toxicity = 0.0;
+            feeding_traits.thorn_damage = 0.0;
+            feeding_traits.handling_time = 0.0;
+        }
+        const double strategy_scale =
+            std::clamp(batch.intent.interaction_rate, 0.1, 1.5) *
+            std::clamp(0.5 + 0.5 * batch.intent.bite_effort, 0.25, 1.0);
+        const double effective_feeding_rate =
+            batch.v2_active
+                ? batch.intent.rate * batch.local_competition_multiplier * strategy_scale
+                : batch.intent.rate * strategy_scale;
+        FeedingCompatibility feeding =
+            batch.v2_active
+                ? compute_v2_trait_mediated_feeding(
+                      batch.ecology, feeding_traits, candidate.energy,
+                      effective_feeding_rate, dt)
+                : compute_trait_mediated_feeding(
+                      batch.ecology, feeding_traits, candidate.energy,
+                      effective_feeding_rate, dt);
+        const double transferable = std::min({
+            planned_remaining_transfer, planned_remaining_capacity, candidate.energy});
+        if (transferable <= 0.0) {
+            continue;
+        }
+        if (batch.v2_active) {
+            limit_v2_feeding_transfer(feeding, transferable);
+        } else {
+            feeding.base_transfer = std::min(feeding.base_transfer, transferable);
+        }
+        const double requested_transfer = std::min(candidate.energy, feeding.base_transfer);
+        const double planned_capacity_use =
+            batch.v2_active
+                ? requested_transfer
+                : std::min(planned_remaining_capacity,
+                           std::max(0.0, feeding.net_gain) *
+                               batch.local_competition_multiplier);
+        if (requested_transfer <= 0.0 && planned_capacity_use <= 0.0) {
+            continue;
+        }
+        const double defense = std::clamp(
+            feeding_traits.toxicity * 0.35 + feeding_traits.hardness * 0.20 +
+                feeding_traits.thorn_damage * 0.10,
+            0.0, 1.0);
+        const double movement_stability =
+            1.0 / (1.0 + 0.15 * static_cast<double>(batch.relative_speed));
+        // Contact alignment is currently supplied by the post-physics contact
+        // phase. A missing record has the neutral value used by the old path.
+        const double probability = std::clamp(
+            feeding.access * (1.0 - defense) * movement_stability *
+                std::clamp(batch.local_competition_multiplier, 0.0, 1.0),
+            0.02, 0.98);
+        proposals.push_back(FeedingProposal{
+            .consumer = batch.source_id,
+            .resource = candidate.stable_id,
+            .requested_amount = static_cast<float>(requested_transfer),
+            .success_probability = static_cast<float>(probability),
+            .distance_sq = static_cast<float>(candidate.distance_sq),
+            .competition_pressure = static_cast<float>(batch.local_pressure),
+            .access = static_cast<float>(feeding.access),
+            .gross_gain = static_cast<float>(feeding.gross_gain),
+            .handling_cost = static_cast<float>(feeding.handling_cost),
+            .toxin_damage = static_cast<float>(feeding.toxin_damage),
+            .thorn_damage = static_cast<float>(feeding.thorn_damage),
+            .net_gain = static_cast<float>(feeding.net_gain),
+            .species_id = candidate.species_id,
+            .attempt_sequence = attempt_sequence,
+            .food_record_index = candidate.food_record_index >= 0
+                ? static_cast<std::uint32_t>(candidate.food_record_index)
+                : UINT32_MAX,
+        });
+        const bool success = deterministic_attempt_roll(
+                                 batch.source_id, candidate.stable_id, tick,
+                                 attempt_sequence) < probability;
+        if (!success) {
+            // Preserve the existing interaction semantics: a failed attempt
+            // advances its sequence but does not consume planned capacity.
+            ++attempt_sequence;
+            continue;
+        }
+        claims.push_back(HerbivoreFeedingClaim{
+            .claim = FeedingClaim{
+                .source = batch.entity,
+                .target = candidate.plant,
+                .source_id = batch.source_id,
+                .target_id = candidate.stable_id,
+                .amount = requested_transfer,
+            },
+            .actor_position = batch.actor_position,
+            .requested_transfer = requested_transfer,
+            .intent_rate = batch.intent.rate,
+            .local_pressure = batch.local_pressure,
+            .local_competition_multiplier = batch.local_competition_multiplier,
+        });
+        target_updates.push_back(ForagingTargetUpdate{
+            .entity = batch.entity,
+            .target = candidate.stable_id,
+            .expected_gain = static_cast<float>(feeding.net_gain),
+            .expected_risk = static_cast<float>(feeding.toxin_damage + feeding.thorn_damage),
+        });
+        ++attempt_sequence;
+        planned_remaining_transfer -= requested_transfer;
+        planned_remaining_capacity =
+            std::max(0.0, planned_remaining_capacity - planned_capacity_use);
+    }
+}
 
 void limit_v2_feeding_transfer(FeedingCompatibility& feeding,
                                double max_transfer) noexcept {
@@ -416,11 +583,15 @@ void FeedingSystem::tick(SimulationContext& context) {
     std::vector<std::pair<entt::entity, DeathCause>> hazard_deaths;
     std::vector<HerbivoreFeedingClaim> herbivore_claims;
     std::vector<PlantFeedCandidate> plant_candidates;
+    std::vector<PlantFeedCandidate> probabilistic_candidates;
+    std::vector<ProbabilisticFeedingBatch> probabilistic_batches;
     const auto estimated_entities = static_cast<std::size_t>(registry.storage<entt::entity>().in_use());
     to_destroy.reserve(estimated_entities / 16U + 8U);
     hazard_deaths.reserve(estimated_entities / 16U + 8U);
     herbivore_claims.reserve(estimated_entities / 2U + 8U);
     plant_candidates.reserve(32U);
+    probabilistic_candidates.reserve(estimated_entities * 8U + 8U);
+    probabilistic_batches.reserve(estimated_entities / 2U + 8U);
     const auto* feeding_state = tuning_.mode == FeedingMode::Legacy ? nullptr : context.ai_state();
     auto* feeding_frame = context.ai_state();
     std::vector<std::int32_t> food_lookup;
@@ -714,6 +885,45 @@ void FeedingSystem::tick(SimulationContext& context) {
                 if (auto* mutable_intent = registry.try_get<FeedingIntent>(entity)) {
                     mutable_intent->target_hint = foraging_state->target;
                 }
+            }
+            if (tuning_.mode == FeedingMode::ProbabilisticInteraction) {
+                // Freeze all inputs needed by the pure proposal generator. The
+                // candidate search above remains the spatial broad phase; the
+                // expensive compatibility/probability loop is data-parallel.
+                const std::size_t candidate_begin = probabilistic_candidates.size();
+                for (PlantFeedCandidate candidate : plant_candidates) {
+                    const PlantSpecies fallback_species{};
+                    const PlantSpecies& species =
+                        species_registry != nullptr
+                            ? species_registry->get(candidate.species_id)
+                            : fallback_species;
+                    candidate.traits = species.traits;
+                    if (!enable_plant_defense_costs) {
+                        candidate.traits.hardness = 0.0;
+                        candidate.traits.toxicity = 0.0;
+                        candidate.traits.thorn_damage = 0.0;
+                        candidate.traits.handling_time = 0.0;
+                    }
+                    probabilistic_candidates.push_back(candidate);
+                }
+                if (!probabilistic_candidates.empty()) {
+                    probabilistic_batches.push_back(ProbabilisticFeedingBatch{
+                        .entity = entity,
+                        .source_id = source_id,
+                        .actor_position = transform.position,
+                        .ecology = *ecology_traits,
+                        .intent = intent,
+                        .remaining_capacity = remaining_capacity,
+                        .remaining_transfer = remaining_transfer,
+                        .local_pressure = local_pressure,
+                        .local_competition_multiplier = local_competition_multiplier,
+                        .relative_speed = relative_speed,
+                        .candidate_begin = candidate_begin,
+                        .candidate_count = probabilistic_candidates.size() - candidate_begin,
+                        .v2_active = v2_active,
+                    });
+                }
+                continue;
             }
             double planned_remaining_capacity = remaining_capacity;
             double planned_remaining_transfer = remaining_transfer;
@@ -1044,6 +1254,57 @@ void FeedingSystem::tick(SimulationContext& context) {
 
         to_destroy.push_back(prey);
         disengage_carnivore();
+    }
+
+    if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction &&
+        !probabilistic_batches.empty()) {
+        constexpr std::size_t kProposalBatchGrain = 8U;
+        const std::size_t worker_buffer_count =
+            (probabilistic_batches.size() + kProposalBatchGrain - 1U) /
+            kProposalBatchGrain;
+        std::vector<ProbabilisticWorkerBuffer> worker_buffers(worker_buffer_count);
+        const auto generate_buffer = [&](std::size_t buffer_index) {
+            const std::size_t begin = buffer_index * kProposalBatchGrain;
+            const std::size_t end = std::min(begin + kProposalBatchGrain,
+                                             probabilistic_batches.size());
+            auto& buffer = worker_buffers[buffer_index];
+            for (std::size_t batch_index = begin; batch_index < end; ++batch_index) {
+                const auto& batch = probabilistic_batches[batch_index];
+                generate_probabilistic_proposals(
+                    batch, probabilistic_candidates.data() + batch.candidate_begin,
+                    batch.candidate_count, dt, context.tick_count(),
+                    enable_plant_defense_costs, buffer.proposals, buffer.claims,
+                    buffer.target_updates);
+            }
+        };
+        if (auto* jobs = context.jobs(); jobs != nullptr && worker_buffer_count > 1U) {
+            jobs->parallel_for_chunks(worker_buffer_count, generate_buffer);
+        } else {
+            for (std::size_t buffer_index = 0; buffer_index < worker_buffer_count;
+                 ++buffer_index) {
+                generate_buffer(buffer_index);
+            }
+        }
+        // Merge in fixed chunk order. Worker scheduling cannot affect proposal
+        // ordering, RNG sequence, resource grouping, or downstream commits.
+        for (auto& buffer : worker_buffers) {
+            feeding_frame->feeding_proposals.insert(
+                feeding_frame->feeding_proposals.end(), buffer.proposals.begin(),
+                buffer.proposals.end());
+            herbivore_claims.insert(herbivore_claims.end(), buffer.claims.begin(),
+                                    buffer.claims.end());
+            for (const auto& update : buffer.target_updates) {
+                if (auto* foraging = registry.try_get<ForagingState>(update.entity)) {
+                    foraging->target = update.target;
+                    foraging->target_age_ticks = 0;
+                    foraging->expected_gain = update.expected_gain;
+                    foraging->expected_risk = update.expected_risk;
+                    if (auto* mutable_intent = registry.try_get<FeedingIntent>(update.entity)) {
+                        mutable_intent->target_hint = update.target;
+                    }
+                }
+            }
+        }
     }
 
     if (feeding_frame != nullptr && tuning_.mode != FeedingMode::Legacy &&
