@@ -1075,3 +1075,47 @@ TEST(TelemetrySystem, AsyncEventsPersistOnDestructionWithoutExplicitFlush) {
 
   std::filesystem::remove_all(temp_dir);
 }
+
+TEST(TelemetrySystem, DeferredFeedingOwnsPayloadAndPreservesEventOrder) {
+  const auto temp_dir = make_temp_dir();
+  {
+    evolution::sim::TelemetryConfig config{};
+    config.output_dir = temp_dir;
+    config.run_id = "deferred_feeding";
+    config.profile = evolution::sim::TelemetryProfile::Sampled;
+    config.feeding_event_sample_rate = 0.0;
+    evolution::sim::TelemetrySystem telemetry(config);
+    evolution::sim::FeedingEventData event{};
+    event.actor_id = 7;
+    telemetry.emit_feeding(0.25, event);
+    EXPECT_EQ(telemetry.events_sampled_out_total(), 1U);
+    for (std::uint32_t i = 0; i < 128; ++i) {
+      event.actor_id = i;
+      event.target_id = i + 1000;
+      event.actor_genome = i + 2000;
+      event.actor_species = 3;
+      event.energy_transferred = i + 0.25;
+      event.thorn_damage = 0.5;  // Rare events must survive a zero sample rate.
+      event.patch_total_biomass = i + 0.5;
+      event.x = static_cast<float>(i);
+      event.z = -static_cast<float>(i);
+      telemetry.emit_feeding(0.5, event);
+      event = {};  // Writer cannot retain a reference into this reused record.
+    }
+    // Destruction, without explicit flush, must drain every copied event.
+  }
+  {
+    const SqliteDb db(temp_dir / "deferred_feeding" / "telemetry.sqlite");
+    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE type='feeding_event'"), 128);
+    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE related_entity_id=entity_id+1000 "
+                            "AND genome_id=entity_id+2000 AND species_id=3 AND sim_time=0.5"), 128);
+    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM events WHERE "
+                            "json_extract(payload_json,'$.energy_transferred')=entity_id+0.25 "
+                            "AND json_extract(payload_json,'$.patch_total_biomass')=entity_id+0.5 "
+                            "AND json_extract(payload_json,'$.x')=entity_id "
+                            "AND json_extract(payload_json,'$.z')=-entity_id"), 128);
+    EXPECT_EQ(db.scalar_int("SELECT entity_id FROM events ORDER BY rowid LIMIT 1"), 0);
+    EXPECT_EQ(db.scalar_int("SELECT entity_id FROM events ORDER BY rowid DESC LIMIT 1"), 127);
+  }
+  std::filesystem::remove_all(temp_dir);
+}

@@ -775,6 +775,25 @@ struct TelemetrySystem::Impl {
     start_writer();
   }
 
+  // Called with db_mutex held by the writer. Payloads are owned by the task.
+  void write_event(std::uint64_t tick, double sim_time, std::string_view type,
+                   std::uint32_t entity_id, std::uint32_t related_entity_id,
+                   genetics::GenomeId genome_id, SpeciesId species_id,
+                   std::string_view severity, const std::string& payload_json) {
+    auto *stmt = insert_event.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
+    BindReal(stmt, 2, sim_time);
+    BindText(stmt, 3, type);
+    sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(entity_id));
+    sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(related_entity_id));
+    sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(genome_id));
+    sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(species_id));
+    BindText(stmt, 8, severity);
+    BindText(stmt, 9, payload_json);
+    insert_event.step("insert event");
+    ++buffered_writes;
+  }
+
   void start_writer() {
     writer_thread = std::jthread([this](std::stop_token token) {
       while (!token.stop_requested()) {
@@ -1430,18 +1449,8 @@ void TelemetrySystem::record_event(TelemetryEventType type, std::uint64_t tick,
                   species_id,
                   severity_copy,
                   payload_json = std::move(payload_json)](Impl& impl) {
-    auto *stmt = impl.insert_event.get();
-    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
-    BindReal(stmt, 2, sim_time);
-    BindText(stmt, 3, type_copy);
-    sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(entity_id));
-    sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(related_entity_id));
-    sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(genome_id));
-    sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(species_id));
-    BindText(stmt, 8, severity_copy);
-    BindText(stmt, 9, payload_json);
-    impl.insert_event.step("insert event");
-    ++impl.buffered_writes;
+    impl.write_event(tick, sim_time, type_copy, entity_id, related_entity_id,
+                     genome_id, species_id, severity_copy, payload_json);
   }, config_.max_buffered_events)) {
     ++events_dropped_total_;
   }
@@ -1523,40 +1532,52 @@ void TelemetrySystem::emit_feeding(double sim_time, const FeedingEventData &d,
                              d.toxin_damage + d.thorn_damage)) return;
   }
 
-  Json payload{{"is_carnivore", d.is_carnivore},
-               {"plant_species_id", d.plant_species_id},
-               {"plant_patch_id", d.plant_patch_id},
-               {"eco_patch_id", d.eco_patch_id},
-               {"patch_stage", d.patch_stage},
-               {"resource_guild", d.resource_guild},
-               {"pre_patch_total_biomass", d.pre_patch_total_biomass},
-               {"post_patch_total_biomass", d.post_patch_total_biomass},
-               {"pre_patch_grazing_short", d.pre_patch_grazing_short},
-               {"pre_patch_grazing_long", d.pre_patch_grazing_long},
-               {"pre_patch_corpse", d.pre_patch_corpse},
-               {"pre_patch_danger", d.pre_patch_danger},
-               {"patch_total_biomass", d.patch_total_biomass},
-               {"patch_grazing_short", d.patch_grazing_short},
-               {"patch_grazing_long", d.patch_grazing_long},
-               {"patch_corpse_nutrients", d.patch_corpse_nutrients},
-               {"patch_danger", d.patch_danger},
-               {"patch_moisture", d.patch_moisture},
-               {"patch_recovery_score", d.patch_recovery_score},
-               {"distance_from_birth_patch", d.distance_from_birth_patch},
-               {"distance_from_last_feed_patch", d.distance_from_last_feed_patch},
-               {"energy_transferred", d.energy_transferred},
-               {"feeding_access", d.feeding_access},
-               {"local_competition_pressure", d.local_competition_pressure},
-               {"toxin_damage", d.toxin_damage},
-               {"thorn_damage", d.thorn_damage},
-               {"eat_source", d.eat_source},
-               {"actor_energy_before", d.actor_energy_before},
-               {"target_energy_before", d.target_energy_before},
-               {"x", d.x},
-               {"z", d.z}};
-  record_event(TelemetryEventType::FEEDING_EVENT, tick_counter_, sim_time,
-               d.actor_id, d.target_id, d.actor_genome, d.actor_species,
-               "debug", payload.dump(), true);
+  if (!config_.enabled || impl_ == nullptr ||
+      config_.event_mode == TelemetryCaptureMode::Off) {
+    ++events_dropped_total_;
+    return;
+  }
+  // Capture values only: the caller may reuse the record or destroy its entity
+  // as soon as this call returns. JSON allocation stays on the writer thread.
+  if (!impl_->enqueue([tick = tick_counter_, sim_time, d](Impl& impl) {
+    Json payload{{"is_carnivore", d.is_carnivore},
+                 {"plant_species_id", d.plant_species_id},
+                 {"plant_patch_id", d.plant_patch_id},
+                 {"eco_patch_id", d.eco_patch_id},
+                 {"patch_stage", d.patch_stage},
+                 {"resource_guild", d.resource_guild},
+                 {"pre_patch_total_biomass", d.pre_patch_total_biomass},
+                 {"post_patch_total_biomass", d.post_patch_total_biomass},
+                 {"pre_patch_grazing_short", d.pre_patch_grazing_short},
+                 {"pre_patch_grazing_long", d.pre_patch_grazing_long},
+                 {"pre_patch_corpse", d.pre_patch_corpse},
+                 {"pre_patch_danger", d.pre_patch_danger},
+                 {"patch_total_biomass", d.patch_total_biomass},
+                 {"patch_grazing_short", d.patch_grazing_short},
+                 {"patch_grazing_long", d.patch_grazing_long},
+                 {"patch_corpse_nutrients", d.patch_corpse_nutrients},
+                 {"patch_danger", d.patch_danger},
+                 {"patch_moisture", d.patch_moisture},
+                 {"patch_recovery_score", d.patch_recovery_score},
+                 {"distance_from_birth_patch", d.distance_from_birth_patch},
+                 {"distance_from_last_feed_patch", d.distance_from_last_feed_patch},
+                 {"energy_transferred", d.energy_transferred},
+                 {"feeding_access", d.feeding_access},
+                 {"local_competition_pressure", d.local_competition_pressure},
+                 {"toxin_damage", d.toxin_damage},
+                 {"thorn_damage", d.thorn_damage},
+                 {"eat_source", d.eat_source},
+                 {"actor_energy_before", d.actor_energy_before},
+                 {"target_energy_before", d.target_energy_before},
+                 {"x", d.x},
+                 {"z", d.z}};
+    impl.write_event(tick, sim_time, to_string(TelemetryEventType::FEEDING_EVENT),
+                     d.actor_id, d.target_id, d.actor_genome, d.actor_species,
+                     "debug", payload.dump());
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
+  }
+  ++events_written_total_;
 }
 
 void TelemetrySystem::emit_drink(double sim_time, const DrinkEventData &d) {
