@@ -1,6 +1,7 @@
 #include "evolution/sim/environment/feeding_system.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <cstdint>
@@ -557,6 +558,23 @@ void FeedingSystem::tick(SimulationContext& context) {
     }
 
     const double dt = context.fixed_dt();
+    double telemetry_emit_ms = 0.0;
+    const auto emit_feeding = [&](const FeedingEventData& event) {
+        if (telemetry == nullptr) return;
+        const auto begin = std::chrono::steady_clock::now();
+        telemetry->emit_feeding(context.simulation_time(), event);
+        telemetry_emit_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - begin).count();
+    };
+    const auto record_phase = [&](std::string_view name,
+                                  std::chrono::steady_clock::time_point begin) {
+        if (context.ai_state() != nullptr) {
+            const auto end = std::chrono::steady_clock::now();
+            context.telemetry().record_subphase_timing(
+                FramePhase::Physics, name,
+                std::chrono::duration<double, std::milli>(end - begin).count());
+        }
+    };
 
     // Clear stale threat markers.
     {
@@ -623,6 +641,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     double herbivory_storage_delta = 0.0;
     double predation_storage_delta = 0.0;
 
+    const auto actor_scan_begin = std::chrono::steady_clock::now();
     for (auto entity : view) {
         ++actor_count;
         auto& transform = view.get<TransformComponent>(entity);
@@ -1269,7 +1288,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                         fd.actor_species = species_index->get_species(g->id);
                     }
                 }
-                telemetry->emit_feeding(context.simulation_time(), fd);
+                emit_feeding(fd);
             }
         }
 
@@ -1277,8 +1296,10 @@ void FeedingSystem::tick(SimulationContext& context) {
         disengage_carnivore();
     }
 
+    record_phase("feeding.actor_scan", actor_scan_begin);
     if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction &&
         !probabilistic_batches.empty()) {
+        const auto proposal_begin = std::chrono::steady_clock::now();
         constexpr std::size_t kProposalBatchGrain = 8U;
         const std::size_t worker_buffer_count =
             (probabilistic_batches.size() + kProposalBatchGrain - 1U) /
@@ -1334,8 +1355,10 @@ void FeedingSystem::tick(SimulationContext& context) {
                 }
             }
         }
+        record_phase("feeding.proposal_generation", proposal_begin);
     }
 
+    const auto resolution_begin = std::chrono::steady_clock::now();
     if (feeding_frame != nullptr && tuning_.mode != FeedingMode::Legacy &&
         feeding_frame->feeding_proposals.size() > 1U) {
         std::stable_sort(
@@ -1358,12 +1381,14 @@ void FeedingSystem::tick(SimulationContext& context) {
         feeding_frame->feeding_outcomes.clear();
         std::vector<float> remaining_energy(feeding_frame->feeding_foods.size(), 0.0F);
         std::vector<float> remaining_nitrogen(feeding_frame->feeding_foods.size(), 0.0F);
+        // Proposal generation carries the dense food-record index. Avoid a per-tick
+        // hash-table build on the hot path; retain a lazy fallback for compatibility
+        // records that predate indexed proposals.
         std::unordered_map<EntityStableId, std::size_t> food_by_stable_id;
-        food_by_stable_id.reserve(feeding_frame->feeding_foods.size());
+        bool needs_food_fallback = false;
         for (std::size_t i = 0; i < feeding_frame->feeding_foods.size(); ++i) {
             remaining_energy[i] = feeding_frame->feeding_foods[i].energy;
             remaining_nitrogen[i] = feeding_frame->feeding_foods[i].nitrogen;
-            food_by_stable_id.emplace(feeding_frame->feeding_foods[i].stable_id, i);
         }
         for (const auto& proposal : feeding_frame->feeding_proposals) {
             if (tuning_.mode == FeedingMode::ProbabilisticInteraction &&
@@ -1382,9 +1407,16 @@ void FeedingSystem::tick(SimulationContext& context) {
             std::size_t food_index = feeding_frame->feeding_foods.size();
             if (proposal.food_record_index < feeding_frame->feeding_foods.size()) {
                 food_index = static_cast<std::size_t>(proposal.food_record_index);
-            } else if (const auto food_it = food_by_stable_id.find(proposal.resource);
-                       food_it != food_by_stable_id.end()) {
-                food_index = food_it->second;
+            } else {
+                if (!needs_food_fallback) {
+                    food_by_stable_id.reserve(feeding_frame->feeding_foods.size());
+                    for (std::size_t i = 0; i < feeding_frame->feeding_foods.size(); ++i) {
+                        food_by_stable_id.emplace(feeding_frame->feeding_foods[i].stable_id, i);
+                    }
+                    needs_food_fallback = true;
+                }
+                const auto food_it = food_by_stable_id.find(proposal.resource);
+                if (food_it != food_by_stable_id.end()) food_index = food_it->second;
             }
             if (food_index >= feeding_frame->feeding_foods.size()) continue;
             const float amount = std::min(proposal.requested_amount,
@@ -1543,12 +1575,14 @@ void FeedingSystem::tick(SimulationContext& context) {
                         event.toxin_damage = outcome.toxin_damage;
                         event.thorn_damage = outcome.thorn_damage;
                         event.is_carnivore = false;
-                        telemetry->emit_feeding(context.simulation_time(), event);
+                        emit_feeding(event);
                     }
                 }
             }
         }
+        record_phase("feeding.resolution_and_ledger", resolution_begin);
     }
+    const auto claims_resolution_begin = std::chrono::steady_clock::now();
     if (herbivore_claims.size() > 1U) {
     std::stable_sort(herbivore_claims.begin(), herbivore_claims.end(), [](const auto& a, const auto& b) {
         if (a.claim.target_id != b.claim.target_id) {
@@ -1979,6 +2013,12 @@ void FeedingSystem::tick(SimulationContext& context) {
         }
     }
 
+    record_phase("feeding.claims_resolution_and_commit", claims_resolution_begin);
+    if (context.ai_state() != nullptr) {
+        context.telemetry().record_subphase_timing(FramePhase::Physics,
+                                                   "feeding.telemetry_emit",
+                                                   telemetry_emit_ms);
+    }
     std::sort(to_destroy.begin(), to_destroy.end());
     to_destroy.erase(std::unique(to_destroy.begin(), to_destroy.end()), to_destroy.end());
     for (const entt::entity dead : to_destroy) {
