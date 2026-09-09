@@ -4,6 +4,8 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/perception/vision_system.h"
@@ -169,6 +171,63 @@ TEST(VisionSystem, FoodPayoffSensorReportsReachablePositivePlant) {
   EXPECT_NEAR(snap->reachable_food_bearing_rel, 0.0, 0.1);
 }
 
+TEST(VisionSystem, DistantFoodCueSamplesDerivedBiomassFieldBeyondVisualRange) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+  world.set_forage_radius(64.0);
+  PatchEcologyConfig patch_config{};
+  patch_config.enabled = true;
+  patch_config.cell_size = 4.0;
+  auto patch_grid = std::make_unique<EcoPatchGrid>(patch_config);
+  patch_grid->resize_for_world(64.0, 64.0);
+  world.set_eco_patch_grid(std::move(patch_grid));
+  const entt::entity observer =
+      make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+  const entt::entity plant = registry.create();
+  registry.emplace<TransformComponent>(
+      plant, TransformComponent{Vec3{30.0, 0.0, 10.0}});
+  registry.emplace<PlantComponent>(
+      plant, PlantComponent{.energy = 20.0, .max_energy = 20.0, .alive = true});
+
+  refresh_derived_state(registry, &world);
+  world.eco_patch_grid()->refresh_plant_aggregates(registry, 64.0);
+  VisionSystem system;
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                            FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(context);
+  const auto *snap = context.perception().try_get(observer);
+  ASSERT_NE(snap, nullptr);
+  EXPECT_LT(snap->distant_food_dist_norm, 1.0);
+  EXPECT_GT(snap->distant_food_bearing_rel, 0.0);
+  EXPECT_DOUBLE_EQ(snap->nearest_plant_dist_norm, 1.0);
+}
+
+TEST(VisionSystem, DistantPlantCueIsNotFoodForCarnivore) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+  world.set_forage_radius(64.0);
+  const entt::entity observer =
+      make_creature(registry, Vec3{0.0, 0.0, 0.0}, true);
+  const entt::entity plant = registry.create();
+  registry.emplace<TransformComponent>(
+      plant, TransformComponent{Vec3{30.0, 0.0, 10.0}});
+  registry.emplace<PlantComponent>(
+      plant, PlantComponent{.energy = 20.0, .max_energy = 20.0, .alive = true});
+
+  refresh_derived_state(registry, &world);
+  VisionSystem system;
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                            FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(context);
+
+  const auto *snap = context.perception().try_get(observer);
+  ASSERT_NE(snap, nullptr);
+  EXPECT_DOUBLE_EQ(snap->distant_food_dist_norm, 1.0);
+  EXPECT_DOUBLE_EQ(snap->distant_food_bearing_rel, 0.0);
+}
+
 TEST(VisionSystem, FoodPayoffSensorCanBeDisabled) {
   entt::registry registry;
   SimulationWorld world{registry};
@@ -264,6 +323,132 @@ TEST(VisionSystem, ClassifiesCreatureTypes) {
   EXPECT_TRUE(saw_herb);
   EXPECT_TRUE(saw_carn);
   EXPECT_EQ(snap->active_ray_count, 8u);
+}
+
+TEST(VisionSystem, MateCueReportsSignalReadyCreatureBeforeFundingCompletes) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+  const entt::entity observer =
+      make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+  const entt::entity candidate =
+      make_creature(registry, Vec3{30.0, 0.0, 10.0}, false);
+  registry.emplace<ReproductionReadinessComponent>(
+      candidate,
+      ReproductionReadinessComponent{
+          .evaluation_tick = 9,
+          .required_energy = 100.0,
+          .available_energy = 100.0,
+          .lifecycle_allowed = true,
+          .density_allowed = true,
+          .timer_ready = true,
+          .energy_ready = true,
+          .feeding_ready = true,
+          .mate_signal_ready = true,
+          .ready = true});
+
+  refresh_derived_state(registry, &world);
+  VisionSystem system;
+  SimulationContext ready_context(registry, 1.0 / 60.0, 0.0, 10,
+                                  FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(ready_context);
+
+  const auto *ready = ready_context.perception().try_get(observer);
+  ASSERT_NE(ready, nullptr);
+  EXPECT_LT(ready->nearest_ready_mate_dist_norm, 1.0);
+  EXPECT_GT(ready->nearest_ready_mate_bearing_rel, 0.0);
+
+  auto& candidate_readiness =
+      registry.get<ReproductionReadinessComponent>(candidate);
+  candidate_readiness.energy_ready = false;
+  candidate_readiness.ready = false;
+  candidate_readiness.evaluation_tick = 10;
+  SimulationContext funding_context(registry, 1.0 / 60.0, 0.0, 11,
+                                    FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(funding_context);
+  const auto *funding = funding_context.perception().try_get(observer);
+  ASSERT_NE(funding, nullptr);
+  EXPECT_LT(funding->nearest_ready_mate_dist_norm, 1.0);
+
+  candidate_readiness.evaluation_tick = 8;
+  SimulationContext stale_context(registry, 1.0 / 60.0, 0.0, 11,
+                                  FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(stale_context);
+  const auto *stale = stale_context.perception().try_get(observer);
+  ASSERT_NE(stale, nullptr);
+  EXPECT_DOUBLE_EQ(stale->nearest_ready_mate_dist_norm, 1.0);
+
+  candidate_readiness.mate_signal_ready = false;
+  candidate_readiness.feeding_ready = false;
+  candidate_readiness.evaluation_tick = 10;
+  SimulationContext blocked_context(registry, 1.0 / 60.0, 0.0, 11,
+                                    FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(blocked_context);
+  const auto *blocked = blocked_context.perception().try_get(observer);
+  ASSERT_NE(blocked, nullptr);
+  EXPECT_DOUBLE_EQ(blocked->nearest_ready_mate_dist_norm, 1.0);
+  EXPECT_DOUBLE_EQ(blocked->nearest_ready_mate_bearing_rel, 0.0);
+}
+
+TEST(VisionSystem, MateCuePrioritizesNearestSignalReadyMate) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+  const entt::entity observer =
+      make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+  const entt::entity prospective =
+      make_creature(registry, Vec3{20.0, 0.0, 10.0}, false);
+  const entt::entity funded =
+      make_creature(registry, Vec3{40.0, 0.0, -20.0}, false);
+  registry.emplace<ReproductionReadinessComponent>(
+      prospective,
+      ReproductionReadinessComponent{
+          .evaluation_tick = 9,
+          .required_energy = 100.0,
+          .available_energy = 70.0,
+          .lifecycle_allowed = true,
+          .density_allowed = true,
+          .timer_ready = true,
+          .energy_ready = false,
+          .feeding_ready = true,
+          .mate_signal_ready = true,
+          .ready = false});
+  registry.emplace<ReproductionReadinessComponent>(
+      funded,
+      ReproductionReadinessComponent{
+          .evaluation_tick = 9,
+          .required_energy = 100.0,
+          .available_energy = 120.0,
+          .lifecycle_allowed = true,
+          .density_allowed = true,
+          .timer_ready = true,
+          .energy_ready = true,
+          .feeding_ready = true,
+          .mate_signal_ready = true,
+          .ready = true});
+
+  refresh_derived_state(registry, &world);
+  VisionSystem system;
+  SimulationContext funded_context(registry, 1.0 / 60.0, 0.0, 10,
+                                    FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(funded_context);
+  const auto *funded_signal = funded_context.perception().try_get(observer);
+  ASSERT_NE(funded_signal, nullptr);
+  EXPECT_GT(funded_signal->nearest_ready_mate_bearing_rel, 0.0);
+
+  auto &funded_readiness = registry.get<ReproductionReadinessComponent>(funded);
+  funded_readiness.energy_ready = false;
+  funded_readiness.ready = false;
+  funded_readiness.evaluation_tick = 10;
+  registry.get<ReproductionReadinessComponent>(prospective).evaluation_tick = 10;
+  SimulationContext prospective_context(registry, 1.0 / 60.0, 0.0, 11,
+                                         FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(prospective_context);
+  const auto *prospective_signal = prospective_context.perception().try_get(observer);
+  ASSERT_NE(prospective_signal, nullptr);
+  EXPECT_GT(prospective_signal->nearest_ready_mate_bearing_rel, 0.0);
 }
 
 TEST(VisionSystem, PursuitBearingIsHeadingRelative) {
@@ -420,4 +605,36 @@ TEST(VisionSystem, ParallelPathMatchesSerialSnapshot) {
                    serial.nearest_prey_dist_norm);
   EXPECT_DOUBLE_EQ(parallel.local_competition_pressure,
                    serial.local_competition_pressure);
+}
+
+TEST(CreatureFrameTable, RebuildsStableAlignedRows) {
+  entt::registry registry;
+  const auto late = make_creature(registry, Vec3{9.0, 1.0, -2.0}, true);
+  const auto early = make_creature(registry, Vec3{-3.0, 2.0, 4.0}, false);
+  registry.emplace<GenomeHandleComponent>(late, GenomeHandleComponent{2});
+  registry.emplace<GenomeHandleComponent>(early, GenomeHandleComponent{1});
+  registry.emplace<EntityStableIdComponent>(late, EntityStableIdComponent{20});
+  registry.emplace<EntityStableIdComponent>(early, EntityStableIdComponent{10});
+  registry.get<KinematicsComponent>(late).linear_velocity = Vec3{1.0, 2.0, 3.0};
+  registry.get<MetabolismComponent>(early).energy = 42.0;
+
+  CreatureFrameTable table;
+  rebuild_creature_frame_table(registry, table, 3, 5);
+
+  ASSERT_EQ(table.size(), 2U);
+  EXPECT_EQ(table.stable_id[0], 10U);
+  EXPECT_EQ(table.stable_id[1], 20U);
+  EXPECT_EQ(table.entity[0], early);
+  EXPECT_EQ(table.entity[1], late);
+  EXPECT_FLOAT_EQ(table.pos_x[0], -3.0F);
+  EXPECT_FLOAT_EQ(table.energy[0], 42.0F);
+  EXPECT_FLOAT_EQ(table.vel_x[1], 1.0F);
+  EXPECT_FLOAT_EQ(table.vel_y[1], 2.0F);
+  EXPECT_FLOAT_EQ(table.vel_z[1], 3.0F);
+  EXPECT_EQ(table.diet[0], static_cast<std::uint8_t>(DietType::Herbivore));
+  EXPECT_EQ(table.diet[1], static_cast<std::uint8_t>(DietType::Carnivore));
+  EXPECT_EQ(table.vision_bucket[0], 1U);
+  EXPECT_EQ(table.vision_bucket[1], 2U);
+  EXPECT_EQ(table.brain_bucket[0], 0U);
+  EXPECT_EQ(table.brain_bucket[1], 0U);
 }
