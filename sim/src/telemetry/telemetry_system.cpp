@@ -1,6 +1,7 @@
 #include "evolution/sim/telemetry_system.h"
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -73,6 +74,64 @@ CREATE TABLE IF NOT EXISTS ticks (
     anomaly_flags INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS energy_accounting (
+    tick INTEGER PRIMARY KEY,
+    mode TEXT NOT NULL,
+    opening_creature_energy REAL NOT NULL,
+    opening_gut_substrate REAL NOT NULL,
+    opening_plant_energy REAL NOT NULL,
+    closing_creature_energy REAL NOT NULL,
+    closing_gut_substrate REAL NOT NULL,
+    closing_plant_energy REAL NOT NULL,
+    opening_creature_count INTEGER NOT NULL,
+    opening_plant_count INTEGER NOT NULL,
+    closing_creature_count INTEGER NOT NULL,
+    closing_plant_count INTEGER NOT NULL,
+    opening_discontinuity REAL NOT NULL,
+    observed_storage_delta REAL NOT NULL,
+    tracked_storage_delta REAL NOT NULL,
+    closure_error REAL NOT NULL,
+    external_input REAL NOT NULL,
+    metabolic_dissipation REAL NOT NULL,
+    locomotion_dissipation REAL NOT NULL,
+    hydration_dissipation REAL NOT NULL,
+    herbivory_conversion REAL NOT NULL,
+    digestion_dissipation REAL NOT NULL,
+    predation_conversion REAL NOT NULL,
+    reproduction_conversion REAL NOT NULL,
+    lifecycle_adjustment REAL NOT NULL,
+    plant_seeding_adjustment REAL NOT NULL,
+    death_export REAL NOT NULL,
+    plant_cleanup_export REAL NOT NULL,
+    population_control_adjustment REAL NOT NULL,
+    god_tool_adjustment REAL NOT NULL,
+    primary_production REAL NOT NULL,
+    consumer_demand REAL NOT NULL,
+    assimilated_energy REAL NOT NULL,
+    metabolic_movement_expenditure REAL NOT NULL,
+    reproductive_investment REAL NOT NULL,
+    nutrient_uptake REAL NOT NULL,
+    nutrient_return REAL NOT NULL,
+    demand_primary_production_ratio REAL NOT NULL,
+    assimilation_expenditure_ratio REAL NOT NULL,
+    reproductive_investment_net_intake_ratio REAL NOT NULL,
+    edible_biomass_local_demand_ratio REAL NOT NULL,
+    nutrient_uptake_return_ratio REAL NOT NULL,
+    resource_recovery_ticks REAL NOT NULL,
+    resource_recovery_active INTEGER NOT NULL,
+    opening_soil_mineral_nitrogen REAL NOT NULL,
+    opening_plant_nitrogen REAL NOT NULL,
+    opening_gut_nitrogen REAL NOT NULL,
+    closing_soil_mineral_nitrogen REAL NOT NULL,
+    closing_plant_nitrogen REAL NOT NULL,
+    closing_gut_nitrogen REAL NOT NULL,
+    nitrogen_opening_discontinuity REAL NOT NULL,
+    external_nitrogen_input REAL NOT NULL,
+    nitrogen_export REAL NOT NULL,
+    observed_nitrogen_delta REAL NOT NULL,
+    nitrogen_closure_error REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS system_timings (
     tick INTEGER NOT NULL,
     phase INTEGER NOT NULL,
@@ -104,7 +163,14 @@ CREATE TABLE IF NOT EXISTS runtime_metrics (
     worker_idle_ms REAL NOT NULL,
     queue_depth_max INTEGER NOT NULL,
     systems_due INTEGER NOT NULL,
-    systems_skipped INTEGER NOT NULL
+    systems_skipped INTEGER NOT NULL,
+    telemetry_queue_depth_max INTEGER NOT NULL DEFAULT 0,
+    telemetry_enqueued INTEGER NOT NULL DEFAULT 0,
+    telemetry_completed INTEGER NOT NULL DEFAULT 0,
+    telemetry_dropped INTEGER NOT NULL DEFAULT 0,
+    telemetry_enqueue_wait_ms REAL NOT NULL DEFAULT 0,
+    telemetry_writer_busy_ms REAL NOT NULL DEFAULT 0
+    ,telemetry_sampled_out INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -148,7 +214,9 @@ CREATE TABLE IF NOT EXISTS brain_traces (
     impulse_x REAL NOT NULL,
     impulse_z REAL NOT NULL,
     eat INTEGER NOT NULL,
+    eat_source INTEGER NOT NULL DEFAULT 0,
     attack INTEGER NOT NULL,
+    move_source INTEGER NOT NULL DEFAULT 0,
     fresh_decision INTEGER NOT NULL,
     payload_json TEXT NOT NULL
 );
@@ -377,112 +445,6 @@ CREATE INDEX IF NOT EXISTS idx_plant_patch_id_tick ON plant_patch_summaries(patc
 CREATE INDEX IF NOT EXISTS idx_anomalies_code_tick ON anomalies(code, tick);
 )sql";
 
-[[nodiscard]] double
-TelemetryDensityPressure(entt::registry &registry,
-                         const CreatureSpatialIndex *index, entt::entity entity,
-                         const Vec3 &position,
-                         const ReproductionComponent &reproduction) {
-  if (index == nullptr) {
-    return 0.0;
-  }
-  std::size_t local_count = 0;
-  index->for_each_in_radius(registry, position,
-                            reproduction.density_query_radius,
-                            [&](entt::entity other, double) {
-                              if (other != entity) {
-                                ++local_count;
-                              }
-                            });
-  const double ideal = std::max(1.0, reproduction.ideal_local_density);
-  return std::max(0.0, static_cast<double>(local_count) / ideal - 1.0);
-}
-
-[[nodiscard]] bool TelemetryReproductionAllowed(entt::registry &registry,
-                                                entt::entity entity) {
-  const auto *lifecycle = registry.try_get<LifecycleComponent>(entity);
-  return lifecycle == nullptr || lifecycle->reproduction_allowed;
-}
-
-[[nodiscard]] bool
-TelemetryMeetsFeedingGate(entt::registry &registry, entt::entity entity,
-                          const ReproductionComponent &reproduction,
-                          std::uint64_t current_tick) {
-  const bool requires_lifetime = reproduction.min_successful_feeds > 0;
-  const bool requires_recent = reproduction.min_recent_successful_feeds > 0 &&
-                               reproduction.successful_feed_window_ticks > 0;
-  if (!requires_lifetime && !requires_recent) {
-    return true;
-  }
-  const auto *ledger =
-      registry.try_get<EcologicalFitnessLedgerComponent>(entity);
-  if (ledger == nullptr) {
-    return false;
-  }
-  if (requires_lifetime &&
-      ledger->successful_feeds < reproduction.min_successful_feeds) {
-    return false;
-  }
-  if (requires_recent) {
-    return ledger->recent_successful_feeds(
-               current_tick, reproduction.successful_feed_window_ticks) >=
-           reproduction.min_recent_successful_feeds;
-  }
-  return true;
-}
-
-[[nodiscard]] bool
-TelemetryHasEligibleMate(entt::registry &registry,
-                         const CreatureSpatialIndex *index, entt::entity seeker,
-                         const Vec3 &seeker_pos,
-                         const ReproductionComponent &seeker_reproduction,
-                         std::uint64_t current_tick) {
-  bool found = false;
-  auto evaluate = [&](entt::entity candidate, double) {
-    if (found || candidate == seeker ||
-        !registry.all_of<ReproductionComponent, MetabolismComponent,
-                         TransformComponent>(candidate) ||
-        !TelemetryReproductionAllowed(registry, candidate)) {
-      return;
-    }
-    const auto &reproduction = registry.get<ReproductionComponent>(candidate);
-    const auto &metabolism = registry.get<MetabolismComponent>(candidate);
-    const auto &transform = registry.get<TransformComponent>(candidate);
-    if (!TelemetryMeetsFeedingGate(registry, candidate, reproduction, current_tick)) {
-      return;
-    }
-    const double density_pressure = TelemetryDensityPressure(
-        registry, index, candidate, transform.position, reproduction);
-    if (density_pressure >= reproduction.critical_density_pressure) {
-      return;
-    }
-    const double effective_threshold =
-        reproduction.energy_threshold *
-        (1.0 + reproduction.density_sensitivity * density_pressure);
-    found =
-        reproduction.timer <= 0.0 && metabolism.energy >= effective_threshold;
-  };
-
-  if (index != nullptr) {
-    index->for_each_in_radius(registry, seeker_pos,
-                              seeker_reproduction.mate_radius, evaluate);
-    return found;
-  }
-
-  const double radius_sq =
-      seeker_reproduction.mate_radius * seeker_reproduction.mate_radius;
-  auto view = registry.view<ReproductionComponent, MetabolismComponent,
-                            TransformComponent>();
-  for (auto candidate : view) {
-    const auto &transform = view.get<TransformComponent>(candidate);
-    const double dx = transform.position.x - seeker_pos.x;
-    const double dz = transform.position.z - seeker_pos.z;
-    if (dx * dx + dz * dz <= radius_sq) {
-      evaluate(candidate, dx * dx + dz * dz);
-    }
-  }
-  return found;
-}
-
 [[nodiscard]] std::string SqliteMessage(sqlite3 *db) {
   return db != nullptr ? sqlite3_errmsg(db) : "sqlite database is not open";
 }
@@ -685,12 +647,19 @@ struct TelemetrySystem::Impl {
   std::jthread writer_thread;
   bool stopping{false};
   std::size_t active_writes{0};
+  std::atomic<std::uint64_t> enqueued_tasks{0};
+  std::atomic<std::uint64_t> completed_tasks{0};
+  std::atomic<std::uint64_t> dropped_tasks{0};
+  std::atomic<std::uint64_t> queue_depth_max{0};
+  std::atomic<std::uint64_t> enqueue_wait_ns{0};
+  std::atomic<std::uint64_t> writer_busy_ns{0};
   std::atomic<std::uint64_t> writer_errors{0};
   std::mutex writer_error_mutex;
   std::string last_writer_error{};
 
   Statement insert_run;
   Statement insert_tick;
+  Statement insert_energy_accounting;
   Statement insert_system_timing;
   Statement insert_system_job_metric;
   Statement insert_runtime_metrics;
@@ -714,7 +683,10 @@ struct TelemetrySystem::Impl {
     } catch (...) {
     }
     if (db != nullptr) {
-      sqlite3_close(db);
+      // Statement members finalize after this destructor body. Defer closing
+      // the connection until the last statement is gone; close() returns BUSY
+      // here and would leak the connection instead.
+      sqlite3_close_v2(db);
       db = nullptr;
     }
   }
@@ -752,8 +724,52 @@ struct TelemetrySystem::Impl {
     exec(kSchemaSql);
     try_exec("ALTER TABLE reproduction_funnel ADD COLUMN blocked_feeding "
              "INTEGER NOT NULL DEFAULT 0;");
-    exec("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', "
-         "'9');");
+    try_exec("ALTER TABLE brain_traces ADD COLUMN eat_source "
+             "INTEGER NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE brain_traces ADD COLUMN move_source "
+             "INTEGER NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN opening_gut_substrate "
+             "REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN closing_gut_substrate "
+             "REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN digestion_dissipation "
+             "REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN primary_production REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN consumer_demand REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN assimilated_energy REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN metabolic_movement_expenditure REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN reproductive_investment REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN nutrient_uptake REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN nutrient_return REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN demand_primary_production_ratio REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN assimilation_expenditure_ratio REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN reproductive_investment_net_intake_ratio REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN edible_biomass_local_demand_ratio REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN nutrient_uptake_return_ratio REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN resource_recovery_ticks REAL NOT NULL DEFAULT -1;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN resource_recovery_active INTEGER NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN opening_soil_mineral_nitrogen REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN opening_plant_nitrogen REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN opening_gut_nitrogen REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN closing_soil_mineral_nitrogen REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN closing_plant_nitrogen REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN closing_gut_nitrogen REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN nitrogen_opening_discontinuity REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN external_nitrogen_input REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN nitrogen_export REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN observed_nitrogen_delta REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN nitrogen_closure_error REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_queue_depth_max INTEGER NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_enqueued INTEGER NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_completed INTEGER NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_dropped INTEGER NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_enqueue_wait_ms REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_writer_busy_ms REAL NOT NULL DEFAULT 0;");
+    try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_sampled_out INTEGER NOT NULL DEFAULT 0;");
+    const std::string schema_sql =
+        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '" +
+        std::to_string(TELEMETRY_SCHEMA_VERSION) + "');";
+    exec(schema_sql.c_str());
     prepare_statements();
     begin();
     start_writer();
@@ -774,8 +790,14 @@ struct TelemetrySystem::Impl {
           ++active_writes;
         }
         try {
+          const auto write_start = std::chrono::steady_clock::now();
           std::lock_guard db_lock(db_mutex);
           task(*this);
+          const auto write_end = std::chrono::steady_clock::now();
+          writer_busy_ns.fetch_add(static_cast<std::uint64_t>(
+              std::chrono::duration_cast<std::chrono::nanoseconds>(write_end - write_start).count()),
+              std::memory_order_relaxed);
+          completed_tasks.fetch_add(1, std::memory_order_relaxed);
         } catch (const std::exception& e) {
           {
             std::lock_guard error_lock(writer_error_mutex);
@@ -798,12 +820,29 @@ struct TelemetrySystem::Impl {
     });
   }
 
-  void enqueue(std::function<void(Impl&)> task) {
+  [[nodiscard]] bool enqueue(std::function<void(Impl&)> task,
+                             std::size_t max_buffered_tasks) {
+    const auto wait_start = std::chrono::steady_clock::now();
     {
       std::lock_guard lock(queue_mutex);
+      const auto wait_end = std::chrono::steady_clock::now();
+      enqueue_wait_ns.fetch_add(static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(wait_end - wait_start).count()),
+          std::memory_order_relaxed);
+      if (queue.size() + active_writes >= max_buffered_tasks) {
+        dropped_tasks.fetch_add(1, std::memory_order_relaxed);
+        return false;
+      }
       queue.push_back(std::move(task));
+      enqueued_tasks.fetch_add(1, std::memory_order_relaxed);
+      std::uint64_t observed = queue_depth_max.load(std::memory_order_relaxed);
+      const auto depth = static_cast<std::uint64_t>(queue.size());
+      while (observed < depth &&
+             !queue_depth_max.compare_exchange_weak(observed, depth,
+                                                     std::memory_order_relaxed)) {}
     }
     queue_cv.notify_one();
+    return true;
   }
 
   void drain_queue() {
@@ -837,6 +876,26 @@ struct TelemetrySystem::Impl {
             "deaths_total, mean_energy, min_energy, "
             "max_energy, stddev_energy, soil_mean_nitrogen, anomaly_flags) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+    insert_energy_accounting.prepare(
+        db, "INSERT OR REPLACE INTO energy_accounting("
+            "tick, mode, opening_creature_energy, opening_gut_substrate, opening_plant_energy, "
+            "closing_creature_energy, closing_gut_substrate, closing_plant_energy, "
+            "opening_creature_count, opening_plant_count, closing_creature_count, closing_plant_count, "
+            "opening_discontinuity, observed_storage_delta, tracked_storage_delta, closure_error, "
+            "external_input, metabolic_dissipation, locomotion_dissipation, hydration_dissipation, "
+            "herbivory_conversion, digestion_dissipation, predation_conversion, reproduction_conversion, lifecycle_adjustment, "
+            "plant_seeding_adjustment, death_export, plant_cleanup_export, population_control_adjustment, "
+            "god_tool_adjustment, primary_production, consumer_demand, assimilated_energy, "
+            "metabolic_movement_expenditure, reproductive_investment, nutrient_uptake, nutrient_return, "
+            "demand_primary_production_ratio, assimilation_expenditure_ratio, "
+            "reproductive_investment_net_intake_ratio, edible_biomass_local_demand_ratio, "
+            "nutrient_uptake_return_ratio, resource_recovery_ticks, resource_recovery_active, "
+            "opening_soil_mineral_nitrogen, opening_plant_nitrogen, opening_gut_nitrogen, "
+            "closing_soil_mineral_nitrogen, closing_plant_nitrogen, closing_gut_nitrogen, "
+            "nitrogen_opening_discontinuity, external_nitrogen_input, nitrogen_export, "
+            "observed_nitrogen_delta, nitrogen_closure_error) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_system_timing.prepare(
         db, "INSERT INTO system_timings(tick, phase, system_name, duration_ms) "
             "VALUES (?, ?, ?, ?);");
@@ -851,8 +910,9 @@ struct TelemetrySystem::Impl {
             "parallel_for_calls, "
             "parallel_for_chunks, parallel_for_items, main_thread_wait_ms, "
             "worker_busy_ms, worker_idle_ms, "
-            "queue_depth_max, systems_due, systems_skipped) VALUES (?, ?, ?, "
-            "?, ?, ?, ?, ?, ?, ?, ?);");
+        "queue_depth_max, systems_due, systems_skipped, telemetry_queue_depth_max, "
+        "telemetry_enqueued, telemetry_completed, telemetry_dropped, telemetry_enqueue_wait_ms, "
+        "telemetry_writer_busy_ms, telemetry_sampled_out) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_event.prepare(
         db, "INSERT INTO events(tick, sim_time, type, entity_id, "
             "related_entity_id, genome_id, species_id, "
@@ -865,8 +925,8 @@ struct TelemetrySystem::Impl {
     insert_brain_trace.prepare(
         db,
         "INSERT INTO brain_traces(tick, entity_id, genome_id, species_id, "
-        "impulse_x, impulse_z, eat, attack, "
-        "fresh_decision, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+        "impulse_x, impulse_z, eat, eat_source, attack, move_source, "
+        "fresh_decision, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_brain_prediction.prepare(
         db, "INSERT INTO brain_prediction_samples(tick, entity_id, genome_id, "
             "species_id, patch_id, "
@@ -1038,6 +1098,10 @@ std::string_view to_string(TelemetryEventType type) noexcept {
     return "selection_summary";
   case TelemetryEventType::OFFSPRING_MATURED:
     return "offspring_matured";
+  case TelemetryEventType::OFFSPRING_COLD_START:
+    return "offspring_cold_start";
+  case TelemetryEventType::OFFSPRING_FIRST_FEED:
+    return "offspring_first_feed";
   case TelemetryEventType::DRINK_EVENT:
     return "drink_event";
   case TelemetryEventType::PATCH_EVENT:
@@ -1058,6 +1122,10 @@ std::string_view to_string(DeathCause cause) noexcept {
     return "predation";
   case DeathCause::DEHYDRATION:
     return "dehydration";
+  case DeathCause::PLANT_TOXIN:
+    return "plant_toxin";
+  case DeathCause::PLANT_THORNS:
+    return "plant_thorns";
   case DeathCause::UNKNOWN:
     return "unknown";
   }
@@ -1066,6 +1134,14 @@ std::string_view to_string(DeathCause cause) noexcept {
 
 TelemetryConfig resolve_telemetry_config(TelemetryConfig config) {
   if (!config.enabled || config.profile == TelemetryProfile::Off) {
+    if (std::getenv("SIM_TELEMETRY_TIMING_ONLY") != nullptr) {
+      config.enabled = true;
+      config.tick_metrics_mode = TelemetryCaptureMode::Always;
+      config.system_timing_mode = TelemetryCaptureMode::Always;
+      config.event_mode = TelemetryCaptureMode::Off;
+      config.entity_snapshot_interval_ticks = 0;
+      return config;
+    }
     config.enabled = false;
     config.tick_metrics_mode = TelemetryCaptureMode::Off;
     config.system_timing_mode = TelemetryCaptureMode::Off;
@@ -1082,7 +1158,9 @@ TelemetryConfig resolve_telemetry_config(TelemetryConfig config) {
   if (config.profile == TelemetryProfile::Lean ||
       config.profile == TelemetryProfile::Summary) {
     config.tick_metrics_mode = TelemetryCaptureMode::Always;
-    config.system_timing_mode = TelemetryCaptureMode::Always;
+    config.system_timing_mode = config.profile == TelemetryProfile::Lean
+                                    ? TelemetryCaptureMode::Off
+                                    : TelemetryCaptureMode::Always;
     config.event_mode = TelemetryCaptureMode::Important;
     config.entity_snapshot_interval_ticks = 0;
     config.plant_snapshot_sample_rate = 0.0;
@@ -1090,6 +1168,9 @@ TelemetryConfig resolve_telemetry_config(TelemetryConfig config) {
     config.feeding_event_sample_rate = 0.0;
     config.brain_trace_sample_rate = 0.0;
     config.movement_trace_sample_rate = 0.0;
+    if (config.profile == TelemetryProfile::Lean) {
+      config.runtime_metrics_enabled = false;
+    }
     config.flush_interval_ticks = std::max<std::uint64_t>(config.flush_interval_ticks, 4096);
     config.max_buffered_events = std::max<std::uint64_t>(config.max_buffered_events, 200000);
   } else if (config.profile == TelemetryProfile::Standard ||
@@ -1211,6 +1292,7 @@ void TelemetrySystem::tick(SimulationContext &context) {
   tick_counter_ = context.tick_count();
   DetectAnomalies(context);
   RecordTick(context);
+  RecordEnergyAccounting(context);
   RecordSystemTimings(context);
   RecordRuntimeMetrics(context);
   RecordReproductionFunnel(context);
@@ -1288,19 +1370,21 @@ void TelemetrySystem::tick(SimulationContext &context) {
     flush();
   }
 
-  try {
-    const auto telemetry_t1 = Clock::now();
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_system_timing.get();
-    sqlite3_bind_int64(stmt, 1,
-                       static_cast<sqlite3_int64>(context.tick_count()));
-    sqlite3_bind_int(stmt, 2, static_cast<int>(FramePhase::Accounting));
-    BindText(stmt, 3, name_);
-    BindReal(stmt, 4, Ms(telemetry_t1 - telemetry_t0).count());
-    impl_->insert_system_timing.step("insert telemetry self timing");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record telemetry self timing", e.what());
+  if (config_.system_timing_mode != TelemetryCaptureMode::Off) {
+    try {
+      const auto telemetry_t1 = Clock::now();
+      std::lock_guard db_lock(impl_->db_mutex);
+      auto *stmt = impl_->insert_system_timing.get();
+      sqlite3_bind_int64(stmt, 1,
+                         static_cast<sqlite3_int64>(context.tick_count()));
+      sqlite3_bind_int(stmt, 2, static_cast<int>(FramePhase::Accounting));
+      BindText(stmt, 3, name_);
+      BindReal(stmt, 4, Ms(telemetry_t1 - telemetry_t0).count());
+      impl_->insert_system_timing.step("insert telemetry self timing");
+      ++impl_->buffered_writes;
+    } catch (const std::exception &e) {
+      HandleError("record telemetry self timing", e.what());
+    }
   }
 
   tick_counter_ = context.tick_count() + 1;
@@ -1312,7 +1396,8 @@ void TelemetrySystem::record_event(TelemetryEventType type, std::uint64_t tick,
                                    genetics::GenomeId genome_id,
                                    SpeciesId species_id,
                                    std::string_view severity,
-                                   std::string payload_json) {
+                                   std::string payload_json,
+                                   bool sample_already_checked) {
   if (!config_.enabled || impl_ == nullptr ||
       config_.event_mode == TelemetryCaptureMode::Off) {
     ++events_dropped_total_;
@@ -1320,17 +1405,23 @@ void TelemetrySystem::record_event(TelemetryEventType type, std::uint64_t tick,
   }
   if (config_.event_mode == TelemetryCaptureMode::Important &&
       IsDebugSeverity(severity)) {
+    ++events_dropped_total_;
     return;
   }
-  if (config_.event_mode == TelemetryCaptureMode::Sampled &&
+  if (!sample_already_checked &&
+      config_.event_mode == TelemetryCaptureMode::Sampled &&
       type != TelemetryEventType::FEEDING_EVENT && IsDebugSeverity(severity) &&
       !ShouldCaptureSample(config_.debug_event_sample_rate, entity_id)) {
+    // Sampling is an intentional loss and is reported through the same explicit
+    // counter as bounded-queue drops so runs cannot silently undercount events.
+    ++events_dropped_total_;
+    ++events_sampled_out_total_;
     return;
   }
 
   const std::string severity_copy(severity);
   const std::string type_copy(to_string(type));
-  impl_->enqueue([tick,
+  if (!impl_->enqueue([tick,
                   sim_time,
                   type_copy,
                   entity_id,
@@ -1351,7 +1442,9 @@ void TelemetrySystem::record_event(TelemetryEventType type, std::uint64_t tick,
     BindText(stmt, 9, payload_json);
     impl.insert_event.step("insert event");
     ++impl.buffered_writes;
-  });
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
+  }
   ++events_written_total_;
 }
 
@@ -1379,10 +1472,20 @@ void TelemetrySystem::emit_spawn(double sim_time, const SpawnEventData &d) {
 
 void TelemetrySystem::emit_death(double sim_time, const DeathEventData &d) {
   Json payload{{"cause", to_string(d.cause)},
+               {"lineage_id", d.lineage_id},
+               {"founder_lineage", d.founder_lineage},
+               {"generation", d.generation},
+               {"diet", d.diet},
+               {"life_stage", d.life_stage},
+               {"reproduction_allowed", d.reproduction_allowed},
                {"age", d.age},
                {"energy", d.energy},
                {"max_energy", d.max_energy},
                {"offspring_count", d.offspring_count},
+               {"successful_feeds", d.successful_feeds},
+               {"brain_attributed_successful_feeds", d.brain_attributed_successful_feeds},
+               {"net_resource_energy", d.net_resource_energy},
+               {"movement_cost", d.movement_cost},
                {"fitness", d.fitness},
                {"x", d.x},
                {"z", d.z}};
@@ -1402,6 +1505,7 @@ void TelemetrySystem::emit_feeding(double sim_time, const FeedingEventData &d) {
                           config_.rare_event_damage_threshold;
     if (!rare &&
         !ShouldCaptureSample(config_.feeding_event_sample_rate, d.actor_id)) {
+      ++events_sampled_out_total_;
       return;
     }
   }
@@ -1432,13 +1536,14 @@ void TelemetrySystem::emit_feeding(double sim_time, const FeedingEventData &d) {
                {"local_competition_pressure", d.local_competition_pressure},
                {"toxin_damage", d.toxin_damage},
                {"thorn_damage", d.thorn_damage},
+               {"eat_source", d.eat_source},
                {"actor_energy_before", d.actor_energy_before},
                {"target_energy_before", d.target_energy_before},
                {"x", d.x},
                {"z", d.z}};
   record_event(TelemetryEventType::FEEDING_EVENT, tick_counter_, sim_time,
                d.actor_id, d.target_id, d.actor_genome, d.actor_species,
-               "debug", payload.dump());
+               "debug", payload.dump(), true);
 }
 
 void TelemetrySystem::emit_drink(double sim_time, const DrinkEventData &d) {
@@ -1486,7 +1591,9 @@ void TelemetrySystem::emit_brain_output(double sim_time,
     return;
   }
 
-  Json payload{{"jump", d.jump},
+  Json payload{{"brain_kind", d.brain_kind},
+               {"module_count", d.module_count},
+               {"jump", d.jump},
                {"hunger", d.hunger},
                {"energy_frac", d.energy_frac},
                {"speed", d.speed},
@@ -1497,6 +1604,8 @@ void TelemetrySystem::emit_brain_output(double sim_time,
                {"raw_brake", d.raw_brake},
                {"raw_strafe", d.raw_strafe},
                {"raw_eat", d.raw_eat},
+               {"eat_source", d.eat_source},
+               {"move_source", d.move_source},
                {"raw_attack", d.raw_attack},
                {"final_impulse_x", d.impulse_x},
                {"final_impulse_z", d.impulse_z},
@@ -1532,6 +1641,11 @@ void TelemetrySystem::emit_brain_output(double sim_time,
                {"food_payoff_bearing_error", d.food_payoff_bearing_error},
                {"food_payoff_aligned", d.food_payoff_aligned},
                {"food_payoff_anti_aligned", d.food_payoff_anti_aligned},
+               {"distant_food_bearing_rel", d.distant_food_bearing_rel},
+               {"distant_food_dist_norm", d.distant_food_dist_norm},
+               {"distant_food_bearing_error", d.distant_food_bearing_error},
+               {"distant_food_aligned", d.distant_food_aligned},
+               {"distant_food_anti_aligned", d.distant_food_anti_aligned},
                {"patch_food_gradient_bearing_rel", d.patch_food_gradient_bearing_rel},
                {"patch_food_gradient_strength", d.patch_food_gradient_strength},
                {"patch_food_gradient_improvement", d.patch_food_gradient_improvement},
@@ -1549,6 +1663,13 @@ void TelemetrySystem::emit_brain_output(double sim_time,
   if (impl_ == nullptr) {
     return;
   }
+  // Specialized tables are reserved for forensic capture; normal profiles use the
+  // bounded asynchronous event queue above so the simulation thread never waits on SQLite.
+  if (config_.profile != TelemetryProfile::Forensic &&
+      config_.event_mode != TelemetryCaptureMode::Always) {
+    return;
+  }
+
   try {
     std::lock_guard db_lock(impl_->db_mutex);
     auto *stmt = impl_->insert_brain_trace.get();
@@ -1559,9 +1680,11 @@ void TelemetrySystem::emit_brain_output(double sim_time,
     BindReal(stmt, 5, d.impulse_x);
     BindReal(stmt, 6, d.impulse_z);
     sqlite3_bind_int(stmt, 7, BoolInt(d.eat));
-    sqlite3_bind_int(stmt, 8, BoolInt(d.attack));
-    sqlite3_bind_int(stmt, 9, 1);
-    BindText(stmt, 10, payload.dump());
+    sqlite3_bind_int(stmt, 8, d.eat_source);
+    sqlite3_bind_int(stmt, 9, BoolInt(d.attack));
+    sqlite3_bind_int(stmt, 10, d.move_source);
+    sqlite3_bind_int(stmt, 11, 1);
+    BindText(stmt, 12, payload.dump());
     impl_->insert_brain_trace.step("insert brain trace");
     ++impl_->buffered_writes;
   } catch (const std::exception &e) {
@@ -1571,7 +1694,9 @@ void TelemetrySystem::emit_brain_output(double sim_time,
 
 void TelemetrySystem::emit_brain_prediction_sample(
     double sim_time, const BrainPredictionSampleData &d) {
-  if (impl_ == nullptr || !config_.enabled) {
+  if (impl_ == nullptr || !config_.enabled ||
+      config_.event_mode == TelemetryCaptureMode::Off ||
+      config_.event_mode == TelemetryCaptureMode::Important) {
     return;
   }
 
@@ -1602,6 +1727,13 @@ void TelemetrySystem::emit_brain_prediction_sample(
   record_event(TelemetryEventType::BRAIN_OUTPUT, tick_counter_, sim_time,
                d.entity_id, 0, d.genome_id, d.species_id, "debug",
                payload.dump());
+
+  // Specialized tables are reserved for forensic capture; normal profiles use the
+  // bounded asynchronous event queue above so the simulation thread never waits on SQLite.
+  if (config_.profile != TelemetryProfile::Forensic &&
+      config_.event_mode != TelemetryCaptureMode::Always) {
+    return;
+  }
 
   try {
     std::lock_guard db_lock(impl_->db_mutex);
@@ -1642,7 +1774,9 @@ void TelemetrySystem::emit_brain_prediction_sample(
 
 void TelemetrySystem::emit_brain_option_event(double sim_time,
                                               const BrainOptionEventData &d) {
-  if (impl_ == nullptr || !config_.enabled) {
+  if (impl_ == nullptr || !config_.enabled ||
+      config_.event_mode == TelemetryCaptureMode::Off ||
+      config_.event_mode == TelemetryCaptureMode::Important) {
     return;
   }
 
@@ -1661,6 +1795,13 @@ void TelemetrySystem::emit_brain_option_event(double sim_time,
   record_event(TelemetryEventType::BRAIN_OPTION_EVENT, tick_counter_, sim_time,
                d.entity_id, 0, d.genome_id, d.species_id, "debug",
                payload.dump());
+
+  // Specialized tables are reserved for forensic capture; normal profiles use the
+  // bounded asynchronous event queue above so the simulation thread never waits on SQLite.
+  if (config_.profile != TelemetryProfile::Forensic &&
+      config_.event_mode != TelemetryCaptureMode::Always) {
+    return;
+  }
 
   try {
     std::lock_guard db_lock(impl_->db_mutex);
@@ -1690,7 +1831,14 @@ void TelemetrySystem::emit_brain_option_event(double sim_time,
 
 void TelemetrySystem::emit_patch_memory_event(double sim_time,
                                               const PatchMemoryEventData &d) {
-  if (impl_ == nullptr || !config_.enabled) {
+  if (impl_ == nullptr || !config_.enabled ||
+      config_.event_mode == TelemetryCaptureMode::Off ||
+      config_.event_mode == TelemetryCaptureMode::Important) {
+    return;
+  }
+  if (config_.event_mode == TelemetryCaptureMode::Sampled &&
+      !ShouldCaptureSample(config_.debug_event_sample_rate, d.entity_id)) {
+    ++events_sampled_out_total_;
     return;
   }
 
@@ -1711,7 +1859,14 @@ void TelemetrySystem::emit_patch_memory_event(double sim_time,
                {"plant_density_at_exit", d.plant_density_at_exit}};
   record_event(TelemetryEventType::PATCH_MEMORY_EVENT, tick_counter_, sim_time,
                d.entity_id, 0, d.genome_id, d.species_id, "debug",
-               payload.dump());
+               payload.dump(), true);
+
+  // Specialized tables are reserved for forensic capture; normal profiles use the
+  // bounded asynchronous event queue above so the simulation thread never waits on SQLite.
+  if (config_.profile != TelemetryProfile::Forensic &&
+      config_.event_mode != TelemetryCaptureMode::Always) {
+    return;
+  }
 
   try {
     std::lock_guard db_lock(impl_->db_mutex);
@@ -1839,6 +1994,53 @@ void TelemetrySystem::emit_offspring_matured(
                {"energy_at_maturity", data.energy_at_maturity}};
   record_event(TelemetryEventType::OFFSPRING_MATURED, tick_counter_, sim_time,
                data.entity_id, 0, data.genome_id, 0, "info", payload.dump());
+}
+
+void TelemetrySystem::emit_offspring_cold_start(
+    double sim_time, const OffspringColdStartEventData &data) {
+  Json payload{{"entity_id", data.entity_id},
+               {"genome_id", data.genome_id},
+               {"lineage_id", data.lineage_id},
+               {"founder_lineage", data.founder_lineage},
+               {"generation", data.generation},
+               {"birth_patch_id", data.birth_patch_id},
+               {"birth_patch_stage", data.birth_patch_stage},
+               {"birth_patch_food_density", data.birth_patch_food_density},
+               {"birth_patch_grazing", data.birth_patch_grazing},
+               {"birth_patch_danger", data.birth_patch_danger},
+               {"offspring_investment_energy", data.offspring_investment_energy},
+               {"spawn_energy_fraction", data.spawn_energy_fraction},
+               {"spawn_hunger", data.spawn_hunger},
+               {"child_max_energy", data.child_max_energy},
+               {"child_start_energy_fraction", data.child_start_energy_fraction},
+               {"parent_energy_before", data.parent_energy_before},
+               {"parent_energy_after", data.parent_energy_after},
+               {"parent_successful_feeds", data.parent_successful_feeds},
+               {"effective_reproduction_threshold", data.effective_reproduction_threshold},
+               {"nearest_reachable_plant_distance", data.nearest_reachable_plant_distance},
+               {"parent_lifetime_feed_count", data.parent_lifetime_feed_count},
+               {"parent_brain_attributed_feed_fraction", data.parent_brain_attributed_feed_fraction}};
+  record_event(TelemetryEventType::OFFSPRING_COLD_START, tick_counter_, sim_time,
+               data.entity_id, 0, data.genome_id, data.species_id, "info",
+               payload.dump());
+}
+
+void TelemetrySystem::emit_offspring_first_feed(
+    double sim_time, const OffspringFirstFeedEventData &data) {
+  Json payload{{"entity_id", data.entity_id},
+               {"genome_id", data.genome_id},
+               {"lineage_id", data.lineage_id},
+               {"founder_lineage", data.founder_lineage},
+               {"generation", data.generation},
+               {"birth_patch_id", data.birth_patch_id},
+               {"ticks_to_first_feed", data.ticks_to_first_feed},
+               {"eat_source", data.eat_source},
+               {"energy_transferred", data.energy_transferred},
+               {"death_before_feed", data.death_before_feed},
+               {"death_cause", to_string(data.death_cause)}};
+  record_event(TelemetryEventType::OFFSPRING_FIRST_FEED, tick_counter_, sim_time,
+               data.entity_id, 0, data.genome_id, data.species_id, "info",
+               payload.dump());
 }
 
 void TelemetrySystem::emit_traits(double sim_time, genetics::GenomeId genome_id,
@@ -2176,6 +2378,10 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
     }
   }
 
+  if (config_.profile == TelemetryProfile::Lean) {
+    return;
+  }
+
   struct PatchSummary {
     std::uint64_t live{0};
     std::uint64_t dormant{0};
@@ -2220,6 +2426,98 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
     }
   } catch (const std::exception &e) {
     HandleError("record plant patch summary", e.what());
+  }
+}
+
+void TelemetrySystem::RecordEnergyAccounting(SimulationContext &context) {
+  const EnergyAccountingFrame *frame = context.world().energy_economy().frame();
+  if (frame == nullptr || !frame->finalized || frame->tick != context.tick_count()) {
+    return;
+  }
+
+  const auto effect = [&](EnergyFlowKind kind) {
+    return frame->tracked_storage_effects[static_cast<std::size_t>(kind)];
+  };
+  try {
+    std::lock_guard db_lock(impl_->db_mutex);
+    auto *stmt = impl_->insert_energy_accounting.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(frame->tick));
+    BindText(stmt, 2, to_string(frame->mode));
+    BindReal(stmt, 3, frame->opening.creature_metabolic);
+    BindReal(stmt, 4, frame->opening.creature_gut_substrate);
+    BindReal(stmt, 5, frame->opening.plant_stored);
+    BindReal(stmt, 6, frame->closing.creature_metabolic);
+    BindReal(stmt, 7, frame->closing.creature_gut_substrate);
+    BindReal(stmt, 8, frame->closing.plant_stored);
+    sqlite3_bind_int64(stmt, 9, static_cast<sqlite3_int64>(frame->opening.creature_count));
+    sqlite3_bind_int64(stmt, 10, static_cast<sqlite3_int64>(frame->opening.plant_count));
+    sqlite3_bind_int64(stmt, 11, static_cast<sqlite3_int64>(frame->closing.creature_count));
+    sqlite3_bind_int64(stmt, 12, static_cast<sqlite3_int64>(frame->closing.plant_count));
+    BindReal(stmt, 13, frame->opening_discontinuity);
+    BindReal(stmt, 14, frame->observed_storage_delta);
+    BindReal(stmt, 15, frame->tracked_storage_delta);
+    BindReal(stmt, 16, frame->closure_error);
+    BindReal(stmt, 17, effect(EnergyFlowKind::ExternalInput));
+    BindReal(stmt, 18, effect(EnergyFlowKind::MetabolicDissipation));
+    BindReal(stmt, 19, effect(EnergyFlowKind::LocomotionDissipation));
+    BindReal(stmt, 20, effect(EnergyFlowKind::HydrationDissipation));
+    BindReal(stmt, 21, effect(EnergyFlowKind::HerbivoryConversion));
+    BindReal(stmt, 22, effect(EnergyFlowKind::DigestionDissipation));
+    BindReal(stmt, 23, effect(EnergyFlowKind::PredationConversion));
+    BindReal(stmt, 24, effect(EnergyFlowKind::ReproductionConversion));
+    BindReal(stmt, 25, effect(EnergyFlowKind::LifecycleAdjustment));
+    BindReal(stmt, 26, effect(EnergyFlowKind::PlantSeedingAdjustment));
+    BindReal(stmt, 27, effect(EnergyFlowKind::DeathExport));
+    BindReal(stmt, 28, effect(EnergyFlowKind::PlantCleanupExport));
+    BindReal(stmt, 29, effect(EnergyFlowKind::PopulationControlAdjustment));
+    BindReal(stmt, 30, effect(EnergyFlowKind::GodToolAdjustment));
+    BindReal(stmt, 31, frame->primary_production);
+    BindReal(stmt, 32, frame->consumer_demand);
+    BindReal(stmt, 33, frame->assimilated_energy);
+    BindReal(stmt, 34, frame->metabolic_movement_expenditure);
+    BindReal(stmt, 35, frame->reproductive_investment);
+    BindReal(stmt, 36, frame->nutrient_uptake);
+    BindReal(stmt, 37, frame->nutrient_return);
+    BindReal(stmt,
+             38,
+             frame->primary_production > 0.0
+                 ? frame->consumer_demand / frame->primary_production
+                 : 0.0);
+    BindReal(stmt,
+             39,
+             frame->metabolic_movement_expenditure > 0.0
+                 ? frame->assimilated_energy /
+                       frame->metabolic_movement_expenditure
+                 : 0.0);
+    BindReal(stmt,
+             40,
+             frame->cumulative_assimilated_energy > 0.0
+                 ? frame->cumulative_reproductive_investment /
+                       frame->cumulative_assimilated_energy
+                 : 0.0);
+    BindReal(stmt, 41, frame->edible_biomass_local_demand_ratio);
+    BindReal(stmt,
+             42,
+             frame->nutrient_return > 0.0
+                 ? frame->nutrient_uptake / frame->nutrient_return
+                 : 0.0);
+    BindReal(stmt, 43, frame->resource_recovery_ticks);
+    sqlite3_bind_int(stmt, 44, frame->resource_recovery_active ? 1 : 0);
+    BindReal(stmt, 45, frame->opening_nitrogen.soil_mineral);
+    BindReal(stmt, 46, frame->opening_nitrogen.plant_stored);
+    BindReal(stmt, 47, frame->opening_nitrogen.creature_gut);
+    BindReal(stmt, 48, frame->closing_nitrogen.soil_mineral);
+    BindReal(stmt, 49, frame->closing_nitrogen.plant_stored);
+    BindReal(stmt, 50, frame->closing_nitrogen.creature_gut);
+    BindReal(stmt, 51, frame->nitrogen_opening_discontinuity);
+    BindReal(stmt, 52, frame->external_nitrogen_input);
+    BindReal(stmt, 53, frame->nitrogen_export);
+    BindReal(stmt, 54, frame->observed_nitrogen_delta);
+    BindReal(stmt, 55, frame->nitrogen_closure_error);
+    impl_->insert_energy_accounting.step("insert energy accounting");
+    ++impl_->buffered_writes;
+  } catch (const std::exception &e) {
+    HandleError("record energy accounting", e.what());
   }
 }
 
@@ -2272,6 +2570,16 @@ void TelemetrySystem::RecordSystemTimings(SimulationContext &context) {
         ++impl_->buffered_writes;
       }
     }
+    for (const auto &timing : context.telemetry().subphase_timings) {
+      auto *stmt = impl_->insert_system_timing.get();
+      sqlite3_bind_int64(stmt, 1,
+                         static_cast<sqlite3_int64>(context.tick_count()));
+      sqlite3_bind_int(stmt, 2, static_cast<int>(timing.phase));
+      BindText(stmt, 3, timing.system_name);
+      BindReal(stmt, 4, timing.duration_ms);
+      impl_->insert_system_timing.step("insert subphase timing");
+      ++impl_->buffered_writes;
+    }
   } catch (const std::exception &e) {
     HandleError("record system timings", e.what());
   }
@@ -2306,6 +2614,20 @@ void TelemetrySystem::RecordRuntimeMetrics(SimulationContext &context) {
     sqlite3_bind_int64(
         stmt, 11,
         static_cast<sqlite3_int64>(context.telemetry().systems_skipped));
+    sqlite3_bind_int64(stmt, 12,
+                       static_cast<sqlite3_int64>(impl_->queue_depth_max.load()));
+    sqlite3_bind_int64(stmt, 13,
+                       static_cast<sqlite3_int64>(impl_->enqueued_tasks.load()));
+    sqlite3_bind_int64(stmt, 14,
+                       static_cast<sqlite3_int64>(impl_->completed_tasks.load()));
+    sqlite3_bind_int64(stmt, 15,
+                       static_cast<sqlite3_int64>(impl_->dropped_tasks.load()));
+    BindReal(stmt, 16,
+             static_cast<double>(impl_->enqueue_wait_ns.load()) / 1'000'000.0);
+    BindReal(stmt, 17,
+             static_cast<double>(impl_->writer_busy_ns.load()) / 1'000'000.0);
+    sqlite3_bind_int64(stmt, 18,
+                       static_cast<sqlite3_int64>(events_sampled_out_total_));
     impl_->insert_runtime_metrics.step("insert runtime metrics");
     ++impl_->buffered_writes;
   } catch (const std::exception &e) {
@@ -2325,48 +2647,32 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
   int blocked_feeding = 0;
 
   auto &registry = context.registry();
-  const auto *creature_index = context.world().creature_spatial_index();
-  auto view = registry.view<LifecycleComponent, ReproductionComponent,
-                            MetabolismComponent, TransformComponent>();
+  const std::uint64_t tick = context.tick_count();
+  auto view = registry.view<ReproductionReadinessComponent>();
   for (auto entity : view) {
-    const auto &lifecycle = view.get<LifecycleComponent>(entity);
-    const auto &reproduction = view.get<ReproductionComponent>(entity);
-    const auto &metabolism = view.get<MetabolismComponent>(entity);
-    const auto &transform = view.get<TransformComponent>(entity);
-    if (!lifecycle.reproduction_allowed) {
+    const auto &snapshot = view.get<ReproductionReadinessComponent>(entity);
+    if (snapshot.evaluation_tick != tick) {
+      continue;
+    }
+    if (!snapshot.lifecycle_allowed) {
       ++juveniles;
       continue;
     }
     ++adults;
-    const double density_pressure = TelemetryDensityPressure(
-        registry, creature_index, entity, transform.position, reproduction);
-    const bool density_ok =
-        density_pressure < reproduction.critical_density_pressure;
-    const double effective_threshold =
-        reproduction.energy_threshold *
-        (1.0 + reproduction.density_sensitivity * density_pressure);
-    const bool has_energy = metabolism.energy >= effective_threshold;
-    const bool has_timer = reproduction.timer <= 0.0;
-    const bool has_feeding_experience =
-        TelemetryMeetsFeedingGate(registry, entity, reproduction, context.tick_count());
-    if (!density_ok) {
+    if (!snapshot.density_allowed) {
       ++blocked_density;
     }
-    if (!has_energy) {
+    if (snapshot.density_allowed && !snapshot.energy_ready) {
       ++blocked_energy;
     }
-    energy_ok += BoolInt(has_energy);
-    timer_ok += BoolInt(has_timer);
-    if (density_ok && has_energy && has_timer && !has_feeding_experience) {
+    energy_ok += BoolInt(snapshot.energy_ready);
+    timer_ok += BoolInt(snapshot.timer_ready);
+    if (snapshot.density_allowed && snapshot.energy_ready &&
+        snapshot.timer_ready && !snapshot.feeding_ready) {
       ++blocked_feeding;
     }
-    if (density_ok && has_energy && has_timer && has_feeding_experience) {
+    if (snapshot.ready) {
       ++ready;
-      if (!TelemetryHasEligibleMate(registry, creature_index, entity,
-                                    transform.position, reproduction,
-                                    context.tick_count())) {
-        ++blocked_mate;
-      }
     }
   }
 
@@ -2378,20 +2684,20 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
       return static_cast<int>(std::min<std::uint64_t>(
           value, static_cast<std::uint64_t>(std::numeric_limits<int>::max())));
     };
-    energy_ok = delta(counters->reproduction_energy_ok_total,
-                      prev_reproduction_energy_ok_total_);
-    timer_ok = delta(counters->reproduction_timer_ok_total,
-                     prev_reproduction_timer_ok_total_);
-    ready = delta(counters->reproduction_ready_total,
-                  prev_reproduction_ready_total_);
-    blocked_density = delta(counters->reproduction_blocked_density_total,
-                            prev_reproduction_blocked_density_total_);
+    (void)delta(counters->reproduction_energy_ok_total,
+                prev_reproduction_energy_ok_total_);
+    (void)delta(counters->reproduction_timer_ok_total,
+                prev_reproduction_timer_ok_total_);
+    (void)delta(counters->reproduction_ready_total,
+                prev_reproduction_ready_total_);
+    (void)delta(counters->reproduction_blocked_density_total,
+                prev_reproduction_blocked_density_total_);
     blocked_mate = delta(counters->reproduction_blocked_mate_total,
                          prev_reproduction_blocked_mate_total_);
-    blocked_energy = delta(counters->reproduction_blocked_energy_total,
-                           prev_reproduction_blocked_energy_total_);
-    blocked_feeding = delta(counters->reproduction_blocked_feeding_total,
-                            prev_reproduction_blocked_feeding_total_);
+    (void)delta(counters->reproduction_blocked_energy_total,
+                prev_reproduction_blocked_energy_total_);
+    (void)delta(counters->reproduction_blocked_feeding_total,
+                prev_reproduction_blocked_feeding_total_);
     const int attempts = delta(counters->reproduction_attempts_total,
                                prev_reproduction_attempts_total_);
     const int successes = delta(counters->reproduction_successes_total,
@@ -2464,6 +2770,8 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       const auto *fitness = registry.try_get<FitnessComponent>(entity);
       const auto *ledger =
           registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+      const auto *feeding_experience =
+          registry.try_get<FeedingExperienceComponent>(entity);
 
       Json payload;
       if (reproduction != nullptr) {
@@ -2506,6 +2814,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
             {"movement_efficiency", ecology->movement_efficiency},
             {"sensory_acuity", ecology->sensory_acuity},
             {"niche_width", ecology->niche_width},
+            {"resource_specialization", ecology->resource_specialization},
             {"danger_memory_sensitivity", ecology->danger_memory_sensitivity},
             {"grazing_memory_avoidance", ecology->grazing_memory_avoidance},
             {"corpse_nutrient_attraction", ecology->corpse_nutrient_attraction},
@@ -2574,8 +2883,15 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
             {"dehydration_time", ledger->dehydration_time},
             {"water_intake", ledger->water_intake},
             {"drink_events", ledger->drink_events},
-            {"successful_feeds", ledger->successful_feeds},
-            {"recent_successful_feeds_500", ledger->recent_successful_feeds(context.tick_count(), 500)},
+            {"successful_feeds",
+             feeding_experience != nullptr
+                 ? feeding_experience->successful_feeds
+                 : 0U},
+            {"recent_successful_feeds_500",
+             feeding_experience != nullptr
+                 ? feeding_experience->recent_successful_feeds(
+                       context.tick_count(), 500)
+                 : 0U},
             {"mean_competition", ledger->competition_integral / event_count},
             {"offspring_survival_credit", ledger->offspring_survival_credit},
         };

@@ -111,6 +111,121 @@ TEST(TelemetrySystem, CreatesSqliteDatabaseAndWritesEvents) {
   std::filesystem::remove_all(temp_dir);
 }
 
+TEST(TelemetrySystem, WritesUnsampledEnergyAccountingRows) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "energy_accounting";
+  config.profile = evolution::sim::TelemetryProfile::Lean;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  entt::registry registry;
+  evolution::sim::SimulationWorld world(registry);
+  world.set_energy_economy_mode(
+      evolution::sim::EnergyEconomyMode::V2Shadow);
+  world.energy_economy().begin_tick(
+      0, evolution::sim::EnergyStockSnapshot{.creature_metabolic = 10.0});
+  world.energy_economy().record_storage_effect(
+      evolution::sim::EnergyFlowKind::MetabolicDissipation, -1.0);
+  world.energy_economy().record_storage_effect(
+      evolution::sim::EnergyFlowKind::DigestionDissipation, -0.25);
+  world.energy_economy().record_primary_production(2.0, 0.04);
+  world.energy_economy().record_consumer_demand(3.0);
+  world.energy_economy().set_edible_biomass_local_demand_ratio(7.0);
+  world.energy_economy().record_assimilation(0.5, 0.01);
+  world.energy_economy().record_reproductive_investment(0.25);
+  world.energy_economy().finalize_tick(
+      evolution::sim::EnergyStockSnapshot{.creature_metabolic = 8.75});
+
+  evolution::sim::SimulationContext context(
+      registry, 1.0 / 60.0, 0.0, 0,
+      evolution::sim::FramePhase::Accounting, nullptr, &world);
+  telemetry.tick(context);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "energy_accounting" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM energy_accounting;"), 1);
+  EXPECT_EQ(db.scalar_text("SELECT mode FROM energy_accounting LIMIT 1;"),
+            "v2_shadow");
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT metabolic_dissipation FROM energy_accounting LIMIT 1;"),
+      -1.0);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT digestion_dissipation FROM energy_accounting LIMIT 1;"),
+      -0.25);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT closure_error FROM energy_accounting LIMIT 1;"),
+      0.0);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT demand_primary_production_ratio FROM energy_accounting LIMIT 1;"),
+      1.5);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT assimilation_expenditure_ratio FROM energy_accounting LIMIT 1;"),
+      0.5);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT reproductive_investment_net_intake_ratio FROM energy_accounting LIMIT 1;"),
+      0.5);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT edible_biomass_local_demand_ratio FROM energy_accounting LIMIT 1;"),
+      7.0);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT nutrient_uptake_return_ratio FROM energy_accounting LIMIT 1;"),
+      4.0);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT nitrogen_closure_error FROM energy_accounting LIMIT 1;"),
+      0.0);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, ReproductionFunnelUsesSameTickPublishedReadiness) {
+  const auto temp_dir = make_temp_dir();
+
+  evolution::sim::TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "reproduction_readiness";
+  config.profile = evolution::sim::TelemetryProfile::Lean;
+  evolution::sim::TelemetrySystem telemetry(config);
+
+  entt::registry registry;
+  const entt::entity creature = registry.create();
+  registry.emplace<evolution::sim::ReproductionComponent>(
+      creature,
+      evolution::sim::ReproductionComponent{.energy_threshold = 1.0e12});
+  registry.emplace<evolution::sim::MetabolismComponent>(
+      creature, evolution::sim::MetabolismComponent{.energy = 1.0});
+  registry.emplace<evolution::sim::ReproductionReadinessComponent>(
+      creature,
+      evolution::sim::ReproductionReadinessComponent{
+          .evaluation_tick = 41,
+          .required_energy = 80.0,
+          .available_energy = 80.0,
+          .lifecycle_allowed = true,
+          .density_allowed = true,
+          .timer_ready = true,
+          .energy_ready = true,
+          .feeding_ready = true,
+          .ready = true,
+      });
+
+  evolution::sim::SimulationWorld world(registry);
+  evolution::sim::SimulationContext context(
+      registry, 1.0 / 60.0, 41.0 / 60.0, 41,
+      evolution::sim::FramePhase::Accounting, nullptr, &world);
+  telemetry.tick(context);
+  telemetry.flush();
+
+  const SqliteDb db(temp_dir / "reproduction_readiness" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT adults FROM reproduction_funnel WHERE tick=41;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT energy_ok FROM reproduction_funnel WHERE tick=41;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT timer_ok FROM reproduction_funnel WHERE tick=41;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT ready FROM reproduction_funnel WHERE tick=41;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT blocked_energy FROM reproduction_funnel WHERE tick=41;"), 0);
+
+  std::filesystem::remove_all(temp_dir);
+}
+
 TEST(TelemetrySystem, BrainOutputIncludesPatchFoodGradientFields) {
   const auto temp_dir = make_temp_dir();
 
@@ -123,7 +238,14 @@ TEST(TelemetrySystem, BrainOutputIncludesPatchFoodGradientFields) {
   evolution::sim::BrainOutputData data{};
   data.entity_id = 7;
   data.genome_id = 42;
+  data.brain_kind = 2;
+  data.module_count = 3;
   data.impulse_x = 1.0f;
+  data.eat = true;
+  data.eat_source = static_cast<std::uint8_t>(
+      evolution::sim::ActionSource::ScaffoldForcedEat);
+  data.move_source =
+      static_cast<std::uint8_t>(evolution::sim::ActionSource::ScaffoldSteer);
   data.patch_food_gradient_bearing_rel = 0.25f;
   data.patch_food_gradient_strength = 0.75f;
   data.patch_food_gradient_improvement = 0.20f;
@@ -150,6 +272,25 @@ TEST(TelemetrySystem, BrainOutputIncludesPatchFoodGradientFields) {
       db.scalar_int("SELECT json_extract(payload_json, '$.patch_food_gradient_aligned') "
                     "FROM events WHERE type='brain_output' LIMIT 1;"),
       1);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM pragma_table_info('brain_traces') "
+                          "WHERE name='eat_source';"),
+            1);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM pragma_table_info('brain_traces') "
+                          "WHERE name='move_source';"),
+            1);
+  EXPECT_EQ(db.scalar_int("SELECT eat_source FROM brain_traces LIMIT 1;"),
+            static_cast<int>(evolution::sim::ActionSource::ScaffoldForcedEat));
+  EXPECT_EQ(db.scalar_int("SELECT move_source FROM brain_traces LIMIT 1;"),
+            static_cast<int>(evolution::sim::ActionSource::ScaffoldSteer));
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.eat_source') "
+                          "FROM events WHERE type='brain_output' LIMIT 1;"),
+            static_cast<int>(evolution::sim::ActionSource::ScaffoldForcedEat));
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.brain_kind') "
+                          "FROM brain_traces LIMIT 1;"),
+            2);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.module_count') "
+                          "FROM brain_traces LIMIT 1;"),
+            3);
 
   std::filesystem::remove_all(temp_dir);
 }
@@ -283,6 +424,7 @@ TEST(TelemetrySystem, WritesBrainPredictionSamples) {
   config.output_dir = temp_dir;
   config.run_id = "prediction_run";
   config.profile = evolution::sim::TelemetryProfile::Custom;
+  config.event_mode = evolution::sim::TelemetryCaptureMode::Always;
   evolution::sim::TelemetrySystem telemetry(config);
 
   evolution::sim::BrainPredictionSampleData sample{};
@@ -329,6 +471,7 @@ TEST(TelemetrySystem, WritesBrainOptionEvents) {
   config.output_dir = temp_dir;
   config.run_id = "option_run";
   config.profile = evolution::sim::TelemetryProfile::Custom;
+  config.event_mode = evolution::sim::TelemetryCaptureMode::Always;
   evolution::sim::TelemetrySystem telemetry(config);
 
   evolution::sim::BrainOptionEventData event{};
@@ -366,6 +509,7 @@ TEST(TelemetrySystem, WritesPatchMemoryEvents) {
   config.output_dir = temp_dir;
   config.run_id = "patch_memory_run";
   config.profile = evolution::sim::TelemetryProfile::Custom;
+  config.event_mode = evolution::sim::TelemetryCaptureMode::Always;
   evolution::sim::TelemetrySystem telemetry(config);
 
   evolution::sim::PatchMemoryEventData event{};
@@ -486,7 +630,25 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
   feeding.patch_danger = 0.3;
   feeding.patch_moisture = 0.8;
   feeding.energy_transferred = 2.5;
+  feeding.eat_source =
+      static_cast<std::uint8_t>(evolution::sim::ActionSource::Brain);
   telemetry.emit_feeding(0.2, feeding);
+
+  evolution::sim::DeathEventData death{};
+  death.entity_id = 9;
+  death.genome_id = 98;
+  death.lineage_id = 76;
+  death.founder_lineage = 5;
+  death.generation = 2;
+  death.cause = evolution::sim::DeathCause::STARVATION;
+  death.diet = static_cast<std::uint8_t>(evolution::sim::DietType::Herbivore);
+  death.life_stage = 1;
+  death.reproduction_allowed = true;
+  death.successful_feeds = 17;
+  death.brain_attributed_successful_feeds = 11;
+  death.net_resource_energy = 23.5;
+  death.movement_cost = 7.25;
+  telemetry.emit_death(0.2, death);
 
   evolution::sim::SpawnEventData spawn{};
   spawn.entity_id = 10;
@@ -537,6 +699,47 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
           .offspring_investment_energy = 4.5,
           .age_at_maturity = 30.0,
           .energy_at_maturity = 120.0,
+      });
+  telemetry.emit_offspring_cold_start(
+      0.2,
+      evolution::sim::OffspringColdStartEventData{
+          .entity_id = 10,
+          .genome_id = 99,
+          .lineage_id = 77,
+          .founder_lineage = 5,
+          .generation = 3,
+          .birth_patch_id = 3,
+          .birth_patch_stage = static_cast<std::uint8_t>(
+              evolution::sim::EcoPatchStage::CorpseBloom),
+          .birth_patch_food_density = 9.5,
+          .birth_patch_grazing = 0.6,
+          .birth_patch_danger = 0.3,
+          .offspring_investment_energy = 4.5,
+          .spawn_energy_fraction = 0.42,
+          .spawn_hunger = 0.58,
+          .child_max_energy = 12.0,
+          .child_start_energy_fraction = 0.375,
+          .parent_energy_before = 40.0,
+          .parent_energy_after = 35.5,
+          .parent_successful_feeds = 9,
+          .effective_reproduction_threshold = 18.0,
+          .nearest_reachable_plant_distance = 1.25,
+          .parent_lifetime_feed_count = 9,
+          .parent_brain_attributed_feed_fraction = 0.75,
+      });
+  telemetry.emit_offspring_first_feed(
+      0.2,
+      evolution::sim::OffspringFirstFeedEventData{
+          .entity_id = 10,
+          .genome_id = 99,
+          .lineage_id = 77,
+          .founder_lineage = 5,
+          .generation = 3,
+          .birth_patch_id = 3,
+          .ticks_to_first_feed = 24.0,
+          .eat_source = static_cast<std::uint8_t>(evolution::sim::ActionSource::Brain),
+          .energy_transferred = 2.25,
+          .death_before_feed = false,
       });
   telemetry.flush();
 
@@ -604,7 +807,50 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
       db.scalar_real("SELECT json_extract(payload_json, '$.age_at_maturity') "
                      "FROM events WHERE type='offspring_matured' LIMIT 1;"),
       30.0);
-
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT json_extract(payload_json, '$.spawn_hunger') "
+                     "FROM events WHERE type='offspring_cold_start' LIMIT 1;"),
+      0.58);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT json_extract(payload_json, '$.parent_brain_attributed_feed_fraction') "
+                     "FROM events WHERE type='offspring_cold_start' LIMIT 1;"),
+      0.75);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT json_extract(payload_json, '$.child_start_energy_fraction') "
+                     "FROM events WHERE type='offspring_cold_start' LIMIT 1;"),
+      0.375);
+  EXPECT_EQ(
+      db.scalar_int("SELECT json_extract(payload_json, '$.parent_successful_feeds') "
+                    "FROM events WHERE type='offspring_cold_start' LIMIT 1;"),
+      9);
+  EXPECT_EQ(
+      db.scalar_int("SELECT json_extract(payload_json, '$.eat_source') "
+                    "FROM events WHERE type='offspring_first_feed' LIMIT 1;"),
+      static_cast<int>(evolution::sim::ActionSource::Brain));
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT json_extract(payload_json, '$.ticks_to_first_feed') "
+                     "FROM events WHERE type='offspring_first_feed' LIMIT 1;"),
+      24.0);
+  EXPECT_EQ(
+      db.scalar_int("SELECT json_extract(payload_json, '$.eat_source') "
+                    "FROM events WHERE type='feeding_event' LIMIT 1;"),
+      static_cast<int>(evolution::sim::ActionSource::Brain));
+  EXPECT_EQ(
+      db.scalar_int("SELECT json_extract(payload_json, '$.generation') "
+                    "FROM events WHERE type='entity_death' LIMIT 1;"),
+      2);
+  EXPECT_EQ(
+      db.scalar_int("SELECT json_extract(payload_json, '$.successful_feeds') "
+                    "FROM events WHERE type='entity_death' LIMIT 1;"),
+      17);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT json_extract(payload_json, '$.net_resource_energy') "
+                     "FROM events WHERE type='entity_death' LIMIT 1;"),
+      23.5);
+  EXPECT_DOUBLE_EQ(
+      db.scalar_real("SELECT json_extract(payload_json, '$.movement_cost') "
+                     "FROM events WHERE type='entity_death' LIMIT 1;"),
+      7.25);
   std::filesystem::remove_all(temp_dir);
 }
 
@@ -617,6 +863,15 @@ TEST(TelemetrySystem, ProfileResolutionControlsCaptureDetail) {
   EXPECT_EQ(lean.entity_snapshot_interval_ticks, 0u);
   EXPECT_DOUBLE_EQ(lean.brain_trace_sample_rate, 0.0);
   EXPECT_EQ(lean.event_mode, evolution::sim::TelemetryCaptureMode::Important);
+  EXPECT_EQ(lean.system_timing_mode, evolution::sim::TelemetryCaptureMode::Off);
+  EXPECT_FALSE(lean.runtime_metrics_enabled);
+
+  evolution::sim::TelemetryConfig summary{};
+  summary.profile = evolution::sim::TelemetryProfile::Summary;
+  summary = evolution::sim::resolve_telemetry_config(summary);
+  EXPECT_EQ(summary.system_timing_mode,
+            evolution::sim::TelemetryCaptureMode::Always);
+  EXPECT_TRUE(summary.runtime_metrics_enabled);
 
   evolution::sim::TelemetryConfig sampled{};
   sampled.profile = evolution::sim::TelemetryProfile::Sampled;
@@ -670,6 +925,12 @@ TEST(TelemetrySystem, ImportantProfileDropsDebugFeedingEvents) {
   evolution::sim::SpawnEventData spawn{};
   spawn.entity_id = 1;
   telemetry.emit_spawn(0.5, spawn);
+  telemetry.emit_brain_prediction_sample(
+      0.5, evolution::sim::BrainPredictionSampleData{});
+  telemetry.emit_brain_option_event(
+      0.5, evolution::sim::BrainOptionEventData{});
+  telemetry.emit_patch_memory_event(
+      0.5, evolution::sim::PatchMemoryEventData{});
   telemetry.flush();
 
   const SqliteDb db(temp_dir / "important_filter" / "telemetry.sqlite");
@@ -679,6 +940,9 @@ TEST(TelemetrySystem, ImportantProfileDropsDebugFeedingEvents) {
   EXPECT_EQ(
       db.scalar_int("SELECT COUNT(*) FROM events WHERE type='entity_spawn';"),
       1);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM brain_prediction_samples;"), 0);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM brain_option_events;"), 0);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM patch_memory_events;"), 0);
 
   std::filesystem::remove_all(temp_dir);
 }
