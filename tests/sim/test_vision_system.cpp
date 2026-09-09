@@ -633,6 +633,10 @@ TEST(CreatureFrameTable, RebuildsStableAlignedRows) {
   EXPECT_FLOAT_EQ(table.vel_z[1], 3.0F);
   EXPECT_EQ(table.diet[0], static_cast<std::uint8_t>(DietType::Herbivore));
   EXPECT_EQ(table.diet[1], static_cast<std::uint8_t>(DietType::Carnivore));
+  EXPECT_FLOAT_EQ(table.sensory_acuity[0], 1.0F);
+  EXPECT_FLOAT_EQ(table.niche_width[1], 1.0F);
+  EXPECT_EQ(table.reproduction_ready[0], 0U);
+  EXPECT_EQ(table.mate_signal_ready[1], 0U);
   EXPECT_EQ(table.vision_bucket[0], 1U);
   EXPECT_EQ(table.vision_bucket[1], 2U);
   EXPECT_EQ(table.brain_bucket[0], 0U);

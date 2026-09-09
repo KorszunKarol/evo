@@ -22,6 +22,8 @@ struct CreatureFrameTable {
     std::vector<genetics::GenomeId> genome_id;
     std::vector<std::uint8_t> brain_type;
     std::vector<std::uint8_t> diet;
+    std::vector<float> sensory_acuity, niche_width, resource_specialization;
+    std::vector<std::uint8_t> reproduction_ready, mate_signal_ready;
     std::vector<std::uint8_t> vision_bucket;
     std::vector<std::uint8_t> brain_bucket;
 

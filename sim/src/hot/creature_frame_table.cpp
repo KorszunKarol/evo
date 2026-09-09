@@ -14,6 +14,8 @@ void CreatureFrameTable::clear_keep_capacity() {
     radius.clear(); inverse_mass.clear();
     vision_range.clear(); fov_degrees.clear();
     genome_id.clear(); brain_type.clear(); diet.clear();
+    sensory_acuity.clear(); niche_width.clear(); resource_specialization.clear();
+    reproduction_ready.clear(); mate_signal_ready.clear();
     vision_bucket.clear(); brain_bucket.clear();
 }
 
@@ -45,6 +47,8 @@ void rebuild_creature_frame_table(entt::registry& registry,
     table.radius.reserve(reserve); table.inverse_mass.reserve(reserve);
     table.vision_range.reserve(reserve); table.fov_degrees.reserve(reserve);
     table.genome_id.reserve(reserve); table.brain_type.reserve(reserve); table.diet.reserve(reserve);
+    table.sensory_acuity.reserve(reserve); table.niche_width.reserve(reserve); table.resource_specialization.reserve(reserve);
+    table.reproduction_ready.reserve(reserve); table.mate_signal_ready.reserve(reserve);
     table.vision_bucket.reserve(reserve); table.brain_bucket.reserve(reserve);
 
     const std::uint32_t vision_mod = std::max<std::uint32_t>(1, vision_interval_ticks);
@@ -60,6 +64,8 @@ void rebuild_creature_frame_table(entt::registry& registry,
         const auto* vision = registry.try_get<VisionComponent>(entity);
         const auto* brain = registry.try_get<BrainComponent>(entity);
         const auto* diet = registry.try_get<DietComponent>(entity);
+        const auto* ecology = registry.try_get<EcologicalTraitComponent>(entity);
+        const auto* readiness = registry.try_get<ReproductionReadinessComponent>(entity);
         const EntityStableId id = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity));
 
         table.stable_id.push_back(id);
@@ -96,6 +102,11 @@ void rebuild_creature_frame_table(entt::registry& registry,
         table.brain_type.push_back(brain != nullptr ? static_cast<std::uint8_t>(brain->kind) : 0U);
         table.diet.push_back(diet != nullptr ? static_cast<std::uint8_t>(diet->type)
                                              : static_cast<std::uint8_t>(DietType::Herbivore));
+        table.sensory_acuity.push_back(ecology != nullptr ? static_cast<float>(ecology->sensory_acuity) : 1.0F);
+        table.niche_width.push_back(ecology != nullptr ? static_cast<float>(ecology->niche_width) : 1.0F);
+        table.resource_specialization.push_back(ecology != nullptr ? static_cast<float>(ecology->resource_specialization) : 0.0F);
+        table.reproduction_ready.push_back(readiness != nullptr && readiness->ready ? 1U : 0U);
+        table.mate_signal_ready.push_back(readiness != nullptr && readiness->mate_signal_ready ? 1U : 0U);
         table.vision_bucket.push_back(static_cast<std::uint8_t>(id % vision_mod));
         table.brain_bucket.push_back(static_cast<std::uint8_t>(id % brain_mod));
     }
