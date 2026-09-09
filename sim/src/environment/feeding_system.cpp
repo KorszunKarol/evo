@@ -211,6 +211,7 @@ struct PlantFeedCandidate {
     std::int32_t food_record_index{-1};
     // Copied into the immutable proposal batch before worker execution.
     PlantSpeciesTraits traits{};
+    float contact_alignment{1.0F};
 };
 
 struct HerbivoreFeedingClaim {
@@ -233,7 +234,6 @@ struct ProbabilisticFeedingBatch {
     double local_pressure{0.0};
     double local_competition_multiplier{1.0};
     float relative_speed{0.0F};
-    float contact_alignment{1.0F};
     std::size_t candidate_begin{0};
     std::size_t candidate_count{0};
     bool v2_active{false};
@@ -329,7 +329,7 @@ void generate_probabilistic_proposals(
             1.0 / (1.0 + 0.15 * static_cast<double>(batch.relative_speed));
         const double probability = std::clamp(
             feeding.access * (1.0 - defense) * movement_stability *
-                std::clamp(static_cast<double>(batch.contact_alignment), 0.0, 1.0) *
+                std::clamp(static_cast<double>(candidate.contact_alignment), 0.0, 1.0) *
                 std::clamp(batch.local_competition_multiplier, 0.0, 1.0),
             0.02, 0.98);
         proposals.push_back(FeedingProposal{
@@ -826,9 +826,31 @@ void FeedingSystem::tick(SimulationContext& context) {
                         return;
                     }
                     ++plant_candidates_in_reach;
-                    // Contacts are published by the post-physics contact phase. Do not
-                    // append candidate-search contacts here; that duplicated every
-                    // broad-phase hit and inflated the hot-path allocation/scan cost.
+                    float contact_alignment = 1.0F;
+                    if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction) {
+                        // This path runs after physics. Keep geometry attached to
+                        // its candidate: another resource's contact is not interchangeable.
+                        const Vec3 plant_position = record_index >= 0 && feeding_state != nullptr
+                            ? feeding_state->feeding_foods[static_cast<std::size_t>(record_index)].position
+                            : registry.get<TransformComponent>(plant_entity).position;
+                        if (kinematics != nullptr && relative_speed > 1e-4F) {
+                            const double dx = plant_position.x - transform.position.x;
+                            const double dz = plant_position.z - transform.position.z;
+                            const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
+                            contact_alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
+                                (kinematics->linear_velocity.x * dx + kinematics->linear_velocity.z * dz) /
+                                    (relative_speed * distance), -1.0, 1.0)));
+                        }
+                        const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+                        feeding_frame->feeding_contacts.push_back(FeedingContact{
+                            .consumer = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity)),
+                            .resource = plant_stable_id,
+                            .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
+                            .relative_speed = relative_speed,
+                            .contact_duration = static_cast<float>(dt),
+                            .alignment = contact_alignment,
+                        });
+                    }
                     plant_candidates.push_back(PlantFeedCandidate{
                         .plant = plant_entity,
                         .stable_id = plant_stable_id,
@@ -836,6 +858,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                         .distance_sq = distance_sq,
                         .energy = plant_energy,
                         .food_record_index = record_index,
+                        .contact_alignment = contact_alignment,
                     });
                 });
             sort_candidates_deterministic(plant_candidates);
@@ -918,9 +941,6 @@ void FeedingSystem::tick(SimulationContext& context) {
                         .local_pressure = local_pressure,
                         .local_competition_multiplier = local_competition_multiplier,
                         .relative_speed = relative_speed,
-                        .contact_alignment = feeding_frame->feeding_contacts.empty()
-                            ? 1.0F
-                            : feeding_frame->feeding_contacts.back().alignment,
                         .candidate_begin = candidate_begin,
                         .candidate_count = probabilistic_candidates.size() - candidate_begin,
                         .v2_active = v2_active,
@@ -994,9 +1014,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                         feeding_traits.toxicity * 0.35 + feeding_traits.hardness * 0.20 +
                             feeding_traits.thorn_damage * 0.10, 0.0, 1.0);
                     const double movement_stability = 1.0 / (1.0 + 0.15 * relative_speed);
-                    const double contact_alignment = feeding_frame != nullptr &&
-                        !feeding_frame->feeding_contacts.empty()
-                        ? feeding_frame->feeding_contacts.back().alignment : 1.0;
+                    const double contact_alignment = candidate.contact_alignment;
                     const double probability = tuning_.mode == FeedingMode::ProbabilisticInteraction
                         ? std::clamp(feeding.access * (1.0 - defense) *
                                          movement_stability *
