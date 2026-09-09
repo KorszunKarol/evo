@@ -1,6 +1,8 @@
 #include "evolution/sim/hot/creature_frame_table.h"
 
 #include <algorithm>
+#include <map>
+#include <utility>
 
 namespace evolution::sim {
 
@@ -109,6 +111,23 @@ void rebuild_creature_frame_table(entt::registry& registry,
         table.mate_signal_ready.push_back(readiness != nullptr && readiness->mate_signal_ready ? 1U : 0U);
         table.vision_bucket.push_back(static_cast<std::uint8_t>(id % vision_mod));
         table.brain_bucket.push_back(static_cast<std::uint8_t>(id % brain_mod));
+    }
+
+    std::map<std::pair<std::int32_t, std::int32_t>, std::vector<std::uint32_t>> cells;
+    constexpr float cell_size = 4.0F;
+    table.spatial_cell_size = cell_size;
+    for (std::uint32_t row = 0; row < table.size(); ++row) {
+        const auto cx = static_cast<std::int32_t>(std::floor(table.pos_x[row] / cell_size));
+        const auto cz = static_cast<std::int32_t>(std::floor(table.pos_z[row] / cell_size));
+        cells[{cz, cx}].push_back(row);
+    }
+    table.spatial_offsets.reserve(cells.size() + 1U);
+    table.spatial_offsets.push_back(0U);
+    for (const auto& [key, rows] : cells) {
+        table.spatial_cell_z.push_back(key.first);
+        table.spatial_cell_x.push_back(key.second);
+        table.spatial_rows.insert(table.spatial_rows.end(), rows.begin(), rows.end());
+        table.spatial_offsets.push_back(static_cast<std::uint32_t>(table.spatial_rows.size()));
     }
 }
 

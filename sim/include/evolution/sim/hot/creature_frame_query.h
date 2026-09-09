@@ -20,13 +20,23 @@ void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
     const double oy = table.pos_y[observer_row];
     const double oz = table.pos_z[observer_row];
     const double radius_sq = radius * radius;
-    for (std::size_t row = 0; row < table.size(); ++row) {
-        if (row == observer_row) continue;
-        const double dx = table.pos_x[row] - ox;
-        const double dy = table.pos_y[row] - oy;
-        const double dz = table.pos_z[row] - oz;
-        const double distance_sq = dx * dx + dy * dy + dz * dz;
-        if (distance_sq <= radius_sq) func(row, distance_sq);
+    const double inv_cell = 1.0 / std::max(1e-6F, table.spatial_cell_size);
+    const auto min_x = static_cast<std::int32_t>(std::floor((ox - radius) * inv_cell));
+    const auto max_x = static_cast<std::int32_t>(std::floor((ox + radius) * inv_cell));
+    const auto min_z = static_cast<std::int32_t>(std::floor((oz - radius) * inv_cell));
+    const auto max_z = static_cast<std::int32_t>(std::floor((oz + radius) * inv_cell));
+    for (std::size_t cell = 0; cell + 1 < table.spatial_offsets.size(); ++cell) {
+        if (table.spatial_cell_x[cell] < min_x || table.spatial_cell_x[cell] > max_x ||
+            table.spatial_cell_z[cell] < min_z || table.spatial_cell_z[cell] > max_z) continue;
+        for (std::uint32_t k = table.spatial_offsets[cell]; k < table.spatial_offsets[cell + 1]; ++k) {
+            const auto row = table.spatial_rows[k];
+            if (row == observer_row) continue;
+            const double dx = table.pos_x[row] - ox;
+            const double dy = table.pos_y[row] - oy;
+            const double dz = table.pos_z[row] - oz;
+            const double distance_sq = dx * dx + dy * dy + dz * dz;
+            if (distance_sq <= radius_sq) func(row, distance_sq);
+        }
     }
 }
 

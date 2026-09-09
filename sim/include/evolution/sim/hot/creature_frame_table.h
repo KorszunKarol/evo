@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -26,6 +27,11 @@ struct CreatureFrameTable {
     std::vector<std::uint8_t> reproduction_ready, mate_signal_ready;
     std::vector<std::uint8_t> vision_bucket;
     std::vector<std::uint8_t> brain_bucket;
+    // CSR spatial index over stable row indices; cells are sorted (z, x).
+    float spatial_cell_size{4.0F};
+    std::vector<std::int32_t> spatial_cell_x, spatial_cell_z;
+    std::vector<std::uint32_t> spatial_offsets;
+    std::vector<std::uint32_t> spatial_rows;
 
     void clear_keep_capacity();
     [[nodiscard]] std::size_t size() const noexcept { return entity.size(); }
