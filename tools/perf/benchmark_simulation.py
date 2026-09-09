@@ -63,6 +63,9 @@ def measure(binary, label, workers, repeat, args, root):
             ticks = list(db.execute("SELECT * FROM ticks ORDER BY tick"))
             if len(ticks) != args.steps:
                 raise RuntimeError(f"{run_id}: expected {args.steps} tick rows, got {len(ticks)}")
+            tick_ids = [int(row[0]) for row in ticks]
+            if tick_ids != list(range(args.steps)):
+                raise RuntimeError(f"{run_id}: tick ids are not contiguous 0..{args.steps - 1}")
             measured_ticks = ticks[args.warmup:]
             if not measured_ticks:
                 raise RuntimeError(f"{run_id}: warm-up consumes all ticks")
@@ -72,7 +75,9 @@ def measure(binary, label, workers, repeat, args, root):
                           tick_p95_ms=percentile(times, .95),
                           tick_p99_ms=percentile(times, .99))
             result["system_mean_ms"] = dict(db.execute(
-                "SELECT system_name, AVG(duration_ms) FROM system_timings GROUP BY system_name"))
+                "SELECT system_name, AVG(duration_ms) FROM system_timings "
+                "WHERE tick >= ? AND tick < ? GROUP BY system_name",
+                (args.warmup, args.steps)))
             metric_cols = ("telemetry_queue_depth_max", "telemetry_enqueued",
                            "telemetry_completed", "telemetry_dropped",
                            "telemetry_enqueue_wait_ms", "telemetry_writer_busy_ms",
@@ -112,6 +117,8 @@ def main():
     for field in ("baseline", "candidate"):
         binary = getattr(args, field).resolve(strict=True)
         setattr(args, field, binary)
+    if args.baseline == args.candidate:
+        parser.error("--baseline and --candidate must be distinct binaries")
     root = Path(tempfile.mkdtemp(prefix="evolution-benchmark-"))
     cpu_model = "unknown"
     try:
@@ -121,7 +128,16 @@ def main():
                 break
     except OSError:
         pass
+    try:
+        source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        source_dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], text=True).strip())
+    except (OSError, subprocess.CalledProcessError):
+        source_commit, source_dirty = "unknown", None
     manifest = {**vars(args), "cpu_model": cpu_model,
+                "source_commit": source_commit,
+                "source_dirty": source_dirty,
+                "cmake_preset": os.environ.get("CMAKE_PRESET", "unknown"),
+                "build_type": os.environ.get("CMAKE_BUILD_TYPE", "unknown"),
                 "run_environment": {
                     "SIM_STEPS": str(args.steps),
                     "SIM_INITIAL_POPULATION": str(args.population),
