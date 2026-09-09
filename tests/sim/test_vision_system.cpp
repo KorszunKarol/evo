@@ -6,6 +6,7 @@
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/hot/creature_frame_query.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/perception/vision_system.h"
@@ -641,4 +642,12 @@ TEST(CreatureFrameTable, RebuildsStableAlignedRows) {
   EXPECT_EQ(table.vision_bucket[1], 2U);
   EXPECT_EQ(table.brain_bucket[0], 0U);
   EXPECT_EQ(table.brain_bucket[1], 0U);
+  std::vector<std::size_t> neighbors;
+  for_each_frame_creature_in_radius(table, 0, 20.0,
+      [&](std::size_t row, double distance_sq) {
+        EXPECT_GE(distance_sq, 0.0);
+        neighbors.push_back(row);
+      });
+  ASSERT_EQ(neighbors.size(), 1U);
+  EXPECT_EQ(neighbors[0], 1U);
 }
