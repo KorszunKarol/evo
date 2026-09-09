@@ -365,6 +365,18 @@ set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -g")
 
 enable_testing()
 
+if(UNIX)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME ParallelSimulationRegression
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/check_parallel_regression.py
+                --binary $<TARGET_FILE:sim_app>)
+        set_tests_properties(ParallelSimulationRegression PROPERTIES
+            LABELS "integration;concurrency" TIMEOUT 2500 RUN_SERIAL TRUE)
+    endif()
+endif()
+
 add_executable(sim_tests
     tests/physics/test_narrow_phase.cpp
     tests/physics/test_simple_backend.cpp
