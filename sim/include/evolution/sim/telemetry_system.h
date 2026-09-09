@@ -485,6 +485,12 @@ public:
   void emit_spawn(double sim_time, const SpawnEventData &data);
   void emit_death(double sim_time, const DeathEventData &data);
   void emit_feeding(double sim_time, const FeedingEventData &data);
+  // Performs the bounded-profile decision without constructing event payload data.
+  [[nodiscard]] bool should_emit_feeding(std::uint32_t actor_id,
+                                          double competition_pressure,
+                                          double damage) noexcept;
+  void emit_feeding(double sim_time, const FeedingEventData &data,
+                    bool sample_already_checked);
   void emit_drink(double sim_time, const DrinkEventData &data);
   void emit_species_created(double sim_time, const SpeciesCreatedData &data);
   void emit_species_extinct(double sim_time, const SpeciesExtinctData &data);

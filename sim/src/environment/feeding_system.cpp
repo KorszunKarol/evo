@@ -1259,7 +1259,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             if (stats != nullptr) {
                 stats->energy_transferred_last_tick += transferable;
             }
-            if (telemetry != nullptr) {
+            if (telemetry != nullptr && telemetry->should_emit_feeding(static_cast<std::uint32_t>(entity), 0.0, 0.0)) {
                 FeedingEventData fd;
                 fd.actor_id = static_cast<std::uint32_t>(entity);
                 fd.target_id = static_cast<std::uint32_t>(prey);
@@ -1288,7 +1288,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                         fd.actor_species = species_index->get_species(g->id);
                     }
                 }
-                emit_feeding(fd);
+                telemetry->emit_feeding(context.simulation_time(), fd, true);
             }
         }
 
@@ -1903,7 +1903,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             memory->ticks_since_feed = 0;
         }
 
-        if (telemetry != nullptr) {
+        if (telemetry != nullptr && telemetry->should_emit_feeding(static_cast<std::uint32_t>(queued_claim.claim.source), queued_claim.local_pressure, feeding.toxin_damage + feeding.thorn_damage)) {
             FeedingEventData fd;
             fd.actor_id = static_cast<std::uint32_t>(queued_claim.claim.source);
             fd.target_id = static_cast<std::uint32_t>(queued_claim.claim.target);
@@ -1970,7 +1970,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                     fd.actor_species = species_index->get_species(g->id);
                 }
             }
-            telemetry->emit_feeding(context.simulation_time(), fd);
+            telemetry->emit_feeding(context.simulation_time(), fd, true);
         }
 
         if (stats != nullptr) {

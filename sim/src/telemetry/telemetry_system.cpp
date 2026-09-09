@@ -1494,20 +1494,33 @@ void TelemetrySystem::emit_death(double sim_time, const DeathEventData &d) {
                payload.dump());
 }
 
-void TelemetrySystem::emit_feeding(double sim_time, const FeedingEventData &d) {
-  if (config_.event_mode == TelemetryCaptureMode::Important) {
-    return;
+bool TelemetrySystem::should_emit_feeding(std::uint32_t actor_id,
+                                          double competition_pressure,
+                                          double damage) noexcept {
+  if (config_.event_mode == TelemetryCaptureMode::Important ||
+      config_.event_mode == TelemetryCaptureMode::Off) {
+    return false;
   }
-  if (config_.event_mode == TelemetryCaptureMode::Sampled) {
-    const bool rare = d.local_competition_pressure >=
-                          config_.rare_event_competition_threshold ||
-                      (d.toxin_damage + d.thorn_damage) >=
-                          config_.rare_event_damage_threshold;
-    if (!rare &&
-        !ShouldCaptureSample(config_.feeding_event_sample_rate, d.actor_id)) {
-      ++events_sampled_out_total_;
-      return;
-    }
+  if (config_.event_mode != TelemetryCaptureMode::Sampled) return true;
+  const bool rare = competition_pressure >= config_.rare_event_competition_threshold ||
+                    damage >= config_.rare_event_damage_threshold;
+  if (!rare && !ShouldCaptureSample(config_.feeding_event_sample_rate, actor_id)) {
+    ++events_sampled_out_total_;
+    return false;
+  }
+  return true;
+}
+
+void TelemetrySystem::emit_feeding(double sim_time, const FeedingEventData &d) {
+  emit_feeding(sim_time, d, false);
+}
+
+void TelemetrySystem::emit_feeding(double sim_time, const FeedingEventData &d,
+                                   bool sample_already_checked) {
+  if (config_.event_mode == TelemetryCaptureMode::Important) return;
+  if (!sample_already_checked && config_.event_mode == TelemetryCaptureMode::Sampled) {
+    if (!should_emit_feeding(d.actor_id, d.local_competition_pressure,
+                             d.toxin_damage + d.thorn_damage)) return;
   }
 
   Json payload{{"is_carnivore", d.is_carnivore},
