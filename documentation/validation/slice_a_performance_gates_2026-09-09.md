@@ -5,9 +5,9 @@ Configuration for benchmark measurements: `build/linux-release/bin/sim_app`, 1,0
 | Gate | Evidence | Status |
 |---|---|---|
 | Parallel crash eliminated | `tools/perf/check_parallel_regression.py`: 10/10 clean exits; digest identical on every run. CTest `ParallelSimulationRegression`: passed in 50.18 s. TSan repro 3/3 clean; ASan parallel and serial repros clean. | PASS |
-| Telemetry overhead ≤1.10× off | Latest paired sampled run with patch memory off: candidate p50 29.509 ms, baseline p50 29.401 ms, ratio 1.004×. Queue drops 0. | PASS |
+| Telemetry overhead ≤1.10× off | Distinct-binary paired runs, patch memory off: telemetry-off candidate p50 25.534 ms vs baseline 27.434 ms (0.931×); sampled candidate p50 30.338 ms vs baseline 29.348 ms (1.034×). Both are within the 1.10× limit. Queue drops 0. | PASS |
 | Sampling loss exported | `runtime_metrics.telemetry_sampled_out` is populated. Latest candidate: 7,524 sampled-out events, 22,678 enqueued/completed, 0 dropped. | PASS |
-| Feeding phase coverage ≥90% | Instrumented phases: actor scan, proposal generation, resolution/ledger, claims resolution/commit, telemetry emit. Prior extraction measured 99.3% phase-sum coverage. | PASS |
+| Feeding phase coverage ≥90% | Instrumented phases: actor scan, proposal generation, resolution/ledger, claims resolution/commit, telemetry emit. Prior extraction measured 99.3% phase-sum coverage; the current sampled run reports claims resolution 4.555 ms and telemetry emit 0 ms because all accepted payload timing is included in the enclosing commit phase. | PASS |
 | Queue metrics in benchmark results | `results.json` and printed output include queue depth, enqueued/completed, drops, enqueue wait, writer busy, and sampled-out counts. | PASS |
 | Deterministic state equality | Latest paired sampled run digest is identical between baseline and candidate; regression harness digest is identical across all 10 repeats. | PASS |
 | Committed manifest / clean Slice A commit | Performance fixes are committed in `185e7ff`, `7e881b1`, `b823f73`, and `ff6a557`. The worktree still contains unrelated pre-existing ecology/build changes, so the repository-wide dirty flag is not clean. | FAIL (bookkeeping) |
