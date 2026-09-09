@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Ten independent 4-worker crash repros; checks ecology/conservation digests.
+
+Run against a TSan sim_app (preferred) or a Debug binary. This is a correctness
+regression, not an A/B benchmark or a full entity-state equivalence check.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+
+from benchmark_simulation import measure
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    args = parser.parse_args()
+    args.binary = args.binary.resolve(strict=True)
+    args.steps, args.warmup, args.population = 150, 100, 1000
+    args.profile, args.timeout = "off", 240
+    root = Path(tempfile.mkdtemp(prefix="evolution-parallel-regression-"))
+    repo = Path(__file__).resolve().parents[2]
+    # Pin scientific settings and fail even when the invoking shell would
+    # otherwise suppress sanitizer diagnostics or turn off patch sampling.
+    os.environ["EVOL_PATCH_MEMORY"] = "0"
+    os.environ["TSAN_OPTIONS"] = "halt_on_error=0:exitcode=66"
+    os.environ["ASAN_OPTIONS"] = "halt_on_error=1:detect_leaks=1"
+    manifest = {
+        "binary": str(args.binary),
+        "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
+        "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
+        "git_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=repo)),
+        "steps": args.steps, "warmup": args.warmup, "population": args.population,
+        "workers": 4, "repeats": 10, "profile": "off", "patch_memory": False,
+        "freeze_evolution": True,
+        "digest_scope": "ticks 100-149 ecology and all 150 energy ledger rows",
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"Artifacts: {root}", flush=True)
+    results = []
+    expected_digest = None
+    for repeat in range(10):
+        result = measure(args.binary, "repro", 4, repeat, args, root)
+        run_id = result["run_id"]
+        log = (root / f"{run_id}.log").read_text()
+        if any(marker in log for marker in ("WARNING: ThreadSanitizer", "ERROR: AddressSanitizer", "LeakSanitizer", "DEADLYSIGNAL")):
+            raise RuntimeError(f"{run_id}: sanitizer diagnostic; see log")
+        db_path = root / run_id / "telemetry.sqlite"
+        with sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True) as db:
+            config = json.loads(db.execute("SELECT scenario_json FROM runs").fetchone()[0])
+            runtime = config["runtime_config"]
+            scenario = config["scenario"]
+            if (runtime["worker_count"] != 4 or runtime["serial_jobs"] or
+                    abs(runtime["fixed_dt"] - 1 / 60) > 1e-12 or
+                    scenario["population"]["initial_population"] != 1000 or
+                    not scenario["evolution"]["freeze_evolution"]):
+                raise RuntimeError(f"{run_id}: incorrect resolved workload")
+            rows, low, high, busy = db.execute(
+                "SELECT COUNT(*), MIN(worker_count), MAX(worker_count), MAX(worker_busy_ms) FROM runtime_metrics"
+            ).fetchone()
+            ledger_rows = db.execute("SELECT COUNT(*) FROM energy_accounting").fetchone()[0]
+            if (rows, low, high, ledger_rows) != (150, 4, 4, 150) or busy <= 0:
+                raise RuntimeError(f"{run_id}: missing rows or no real worker execution")
+            result.update(actual_worker_busy_ms=busy, runtime_config=runtime, ledger_rows=ledger_rows)
+        digest = result["sampled_state_sha256"]
+        if expected_digest is not None and digest != expected_digest:
+            raise RuntimeError(f"{run_id}: ecology/conservation digest changed")
+        expected_digest = digest
+        results.append(result)
+        (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+        # Preserve extracted evidence and logs; avoid accumulating SQLite files.
+        db_path.unlink()
+        print(f"{repeat + 1}/10 clean; ecology/conservation digest {digest}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
