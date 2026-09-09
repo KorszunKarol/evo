@@ -70,8 +70,12 @@ TEST(JobSystem, RuntimeStatsCaptureWorkerAndWaitTime) {
     EXPECT_EQ(stats.parallel_for_chunks, 8U);
     EXPECT_EQ(stats.parallel_for_items, 8U);
     EXPECT_GT(stats.main_thread_wait_ns, 0U);
+    EXPECT_LE(stats.caller_wait_ns, stats.main_thread_wait_ns);
     EXPECT_GT(stats.worker_busy_ns, 0U);
     EXPECT_GT(stats.queue_depth_max, 0U);
+    EXPECT_GT(stats.worker_busy_max_ns, 0U);
+    EXPECT_LE(stats.worker_busy_min_ns, stats.worker_busy_max_ns);
+    EXPECT_LE(stats.worker_idle_min_ns, stats.worker_idle_max_ns);
 }
 
 TEST(JobSystem, ParallelReduceMatchesAcrossWorkerCounts) {
@@ -99,6 +103,47 @@ TEST(JobSystem, ExceptionsPropagateToCaller) {
             }
         }),
         std::runtime_error);
+}
+
+TEST(JobSystem, RepeatedChunkGroupsFinishBeforeCallerReusesState) {
+    JobSystem jobs(JobSystemConfig{.worker_count = 4});
+    const auto caller = std::this_thread::get_id();
+    std::atomic<std::size_t> worker_visits{0};
+    // Short groups repeatedly reuse the same stack for their completion state.
+    // TSan must also see the last notification/unlock finish before teardown.
+    for (std::size_t pass = 0; pass < 4000; ++pass) {
+        std::vector<std::size_t> results(16, 0);
+        jobs.parallel_for_chunks(results.size(), [&](std::size_t chunk) {
+            if (std::this_thread::get_id() != caller) {
+                worker_visits.fetch_add(1, std::memory_order_relaxed);
+            }
+            std::this_thread::yield();
+            results[chunk] = pass + chunk + 1;
+        });
+        for (std::size_t chunk = 0; chunk < results.size(); ++chunk) {
+            ASSERT_EQ(results[chunk], pass + chunk + 1);
+        }
+    }
+    EXPECT_GT(worker_visits.load(), 0U);
+}
+
+TEST(JobSystem, RepeatedThrowingGroupsDrainBeforeNextSubmission) {
+    JobSystem jobs(JobSystemConfig{.worker_count = 4});
+    for (std::size_t pass = 0; pass < 256; ++pass) {
+        EXPECT_THROW(jobs.parallel_for_chunks(16, [](std::size_t chunk) {
+            std::this_thread::yield();
+            if (chunk == 3) {
+                throw std::runtime_error("chunk failed");
+            }
+        }), std::runtime_error);
+        std::vector<int> results(16, 0);
+        jobs.parallel_for_chunks(results.size(), [&](std::size_t chunk) {
+            jobs.parallel_for_chunks(2, [&](std::size_t) { ++results[chunk]; });
+        });
+        for (const auto result : results) {
+            ASSERT_EQ(result, 2);
+        }
+    }
 }
 
 }  // namespace
