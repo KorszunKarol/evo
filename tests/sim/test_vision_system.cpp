@@ -644,9 +644,9 @@ TEST(CreatureFrameTable, RebuildsStableAlignedRows) {
   EXPECT_EQ(table.brain_bucket[1], 0U);
   std::vector<std::size_t> neighbors;
   for_each_frame_creature_in_radius(table, 0, 20.0,
-      [&](std::size_t row, double distance_sq) {
+      [&](const CreatureFrameCandidate& candidate, double distance_sq) {
         EXPECT_GE(distance_sq, 0.0);
-        neighbors.push_back(row);
+        neighbors.push_back(candidate.row);
       });
   ASSERT_EQ(neighbors.size(), 1U);
   EXPECT_EQ(neighbors[0], 1U);

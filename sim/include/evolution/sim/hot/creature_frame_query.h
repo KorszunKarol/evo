@@ -8,6 +8,32 @@
 
 namespace evolution::sim {
 
+
+struct CreatureFrameCandidate {
+    std::size_t row{0};
+    EntityStableId stable_id{0};
+    entt::entity entity{entt::null};
+    Vec3 position{};
+    double energy{0.0};
+    double max_energy{0.0};
+    std::uint8_t diet{0};
+    float sensory_acuity{1.0F};
+    float niche_width{1.0F};
+    float resource_specialization{0.0F};
+    bool reproduction_ready{false};
+    bool mate_signal_ready{false};
+};
+
+[[nodiscard]] inline CreatureFrameCandidate frame_candidate(const CreatureFrameTable& table,
+                                                             std::size_t row) noexcept {
+    return CreatureFrameCandidate{
+        row, table.stable_id[row], table.entity[row],
+        Vec3{table.pos_x[row], table.pos_y[row], table.pos_z[row]},
+        table.energy[row], table.max_energy[row], table.diet[row],
+        table.sensory_acuity[row], table.niche_width[row], table.resource_specialization[row],
+        table.reproduction_ready[row] != 0, table.mate_signal_ready[row] != 0};
+}
+
 // Read-only neighborhood adapter for immutable frame data. Callers must not
 // mutate the table while iterating. Row order is stable-ID order, so reductions
 // remain deterministic across worker counts.
@@ -35,7 +61,7 @@ void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
             const double dy = table.pos_y[row] - oy;
             const double dz = table.pos_z[row] - oz;
             const double distance_sq = dx * dx + dy * dy + dz * dz;
-            if (distance_sq <= radius_sq) func(row, distance_sq);
+            if (distance_sq <= radius_sq) func(frame_candidate(table, row), distance_sq);
         }
     }
 }
