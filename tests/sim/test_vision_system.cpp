@@ -369,6 +369,7 @@ TEST(VisionSystem, MateCueReportsSignalReadyCreatureBeforeFundingCompletes) {
   candidate_readiness.energy_ready = false;
   candidate_readiness.ready = false;
   candidate_readiness.evaluation_tick = 10;
+  refresh_derived_state(registry, &world);
   SimulationContext funding_context(registry, 1.0 / 60.0, 0.0, 11,
                                     FramePhase::RefreshDerivedState, nullptr, &world);
   system.tick(funding_context);
@@ -377,6 +378,7 @@ TEST(VisionSystem, MateCueReportsSignalReadyCreatureBeforeFundingCompletes) {
   EXPECT_LT(funding->nearest_ready_mate_dist_norm, 1.0);
 
   candidate_readiness.evaluation_tick = 8;
+  refresh_derived_state(registry, &world);
   SimulationContext stale_context(registry, 1.0 / 60.0, 0.0, 11,
                                   FramePhase::RefreshDerivedState, nullptr, &world);
   system.tick(stale_context);
@@ -387,6 +389,7 @@ TEST(VisionSystem, MateCueReportsSignalReadyCreatureBeforeFundingCompletes) {
   candidate_readiness.mate_signal_ready = false;
   candidate_readiness.feeding_ready = false;
   candidate_readiness.evaluation_tick = 10;
+  refresh_derived_state(registry, &world);
   SimulationContext blocked_context(registry, 1.0 / 60.0, 0.0, 11,
                                     FramePhase::RefreshDerivedState, nullptr, &world);
   system.tick(blocked_context);
@@ -448,6 +451,7 @@ TEST(VisionSystem, MateCuePrioritizesNearestSignalReadyMate) {
   funded_readiness.ready = false;
   funded_readiness.evaluation_tick = 10;
   registry.get<ReproductionReadinessComponent>(prospective).evaluation_tick = 10;
+  refresh_derived_state(registry, &world);
   SimulationContext prospective_context(registry, 1.0 / 60.0, 0.0, 11,
                                          FramePhase::RefreshDerivedState, nullptr, &world);
   system.tick(prospective_context);
@@ -713,6 +717,22 @@ TEST(PlantFrameTable, CsrPreservesBoundedCellOrderAndPlanarRange) {
   index.rebuild(registry);
   rebuild_plant_frame_table(registry, table, &index);
   EXPECT_EQ(table.spatial_rows.size(), plants.size() - 1);
+}
+
+TEST(CreatureFrameTable, IncludesSpatialNeighborsWithoutGenomes) {
+  entt::registry registry;
+  const auto observer = make_creature(registry, Vec3{}, false);
+  const auto neighbor = make_creature(registry, Vec3{1.0, 0.0, 0.0}, true);
+  registry.emplace<GenomeHandleComponent>(observer, GenomeHandleComponent{1});
+  CreatureFrameTable table;
+  rebuild_creature_frame_table(registry, table, 1, 1);
+  ASSERT_EQ(table.size(), 2U);
+  const auto row = static_cast<std::size_t>(
+      std::find(table.entity.begin(), table.entity.end(), observer) - table.entity.begin());
+  std::vector<entt::entity> neighbors;
+  for_each_frame_creature_in_radius(table, row, 2.0,
+      [&](const CreatureFrameCandidate& candidate, double) { neighbors.push_back(candidate.entity); });
+  EXPECT_EQ(neighbors, std::vector<entt::entity>{neighbor});
 }
 
 TEST(CreatureFrameTable, RebuildsStableAlignedRows) {

@@ -32,7 +32,7 @@ void rebuild_creature_frame_table(entt::registry& registry,
                                   std::uint32_t vision_interval_ticks,
                                   std::uint32_t brain_interval_ticks) {
     table.clear_keep_capacity();
-    auto view = registry.view<TransformComponent, MetabolismComponent, GenomeHandleComponent>();
+    auto view = registry.view<TransformComponent, MetabolismComponent>();
     table.entity.reserve(view.size_hint());
 
     for (auto entity : view) {
@@ -66,7 +66,7 @@ void rebuild_creature_frame_table(entt::registry& registry,
     for (auto entity : table.entity) {
         const auto& transform = registry.get<TransformComponent>(entity);
         const auto& metabolism = registry.get<MetabolismComponent>(entity);
-        const auto& genome = registry.get<GenomeHandleComponent>(entity);
+        const auto* genome = registry.try_get<GenomeHandleComponent>(entity);
         const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
         const auto* kinematics = registry.try_get<KinematicsComponent>(entity);
         const auto* heading = registry.try_get<HeadingComponent>(entity);
@@ -119,7 +119,7 @@ void rebuild_creature_frame_table(entt::registry& registry,
         table.inverse_mass.push_back(kinematics != nullptr ? static_cast<float>(kinematics->inverse_mass) : 1.0F);
         table.vision_range.push_back(vision != nullptr ? static_cast<float>(vision->max_range) : 0.0F);
         table.fov_degrees.push_back(vision != nullptr ? static_cast<float>(vision->fov_degrees) : 0.0F);
-        table.genome_id.push_back(genome.id);
+        table.genome_id.push_back(genome != nullptr ? genome->id : genetics::GenomeId{});
         table.brain_type.push_back(brain != nullptr ? static_cast<std::uint8_t>(brain->kind) : 0U);
         table.diet.push_back(diet != nullptr ? static_cast<std::uint8_t>(diet->type)
                                              : static_cast<std::uint8_t>(DietType::Herbivore));
