@@ -142,6 +142,9 @@ TEST(TelemetrySystem, WritesUnsampledEnergyAccountingRows) {
       registry, 1.0 / 60.0, 0.0, 0,
       evolution::sim::FramePhase::Accounting, nullptr, &world);
   telemetry.tick(context);
+  // Reusing live accounting storage must not alter the queued completed row.
+  world.energy_economy().begin_tick(
+      1, evolution::sim::EnergyStockSnapshot{.creature_metabolic = 100.0});
   telemetry.flush();
 
   const SqliteDb db(temp_dir / "energy_accounting" / "telemetry.sqlite");
@@ -253,6 +256,7 @@ TEST(TelemetrySystem, BrainOutputIncludesPatchFoodGradientFields) {
   data.patch_food_gradient_bearing_error = 0.10f;
   data.patch_food_gradient_aligned = true;
   telemetry.emit_brain_output(0.5, data);
+  data = {};
   telemetry.flush();
 
   const SqliteDb db(temp_dir / "brain_gradient" / "telemetry.sqlite");
@@ -382,6 +386,9 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
   context.telemetry().record_subphase_timing(evolution::sim::FramePhase::Physics,
                                              "feeding.telemetry_emit", 0.025);
   telemetry.tick(context);
+  // The queued writer must own the old timing vectors after the frame resets.
+  context.telemetry().clear();
+  registry.clear();
   telemetry.flush();
 
   const SqliteDb db(temp_dir / "tick_run" / "telemetry.sqlite");
@@ -593,6 +600,7 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
   snapshot.biomass[0] = 5.0;
   snapshot.seed_bank[0] = 1.5;
   telemetry.record_patch_snapshot(snapshot);
+  snapshot = {}; // The queued snapshot must own the original arrays and scalars.
 
   evolution::sim::PatchImpact impact{};
   impact.tick = 12;
@@ -618,6 +626,7 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
   impact.pre_corpse = 0.2;
   impact.post_corpse = 0.25;
   telemetry.emit_patch_event(0.2, impact);
+  impact = {};
 
   evolution::sim::FeedingEventData feeding{};
   feeding.actor_id = 7;
@@ -1124,6 +1133,34 @@ TEST(TelemetrySystem, DeferredFeedingOwnsPayloadAndPreservesEventOrder) {
                             "AND json_extract(payload_json,'$.z')=-entity_id"), 128);
     EXPECT_EQ(db.scalar_int("SELECT entity_id FROM events ORDER BY rowid LIMIT 1"), 0);
     EXPECT_EQ(db.scalar_int("SELECT entity_id FROM events ORDER BY rowid DESC LIMIT 1"), 127);
+  }
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, QueuedPeriodicCommitsPreserveTickRowsThroughShutdown) {
+  const auto temp_dir = make_temp_dir();
+  {
+    evolution::sim::TelemetryConfig config{};
+    config.output_dir = temp_dir;
+    config.run_id = "periodic_commit";
+    config.profile = evolution::sim::TelemetryProfile::Custom;
+    config.flush_interval_ticks = 1;
+    config.fail_on_db_error = true;
+    evolution::sim::TelemetrySystem telemetry(config);
+    entt::registry registry;
+    for (std::uint64_t tick = 0; tick < 10; ++tick) {
+      evolution::sim::SimulationContext context(
+          registry, 1.0 / 60.0, tick / 60.0, tick,
+          evolution::sim::FramePhase::Accounting, nullptr);
+      telemetry.tick(context);
+    }
+    // Destruction must drain interval-one commits and the rows queued after them.
+  }
+  {
+    SqliteDb db(temp_dir / "periodic_commit" / "telemetry.sqlite");
+    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM ticks;"), 10);
+    EXPECT_EQ(db.scalar_int("SELECT SUM(tick) FROM ticks;"), 45);
+    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM system_timings WHERE system_name='telemetry';"), 10);
   }
   std::filesystem::remove_all(temp_dir);
 }

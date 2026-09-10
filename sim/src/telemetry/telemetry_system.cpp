@@ -640,6 +640,7 @@ struct TelemetrySystem::Impl {
   sqlite3 *db{nullptr};
   bool transaction_open{false};
   std::atomic<std::uint64_t> buffered_writes{0};
+  std::uint64_t write_batch_limit{10000};
   std::mutex db_mutex;
   std::mutex queue_mutex;
   std::condition_variable queue_cv;
@@ -812,6 +813,9 @@ struct TelemetrySystem::Impl {
           const auto write_start = std::chrono::steady_clock::now();
           std::lock_guard db_lock(db_mutex);
           task(*this);
+          if (buffered_writes >= write_batch_limit) {
+            commit_and_restart();
+          }
           const auto write_end = std::chrono::steady_clock::now();
           writer_busy_ns.fetch_add(static_cast<std::uint64_t>(
               std::chrono::duration_cast<std::chrono::nanoseconds>(write_end - write_start).count()),
@@ -1255,6 +1259,7 @@ TelemetrySystem::TelemetrySystem(TelemetryConfig config)
   try {
     std::filesystem::create_directories(database_path_.parent_path());
     impl_ = new Impl();
+    impl_->write_batch_limit = config_.max_buffered_events;
     impl_->open(database_path_);
 
     std::lock_guard db_lock(impl_->db_mutex);
@@ -1384,25 +1389,26 @@ void TelemetrySystem::tick(SimulationContext &context) {
     forced_snapshot_reason_.clear();
   }
 
-  if ((context.tick_count() + 1) % config_.flush_interval_ticks == 0 ||
-      impl_->buffered_writes >= config_.max_buffered_events) {
-    flush();
+  // Periodic persistence belongs to the writer; only explicit flush/shutdown drains.
+  if ((context.tick_count() + 1) % config_.flush_interval_ticks == 0) {
+    if (!impl_->enqueue([](Impl& impl) { impl.commit_and_restart(); },
+                        config_.max_buffered_events)) {
+      ++events_dropped_total_;
+    }
   }
 
   if (config_.system_timing_mode != TelemetryCaptureMode::Off) {
-    try {
-      const auto telemetry_t1 = Clock::now();
-      std::lock_guard db_lock(impl_->db_mutex);
-      auto *stmt = impl_->insert_system_timing.get();
-      sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
+    const double wall_ms = Ms(Clock::now() - telemetry_t0).count();
+    if (!impl_->enqueue([tick = context.tick_count(), name = name_, wall_ms](Impl& impl) {
+      auto *stmt = impl.insert_system_timing.get();
+      sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
       sqlite3_bind_int(stmt, 2, static_cast<int>(FramePhase::Accounting));
-      BindText(stmt, 3, name_);
-      BindReal(stmt, 4, Ms(telemetry_t1 - telemetry_t0).count());
-      impl_->insert_system_timing.step("insert telemetry self timing");
-      ++impl_->buffered_writes;
-    } catch (const std::exception &e) {
-      HandleError("record telemetry self timing", e.what());
+      BindText(stmt, 3, name);
+      BindReal(stmt, 4, wall_ms);
+      impl.insert_system_timing.step("insert telemetry self timing");
+      ++impl.buffered_writes;
+    }, config_.max_buffered_events)) {
+      ++events_dropped_total_;
     }
   }
 
@@ -1704,10 +1710,9 @@ void TelemetrySystem::emit_brain_output(double sim_time,
     return;
   }
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_brain_trace.get();
-    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick_counter_));
+  if (!impl_->enqueue([tick = tick_counter_, d, payload = std::move(payload)](Impl& impl) {
+    auto *stmt = impl.insert_brain_trace.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
     sqlite3_bind_int64(stmt, 2, d.entity_id);
     sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(d.genome_id));
     sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(d.species_id));
@@ -1719,10 +1724,10 @@ void TelemetrySystem::emit_brain_output(double sim_time,
     sqlite3_bind_int(stmt, 10, d.move_source);
     sqlite3_bind_int(stmt, 11, 1);
     BindText(stmt, 12, payload.dump());
-    impl_->insert_brain_trace.step("insert brain trace");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record brain trace", e.what());
+    impl.insert_brain_trace.step("insert brain trace");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -1769,10 +1774,9 @@ void TelemetrySystem::emit_brain_prediction_sample(
     return;
   }
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_brain_prediction.get();
-    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick_counter_));
+  if (!impl_->enqueue([tick = tick_counter_, d](Impl& impl) {
+    auto *stmt = impl.insert_brain_prediction.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
     sqlite3_bind_int64(stmt, 2, d.entity_id);
     sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(d.genome_id));
     sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(d.species_id));
@@ -1799,10 +1803,10 @@ void TelemetrySystem::emit_brain_prediction_sample(
     BindReal(stmt, 25, d.empowerment_estimate);
     BindReal(stmt, 26, d.information_gain_proxy);
     BindReal(stmt, 27, d.homeostatic_deviation);
-    impl_->insert_brain_prediction.step("insert brain prediction sample");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record brain prediction sample", e.what());
+    impl.insert_brain_prediction.step("insert brain prediction sample");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -1837,10 +1841,9 @@ void TelemetrySystem::emit_brain_option_event(double sim_time,
     return;
   }
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_brain_option.get();
-    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick_counter_));
+  if (!impl_->enqueue([tick = tick_counter_, d](Impl& impl) {
+    auto *stmt = impl.insert_brain_option.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
     sqlite3_bind_int64(stmt, 2, d.entity_id);
     sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(d.genome_id));
     sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(d.species_id));
@@ -1856,10 +1859,10 @@ void TelemetrySystem::emit_brain_option_event(double sim_time,
     BindReal(stmt, 14, d.local_danger);
     BindReal(stmt, 15, d.local_food_density);
     sqlite3_bind_int(stmt, 16, d.reason_code);
-    impl_->insert_brain_option.step("insert brain option event");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record brain option event", e.what());
+    impl.insert_brain_option.step("insert brain option event");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -1902,10 +1905,9 @@ void TelemetrySystem::emit_patch_memory_event(double sim_time,
     return;
   }
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_patch_memory.get();
-    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick_counter_));
+  if (!impl_->enqueue([tick = tick_counter_, d](Impl& impl) {
+    auto *stmt = impl.insert_patch_memory.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
     sqlite3_bind_int64(stmt, 2, d.entity_id);
     sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(d.genome_id));
     sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(d.species_id));
@@ -1925,10 +1927,10 @@ void TelemetrySystem::emit_patch_memory_event(double sim_time,
     BindReal(stmt, 17, d.grazing_at_exit);
     BindReal(stmt, 18, d.plant_density_at_entry);
     BindReal(stmt, 19, d.plant_density_at_exit);
-    impl_->insert_patch_memory.step("insert patch memory event");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record patch memory event", e.what());
+    impl.insert_patch_memory.step("insert patch memory event");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2099,8 +2101,7 @@ void TelemetrySystem::record_memory_grid(
       static_cast<std::uint64_t>(
           std::max<std::uint32_t>(1, memory_config.height_cells));
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
+  if (!impl_->enqueue([tick, sim_time, telemetry, total_cells](Impl& impl) {
     for (std::size_t i = 0; i < kEcologicalMemoryTraceCount; ++i) {
       const auto trace = static_cast<EcologicalMemoryTrace>(i);
       const auto &summary = telemetry.traces[i];
@@ -2111,7 +2112,7 @@ void TelemetrySystem::record_memory_grid(
       const double p95_over_mean =
           summary.mean > 1e-9 ? summary.p95 / summary.mean : 0.0;
 
-      auto *stmt = impl_->insert_memory_grid.get();
+      auto *stmt = impl.insert_memory_grid.get();
       sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
       BindReal(stmt, 2, sim_time);
       BindText(stmt, 3, to_string(trace));
@@ -2131,11 +2132,11 @@ void TelemetrySystem::record_memory_grid(
           stmt, 15, static_cast<sqlite3_int64>(telemetry.perception_samples));
       sqlite3_bind_int64(stmt, 16,
                          static_cast<sqlite3_int64>(telemetry.plant_samples));
-      impl_->insert_memory_grid.step("insert memory grid summary");
-      ++impl_->buffered_writes;
+      impl.insert_memory_grid.step("insert memory grid summary");
+      ++impl.buffered_writes;
     }
-  } catch (const std::exception &e) {
-    HandleError("record memory grid summary", e.what());
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2174,9 +2175,8 @@ void TelemetrySystem::emit_patch_event(double sim_time, const PatchImpact &impac
                0,
                "debug",
                payload.dump());
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_patch_event.get();
+  if (!impl_->enqueue([sim_time, impact](Impl& impl) {
+    auto *stmt = impl.insert_patch_event.get();
     sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(impact.tick));
     BindReal(stmt, 2, sim_time);
     sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(impact.patch_id));
@@ -2201,10 +2201,10 @@ void TelemetrySystem::emit_patch_event(double sim_time, const PatchImpact &impac
     BindReal(stmt, 22, impact.post_grazing);
     BindReal(stmt, 23, impact.pre_corpse);
     BindReal(stmt, 24, impact.post_corpse);
-    impl_->insert_patch_event.step("insert patch event");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record patch event", e.what());
+    impl.insert_patch_event.step("insert patch event");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2212,16 +2212,15 @@ void TelemetrySystem::record_patch_snapshot(const PatchTelemetrySnapshot &snapsh
   if (!config_.enabled || impl_ == nullptr) {
     return;
   }
-  Json biomass = Json::array();
-  Json seed_bank = Json::array();
-  for (std::size_t i = 0; i < snapshot.biomass.size(); ++i) {
-    biomass.push_back(snapshot.biomass[i]);
-    seed_bank.push_back(snapshot.seed_bank[i]);
-  }
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_patch_snapshot.get();
-    BindText(stmt, 1, config_.run_id);
+  if (!impl_->enqueue([snapshot, run_id = config_.run_id](Impl& impl) {
+    Json biomass = Json::array();
+    Json seed_bank = Json::array();
+    for (std::size_t i = 0; i < snapshot.biomass.size(); ++i) {
+      biomass.push_back(snapshot.biomass[i]);
+      seed_bank.push_back(snapshot.seed_bank[i]);
+    }
+    auto *stmt = impl.insert_patch_snapshot.get();
+    BindText(stmt, 1, run_id);
     sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(snapshot.tick));
     sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(snapshot.window_id));
     BindReal(stmt, 4, snapshot.sim_time);
@@ -2257,10 +2256,10 @@ void TelemetrySystem::record_patch_snapshot(const PatchTelemetrySnapshot &snapsh
     BindReal(stmt, 44, snapshot.recent_deaths);
     BindReal(stmt, 45, snapshot.carrying_capacity);
     sqlite3_bind_int64(stmt, 46, static_cast<sqlite3_int64>(snapshot.version));
-    impl_->insert_patch_snapshot.step("insert patch snapshot");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record patch snapshot", e.what());
+    impl.insert_patch_snapshot.step("insert patch snapshot");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2314,17 +2313,21 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
     soil_mean = grid->mean_nutrient();
   }
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_tick.get();
+  if (!impl_->enqueue([tick = context.tick_count(), sim_time = context.simulation_time(),
+                       fixed_dt = context.fixed_dt(), wall_ms = TotalFrameMs(context.telemetry()),
+                       registry_size = registry.storage<entt::entity>().in_use(),
+                       forced_snapshot = forced_snapshot_reason_.empty() ? 0 : 1,
+                       creatures, plants, births_delta, deaths_delta, births_total,
+                       deaths_total, energy, soil_mean](Impl& impl) {
+    auto *stmt = impl.insert_tick.get();
     sqlite3_bind_int64(stmt, 1,
-                       static_cast<sqlite3_int64>(context.tick_count()));
-    BindReal(stmt, 2, context.simulation_time());
-    BindReal(stmt, 3, context.fixed_dt());
-    BindReal(stmt, 4, TotalFrameMs(context.telemetry()));
+                       static_cast<sqlite3_int64>(tick));
+    BindReal(stmt, 2, sim_time);
+    BindReal(stmt, 3, fixed_dt);
+    BindReal(stmt, 4, wall_ms);
     sqlite3_bind_int64(
         stmt, 5,
-        static_cast<sqlite3_int64>(registry.storage<entt::entity>().in_use()));
+        static_cast<sqlite3_int64>(registry_size));
     sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(creatures));
     sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(plants));
     sqlite3_bind_int64(stmt, 8, static_cast<sqlite3_int64>(births_delta));
@@ -2336,11 +2339,11 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
     BindReal(stmt, 14, energy.max);
     BindReal(stmt, 15, energy.stddev);
     BindReal(stmt, 16, soil_mean);
-    sqlite3_bind_int(stmt, 17, forced_snapshot_reason_.empty() ? 0 : 1);
-    impl_->insert_tick.step("insert tick");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record tick", e.what());
+    sqlite3_bind_int(stmt, 17, forced_snapshot);
+    impl.insert_tick.step("insert tick");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 
   if (context.tick_count() %
@@ -2438,14 +2441,14 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
     summary.total_energy += plant.energy;
     summary.max_energy = std::max(summary.max_energy, plant.energy);
   }
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
+  if (!patches.empty() && !impl_->enqueue([tick = context.tick_count(),
+      sim_time = context.simulation_time(), patches = std::move(patches)](Impl& impl) {
     for (const auto &[patch_id, summary] : patches) {
       const std::uint64_t plant_total = summary.live + summary.dormant;
-      auto *stmt = impl_->insert_plant_patch.get();
+      auto *stmt = impl.insert_plant_patch.get();
       sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
-      BindReal(stmt, 2, context.simulation_time());
+                         static_cast<sqlite3_int64>(tick));
+      BindReal(stmt, 2, sim_time);
       sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(patch_id));
       sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(summary.live));
       sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(summary.dormant));
@@ -2455,11 +2458,11 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
                    ? summary.total_energy / static_cast<double>(plant_total)
                    : 0.0);
       BindReal(stmt, 8, summary.max_energy);
-      impl_->insert_plant_patch.step("insert plant patch summary");
-      ++impl_->buffered_writes;
+      impl.insert_plant_patch.step("insert plant patch summary");
+      ++impl.buffered_writes;
     }
-  } catch (const std::exception &e) {
-    HandleError("record plant patch summary", e.what());
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2469,12 +2472,12 @@ void TelemetrySystem::RecordEnergyAccounting(SimulationContext &context) {
     return;
   }
 
-  const auto effect = [&](EnergyFlowKind kind) {
-    return frame->tracked_storage_effects[static_cast<std::size_t>(kind)];
-  };
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_energy_accounting.get();
+  if (!impl_->enqueue([data = *frame](Impl& impl) {
+    const auto* frame = &data;
+    const auto effect = [&](EnergyFlowKind kind) {
+      return frame->tracked_storage_effects[static_cast<std::size_t>(kind)];
+    };
+    auto *stmt = impl.insert_energy_accounting.get();
     sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(frame->tick));
     BindText(stmt, 2, to_string(frame->mode));
     BindReal(stmt, 3, frame->opening.creature_metabolic);
@@ -2548,10 +2551,10 @@ void TelemetrySystem::RecordEnergyAccounting(SimulationContext &context) {
     BindReal(stmt, 53, frame->nitrogen_export);
     BindReal(stmt, 54, frame->observed_nitrogen_delta);
     BindReal(stmt, 55, frame->nitrogen_closure_error);
-    impl_->insert_energy_accounting.step("insert energy accounting");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record energy accounting", e.what());
+    impl.insert_energy_accounting.step("insert energy accounting");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2560,23 +2563,23 @@ void TelemetrySystem::RecordSystemTimings(SimulationContext &context) {
     return;
   }
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    for (const auto &timing : context.telemetry().system_timings) {
-      auto *stmt = impl_->insert_system_timing.get();
+  // The writer owns a completed copy, never a live SimulationContext reference.
+  if (!impl_->enqueue([tick = context.tick_count(), telemetry = context.telemetry()](Impl& impl) {
+    for (const auto &timing : telemetry.system_timings) {
+      auto *stmt = impl.insert_system_timing.get();
       sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
+                         static_cast<sqlite3_int64>(tick));
       sqlite3_bind_int(stmt, 2, static_cast<int>(timing.phase));
       BindText(stmt, 3, timing.system_name);
       BindReal(stmt, 4, timing.duration_ms);
-      impl_->insert_system_timing.step("insert system timing");
-      ++impl_->buffered_writes;
+      impl.insert_system_timing.step("insert system timing");
+      ++impl.buffered_writes;
 
       if (timing.has_job_delta && (timing.job_delta.parallel_for_jobs > 0 ||
                                    timing.job_delta.parallel_for_items > 0)) {
-        auto *job_stmt = impl_->insert_system_job_metric.get();
+        auto *job_stmt = impl.insert_system_job_metric.get();
         sqlite3_bind_int64(job_stmt, 1,
-                           static_cast<sqlite3_int64>(context.tick_count()));
+                           static_cast<sqlite3_int64>(tick));
         sqlite3_bind_int(job_stmt, 2, static_cast<int>(timing.phase));
         BindText(job_stmt, 3, timing.system_name);
         sqlite3_bind_int64(
@@ -2600,22 +2603,22 @@ void TelemetrySystem::RecordSystemTimings(SimulationContext &context) {
         sqlite3_bind_int64(
             job_stmt, 10,
             static_cast<sqlite3_int64>(timing.job_delta.queue_depth_max));
-        impl_->insert_system_job_metric.step("insert system job metric");
-        ++impl_->buffered_writes;
+        impl.insert_system_job_metric.step("insert system job metric");
+        ++impl.buffered_writes;
       }
     }
-    for (const auto &timing : context.telemetry().subphase_timings) {
-      auto *stmt = impl_->insert_system_timing.get();
+    for (const auto &timing : telemetry.subphase_timings) {
+      auto *stmt = impl.insert_system_timing.get();
       sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
+                         static_cast<sqlite3_int64>(tick));
       sqlite3_bind_int(stmt, 2, static_cast<int>(timing.phase));
       BindText(stmt, 3, timing.system_name);
       BindReal(stmt, 4, timing.duration_ms);
-      impl_->insert_system_timing.step("insert subphase timing");
-      ++impl_->buffered_writes;
+      impl.insert_system_timing.step("insert subphase timing");
+      ++impl.buffered_writes;
     }
-  } catch (const std::exception &e) {
-    HandleError("record system timings", e.what());
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2624,12 +2627,20 @@ void TelemetrySystem::RecordRuntimeMetrics(SimulationContext &context) {
     return;
   }
 
-  try {
-    const auto stats = context.jobs()->stats();
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_runtime_metrics.get();
+  if (!impl_->enqueue([tick = context.tick_count(),
+                       stats = context.jobs()->stats(),
+                       due = context.telemetry().systems_due,
+                       skipped = context.telemetry().systems_skipped,
+                       sampled_out = events_sampled_out_total_,
+                       queue_depth_max = impl_->queue_depth_max.load(),
+                       enqueued_tasks = impl_->enqueued_tasks.load(),
+                       completed_tasks = impl_->completed_tasks.load(),
+                       dropped_tasks = impl_->dropped_tasks.load(),
+                       enqueue_wait_ns = impl_->enqueue_wait_ns.load(),
+                       writer_busy_ns = impl_->writer_busy_ns.load()](Impl& impl) {
+    auto *stmt = impl.insert_runtime_metrics.get();
     sqlite3_bind_int64(stmt, 1,
-                       static_cast<sqlite3_int64>(context.tick_count()));
+                       static_cast<sqlite3_int64>(tick));
     sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(stats.worker_count));
     sqlite3_bind_int64(stmt, 3,
                        static_cast<sqlite3_int64>(stats.parallel_for_jobs));
@@ -2644,28 +2655,28 @@ void TelemetrySystem::RecordRuntimeMetrics(SimulationContext &context) {
     sqlite3_bind_int64(stmt, 9,
                        static_cast<sqlite3_int64>(stats.queue_depth_max));
     sqlite3_bind_int64(
-        stmt, 10, static_cast<sqlite3_int64>(context.telemetry().systems_due));
+        stmt, 10, static_cast<sqlite3_int64>(due));
     sqlite3_bind_int64(
         stmt, 11,
-        static_cast<sqlite3_int64>(context.telemetry().systems_skipped));
+        static_cast<sqlite3_int64>(skipped));
     sqlite3_bind_int64(stmt, 12,
-                       static_cast<sqlite3_int64>(impl_->queue_depth_max.load()));
+                       static_cast<sqlite3_int64>(queue_depth_max));
     sqlite3_bind_int64(stmt, 13,
-                       static_cast<sqlite3_int64>(impl_->enqueued_tasks.load()));
+                       static_cast<sqlite3_int64>(enqueued_tasks));
     sqlite3_bind_int64(stmt, 14,
-                       static_cast<sqlite3_int64>(impl_->completed_tasks.load()));
+                       static_cast<sqlite3_int64>(completed_tasks));
     sqlite3_bind_int64(stmt, 15,
-                       static_cast<sqlite3_int64>(impl_->dropped_tasks.load()));
+                       static_cast<sqlite3_int64>(dropped_tasks));
     BindReal(stmt, 16,
-             static_cast<double>(impl_->enqueue_wait_ns.load()) / 1'000'000.0);
+             static_cast<double>(enqueue_wait_ns) / 1'000'000.0);
     BindReal(stmt, 17,
-             static_cast<double>(impl_->writer_busy_ns.load()) / 1'000'000.0);
+             static_cast<double>(writer_busy_ns) / 1'000'000.0);
     sqlite3_bind_int64(stmt, 18,
-                       static_cast<sqlite3_int64>(events_sampled_out_total_));
-    impl_->insert_runtime_metrics.step("insert runtime metrics");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record runtime metrics", e.what());
+                       static_cast<sqlite3_int64>(sampled_out));
+    impl.insert_runtime_metrics.step("insert runtime metrics");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2710,6 +2721,8 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
     }
   }
 
+  int attempts = std::max(0, ready - blocked_mate);
+  int successes = 0;
   if (const auto *counters = context.world().population_event_counters()) {
     auto delta = [](std::uint64_t current, std::uint64_t &previous) {
       const std::uint64_t value =
@@ -2732,55 +2745,34 @@ void TelemetrySystem::RecordReproductionFunnel(SimulationContext &context) {
                 prev_reproduction_blocked_energy_total_);
     (void)delta(counters->reproduction_blocked_feeding_total,
                 prev_reproduction_blocked_feeding_total_);
-    const int attempts = delta(counters->reproduction_attempts_total,
+    attempts = delta(counters->reproduction_attempts_total,
                                prev_reproduction_attempts_total_);
-    const int successes = delta(counters->reproduction_successes_total,
+    successes = delta(counters->reproduction_successes_total,
                                 prev_reproduction_successes_total_);
 
-    try {
-      std::lock_guard db_lock(impl_->db_mutex);
-      auto *stmt = impl_->insert_funnel.get();
-      sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
-      sqlite3_bind_int(stmt, 2, juveniles);
-      sqlite3_bind_int(stmt, 3, adults);
-      sqlite3_bind_int(stmt, 4, energy_ok);
-      sqlite3_bind_int(stmt, 5, timer_ok);
-      sqlite3_bind_int(stmt, 6, ready);
-      sqlite3_bind_int(stmt, 7, attempts);
-      sqlite3_bind_int(stmt, 8, successes);
-      sqlite3_bind_int(stmt, 9, blocked_density);
-      sqlite3_bind_int(stmt, 10, blocked_mate);
-      sqlite3_bind_int(stmt, 11, blocked_energy);
-      sqlite3_bind_int(stmt, 12, blocked_feeding);
-      impl_->insert_funnel.step("insert reproduction funnel");
-      ++impl_->buffered_writes;
-    } catch (const std::exception &e) {
-      HandleError("record reproduction funnel", e.what());
-    }
-    return;
   }
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
-    auto *stmt = impl_->insert_funnel.get();
+  if (!impl_->enqueue([tick, juveniles, adults, energy_ok, timer_ok, ready,
+                       attempts, successes, blocked_density, blocked_mate,
+                       blocked_energy, blocked_feeding](Impl& impl) {
+    auto *stmt = impl.insert_funnel.get();
     sqlite3_bind_int64(stmt, 1,
-                       static_cast<sqlite3_int64>(context.tick_count()));
+                       static_cast<sqlite3_int64>(tick));
     sqlite3_bind_int(stmt, 2, juveniles);
     sqlite3_bind_int(stmt, 3, adults);
     sqlite3_bind_int(stmt, 4, energy_ok);
     sqlite3_bind_int(stmt, 5, timer_ok);
     sqlite3_bind_int(stmt, 6, ready);
-    sqlite3_bind_int(stmt, 7, std::max(0, ready - blocked_mate));
-    sqlite3_bind_int(stmt, 8, 0);
+    sqlite3_bind_int(stmt, 7, attempts);
+    sqlite3_bind_int(stmt, 8, successes);
     sqlite3_bind_int(stmt, 9, blocked_density);
     sqlite3_bind_int(stmt, 10, blocked_mate);
     sqlite3_bind_int(stmt, 11, blocked_energy);
     sqlite3_bind_int(stmt, 12, blocked_feeding);
-    impl_->insert_funnel.step("insert reproduction funnel");
-    ++impl_->buffered_writes;
-  } catch (const std::exception &e) {
-    HandleError("record reproduction funnel", e.what());
+    impl.insert_funnel.step("insert reproduction funnel");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -2788,8 +2780,22 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
                                                  std::string_view reason) {
   auto &registry = context.registry();
 
-  try {
-    std::lock_guard db_lock(impl_->db_mutex);
+  // Copy all live state before enqueueing; the writer never touches the registry.
+  struct SnapshotRow {
+    std::uint32_t entity_id;
+    bool plant;
+    genetics::GenomeId genome_id;
+    std::uint32_t species_id;
+    Vec3 position;
+    Vec3 velocity;
+    double energy;
+    double age;
+    std::uint32_t stage;
+    bool alive;
+    Json payload;
+  };
+  std::vector<SnapshotRow> rows;
+  {
     auto creature_view =
         registry.view<TransformComponent, MetabolismComponent>();
     for (auto entity : creature_view) {
@@ -3110,35 +3116,13 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
         };
       }
 
-      auto *stmt = impl_->insert_snapshot.get();
-      sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
-      sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(EntityId(entity)));
-      BindText(stmt, 3, "creature");
-      sqlite3_bind_int64(
-          stmt, 4,
-          static_cast<sqlite3_int64>(genome != nullptr ? genome->id : 0));
-      sqlite3_bind_int64(stmt, 5, 0);
-      BindReal(stmt, 6, transform.position.x);
-      BindReal(stmt, 7, transform.position.y);
-      BindReal(stmt, 8, transform.position.z);
-      BindReal(stmt, 9,
-               kinematics != nullptr ? kinematics->linear_velocity.x : 0.0);
-      BindReal(stmt, 10,
-               kinematics != nullptr ? kinematics->linear_velocity.y : 0.0);
-      BindReal(stmt, 11,
-               kinematics != nullptr ? kinematics->linear_velocity.z : 0.0);
-      BindReal(stmt, 12, metabolism.energy);
-      BindReal(stmt, 13,
-               lifecycle != nullptr ? lifecycle->age : metabolism.age);
-      sqlite3_bind_int64(stmt, 14,
-                         lifecycle != nullptr ? lifecycle->stage_index : 0);
-      sqlite3_bind_int(stmt, 15, metabolism.energy > 0.0);
-      BindText(stmt, 16, reason);
-      const std::string payload_json = payload.dump();
-      BindText(stmt, 17, payload_json);
-      impl_->insert_snapshot.step("insert creature snapshot");
-      ++impl_->buffered_writes;
+      rows.push_back(SnapshotRow{
+          EntityId(entity), false, genome != nullptr ? genome->id : 0, 0,
+          transform.position,
+          kinematics != nullptr ? kinematics->linear_velocity : Vec3{0.0, 0.0, 0.0},
+          metabolism.energy, lifecycle != nullptr ? lifecycle->age : metabolism.age,
+          lifecycle != nullptr ? lifecycle->stage_index : 0U,
+          metabolism.energy > 0.0, std::move(payload)});
     }
 
     auto plant_view = registry.view<TransformComponent, PlantComponent>();
@@ -3194,31 +3178,40 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
         };
       }
 
-      auto *stmt = impl_->insert_snapshot.get();
-      sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
-      sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(EntityId(entity)));
-      BindText(stmt, 3, "plant");
-      sqlite3_bind_int64(stmt, 4, 0);
-      sqlite3_bind_int64(stmt, 5, plant.species_id);
-      BindReal(stmt, 6, transform.position.x);
-      BindReal(stmt, 7, transform.position.y);
-      BindReal(stmt, 8, transform.position.z);
-      BindReal(stmt, 9, 0.0);
-      BindReal(stmt, 10, 0.0);
-      BindReal(stmt, 11, 0.0);
-      BindReal(stmt, 12, plant.energy);
-      BindReal(stmt, 13, 0.0);
-      sqlite3_bind_int64(stmt, 14, 0);
-      sqlite3_bind_int(stmt, 15, BoolInt(plant.alive));
-      BindText(stmt, 16, reason);
-      const std::string payload_json = payload.dump();
-      BindText(stmt, 17, payload_json);
-      impl_->insert_snapshot.step("insert plant snapshot");
-      ++impl_->buffered_writes;
+      rows.push_back(SnapshotRow{
+          EntityId(entity), true, 0, plant.species_id, transform.position,
+          Vec3{0.0, 0.0, 0.0}, plant.energy, 0.0, 0, plant.alive, std::move(payload)});
     }
-  } catch (const std::exception &e) {
-    HandleError("record entity snapshots", e.what());
+  }
+  if (rows.empty()) {
+    return;
+  }
+  if (!impl_->enqueue([tick = context.tick_count(), reason = std::string(reason),
+                       rows = std::move(rows)](Impl& impl) {
+    for (const auto& row : rows) {
+      auto *stmt = impl.insert_snapshot.get();
+      sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
+      sqlite3_bind_int64(stmt, 2, row.entity_id);
+      BindText(stmt, 3, row.plant ? "plant" : "creature");
+      sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(row.genome_id));
+      sqlite3_bind_int64(stmt, 5, row.species_id);
+      BindReal(stmt, 6, row.position.x);
+      BindReal(stmt, 7, row.position.y);
+      BindReal(stmt, 8, row.position.z);
+      BindReal(stmt, 9, row.velocity.x);
+      BindReal(stmt, 10, row.velocity.y);
+      BindReal(stmt, 11, row.velocity.z);
+      BindReal(stmt, 12, row.energy);
+      BindReal(stmt, 13, row.age);
+      sqlite3_bind_int64(stmt, 14, row.stage);
+      sqlite3_bind_int(stmt, 15, BoolInt(row.alive));
+      BindText(stmt, 16, reason);
+      BindText(stmt, 17, row.payload.dump());
+      impl.insert_snapshot.step("insert entity snapshot");
+      ++impl.buffered_writes;
+    }
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
   }
 }
 
@@ -3228,24 +3221,23 @@ void TelemetrySystem::DetectAnomalies(SimulationContext &context) {
 
   auto emit_anomaly = [&](std::string_view code, std::string_view message,
                           const Json &payload) {
-    try {
-      std::lock_guard db_lock(impl_->db_mutex);
-      auto *stmt = impl_->insert_anomaly.get();
-      sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(context.tick_count()));
+    const std::string payload_json = payload.dump();
+    if (!impl_->enqueue([tick = context.tick_count(), code = std::string(code),
+                         message = std::string(message), payload_json](Impl& impl) {
+      auto *stmt = impl.insert_anomaly.get();
+      sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
       BindText(stmt, 2, "warn");
       BindText(stmt, 3, code);
       BindText(stmt, 4, message);
-      const std::string payload_json = payload.dump();
       BindText(stmt, 5, payload_json);
-      impl_->insert_anomaly.step("insert anomaly");
-      ++impl_->buffered_writes;
-      record_event(TelemetryEventType::ANOMALY, context.tick_count(),
-                   context.simulation_time(), 0, 0, 0, 0, "warn", payload_json);
-      force_snapshot(std::string(code));
-    } catch (const std::exception &e) {
-      HandleError("record anomaly", e.what());
+      impl.insert_anomaly.step("insert anomaly");
+      ++impl.buffered_writes;
+    }, config_.max_buffered_events)) {
+      ++events_dropped_total_;
     }
+    record_event(TelemetryEventType::ANOMALY, context.tick_count(),
+                 context.simulation_time(), 0, 0, 0, 0, "warn", payload_json);
+    force_snapshot(std::string(code));
   };
 
   if (recent_tick_wall_ms_.size() >= 30) {
