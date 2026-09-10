@@ -379,11 +379,19 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
   };
   context.telemetry().record_system_timing(evolution::sim::FramePhase::Decide,
                                            "brain", 0.125, &brain_job_delta);
+  context.telemetry().record_subphase_timing(evolution::sim::FramePhase::Physics,
+                                             "feeding.telemetry_emit", 0.025);
   telemetry.tick(context);
   telemetry.flush();
 
   const SqliteDb db(temp_dir / "tick_run" / "telemetry.sqlite");
   EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM ticks;"), 1);
+  EXPECT_DOUBLE_EQ(db.scalar_real(
+      "SELECT duration_ms FROM system_timings WHERE system_name='feeding.telemetry_emit';"),
+      0.025);
+  EXPECT_EQ(db.scalar_int(
+      "SELECT COUNT(*) FROM system_job_metrics WHERE system_name='feeding.telemetry_emit';"),
+      0);
   EXPECT_EQ(
       db.scalar_int(
           "SELECT COUNT(*) FROM system_timings WHERE system_name='brain';"),

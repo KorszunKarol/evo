@@ -29,6 +29,20 @@ namespace {
 
 constexpr double kSuccessfulFeedEnergyQuantum = 0.05;
 
+// Account for early exits from pursuit without including nested telemetry work.
+struct FeedingScopedTime {
+    double& elapsed_ms;
+    const double& excluded_ms;
+    double excluded_begin{excluded_ms};
+    std::chrono::steady_clock::time_point begin{std::chrono::steady_clock::now()};
+
+    ~FeedingScopedTime() {
+        elapsed_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - begin).count()
+            - (excluded_ms - excluded_begin);
+    }
+};
+
 [[nodiscard]] double deterministic_attempt_roll(EntityStableId consumer,
                                                 EntityStableId resource,
                                                 std::uint64_t tick,
@@ -559,20 +573,20 @@ void FeedingSystem::tick(SimulationContext& context) {
 
     const double dt = context.fixed_dt();
     double telemetry_emit_ms = 0.0;
-    const auto emit_feeding = [&](const FeedingEventData& event) {
-        if (telemetry == nullptr) return;
-        const auto begin = std::chrono::steady_clock::now();
-        telemetry->emit_feeding(context.simulation_time(), event);
-        telemetry_emit_ms += std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - begin).count();
+    double carnivore_pursuit_ms = 0.0;
+    const double no_excluded_time = 0.0;
+    const auto should_emit_feeding = [&](std::uint32_t actor, double pressure, double damage) {
+        const FeedingScopedTime telemetry_time{telemetry_emit_ms, no_excluded_time};
+        return telemetry->should_emit_feeding(actor, pressure, damage);
     };
     const auto record_phase = [&](std::string_view name,
-                                  std::chrono::steady_clock::time_point begin) {
+                                  std::chrono::steady_clock::time_point begin,
+                                  double excluded_ms = 0.0) {
         if (context.ai_state() != nullptr) {
             const auto end = std::chrono::steady_clock::now();
             context.telemetry().record_subphase_timing(
                 FramePhase::Physics, name,
-                std::chrono::duration<double, std::milli>(end - begin).count());
+                std::chrono::duration<double, std::milli>(end - begin).count() - excluded_ms);
         }
     };
 
@@ -1100,6 +1114,8 @@ void FeedingSystem::tick(SimulationContext& context) {
             continue;
         }
 
+        const FeedingScopedTime pursuit_time{carnivore_pursuit_ms, telemetry_emit_ms};
+
         if (combat == nullptr || pursuit == nullptr) {
             continue;
         }
@@ -1259,7 +1275,8 @@ void FeedingSystem::tick(SimulationContext& context) {
             if (stats != nullptr) {
                 stats->energy_transferred_last_tick += transferable;
             }
-            if (telemetry != nullptr && telemetry->should_emit_feeding(static_cast<std::uint32_t>(entity), 0.0, 0.0)) {
+            if (telemetry != nullptr && should_emit_feeding(static_cast<std::uint32_t>(entity), 0.0, 0.0)) {
+                const FeedingScopedTime telemetry_time{telemetry_emit_ms, no_excluded_time};
                 FeedingEventData fd;
                 fd.actor_id = static_cast<std::uint32_t>(entity);
                 fd.target_id = static_cast<std::uint32_t>(prey);
@@ -1296,7 +1313,8 @@ void FeedingSystem::tick(SimulationContext& context) {
         disengage_carnivore();
     }
 
-    record_phase("feeding.actor_scan", actor_scan_begin);
+    record_phase("feeding.actor_scan", actor_scan_begin,
+                 carnivore_pursuit_ms + telemetry_emit_ms);
     if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction &&
         !probabilistic_batches.empty()) {
         const auto proposal_begin = std::chrono::steady_clock::now();
@@ -1359,6 +1377,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     }
 
     const auto resolution_begin = std::chrono::steady_clock::now();
+    const double resolution_telemetry_begin = telemetry_emit_ms;
     if (feeding_frame != nullptr && tuning_.mode != FeedingMode::Legacy &&
         feeding_frame->feeding_proposals.size() > 1U) {
         std::stable_sort(
@@ -1568,6 +1587,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                         stats->energy_transferred_last_tick += outcome.net_gain;
                     }
                     if (telemetry != nullptr) {
+                        const FeedingScopedTime telemetry_time{telemetry_emit_ms, no_excluded_time};
                         FeedingEventData event;
                         event.actor_id = static_cast<std::uint32_t>(outcome.consumer);
                         event.target_id = static_cast<std::uint32_t>(outcome.resource);
@@ -1575,14 +1595,16 @@ void FeedingSystem::tick(SimulationContext& context) {
                         event.toxin_damage = outcome.toxin_damage;
                         event.thorn_damage = outcome.thorn_damage;
                         event.is_carnivore = false;
-                        emit_feeding(event);
+                        telemetry->emit_feeding(context.simulation_time(), event);
                     }
                 }
             }
         }
-        record_phase("feeding.resolution_and_ledger", resolution_begin);
+        record_phase("feeding.resolution_and_ledger", resolution_begin,
+                     telemetry_emit_ms - resolution_telemetry_begin);
     }
     const auto claims_resolution_begin = std::chrono::steady_clock::now();
+    const double claims_telemetry_begin = telemetry_emit_ms;
     if (herbivore_claims.size() > 1U) {
     std::stable_sort(herbivore_claims.begin(), herbivore_claims.end(), [](const auto& a, const auto& b) {
         if (a.claim.target_id != b.claim.target_id) {
@@ -1833,6 +1855,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 life_history->first_feed_eat_source = eat_source;
                 life_history->first_feed_energy_gain = net_gain;
                 if (telemetry != nullptr) {
+                    const FeedingScopedTime telemetry_time{telemetry_emit_ms, no_excluded_time};
                     OffspringFirstFeedEventData first_feed;
                     first_feed.entity_id = static_cast<std::uint32_t>(queued_claim.claim.source);
                     first_feed.genome_id = genome != nullptr ? genome->id : 0;
@@ -1870,6 +1893,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                                                                      grazing_level,
                                                                      plant_density);
             if (patch_event.updated && telemetry != nullptr) {
+                const FeedingScopedTime telemetry_time{telemetry_emit_ms, no_excluded_time};
                 PatchMemoryEventData pd;
                 pd.entity_id = static_cast<std::uint32_t>(queued_claim.claim.source);
                 if (const auto* handle = registry.try_get<GenomeHandleComponent>(queued_claim.claim.source)) {
@@ -1903,7 +1927,8 @@ void FeedingSystem::tick(SimulationContext& context) {
             memory->ticks_since_feed = 0;
         }
 
-        if (telemetry != nullptr && telemetry->should_emit_feeding(static_cast<std::uint32_t>(queued_claim.claim.source), queued_claim.local_pressure, feeding.toxin_damage + feeding.thorn_damage)) {
+        if (telemetry != nullptr && should_emit_feeding(static_cast<std::uint32_t>(queued_claim.claim.source), queued_claim.local_pressure, feeding.toxin_damage + feeding.thorn_damage)) {
+            const FeedingScopedTime telemetry_time{telemetry_emit_ms, no_excluded_time};
             FeedingEventData fd;
             fd.actor_id = static_cast<std::uint32_t>(queued_claim.claim.source);
             fd.target_id = static_cast<std::uint32_t>(queued_claim.claim.target);
@@ -2013,8 +2038,12 @@ void FeedingSystem::tick(SimulationContext& context) {
         }
     }
 
-    record_phase("feeding.claims_resolution_and_commit", claims_resolution_begin);
+    record_phase("feeding.claims_resolution_and_commit", claims_resolution_begin,
+                 telemetry_emit_ms - claims_telemetry_begin);
     if (context.ai_state() != nullptr) {
+        context.telemetry().record_subphase_timing(FramePhase::Physics,
+                                                   "feeding.carnivore_pursuit",
+                                                   carnivore_pursuit_ms);
         context.telemetry().record_subphase_timing(FramePhase::Physics,
                                                    "feeding.telemetry_emit",
                                                    telemetry_emit_ms);
