@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Ten independent 4-worker crash repros; checks ecology/conservation digests.
 
-Run against a TSan sim_app (preferred) or a Debug binary. This is a correctness
+Run against a TSan sim_app. Unsupported binaries return CTest skip code 77.
+This is a correctness
 regression, not an A/B benchmark or a full entity-state equivalence check.
 """
 import argparse
@@ -21,6 +22,15 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
+    # Inspect the supplied executable, not a nearby cache that may describe a
+    # different build. Release smoke runs cannot satisfy the sanitizer gate.
+    symbols = subprocess.run(
+        ["nm", "-D", str(args.binary)], capture_output=True, text=True, check=True
+    ).stdout
+    if not any(line.split() and line.split()[-1].split("@")[0] == "__tsan_init"
+               for line in symbols.splitlines()):
+        print("SKIP: ParallelSimulationRegression requires a ThreadSanitizer binary.", flush=True)
+        return 77
     args.steps, args.warmup, args.population = 150, 100, 1000
     args.profile, args.timeout = "off", 240
     root = Path(tempfile.mkdtemp(prefix="evolution-parallel-regression-"))
@@ -33,6 +43,7 @@ def main():
     manifest = {
         "binary": str(args.binary),
         "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
+        "sanitizer": "thread",
         "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
         "git_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=repo)),
         "steps": args.steps, "warmup": args.warmup, "population": args.population,

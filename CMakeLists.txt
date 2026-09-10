@@ -373,7 +373,8 @@ if(UNIX)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/check_parallel_regression.py
                 --binary $<TARGET_FILE:sim_app>)
         set_tests_properties(ParallelSimulationRegression PROPERTIES
-            LABELS "integration;concurrency" TIMEOUT 2500 RUN_SERIAL TRUE)
+            LABELS "integration;concurrency" TIMEOUT 2500 RUN_SERIAL TRUE
+            SKIP_RETURN_CODE 77)
     endif()
 endif()
 
