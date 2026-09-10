@@ -1164,3 +1164,28 @@ TEST(TelemetrySystem, QueuedPeriodicCommitsPreserveTickRowsThroughShutdown) {
   }
   std::filesystem::remove_all(temp_dir);
 }
+
+TEST(TelemetrySystem, CompletedFrameTimingIsSeparateFromPartialSystemSum) {
+  const auto temp_dir = make_temp_dir();
+  {
+    evolution::sim::TelemetryConfig config{};
+    config.output_dir = temp_dir;
+    config.run_id = "completed_frame";
+    config.profile = evolution::sim::TelemetryProfile::Custom;
+    evolution::sim::TelemetrySystem telemetry(config);
+    entt::registry registry;
+    evolution::sim::SimulationContext context(
+        registry, 1.0 / 60.0, 0.0, 0, evolution::sim::FramePhase::Accounting, nullptr);
+    context.telemetry().record_system_timing(
+        evolution::sim::FramePhase::Decide, "brain", 2.0);
+    telemetry.tick(context);
+    telemetry.record_completed_frame(0, 7.5);
+    context.telemetry().clear();
+    telemetry.flush();
+    const SqliteDb db(temp_dir / "completed_frame" / "telemetry.sqlite");
+    EXPECT_DOUBLE_EQ(db.scalar_real("SELECT wall_ms FROM ticks WHERE tick=0;"), 2.0);
+    EXPECT_DOUBLE_EQ(db.scalar_real("SELECT duration_ms FROM frame_timings WHERE tick=0;"), 7.5);
+    EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM frame_timings;"), 1);
+  }
+  std::filesystem::remove_all(temp_dir);
+}

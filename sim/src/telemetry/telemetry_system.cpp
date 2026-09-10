@@ -132,6 +132,12 @@ CREATE TABLE IF NOT EXISTS energy_accounting (
     nitrogen_closure_error REAL NOT NULL
 );
 
+-- simulation_app_tick_v1: caller stopwatch around the complete SimulationApp::tick.
+CREATE TABLE IF NOT EXISTS frame_timings (
+    tick INTEGER PRIMARY KEY,
+    duration_ms REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS system_timings (
     tick INTEGER NOT NULL,
     phase INTEGER NOT NULL,
@@ -660,6 +666,7 @@ struct TelemetrySystem::Impl {
 
   Statement insert_run;
   Statement insert_tick;
+  Statement insert_frame_timing;
   Statement insert_energy_accounting;
   Statement insert_system_timing;
   Statement insert_system_job_metric;
@@ -892,6 +899,7 @@ struct TelemetrySystem::Impl {
                        "INSERT OR REPLACE INTO runs(run_id, schema_version, "
                        "telemetry_profile, output_dir, scenario_json) "
                        "VALUES (?, ?, ?, ?, ?);");
+    insert_frame_timing.prepare(db, "INSERT INTO frame_timings(tick, duration_ms) VALUES (?, ?);");
     insert_tick.prepare(
         db, "INSERT OR REPLACE INTO ticks(tick, sim_time, fixed_dt, wall_ms, "
             "registry_size, creature_count, "
@@ -1413,6 +1421,22 @@ void TelemetrySystem::tick(SimulationContext &context) {
   }
 
   tick_counter_ = context.tick_count() + 1;
+}
+
+void TelemetrySystem::record_completed_frame(std::uint64_t tick, double duration_ms) {
+  if (!config_.enabled || impl_ == nullptr ||
+      config_.system_timing_mode == TelemetryCaptureMode::Off) {
+    return;
+  }
+  if (!impl_->enqueue([tick, duration_ms](Impl& impl) {
+    auto *stmt = impl.insert_frame_timing.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
+    BindReal(stmt, 2, duration_ms);
+    impl.insert_frame_timing.step("insert completed frame timing");
+    ++impl.buffered_writes;
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
+  }
 }
 
 void TelemetrySystem::record_event(TelemetryEventType type, std::uint64_t tick,

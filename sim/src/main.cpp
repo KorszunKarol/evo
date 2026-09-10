@@ -6,6 +6,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -16,6 +17,7 @@
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/lineage_registry.h"
+#include "evolution/sim/telemetry_system.h"
 
 namespace {
 
@@ -109,7 +111,17 @@ int main() {
     const std::size_t steps = steps_from_env();
     spdlog::info("Using scenario '{}'", resolved.provenance.scenario_name);
     spdlog::info("Executing scenario for {} steps", steps);
-    app.run_for_steps(steps);
+    auto* telemetry = app.world().telemetry_system();
+    for (std::size_t step = 0; step < steps; ++step) {
+        const auto tick = app.tick_count();
+        const auto start = std::chrono::steady_clock::now();
+        app.tick();
+        const double duration_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        if (telemetry != nullptr) {
+            telemetry->record_completed_frame(tick, duration_ms);
+        }
+    }
     if (const char* checkpoint_path = std::getenv("EVOL_ENTITY_CHECKPOINT_PATH");
         checkpoint_path != nullptr && *checkpoint_path != '\0') {
         try {

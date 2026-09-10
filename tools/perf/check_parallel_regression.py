@@ -59,7 +59,7 @@ def main():
     for repeat in range(10):
         checkpoint_path = root / f"repro_w4_r{repeat}.checkpoint"
         result = measure(args.binary, "repro", 4, repeat, args, root,
-                         checkpoint_path=checkpoint_path)
+                         checkpoint_path=checkpoint_path, collect_frame_timing=False)
         run_id = result["run_id"]
         log = (root / f"{run_id}.log").read_text()
         if any(marker in log for marker in ("WARNING: ThreadSanitizer", "ERROR: AddressSanitizer", "LeakSanitizer", "DEADLYSIGNAL")):

@@ -28,7 +28,23 @@ def percentile(values, fraction):
     return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)]
 
 
-def measure(binary, label, workers, repeat, args, root, *, checkpoint_path=None):
+def completed_frame_times(db, tick_ids, warmup):
+    table = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='frame_timings'"
+    ).fetchone()
+    if table is None:
+        raise RuntimeError("Binary lacks completed-frame timing; rebuild both A/B binaries "
+                           "with simulation_app_tick_v1 instrumentation")
+    rows = list(db.execute("SELECT tick, duration_ms FROM frame_timings ORDER BY tick"))
+    if [row[0] for row in rows] != tick_ids:
+        raise RuntimeError("Completed-frame timing rows must match every simulation tick exactly")
+    if any(not isinstance(row[1], (int, float)) or
+           not math.isfinite(row[1]) or row[1] < 0 for row in rows):
+        raise RuntimeError("Completed-frame durations must be finite and non-negative")
+    return [row[1] for row in rows[warmup:]]
+
+
+def measure(binary, label, workers, repeat, args, root, *, checkpoint_path=None, collect_frame_timing=True):
     run_id = f"{label}_w{workers}_r{repeat}"
     # Do not silently inherit scientific overrides from the invoking shell.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SIM_", "EVOL_"))}
@@ -80,11 +96,14 @@ def measure(binary, label, workers, repeat, args, root, *, checkpoint_path=None)
             measured_ticks = ticks[args.warmup:]
             if not measured_ticks:
                 raise RuntimeError(f"{run_id}: warm-up consumes all ticks")
-            times = [row[3] for row in measured_ticks]
-            result.update(tick_mean_ms=statistics.mean(times),
-                          tick_p50_ms=percentile(times, .5),
-                          tick_p95_ms=percentile(times, .95),
-                          tick_p99_ms=percentile(times, .99))
+            if collect_frame_timing:
+                times = completed_frame_times(db, tick_ids, args.warmup)
+                result.update(timing_definition="simulation_app_tick_v1",
+                              tick_mean_ms=statistics.mean(times),
+                              tick_p50_ms=percentile(times, .5),
+                              tick_p95_ms=percentile(times, .95),
+                              tick_p99_ms=percentile(times, .99),
+                              tick_max_ms=max(times))
             result["system_mean_ms"] = dict(db.execute(
                 "SELECT system_name, AVG(duration_ms) FROM system_timings "
                 "WHERE tick >= ? AND tick < ? GROUP BY system_name",
@@ -150,6 +169,7 @@ def main():
     except (OSError, subprocess.CalledProcessError):
         source_commit, source_dirty = "unknown", None
     manifest = {**vars(args), "cpu_model": cpu_model,
+                "timing_definition": "simulation_app_tick_v1",
                 "source_commit": source_commit,
                 "source_dirty": source_dirty,
                 "cmake_preset": os.environ.get("CMAKE_PRESET", "unknown"),
@@ -174,6 +194,8 @@ def main():
         label: hashlib.sha256(getattr(args, label).read_bytes()).hexdigest()
         for label in ("baseline", "candidate")
     }}
+    if manifest["binary_sha256"]["baseline"] == manifest["binary_sha256"]["candidate"]:
+        parser.error("A/B binaries have identical contents; build distinct revisions")
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n")
     print(f"Artifacts: {root}", flush=True)
     results = []
@@ -186,6 +208,7 @@ def main():
                 results.append(result)
                 (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
                 print(json.dumps(result), flush=True)
+                (root / result["run_id"] / "telemetry.sqlite").unlink()
     if args.profile in ("sampled", "off"):
         equal = len({r["sampled_state_sha256"] for r in results}) == 1
         print(f"Sampled ecological and conservation state identical across all runs: {equal}")

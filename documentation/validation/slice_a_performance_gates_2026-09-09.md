@@ -1,6 +1,6 @@
-# Slice A performance gates — revalidated 2026-09-10
+# Slice A historical measurements — frame gate correction 2026-09-10
 
-Slice A gates pass for the measured worktree. The overall performance goal remains unmet: the product workload's sampled p95 is 28.720 ms against a 23 ms target. Clean integration of the pre-existing ecology lane remains unverified.
+The full-frame Slice A gates are **not verified**. Audit found that the timings below use `ticks.wall_ms`, which omits current telemetry and frame overhead. The recorded ratios cannot establish the end-to-end ≤1.10× gate. Runtime synchronous SQLite writes were subsequently migrated in `0bc4c16`; completed-frame measurement and new comparable runs are required. The table below preserves historical evidence for its original binaries, not current final acceptance. Clean integration of the pre-existing ecology lane remains unverified.
 
 Configuration: default preset, 1,000 creatures, four workers, fixed dt 1/60, 150 ticks, warm-up 100, measured ticks 100–149, probabilistic feeding, input-only scaffold, shadow selection. Three repeats per binary/profile/configuration, with alternating profile and binary order. Tables report medians of run percentiles. Runs were sequential without concurrent builds or sanitizer runs.
 
@@ -17,7 +17,7 @@ Current candidate SHA256: `35e5da9b3de05e6ffe183b018c95e511675f3040dd7ca88c20b1d
 | Gate | Numerical evidence | Result |
 |---|---|---|
 | Parallel crash regression | [TSan 10/10](complete_checkpoint_tsan_2026-09-10.json) clean four-worker runs; [ASan 2/2](complete_checkpoint_asan_2026-09-10.json) clean serial/four-worker runs with leak detection. All twelve complete checkpoints match. | PASS for tested binaries |
-| Sampled/off p50 ≤1.10×, PM off/on | 1.008× / 1.037× frozen; 1.042× PM on, evolution enabled | PASS |
+| Sampled/off p50 ≤1.10×, PM off/on | 1.008× / 1.037× frozen; 1.042× PM on, evolution enabled; partial system sums only | UNVERIFIED for full frames |
 | Sampling loss exported separately | Separate sampled-out and queue-drop counters in 36/36 runs; queue drops 0 | PASS |
 | Named feeding phases sum ≥90% | Minimum across 18 candidate runs: 98.380% | PASS |
 | Queue metrics exported and printed | Required queue/sampling columns in 36/36 runs; per-workload queue summaries printed during extraction | PASS |

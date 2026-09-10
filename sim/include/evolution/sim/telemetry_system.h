@@ -19,7 +19,7 @@ namespace evolution::sim {
 
 using SpeciesId = std::uint32_t;
 
-constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 20;
+constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 21;
 
 enum class TelemetryProfile : std::uint8_t {
   Off,
@@ -478,6 +478,8 @@ public:
   TelemetrySystem &operator=(const TelemetrySystem &) = delete;
 
   void tick(SimulationContext &context) override;
+  // Called by the headless runner after SimulationApp::tick returns.
+  void record_completed_frame(std::uint64_t tick, double duration_ms);
   StateDigestCoverage append_state_digest(StateDigestBuilder&) const override {
     return StateDigestCoverage::Observer;
   }
