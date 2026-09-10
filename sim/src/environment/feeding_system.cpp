@@ -233,6 +233,11 @@ struct FeedingGeometryOutput {
     std::vector<PlantFeedCandidate> candidates;
     std::vector<FeedingContact> contacts;
     std::size_t seen{0};
+    // Cache all rows in the query cells, not just currently in-range resources.
+    std::vector<std::uint32_t> search_rows;
+    PlantFrameCellBounds search_bounds;
+    entt::entity search_consumer{entt::null};
+    std::uint64_t search_topology{0}, search_tick{0};
 };
 
 // All inputs are snapshots; each dispatched item exclusively owns its output.
@@ -240,35 +245,53 @@ void gather_feeding_geometry(const FeedingGeometryInput& input,
                              const PlantFrameTable& plants,
                              const std::vector<FoodRecord>& foods,
                              const std::vector<std::int32_t>& food_by_row,
-                             double dt, FeedingGeometryOutput& output) {
-    for_each_frame_plant_in_radius(plants, input.position, input.reach + 2.0,
-        [&](std::size_t row, double distance_sq) {
-            ++output.seen;
-            const auto record_index = food_by_row[row];
-            const auto& food = foods[static_cast<std::size_t>(record_index)];
-            if (!food.alive || food.energy <= 1e-9F) return;
-            const double reach_limit = input.reach + food.radius;
-            if (distance_sq > reach_limit * reach_limit) return;
-            float alignment = 1.0F;
-            if (input.relative_speed > 1e-4F) {
-                const double dx = food.position.x - input.position.x;
-                const double dz = food.position.z - input.position.z;
-                const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
-                alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
-                    (input.velocity.x * dx + input.velocity.z * dz) /
-                        (input.relative_speed * distance), -1.0, 1.0)));
-            }
-            output.contacts.push_back(FeedingContact{
-                .consumer = input.stable_id, .resource = food.stable_id,
-                .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
-                .relative_speed = input.relative_speed,
-                .contact_duration = static_cast<float>(dt), .alignment = alignment});
-            output.candidates.push_back(PlantFeedCandidate{
-                .plant = plants.entity[row], .stable_id = food.stable_id,
-                .species_id = static_cast<std::uint8_t>(food.species_id),
-                .distance_sq = distance_sq, .energy = food.energy,
-                .food_record_index = record_index, .contact_alignment = alignment});
+                             double dt, std::uint64_t topology, std::uint64_t tick,
+                             FeedingGeometryOutput& output) {
+    const double search_radius = input.reach + 2.0;
+    const auto bounds = plant_frame_cell_bounds(plants, input.position, search_radius);
+    if (output.search_topology != topology || output.search_consumer != input.entity ||
+        output.search_bounds != bounds || tick < output.search_tick ||
+        tick - output.search_tick >= 30U) {
+        output.search_rows.clear();
+        for_each_frame_plant_cell_row(plants, bounds, [&](std::uint32_t row) {
+            output.search_rows.push_back(row);
         });
+        output.search_topology = topology;
+        output.search_consumer = input.entity;
+        output.search_bounds = bounds;
+        output.search_tick = tick;
+    }
+    const double radius_sq = search_radius * search_radius;
+    for (const auto row : output.search_rows) {
+        const Vec3 delta = plants.query_position[row] - input.position;
+        const double distance_sq = std::fma(delta.x, delta.x, delta.z * delta.z);
+        if (!(distance_sq <= radius_sq)) continue;
+        ++output.seen;
+        const auto record_index = food_by_row[row];
+        const auto& food = foods[static_cast<std::size_t>(record_index)];
+        if (!food.alive || food.energy <= 1e-9F) continue;
+        const double reach_limit = input.reach + food.radius;
+        if (distance_sq > reach_limit * reach_limit) continue;
+        float alignment = 1.0F;
+        if (input.relative_speed > 1e-4F) {
+            const double dx = food.position.x - input.position.x;
+            const double dz = food.position.z - input.position.z;
+            const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
+            alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
+                (input.velocity.x * dx + input.velocity.z * dz) /
+                    (input.relative_speed * distance), -1.0, 1.0)));
+        }
+        output.contacts.push_back(FeedingContact{
+            .consumer = input.stable_id, .resource = food.stable_id,
+            .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
+            .relative_speed = input.relative_speed,
+            .contact_duration = static_cast<float>(dt), .alignment = alignment});
+        output.candidates.push_back(PlantFeedCandidate{
+            .plant = plants.entity[row], .stable_id = food.stable_id,
+            .species_id = static_cast<std::uint8_t>(food.species_id),
+            .distance_sq = distance_sq, .energy = food.energy,
+            .food_record_index = record_index, .contact_alignment = alignment});
+    }
 }
 
 struct HerbivoreFeedingClaim {
@@ -578,14 +601,36 @@ void sort_candidates_deterministic(std::vector<PlantFeedCandidate>& candidates) 
 
 }  // namespace
 
-// Capacity persists, but every input/output is reset before use. No simulation
-// state lives here and workers never resize these outer arrays.
+// Capacity and validated spatial row lists persist. Decision inputs/outputs
+// are reset each tick; workers never resize these outer arrays.
 struct FeedingSystem::Scratch {
     std::vector<PlantFeedCandidate> plant_candidates, probabilistic_candidates;
     std::vector<ProbabilisticFeedingBatch> probabilistic_batches;
     std::vector<std::int32_t> food_lookup, food_by_row, geometry_by_entity;
     std::vector<FeedingGeometryInput> geometry_inputs;
     std::vector<FeedingGeometryOutput> geometry_outputs;
+    std::vector<entt::entity> plant_entities;
+    std::vector<std::uint32_t> plant_offsets, plant_rows;
+    int plant_dim_x{0}, plant_dim_z{0};
+    double plant_inverse_cell_size{0.0};
+    std::uint64_t plant_topology{0};
+
+    void refresh_plant_topology(const PlantFrameTable& plants) {
+        // Exact comparisons avoid hash collisions and invalidate row indices on
+        // births, deaths, generation reuse, cell moves or publication reordering.
+        if (plant_topology != 0 && plant_dim_x == plants.spatial_dim_x &&
+            plant_dim_z == plants.spatial_dim_z &&
+            plant_inverse_cell_size == plants.spatial_inverse_cell_size &&
+            plant_entities == plants.entity && plant_offsets == plants.spatial_offsets &&
+            plant_rows == plants.spatial_rows) return;
+        plant_entities = plants.entity;
+        plant_offsets = plants.spatial_offsets;
+        plant_rows = plants.spatial_rows;
+        plant_dim_x = plants.spatial_dim_x;
+        plant_dim_z = plants.spatial_dim_z;
+        plant_inverse_cell_size = plants.spatial_inverse_cell_size;
+        ++plant_topology;
+    }
 };
 
 FeedingSystem::FeedingSystem() noexcept : FeedingSystem(Tuning{}) {}
@@ -749,6 +794,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     auto& geometry_by_entity = scratch_->geometry_by_entity;
     geometry_inputs.clear();
     if (use_dense_geometry) {
+        scratch_->refresh_plant_topology(*geometry_plants);
         geometry_by_entity.assign(registry.storage<entt::entity>().size(), -1);
         geometry_inputs.reserve(view.size_hint());
         for (const auto entity : view) {
@@ -779,7 +825,8 @@ void FeedingSystem::tick(SimulationContext& context) {
         }
         const auto gather = [&](std::size_t item) {
             gather_feeding_geometry(geometry_inputs[item], *geometry_plants,
-                feeding_state->feeding_foods, food_by_row, dt, geometry_outputs[item]);
+                feeding_state->feeding_foods, food_by_row, dt, scratch_->plant_topology,
+                context.tick_count(), geometry_outputs[item]);
         };
         if (auto* jobs = context.jobs(); jobs != nullptr && geometry_inputs.size() >= 64U) {
             jobs->parallel_for(geometry_inputs.size(), 64U, gather);
@@ -1074,12 +1121,22 @@ void FeedingSystem::tick(SimulationContext& context) {
             }
             if (foraging_state != nullptr && foraging_state->target != 0 &&
                 foraging_state->target_age_ticks < 30U) {
-                std::stable_sort(plant_candidates.begin(), plant_candidates.end(),
-                    [target = foraging_state->target](const PlantFeedCandidate& a,
-                                                       const PlantFeedCandidate& b) {
-                        const bool a_target = a.stable_id == target;
-                        const bool b_target = b.stable_id == target;
-                        return a_target != b_target ? a_target : false;
+                const auto target = foraging_state->target;
+                std::int32_t target_record = -1;
+                bool unique_dense_target = false;
+                if (use_dense_geometry) {
+                    const auto& ids = geometry_plants->stable_id;
+                    const auto row = std::lower_bound(ids.begin(), ids.end(), target);
+                    if (row != ids.end() && *row == target &&
+                        (row + 1 == ids.end() || *(row + 1) != target)) {
+                        target_record = food_by_row[static_cast<std::size_t>(row - ids.begin())];
+                        unique_dense_target = target_record >= 0;
+                    }
+                }
+                std::stable_partition(plant_candidates.begin(), plant_candidates.end(),
+                    [=](const PlantFeedCandidate& candidate) {
+                        return unique_dense_target ? candidate.food_record_index == target_record
+                                                   : candidate.stable_id == target;
                     });
             }
             if (foraging_state != nullptr) {

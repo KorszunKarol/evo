@@ -265,5 +265,48 @@ TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndA
             EXPECT_NE(contact.consumer, 128U);
             EXPECT_EQ(contact.alignment, contact.resource == 1000 ? 1.0F : 0.0F);
         }
+        entt::entity right_plant = entt::null;
+        for (const auto entity : registry.view<PlantComponent>()) {
+            if (registry.get<EntityStableIdComponent>(entity).id == 1001) right_plant = entity;
+        }
+        ASSERT_TRUE(right_plant != entt::null);
+        // Movement within the same cell must use current distance on a cache hit.
+        registry.get<TransformComponent>(right_plant).position.x = 5.5;
+        refresh.tick(publication);
+        feeding.tick(context);
+        ASSERT_EQ(app.ai_state().feeding_contacts.size(), 254U);
+        for (const auto& contact : app.ai_state().feeding_contacts) {
+            EXPECT_EQ(contact.distance, contact.resource == 1001 ? 1.5F : 1.0F);
+        }
+        // Moving a resource between cells invalidates the cached row lists.
+        registry.get<TransformComponent>(right_plant).position.x = 12.0;
+        refresh.tick(publication);
+        feeding.tick(context);
+        ASSERT_EQ(app.ai_state().feeding_contacts.size(), 127U);
+        for (const auto& contact : app.ai_state().feeding_contacts) EXPECT_EQ(contact.resource, 1000U);
+        // A replacement handle must not inherit its predecessor's cached row.
+        registry.destroy(right_plant);
+        const auto replacement = registry.create();
+        registry.emplace<EntityStableIdComponent>(replacement, EntityStableIdComponent{2000});
+        registry.emplace<TransformComponent>(replacement, TransformComponent{Vec3{5.0, 0.0, 4.0}});
+        auto& replacement_plant = registry.emplace<PlantComponent>(replacement);
+        replacement_plant.energy = replacement_plant.max_energy = 1000.0;
+        replacement_plant.radius = 0.5;
+        replacement_plant.alive = true;
+        refresh.tick(publication);
+        feeding.tick(context);
+        ASSERT_EQ(app.ai_state().feeding_contacts.size(), 254U);
+        for (const auto& contact : app.ai_state().feeding_contacts) EXPECT_NE(contact.resource, 1001U);
+        // Changing the consumer query cells must refresh even with unchanged plants.
+        for (const auto entity : registry.view<FeedingIntent>()) {
+            registry.get<TransformComponent>(entity).position.x = 7.0;
+        }
+        refresh.tick(publication);
+        feeding.tick(context);
+        ASSERT_EQ(app.ai_state().feeding_contacts.size(), 127U);
+        for (const auto& contact : app.ai_state().feeding_contacts) {
+            EXPECT_EQ(contact.resource, 2000U);
+            EXPECT_EQ(contact.distance, 2.0F);
+        }
     }
 }

@@ -81,7 +81,8 @@ StateDigestCoverage VisionSystem::append_state_digest(StateDigestBuilder& digest
 
 StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& digest) const {
     const auto& [queries, scratch, tuning, debug, debug_interval, debug_elapsed] = *this;
-    // Derived scratch is fully rebuilt before use on every feeding tick.
+    // Query values are refreshed each tick. Cached plant rows are validated
+    // against exact topology and query bounds; cache history is not authoritative.
     (void)queries;
     (void)scratch;
     const auto& [tuning_debug, tuning_interval, damage, conversion, pursuit, cooldown, mode] = tuning;
