@@ -51,6 +51,24 @@ void BrainMlp::Evaluate(const evolution::genome::MLP& mlp,
     std::size_t bias_offset = 0;
     std::size_t previous_width = layer_input.size();
 
+    const std::size_t output_count = static_cast<std::size_t>(mlp.output_count());
+    if (outputs.size() != output_count) {
+        return;
+    }
+    if (hidden_layers == nullptr || hidden_layers->size() == 0) {
+        // The common single-layer case needs no intermediate activation buffer.
+        for (std::size_t neuron = 0; neuron < output_count; ++neuron) {
+            double sum = SanitizeSignal(biases->Get(neuron));
+            for (std::size_t input_idx = 0; input_idx < previous_width; ++input_idx) {
+                const std::size_t index = neuron * previous_width + input_idx;
+                const double weight = SanitizeSignal(weights->Get(index));
+                sum = SanitizeSignal(sum + layer_input[input_idx] * weight);
+            }
+            outputs[neuron] = SanitizeSignal(Activate(sum));
+        }
+        return;
+    }
+
     if (hidden_layers != nullptr) {
         for (std::size_t layer_idx = 0; layer_idx < hidden_layers->size(); ++layer_idx) {
             const std::size_t width = static_cast<std::size_t>(hidden_layers->Get(layer_idx));
@@ -74,10 +92,6 @@ void BrainMlp::Evaluate(const evolution::genome::MLP& mlp,
         }
     }
 
-    const std::size_t output_count = static_cast<std::size_t>(mlp.output_count());
-    if (outputs.size() != output_count) {
-        return;
-    }
     layer_output.assign(output_count, 0.0);
 
     for (std::size_t neuron = 0; neuron < output_count; ++neuron) {
