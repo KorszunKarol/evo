@@ -64,3 +64,9 @@ Plant RNG state uses the standard complete `std::mt19937` stream representation 
 The v6 checkpoint adds soil-water cache contents, cache geometry/revision and cadence, plus hydration, plant growth, patch resources, derived-frame refresh, motor, fitness, metabolism, adaptive-control and evolution-pressure configuration. Water-map addresses are represented by presence only: every world replacement advances its separately checkpointed revision, which is also retained in the cache key.
 
 Plant cleanup and patch-impact resolution have no private state; their persistent effects live in the already covered ECS/patch-grid owners. Lifecycle retains only its separately checkpointed genome-store reference. Metabolism death scratch is cleared before each scan and consumed in that pass. Stats reporting is an explicit observer: its cadence/counters and the EnvironmentStats report cache have no scientific consumers. These classifications apply at completed tick boundaries.
+
+### Diagnostic compilation isolation
+
+GCC 13 changed the implicit fused multiply-add operand order in the unchanged motor squared-speed expression when an inline diagnostic method instantiated hashing templates in the same translation unit. In the default 1,000-creature, 150-tick frozen run, 76 speed fractions and nine last movement-cost values differed by at most two ULPs. The other 76 previously covered sections matched.
+
+The motor diagnostic definition now lives in `sim/src/system_state_digest.cpp`, keeping those template instantiations out of the motor kernel translation unit. The motor tick expressions are unchanged. A golden bit-pattern regression test exercises a velocity pair sensitive to contraction order; full checkpoint comparisons remain necessary to catch differences outside that pair. Do not relax exact field hashing to hide small floating-point differences.

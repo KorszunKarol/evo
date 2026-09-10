@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <cstdint>
+
 #include "evolution/sim/components.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/motor_system.h"
@@ -176,4 +179,21 @@ TEST(LocomotionSystem, LocomotionV1PursuitAssistSteersCarnivoreTowardPrey) {
     EXPECT_TRUE(out->attack);
     EXPECT_GT(registry.get<KinematicsComponent>(predator).accumulated_force.z, 0.0);
     EXPECT_GT(registry.get<LocomotionIntentComponent>(predator).throttle, 0.0);
+}
+
+TEST(LocomotionSystem, SpeedFractionPreservesHistoricalRounding) {
+    entt::registry registry;
+    RuntimeAiState ai;
+    const auto entity = make_creature(registry);
+    registry.get<KinematicsComponent>(entity).linear_velocity =
+        Vec3{0x1.896a57fa90fecp-2, 0.0, 0x1.4b104e1c08475p+1};
+    ai.decisions.get_or_create(entity).valid = true;
+    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    SimulationContext context(registry, 0.1, 0.0, 0,
+                              FramePhase::ResolveEcology, nullptr, nullptr, &ai);
+    motor.tick(context);
+    // IEEE reference: z*z rounds first, x*x + rounded(z*z) is fused, then sqrt / 10.
+    // Fusing the other product yields ...2388 rather than ...2389.
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(registry.get<LocomotionStateComponent>(entity).speed_fraction),
+              std::bit_cast<std::uint64_t>(0x1.0bc1c77cb2389p-2));
 }

@@ -208,6 +208,7 @@ add_library(sim_ecology
     sim/src/adaptive_control_system.cpp
     sim/src/perception/vision_system.cpp
     sim/src/motor_system.cpp
+    sim/src/system_state_digest.cpp
     sim/src/fitness_update_system.cpp
     sim/src/evolution_pressure_system.cpp
     sim/src/population_monitor.cpp
