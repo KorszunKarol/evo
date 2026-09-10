@@ -225,3 +225,22 @@ Sampled tails still fail: worst candidate frames are 44.081 ms frozen and 58.526
 [Owned snapshot A/B performance](../validation/snapshot_values_performance_2026-09-10.json): 24 sequential runs, three alternating repeats per distinct binary/profile/workload, default, 1,000 creatures, four workers, measured ticks 100–149 of 150. Product sampled p50/p95/p99 changes from 23.757/29.087/55.274 to 23.549/27.785/28.817 ms; worst candidate sampled-product frame is 30.076 ms (hard <33.3 and p99≤30 pass in this probe; p95≤23 fails). Frozen sampled p99 improves 44.488→29.088 ms, but its worst candidate frame is 41.843 ms, so the frozen hard maximum still fails. Telemetry mean falls 0.768→0.100 ms product and 0.548→0.103 ms frozen.
 
 Candidate sampled/off p50 ratios are 1.023 frozen and 0.997 product, both within 1.10; the product ratio below one is within measurement noise, not evidence that telemetry accelerates the simulation. All 24 runs have zero queue drops and workload-matched ecology/conservation digests. Minimum candidate feeding-phase coverage is 98.45%. SQLite files are deleted. The 600-creature and current 1→4 feeding-scaling policy checks remain to be measured; overall p95 targets and kernel utilization/imbalance remain open.
+
+## Current full-frame policy after snapshot migration
+
+[36-run policy](../validation/snapshot_values_policy_2026-09-10.json), default, 150 ticks, measured 100–149, three repeats, four workers unless comparing feeding with one worker. All queue drops are zero; workload-matched ecology/conservation digests agree. Values below are medians of run percentiles; maxima span all repeats.
+
+| Workload | Population | Profile | p95 / p99 / maximum ms | p95 / p99 gate |
+|---|---:|---|---|---|
+| Frozen, PM off | 1000 | off/timing-only | 24.918 / 25.856 / 28.879 | FAIL / PASS |
+| Frozen, PM off | 1000 | sampled | 25.208 / 27.395 / 28.534 | FAIL / PASS |
+| Product, PM on/evolution enabled | 1000 | off/timing-only | 25.701 / 26.285 / 26.700 | FAIL / PASS |
+| Product, PM on/evolution enabled | 1000 | sampled | 27.958 / 30.997 / 35.164 | FAIL / FAIL |
+| Frozen, PM off | 600 | off/timing-only | 16.732 / 17.635 / 17.655 | FAIL / PASS |
+| Frozen, PM off | 600 | sampled | 18.218 / 18.941 / 20.070 | FAIL / PASS |
+| Product, PM on/evolution enabled | 600 | off/timing-only | 17.344 / 19.423 / 19.583 | FAIL / PASS |
+| Product, PM on/evolution enabled | 600 | sampled | 18.343 / 20.634 / 24.591 | FAIL / FAIL |
+
+The 1,000-creature hard <33.3 ms gate fails sampled product (35.164 ms). Sampled/off p50 ratios pass: 1.016/1.035 frozen at 1000/600; 1.061/1.038 product. Four/one-worker feeding ratios are 1.061 off and 1.003 sampled frozen, 1.026 off and 1.039 sampled product: no scaling benefit, so Slice C's scaling gate remains failed in this sample. Product sampled system means: physics 4.972 ms, vision 3.501 ms, brain 3.166 ms, plant growth 1.783 ms, reproduction 1.486 ms, feeding 1.485 ms, motor 1.471 ms, derived refresh 1.370 ms.
+
+The worst product frame is tick 121 (35.164 ms, physics 7.796 ms, vision 4.467 ms, reproduction 4.177 ms); two other run maxima occur at tick 101 with vision 6.843/7.700 ms. The prior 34 ms simulation-thread snapshot construction is removed, but the overall frame budget remains unmet. Next required work is direct kernel/dispatch/merge and per-chunk utilization measurement, followed by the measured feeding scaling fix; broad repeat sweeps alone cannot close these gates. Current kernel-only utilization and chunk imbalance remain unmeasured.
