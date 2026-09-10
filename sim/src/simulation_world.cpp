@@ -1,4 +1,7 @@
 #include "evolution/sim/simulation_world.h"
+#include "evolution/sim/state_digest.h"
+
+#include <utility>
 
 #include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
@@ -14,6 +17,18 @@
 #include "evolution/sim/population_monitor.h"
 
 namespace evolution::sim {
+
+void SimulationWorld::append_control_state_digest(StateDigestBuilder& digest) const {
+    // Lookup only: checkpointing must not initialize an absent allocator.
+    const auto* allocator = registry_ == nullptr ? nullptr
+        : std::as_const(*registry_).ctx().find<StableIdAllocatorState>();
+    digest.fields(registry_ != nullptr, allocator != nullptr);
+    if (allocator) {
+        const auto& [next_id] = *allocator;
+        digest.add(next_id);
+    }
+    digest.fields(forage_radius_, water_map_revision_);
+}
 
 SimulationWorld::SimulationWorld() = default;
 SimulationWorld::SimulationWorld(entt::registry& registry) noexcept

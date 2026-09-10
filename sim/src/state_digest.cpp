@@ -8,6 +8,10 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/frame_ai_state.h"
+#include "evolution/sim/simulation_world.h"
+#include "evolution/sim/population_monitor.h"
+#include "evolution/sim/adaptive_control_system.h"
+#include "evolution/sim/evolution_tuning.h"
 
 namespace evolution::sim {
 
@@ -25,6 +29,41 @@ std::string StateDigest::hex() const {
         const auto& [__VA_ARGS__] = record; \
         writer.fields(__VA_ARGS__); \
     }
+
+DIGEST_FIELDS(PopulationConfig,
+    min_viable_population, max_carry_capacity, hard_cap, target_cap, max_culls_per_tick,
+    rescue_batch_size, extinction_grace_ticks, monitor_ema_window, soil_depletion_threshold,
+    min_seeding_multiplier, plant_soft_capacity, plant_high_pressure_capacity,
+    plant_pressure_gain, min_plant_seeding_multiplier, max_plant_seeding_multiplier,
+    density_feedback_gain, herbivore_pressure_gain, seeding_update_interval_s, world_area_override)
+DIGEST_FIELDS(PopulationSnapshot,
+    creature_count, herbivore_count, carnivore_count, plant_count, creature_density,
+    herbivore_to_plant_ratio, carnivore_to_herbivore_ratio, ema_creature_count,
+    population_stability_index, below_min_viable, above_soft_capacity, above_hard_cap)
+DIGEST_FIELDS(PopulationMonitor,
+    config, latest, below_min_streak_ticks, rescue_eligible_streak_ticks,
+    ema_count, ema_count_sq, ema_initialized, update_tick, rescue_events, cull_events)
+DIGEST_FIELDS(PopulationEventCounters,
+    births_total, deaths_total, rescues_total, culls_total, reproduction_energy_ok_total,
+    reproduction_timer_ok_total, reproduction_ready_total, reproduction_attempts_total,
+    reproduction_successes_total, reproduction_blocked_density_total,
+    reproduction_blocked_mate_total, reproduction_blocked_energy_total,
+    reproduction_blocked_feeding_total)
+DIGEST_FIELDS(AdaptiveControlConfig,
+    enabled, target_population_min, target_population_max, target_herbivore_plant_ratio_min,
+    target_herbivore_plant_ratio_max, max_control_step_per_sec, integral_clamp,
+    cooldown_after_rescue_s)
+DIGEST_FIELDS(AdaptiveControlState,
+    config, plant_seeding_multiplier_override, reproduction_density_bias, rescue_bias,
+    cull_bias, population_error_integral, ratio_error_integral, rescue_cooldown_remaining,
+    last_rescues_seen)
+DIGEST_FIELDS(EvolutionTuning,
+    basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
+    reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
+    sexual_offspring_start_energy_fraction, heritable_diet, forage_radius,
+    niche_competition_alpha, enable_personal_patch_memory, enable_option_persistence,
+    enable_patch_sensors, enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
+    enable_plant_defense_costs)
 
 DIGEST_FIELDS(Vec3, x, y, z)
 DIGEST_FIELDS(EntityStableIdComponent,
@@ -350,6 +389,25 @@ std::vector<NamedStateDigest> digest_live_ai_state(
         if (decision != nullptr) decisions.add(*decision);
     }
     return {{"live_perceptions", perceptions.finish()}, {"live_decisions", decisions.finish()}};
+}
+
+std::vector<NamedStateDigest> digest_world_control_state(const SimulationWorld& world) {
+    std::vector<NamedStateDigest> result;
+    const auto append = [&result](const char* name, const auto* state) {
+        StateDigestBuilder digest;
+        digest.add(state != nullptr);
+        if (state) digest.add(*state);
+        result.push_back({name, digest.finish()});
+    };
+    append("population_monitor", world.population_monitor());
+    append("population_events", world.population_event_counters());
+    append("adaptive_control", world.adaptive_control_state());
+    append("evolution_tuning", world.evolution_tuning());
+    append("ecological_selection", &world.ecological_selection_config());
+    StateDigestBuilder control;
+    world.append_control_state_digest(control);
+    result.push_back({"world_control", control.finish()});
+    return result;
 }
 
 }  // namespace evolution::sim

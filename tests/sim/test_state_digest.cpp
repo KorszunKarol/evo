@@ -12,6 +12,9 @@
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/lineage_registry.h"
+#include "evolution/sim/population_monitor.h"
+#include "evolution/sim/adaptive_control_system.h"
+#include "evolution/sim/evolution_tuning.h"
 
 using namespace evolution::sim;
 
@@ -226,4 +229,56 @@ TEST(LineageStateDigest, DetectsFounderAndChildAllocation) {
     EXPECT_EQ(environment_digest(registry), established);
     (void)registry.create_child(founder, 0, 8);
     EXPECT_NE(environment_digest(registry), established);
+}
+
+TEST(WorldControlStateDigest, DetectsPopulationAndAdaptiveHistory) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    world.ensure_population_state(PopulationConfig{});
+    world.ensure_adaptive_control_state(AdaptiveControlConfig{});
+    const auto initial = digest_world_control_state(world);
+    world.population_monitor()->rescue_eligible_streak_ticks++;
+    EXPECT_NE(digest_world_control_state(world), initial);
+    world.population_monitor()->rescue_eligible_streak_ticks--;
+    EXPECT_EQ(digest_world_control_state(world), initial);
+    world.adaptive_control_state()->population_error_integral = std::nextafter(0.0, 1.0);
+    EXPECT_NE(digest_world_control_state(world), initial);
+    world.adaptive_control_state()->population_error_integral = 0.0;
+    world.population_event_counters()->births_total++;
+    EXPECT_NE(digest_world_control_state(world), initial);
+}
+
+TEST(WorldControlStateDigest, DetectsConfigurationAndPresence) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    const auto initial = digest_world_control_state(world);
+    world.set_evolution_tuning(std::make_unique<EvolutionTuning>());
+    EXPECT_NE(digest_world_control_state(world), initial);
+    const auto configured = digest_world_control_state(world);
+    world.evolution_tuning()->enable_option_persistence = false;
+    EXPECT_NE(digest_world_control_state(world), configured);
+    world.evolution_tuning()->enable_option_persistence = true;
+    auto selection = world.ecological_selection_config();
+    selection.alpha = std::nextafter(selection.alpha, 1.0);
+    world.set_ecological_selection_config(selection);
+    EXPECT_NE(digest_world_control_state(world), configured);
+}
+
+TEST(WorldControlStateDigest, PreservesAllocatorWithoutInitializingIt) {
+    entt::registry first_registry, second_registry;
+    SimulationWorld first(first_registry), second(second_registry);
+    const auto initial = digest_world_control_state(first);
+    EXPECT_EQ(digest_world_control_state(first), initial);
+    EXPECT_EQ(digest_world_control_state(second), initial);
+    const auto first_entity = first.create_entity();
+    const auto second_entity = second.create_entity();
+    EXPECT_EQ(first_registry.get<EntityStableIdComponent>(first_entity).id,
+              second_registry.get<EntityStableIdComponent>(second_entity).id);
+    EXPECT_EQ(digest_world_control_state(first), digest_world_control_state(second));
+    // A high imported ID advances allocation even after that entity is removed.
+    first_registry.get<EntityStableIdComponent>(first_entity).id = 100;
+    (void)first.assign_stable_id(first_entity);
+    first_registry.destroy(first_entity);
+    second_registry.destroy(second_entity);
+    EXPECT_NE(digest_world_control_state(first), digest_world_control_state(second));
 }

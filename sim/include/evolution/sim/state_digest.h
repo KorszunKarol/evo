@@ -109,4 +109,7 @@ struct NamedStateDigest {
 // Other world services and system-private state still require separate coverage.
 [[nodiscard]] std::vector<NamedStateDigest> digest_environment_state(const SimulationWorld& world);
 
+// Population/adaptive controllers, evolution/selection configuration and stable IDs.
+[[nodiscard]] std::vector<NamedStateDigest> digest_world_control_state(const SimulationWorld& world);
+
 }  // namespace evolution::sim

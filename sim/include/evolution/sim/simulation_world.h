@@ -32,6 +32,7 @@ class SoilVolume;
 class SpeciesIndexSystem;
 class TelemetrySystem;
 class LineageRegistry;
+class StateDigestBuilder;
 
 ///
 /// @brief Typed facade over runtime world services and derived-state access.
@@ -42,6 +43,8 @@ class LineageRegistry;
 ///
 class SimulationWorld {
 public:
+    void append_control_state_digest(StateDigestBuilder& digest) const;
+
     SimulationWorld();
     explicit SimulationWorld(entt::registry& registry) noexcept;
     ~SimulationWorld();

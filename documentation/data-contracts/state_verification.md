@@ -2,7 +2,7 @@
 
 The performance track requires equality across serial/1/2/4/8 workers and disabled/sampled telemetry. Ecological tick totals and the energy ledger remain useful regression signals, but they cannot detect every entity-state difference.
 
-## Entity checkpoint v3
+## Entity checkpoint v4
 
 `EVOL_ENTITY_CHECKPOINT_PATH=/path/to/checkpoint` asks `sim_app` to emit a checkpoint after its requested ticks finish. This is opt-in, read-only, independent of telemetry, and outside measured tick timings. Export failure or an unknown populated ECS component pool causes a nonzero process exit. Ordinary execution does not compute a checkpoint.
 
@@ -16,6 +16,7 @@ Covered state:
 - Perception and decision snapshots belonging to live entities, including cadence metadata and stale-but-live cached decisions.
 - All serialized genomes and their insertion order.
 - Lineage allocator, founder mapping, and complete lineage histories, in sorted key order.
+- Population monitor/configuration/event counters, adaptive-control configuration and integrals, evolution tuning, ecological selection settings, stable-ID allocator presence and next ID, forage radius and water-map revision.
 - Terrain, 2D/3D soil, biome and water fields, plant species traits, ecological-memory traces, and patch-ecology state that can affect a later tick. Pending soil-water columns and queued patch impacts are included.
 
 Fields are appended individually. Object padding, addresses, reserved vector capacity and hash-table bucket order are never read. Integers use explicit low-byte-first encoding; floating point retains exact IEEE bits, including signed zero and NaN payloads. Length prefixes distinguish sequence boundaries. Structured bindings make component field additions/removals fail compilation until their schema is updated. Unknown populated pools fail at runtime rather than disappearing from comparison.
@@ -35,10 +36,26 @@ Both commands use 1,000 creatures, 150 ticks, patch memory on, and serial/1/2/4/
 
 ## Remaining full-state coverage
 
-Entity checkpoint v3 does not yet satisfy the full simulation-state equality gate. The remaining integration is at the state owners:
+Entity checkpoint v4 does not yet satisfy the full simulation-state equality gate. The remaining integration is at the state owners:
 
-- Population/adaptive-control state, energy economy, species registries, stable-ID allocation state and relevant world configuration.
+- Energy economy and species registries; system-specific configuration not owned by the world.
 - System-private state that affects future ticks, especially recurrent NEAT runtime values and any persistent RNG or cadence state.
 - Completed-tick command invariants and explicit accounting for registry context state.
 
 Owner-local append functions expose covered environment state without mutable accessors or raw-byte hashing. Derived indexes, performance counters, telemetry queues and renderer data remain outside the scientific digest. Full-state equality remains unproven until the remaining owners are covered and the complete worker/profile matrix passes.
+
+### Remaining owner inventory (2026-09-10)
+
+The production `registry.ctx()` call sites in `sim/src` and `sim/include` only create/read `SimulationWorld::StableIdAllocatorState`, now covered. EnTT's context API exposes no iteration, so this is source accounting, not runtime rejection of unknown context entries. New context owners must extend this inventory.
+
+The next persistent owners are:
+
+- Scheduler stage/order, timing policy, `has_run` and `last_run_tick`: determine due status and effective dt.
+- Brain inference NEAT runtime keys and recurrent `previous_values_`: recurrent edges consume the prior evaluation. The working scratch is zeroed before evaluation.
+- Plant seeding RNG, pressure accumulator and cached pressure multiplier: determine seed locations, establishment and update cadence.
+- Soil accumulated dt, soil-water tick index and conditionally rebuilt water-access cache.
+- Population system's private tick counter: separate from the monitor, and used to update its tick and seed rescues.
+- Installed system behavior configuration, including reproduction, brain/vision cadence and physics configuration.
+- Energy accounting history and species incremental clustering state, with observer-only exclusions justified against actual consumers.
+
+Completed-tick command-buffer emptiness still needs an explicit invariant. A passing v4 matrix must not be described as full-state equality while these owners remain excluded.
