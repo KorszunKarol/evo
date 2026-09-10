@@ -11,12 +11,25 @@
 
 namespace evolution::sim {
 
+// Exact scientific values for neighborhood kernels. Packed legacy columns
+// remain available to consumers whose established arithmetic uses floats.
+struct CreatureQueryState {
+    double energy{0.0};
+    double max_energy{0.0};
+    std::uint64_t readiness_tick{0};
+    bool carnivore{false};
+    bool mate_signal_ready{false};
+    bool has_ecology{false};
+    EcologicalTraitComponent ecology{};
+};
+
 struct CreatureFrameTable {
     std::vector<entt::entity> entity;
     std::vector<EntityStableId> stable_id;
     std::vector<float> pos_x, pos_y, pos_z;
     // Scientific queries retain ECS precision; packed floats serve existing consumers.
     std::vector<Vec3> query_position;
+    std::vector<CreatureQueryState> query_state;
     std::vector<float> vel_x, vel_y, vel_z;
     std::vector<float> heading_x, heading_z;
     std::vector<float> energy, max_energy, age;

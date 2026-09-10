@@ -15,6 +15,8 @@
 #include "evolution/sim/temporal_bucketer.h"
 
 #include <memory>
+#include <cmath>
+#include "evolution/sim/state_digest.h"
 
 using namespace evolution::sim;
 
@@ -739,4 +741,67 @@ TEST(CreatureFrameTable, SpatialQueriesHandleNonFinitePositionsAndHugeRadii) {
   EXPECT_EQ(hits, 1U);
   for_each_frame_creature_in_radius(table, 2, 100.0,
       [](const CreatureFrameCandidate&, double) { ADD_FAILURE() << "Invalid observer"; });
+}
+
+TEST(CreatureFrameTable, QueryStateRetainsExactValuesAndOwnsItsSnapshot) {
+  entt::registry registry;
+  const auto entity = make_creature(registry, {1.0, 0.0, 2.0}, false);
+  registry.emplace<GenomeHandleComponent>(entity, GenomeHandleComponent{1});
+  const double exact = std::nextafter(42.0, 43.0);
+  registry.get<MetabolismComponent>(entity).energy = exact;
+  auto& ecology = registry.emplace<EcologicalTraitComponent>(entity);
+  ecology.exploration_when_memory_flat = std::nextafter(1.0, 2.0);
+  registry.emplace<CarnivoreTag>(entity); // Tag overrides the herbivore diet.
+  auto& readiness = registry.emplace<ReproductionReadinessComponent>(entity);
+  readiness.evaluation_tick = 7;
+  readiness.mate_signal_ready = true;
+  CreatureFrameTable table;
+  rebuild_creature_frame_table(registry, table, 1, 1);
+  ASSERT_EQ(table.query_state.size(), 1U);
+  EXPECT_EQ(table.query_state[0].energy, exact);
+  EXPECT_NE(static_cast<double>(table.energy[0]), exact);
+  EXPECT_EQ(table.query_state[0].ecology.exploration_when_memory_flat,
+            ecology.exploration_when_memory_flat);
+  EXPECT_TRUE(table.query_state[0].carnivore);
+  EXPECT_TRUE(table.query_state[0].mate_signal_ready);
+  EXPECT_EQ(table.query_state[0].readiness_tick, 7U);
+  registry.get<MetabolismComponent>(entity).energy = 0.0;
+  registry.remove<EcologicalTraitComponent>(entity);
+  EXPECT_EQ(table.query_state[0].energy, exact);
+  EXPECT_TRUE(table.query_state[0].has_ecology);
+  rebuild_creature_frame_table(registry, table, 1, 1);
+  EXPECT_EQ(table.query_state[0].energy, 0.0);
+  EXPECT_FALSE(table.query_state[0].has_ecology);
+}
+
+TEST(VisionSystem, DenseCreatureQueriesMatchLegacyExactSnapshots) {
+  auto run = [](bool dense) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    world.initialize_spatial_indexes(2.0, 16, 16, 4.0);
+    for (int i = 0; i < 12; ++i) {
+      const auto entity = make_creature(registry, {double(i - 5), 0.0, double(i % 3)}, i % 2);
+      registry.emplace<GenomeHandleComponent>(entity, GenomeHandleComponent{std::uint64_t(i + 1)});
+      registry.get<MetabolismComponent>(entity).energy = std::nextafter(42.0 + i, 100.0);
+      registry.get<MetabolismComponent>(entity).max_energy = 99.123456789;
+      if (i % 3) registry.emplace<EcologicalTraitComponent>(entity).reach = 0.123456789 + i;
+      auto& ready = registry.emplace<ReproductionReadinessComponent>(entity);
+      ready.evaluation_tick = i % 2 ? 6 : 5;
+      ready.mate_signal_ready = true;
+    }
+    world.creature_spatial_index()->rebuild(registry);
+    world.plant_spatial_index()->rebuild(registry);
+    if (dense) {
+      world.ensure_hot_frame_tables();
+      rebuild_creature_frame_table(registry, *world.creature_frame_table(), 1, 1);
+    }
+    RuntimeAiState ai;
+    SimulationContext context(registry, 1.0/60.0, 7.0/60.0, 7,
+                              FramePhase::RefreshDerivedState, nullptr, &world, &ai);
+    context.prepare_caches();
+    context.begin_ai_tick();
+    VisionSystem{}.tick(context);
+    return digest_live_ai_state(registry, ai);
+  };
+  EXPECT_EQ(run(false), run(true));
 }

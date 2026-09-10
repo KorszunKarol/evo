@@ -1,0 +1,9 @@
+# Dense frame migration
+
+Slice A gates were revalidated before this migration; see the current performance gate report.
+
+CreatureFrameTable now owns exact query energy/max-energy, full ecological traits and presence, carnivore classification (tag or diet), and mate-readiness flag/evaluation tick. Existing packed float columns retain their established consumers. The spatial query retains legacy cell and reduction order. Vision creature candidate processing reads these immutable rows; the legacy index path adapts ECS values to the same calculation. Observer and plant reads remain to migrate.
+
+[Initial evidence](../validation/dense_vision_candidates_2026-09-10.json): 20 targeted tests and 20 full checkpoint comparisons with the preserved baseline pass. Three alternating baseline/candidate pairs (default, 1000 creatures, four workers, PM on, evolution frozen, timing-only off, measured ticks 100–149) reduce median vision mean from 5.767 to 4.334 ms and tick p50 from 24.486 to 22.849 ms. The 3.5 ms vision target is not met yet. No new sanitizer claim is made for this candidate.
+
+Next: eliminate bearing work for candidates that cannot contribute a hit or mate signal, finish the table-only creature observation path, then migrate the remaining neighborhood consumers. Retain exact complete-state equality and measure each resulting kernel before advancing to feeding interaction changes.

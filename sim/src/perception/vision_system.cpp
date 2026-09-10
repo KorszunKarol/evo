@@ -560,39 +560,27 @@ struct VisionWorkResult {
                                      : max_range);
     double pressure = 0.0;
     entt::entity nearest_ready_mate = entt::null;
-    const auto process_candidate = [&](entt::entity other, double distance_sq) {
+    const auto process_candidate = [&](entt::entity other, double distance_sq,
+                                       const Vec3& other_position,
+                                       const CreatureQueryState& other_state) {
 
           if (other == entity) {
             return;
           }
           if (compute_competition && distance_sq <= competition_radius_sq) {
-            const auto *other_ecology =
-                registry.try_get<EcologicalTraitComponent>(other);
-            if (other_ecology != nullptr) {
+            if (other_state.has_ecology) {
               pressure += std::exp(-ecological_trait_distance_sq(
-                                       *ecology, *other_ecology) *
+                                       *ecology, other_state.ecology) *
                                    inv_two_trait_sq) *
                           std::exp(-distance_sq * inv_two_space_sq);
             }
           }
-          const auto *other_transform =
-              registry.try_get<TransformComponent>(other);
-          const auto *other_metabolism =
-              registry.try_get<MetabolismComponent>(other);
-          if (other_transform == nullptr || other_metabolism == nullptr ||
-              other_metabolism->energy <= 0.0) {
+          if (other_state.energy <= 0.0) {
             return;
           }
-
-          VisionHitType hit_type = VisionHitType::Herbivore;
-          if (registry.all_of<CarnivoreTag>(other)) {
-            hit_type = VisionHitType::Carnivore;
-          } else if (const auto *diet = registry.try_get<DietComponent>(other);
-                     diet != nullptr && diet->type == DietType::Carnivore) {
-            hit_type = VisionHitType::Carnivore;
-          }
-
-          const Vec3 to_target = other_transform->position - transform.position;
+          const VisionHitType hit_type = other_state.carnivore
+              ? VisionHitType::Carnivore : VisionHitType::Herbivore;
+          const Vec3 to_target = other_position - transform.position;
           const double distance = std::sqrt(std::max(0.0, distance_sq));
           double dir_x = heading.forward.x;
           double dir_z = heading.forward.z;
@@ -605,11 +593,9 @@ struct VisionWorkResult {
           }
           const double relative_angle =
               relative_angle_from_unit_direction(heading.forward, dir_x, dir_z);
-          if (const auto *readiness =
-                  registry.try_get<ReproductionReadinessComponent>(other);
-              readiness != nullptr && readiness->mate_signal_ready &&
-              readiness->evaluation_tick < tick_count &&
-              tick_count - readiness->evaluation_tick == 1U &&
+          if (other_state.mate_signal_ready &&
+              other_state.readiness_tick < tick_count &&
+              tick_count - other_state.readiness_tick == 1U &&
               distance <= mate_signal_range) {
             const double distance_norm = clamp01(distance / mate_signal_range);
             if (nearest_ready_mate == entt::null ||
@@ -629,8 +615,8 @@ struct VisionWorkResult {
             return;
           }
           const double energy_fraction =
-              other_metabolism->energy /
-              std::max(1.0, other_metabolism->max_energy);
+              other_state.energy /
+              std::max(1.0, other_state.max_energy);
           apply_directional_hit_relative(
               relative_angle, fov_radians, start_angle, step_angle,
               ray_half_width, ray_count, [&](std::size_t i) {
@@ -641,11 +627,31 @@ struct VisionWorkResult {
     if (frame_table != nullptr && frame_row < frame_table->size()) {
       for_each_frame_creature_in_radius(*frame_table, frame_row, creature_query_radius,
           [&](const CreatureFrameCandidate& candidate, double distance_sq) {
-            process_candidate(candidate.entity, distance_sq);
+            process_candidate(candidate.entity, distance_sq,
+                              frame_table->query_position[candidate.row],
+                              frame_table->query_state[candidate.row]);
           });
     } else if (creature_index != nullptr) {
       creature_index->for_each_in_radius(registry, transform.position, creature_query_radius,
-          process_candidate);
+          [&](entt::entity other, double distance_sq) {
+            const auto* position = registry.try_get<TransformComponent>(other);
+            const auto* metabolism = registry.try_get<MetabolismComponent>(other);
+            if (position == nullptr || metabolism == nullptr) return;
+            const auto* traits = registry.try_get<EcologicalTraitComponent>(other);
+            const auto* readiness = registry.try_get<ReproductionReadinessComponent>(other);
+            const auto* diet = registry.try_get<DietComponent>(other);
+            const CreatureQueryState state{
+                .energy = metabolism->energy,
+                .max_energy = metabolism->max_energy,
+                .readiness_tick = readiness != nullptr ? readiness->evaluation_tick : 0,
+                .carnivore = registry.all_of<CarnivoreTag>(other) ||
+                    (diet != nullptr && diet->type == DietType::Carnivore),
+                .mate_signal_ready = readiness != nullptr && readiness->mate_signal_ready,
+                .has_ecology = traits != nullptr,
+                .ecology = traits != nullptr ? *traits : EcologicalTraitComponent{},
+            };
+            process_candidate(other, distance_sq, position->position, state);
+          });
     }
     if (compute_competition) {
       snap.local_competition_pressure = std::clamp(pressure / 8.0, 0.0, 1.0);

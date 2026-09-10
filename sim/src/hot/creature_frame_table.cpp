@@ -11,6 +11,7 @@ namespace evolution::sim {
 void CreatureFrameTable::clear_keep_capacity() {
     entity.clear();
     query_position.clear();
+    query_state.clear();
     stable_id.clear();
     pos_x.clear(); pos_y.clear(); pos_z.clear();
     vel_x.clear(); vel_y.clear(); vel_z.clear();
@@ -48,6 +49,7 @@ void rebuild_creature_frame_table(entt::registry& registry,
     const auto reserve = table.entity.size();
     table.stable_id.reserve(reserve);
     table.query_position.reserve(reserve);
+    table.query_state.reserve(reserve);
     table.pos_x.reserve(reserve); table.pos_y.reserve(reserve); table.pos_z.reserve(reserve);
     table.vel_x.reserve(reserve); table.vel_y.reserve(reserve); table.vel_z.reserve(reserve);
     table.heading_x.reserve(reserve); table.heading_z.reserve(reserve);
@@ -78,6 +80,16 @@ void rebuild_creature_frame_table(entt::registry& registry,
 
         table.stable_id.push_back(id);
         table.query_position.push_back(transform.position);
+        table.query_state.push_back(CreatureQueryState{
+            .energy = metabolism.energy,
+            .max_energy = metabolism.max_energy,
+            .readiness_tick = readiness != nullptr ? readiness->evaluation_tick : 0,
+            .carnivore = registry.all_of<CarnivoreTag>(entity) ||
+                (diet != nullptr && diet->type == DietType::Carnivore),
+            .mate_signal_ready = readiness != nullptr && readiness->mate_signal_ready,
+            .has_ecology = ecology != nullptr,
+            .ecology = ecology != nullptr ? *ecology : EcologicalTraitComponent{},
+        });
         table.pos_x.push_back(static_cast<float>(transform.position.x));
         table.pos_y.push_back(static_cast<float>(transform.position.y));
         table.pos_z.push_back(static_cast<float>(transform.position.z));
