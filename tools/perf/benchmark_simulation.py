@@ -28,7 +28,7 @@ def percentile(values, fraction):
     return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)]
 
 
-def measure(binary, label, workers, repeat, args, root):
+def measure(binary, label, workers, repeat, args, root, *, checkpoint_path=None):
     run_id = f"{label}_w{workers}_r{repeat}"
     # Do not silently inherit scientific overrides from the invoking shell.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SIM_", "EVOL_"))}
@@ -41,6 +41,8 @@ def measure(binary, label, workers, repeat, args, root):
                EVOL_PATCH_MEMORY=os.environ.get("EVOL_PATCH_MEMORY", "0"),
                EVOL_FREEZE_EVOLUTION="0" if getattr(args, "evolution_enabled", False) else "1",
                SIM_TELEMETRY_TIMING_ONLY="1" if args.profile == "off" else "")
+    if checkpoint_path is not None:
+        env["EVOL_ENTITY_CHECKPOINT_PATH"] = str(checkpoint_path)
     usage_path = root / f"{run_id}.usage"
     with (root / f"{run_id}.log").open("w") as log:
         with subprocess.Popen(

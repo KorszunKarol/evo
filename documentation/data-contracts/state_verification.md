@@ -79,3 +79,5 @@ The body records, spatial hash, candidate pairs and manifolds are rebuilt by syn
 ### Energy history and digestion
 
 EnergyEconomyState retains every accounting-frame field and all private history: mode, previous energy/nitrogen closing totals and presence flags, cumulative assimilation/reproductive investment, and resource-recovery reference/cadence/history. Structured bindings enforce field-count updates. Energy-accounting systems retain their begin/finalize pass. Digestion has no private state; persistent effects live in ECS and environment owners. All three installed entries explicitly return Covered.
+
+The ten-run TSan regression now also requires complete-owner checkpoints with no uncovered installed systems. It compares exact checkpoint text across independent processes alongside the existing ecological/conservation digests. Optional checkpoint export is enabled only for correctness probes, outside tick timing; ordinary performance runs keep it disabled.

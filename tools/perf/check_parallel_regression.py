@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Ten independent 4-worker crash repros; checks ecology/conservation digests.
+"""Ten independent 4-worker crash repros; checks complete-owner and ecology/conservation digests.
 
 Run against a TSan sim_app. Unsupported binaries return CTest skip code 77.
-This is a correctness
-regression, not an A/B benchmark or a full entity-state equivalence check.
+This is a correctness regression, not an A/B benchmark. Complete-owner
+checkpoints follow documentation/data-contracts/state_verification.md.
 """
 import argparse
 import hashlib
@@ -49,14 +49,17 @@ def main():
         "steps": args.steps, "warmup": args.warmup, "population": args.population,
         "workers": 4, "repeats": 10, "profile": "off", "patch_memory": False,
         "freeze_evolution": True,
-        "digest_scope": "ticks 100-149 ecology and all 150 energy ledger rows",
+        "digest_scope": "ticks 100-149 ecology, all 150 energy ledger rows, and completed-tick owner checkpoint",
     }
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"Artifacts: {root}", flush=True)
     results = []
     expected_digest = None
+    expected_checkpoint = None
     for repeat in range(10):
-        result = measure(args.binary, "repro", 4, repeat, args, root)
+        checkpoint_path = root / f"repro_w4_r{repeat}.checkpoint"
+        result = measure(args.binary, "repro", 4, repeat, args, root,
+                         checkpoint_path=checkpoint_path)
         run_id = result["run_id"]
         log = (root / f"{run_id}.log").read_text()
         if any(marker in log for marker in ("WARNING: ThreadSanitizer", "ERROR: AddressSanitizer", "LeakSanitizer", "DEADLYSIGNAL")):
@@ -78,6 +81,17 @@ def main():
             if (rows, low, high, ledger_rows) != (150, 4, 4, 150) or busy <= 0:
                 raise RuntimeError(f"{run_id}: missing rows or no real worker execution")
             result.update(actual_worker_busy_ms=busy, runtime_config=runtime, ledger_rows=ledger_rows)
+        checkpoint = checkpoint_path.read_text()
+        sections = dict(line.split(" ", 1) for line in checkpoint.splitlines()[2:])
+        if (not checkpoint.startswith("entity-checkpoint-v6\n") or
+                "energy_economy" not in sections or
+                any(name.endswith("_uncovered") for name in sections)):
+            raise RuntimeError(f"{run_id}: incomplete owner checkpoint coverage")
+        if expected_checkpoint is not None and checkpoint != expected_checkpoint:
+            raise RuntimeError(f"{run_id}: completed-owner checkpoint changed")
+        expected_checkpoint = checkpoint
+        result["checkpoint_sha256"] = hashlib.sha256(checkpoint.encode()).hexdigest()
+        result["uncovered_systems"] = []
         digest = result["sampled_state_sha256"]
         if expected_digest is not None and digest != expected_digest:
             raise RuntimeError(f"{run_id}: ecology/conservation digest changed")
