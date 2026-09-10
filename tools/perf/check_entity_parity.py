@@ -2,7 +2,7 @@
 """Compare entity checkpoints across serial/1/2/4/8 and off/sampled telemetry.
 
 This is a same-binary determinism check, not a performance A/B comparison.
-Coverage excludes mutable world services and private system state; do not use
+Coverage excludes non-environment world services and private system state; do not use
 this check alone to claim full simulation-state equality.
 """
 import argparse
@@ -33,7 +33,7 @@ def main():
             ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
         "source_dirty": bool(subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=repo, text=True)),
-        "coverage": "ECS fields/order/handles, live AI, serialized genomes; excludes world services and private system state",
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields; excludes other world services and private system state",
     }
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     expected = None
@@ -58,7 +58,7 @@ def main():
             if process.returncode:
                 raise RuntimeError(f"{run}: exit {process.returncode}; see {root / f'{run}.log'}")
             text = checkpoint.read_text()
-            if not text.startswith("entity-checkpoint-v1\ncoverage ecs live_ai serialized_genomes\n"):
+            if not text.startswith("entity-checkpoint-v2\ncoverage ecs live_ai serialized_genomes environment_fields\n"):
                 raise RuntimeError(f"{run}: unexpected checkpoint schema")
             if expected is None:
                 expected = text

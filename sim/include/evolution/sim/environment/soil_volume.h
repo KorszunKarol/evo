@@ -8,6 +8,8 @@
 
 // Forward declaration
 namespace evolution::sim {
+
+class StateDigestBuilder;
 class BiomeMap;
 class JobSystem;
 }
@@ -81,6 +83,9 @@ struct SoilVolumeConfig {
  */
 class SoilVolume {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Construct a soil volume with configured dimensions.
      * @param config Volume dimensions and diffusion parameters.

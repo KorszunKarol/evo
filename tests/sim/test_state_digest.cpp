@@ -5,6 +5,11 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/frame_ai_state.h"
+#include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/simulation_world.h"
 #include "evolution/sim/state_digest.h"
 
 using namespace evolution::sim;
@@ -99,4 +104,95 @@ TEST(StateDigest, DetectsLiveDecisionAndPerceptionCacheChanges) {
     EXPECT_NE(digest_live_ai_state(registry, ai), expected);
     registry.destroy(entity);
     EXPECT_EQ(digest_live_ai_state(registry, ai), digest_live_ai_state(registry, RuntimeAiState{}));
+}
+
+namespace {
+template <typename Owner>
+StateDigest environment_digest(const Owner& owner) {
+    StateDigestBuilder digest;
+    owner.append_state_digest(digest);
+    return digest.finish();
+}
+}  // namespace
+
+TEST(EnvironmentStateDigest, DetectsSoilChemistryAndPendingWaterWork) {
+    SoilVolume soil(SoilVolumeConfig{.width = 4, .height = 1, .depth = 4});
+    const auto initial = environment_digest(soil);
+    (void)soil.mean_nitrogen();
+    EXPECT_EQ(environment_digest(soil), initial);
+    soil.at(1, 0, 1).ph = std::nextafter(7.0F, 8.0F);
+    EXPECT_NE(environment_digest(soil), initial);
+    const auto chemistry = environment_digest(soil);
+    soil.mark_soil_water_active_region(Vec3{1.0, 0.0, 1.0});
+    EXPECT_NE(environment_digest(soil), chemistry);
+}
+
+TEST(EnvironmentStateDigest, RetainsBiomeCachesConsumedWithoutRecomputation) {
+    TerrainConfig terrain_config;
+    terrain_config.width_cells = terrain_config.height_cells = 8;
+    Terrain terrain(terrain_config);
+    BiomeConfig biome_config;
+    biome_config.width_cells = biome_config.height_cells = 8;
+    BiomeMap biomes(biome_config, terrain);
+
+    SoilConfig grid_config;
+    grid_config.width_cells = grid_config.height_cells = 4;
+    SoilGrid soil_grid(grid_config);
+    const auto grid_before = environment_digest(soil_grid);
+    soil_grid.precompute_biome_indices(biomes);
+    EXPECT_NE(environment_digest(soil_grid), grid_before);
+
+    SoilVolume soil_volume(SoilVolumeConfig{.width = 4, .height = 1, .depth = 4});
+    const auto volume_before = environment_digest(soil_volume);
+    soil_volume.precompute_biome_indices(biomes);
+    EXPECT_NE(environment_digest(soil_volume), volume_before);
+}
+
+TEST(EnvironmentStateDigest, MemoryIgnoresReportingCountersButRetainsTraces) {
+    EcologicalMemoryConfig config;
+    config.enabled = true;
+    config.width_cells = config.height_cells = 4;
+    EcologicalMemoryField memory(config);
+    const auto initial = environment_digest(memory);
+    memory.deposit(EcologicalMemoryTrace::Danger, Vec3{1, 0, 1}, 0.5);
+    const auto deposited = environment_digest(memory);
+    EXPECT_NE(deposited, initial);
+    memory.record_perception_sample();
+    memory.record_plant_sample();
+    (void)memory.summarize_and_reset_interval(3.0);
+    EXPECT_EQ(environment_digest(memory), deposited);
+    config.telemetry_interval_ticks += 10;
+    EcologicalMemoryField other_reporting_cadence(config);
+    EXPECT_EQ(environment_digest(other_reporting_cadence), initial);
+}
+
+TEST(EnvironmentStateDigest, PatchPendingImpactsAreScientificAndReportsAreNot) {
+    PatchEcologyConfig config;
+    config.enabled = true;
+    EcoPatchGrid patches(config);
+    patches.resize_for_world(16, 16);
+    const auto initial = environment_digest(patches);
+    patches.queue_impact(PatchImpact{.patch_id = 0, .kind = PatchImpactKind::Graze,
+                                    .amount_milli = 1000, .energy_milli = 5000});
+    EXPECT_NE(environment_digest(patches), initial);
+    patches.apply_queued_impacts();
+    const auto applied = environment_digest(patches);
+    (void)patches.collect_telemetry(1, 1.0 / 60, 4);
+    patches.clear_interval_counters();
+    EXPECT_EQ(environment_digest(patches), applied);
+    patches.record_consumer_demand(Vec3{1, 0, 1}, 0.5);
+    EXPECT_NE(environment_digest(patches), applied);
+}
+
+TEST(EnvironmentStateDigest, WorldOwnerPresenceAndTerrainSamplesAreCovered) {
+    SimulationWorld world;
+    const auto empty = digest_environment_state(world);
+    TerrainConfig config;
+    config.width_cells = config.height_cells = 8;
+    world.set_terrain(std::make_unique<Terrain>(config));
+    const auto present = digest_environment_state(world);
+    EXPECT_NE(present, empty);
+    config.seed += 1;
+    world.set_terrain(std::make_unique<Terrain>(config));
+    EXPECT_NE(digest_environment_state(world), present);
 }

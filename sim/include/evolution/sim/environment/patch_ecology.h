@@ -11,6 +11,8 @@
 
 namespace evolution::sim {
 
+class StateDigestBuilder;
+
 using EcoPatchId = std::uint32_t;
 
 constexpr EcoPatchId kInvalidEcoPatchId = UINT32_MAX;
@@ -167,6 +169,9 @@ struct PatchTelemetrySnapshot {
 
 class EcoPatchGrid {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     explicit EcoPatchGrid(PatchEcologyConfig config);
 
     [[nodiscard]] const PatchEcologyConfig& config() const noexcept { return config_; }

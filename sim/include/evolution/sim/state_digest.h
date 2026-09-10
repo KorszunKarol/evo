@@ -14,6 +14,7 @@
 namespace evolution::sim {
 
 struct RuntimeAiState;
+class SimulationWorld;
 
 // A regression fingerprint, not a cryptographic identity or a save-game format.
 struct StateDigest {
@@ -104,5 +105,8 @@ struct NamedStateDigest {
 [[nodiscard]] std::vector<NamedStateDigest> digest_registry_state(const entt::registry& registry);
 [[nodiscard]] std::vector<NamedStateDigest> digest_live_ai_state(
     const entt::registry& registry, const RuntimeAiState& ai);
+// Soil/terrain/water/biome, plant species, ecological memory and patch fields.
+// Other world services and system-private state still require separate coverage.
+[[nodiscard]] std::vector<NamedStateDigest> digest_environment_state(const SimulationWorld& world);
 
 }  // namespace evolution::sim

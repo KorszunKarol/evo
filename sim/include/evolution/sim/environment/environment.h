@@ -16,6 +16,8 @@
 
 namespace evolution::sim {
 
+class StateDigestBuilder;
+
 class SimulationWorld;
 class JobSystem;
 
@@ -46,6 +48,9 @@ struct TerrainConfig {
  */
 class Terrain {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs the heightfield using the supplied configuration.
      *
@@ -153,6 +158,9 @@ class BiomeMap;
  */
 class SoilGrid {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs a soil grid with the supplied configuration.
      *
@@ -408,6 +416,9 @@ struct PlantSpecies {
  */
 class PlantSpeciesRegistry {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs registry with default MVP species.
      */
@@ -466,6 +477,9 @@ struct BiomeConfig {
  */
 class BiomeMap {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs the biome map from configuration and terrain reference.
      *
@@ -533,6 +547,9 @@ struct WaterConfig {
  */
 class WaterMap {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs the water map from configuration and terrain reference.
      *

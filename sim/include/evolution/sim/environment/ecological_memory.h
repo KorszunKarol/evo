@@ -11,6 +11,8 @@
 
 namespace evolution::sim {
 
+class StateDigestBuilder;
+
 enum class EcologicalMemoryTrace : std::uint8_t {
     Traffic = 0,
     Grazing = 1,
@@ -77,6 +79,9 @@ struct EcologicalMemoryTelemetry {
 
 class EcologicalMemoryField {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     explicit EcologicalMemoryField(EcologicalMemoryConfig config);
 
     [[nodiscard]] const EcologicalMemoryConfig& config() const noexcept { return config_; }

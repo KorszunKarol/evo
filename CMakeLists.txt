@@ -174,6 +174,7 @@ add_library(sim_runtime
 )
 
 add_library(sim_environment
+    sim/src/environment/state_digest.cpp
     sim/src/environment/environment.cpp
     sim/src/environment/environment_bootstrap.cpp
     sim/src/environment/soil_system.cpp
