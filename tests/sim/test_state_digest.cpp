@@ -25,6 +25,10 @@
 #include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/stats_system.h"
+#include "evolution/sim/digestion_system.h"
+#include "evolution/sim/energy_accounting_system.h"
+#include "evolution/sim/simulation_app.h"
+#include <stdexcept>
 #include "evolution/sim/physics_system.h"
 #include "evolution/sim/physics/simple_backend.h"
 #include "evolution/sim/reproduction_system.h"
@@ -591,4 +595,65 @@ TEST(SystemStateDigest, PhysicsRetainsContactsAcrossTicksAndDropsRebuiltScratch)
     ASSERT_EQ(backend.contact_events().size(), 1U);
     EXPECT_TRUE(backend.contact_events()[0].end);
     EXPECT_EQ(initial, environment_digest(backend));
+}
+
+TEST(SystemStateDigest, DigestionAndAccountingDeclareCoverage) {
+    StateDigestBuilder digest;
+    EXPECT_EQ(DigestionSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
+    EnergyAccountingSystem begin(EnergyAccountingSystem::Pass::BeginTick);
+    EnergyAccountingSystem finalize(EnergyAccountingSystem::Pass::FinalizeTick);
+    EXPECT_EQ(begin.append_state_digest(digest), StateDigestCoverage::Covered);
+    EXPECT_EQ(finalize.append_state_digest(digest), StateDigestCoverage::Covered);
+    EXPECT_NE(environment_digest(begin), environment_digest(finalize));
+}
+
+TEST(WorldControlStateDigest, RetainsEnergyAndNitrogenAccountingHistory) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    auto& economy = world.energy_economy();
+    const auto legacy = digest_world_control_state(world);
+    economy.set_mode(EnergyEconomyMode::V2Shadow);
+    EXPECT_NE(legacy, digest_world_control_state(world));
+    economy.begin_tick(0, {.creature_metabolic = 10.0}, {.soil_mineral = 5.0});
+    const auto opening = environment_digest(economy);
+    economy.record_assimilation(2.0, 0.5);
+    EXPECT_NE(opening, environment_digest(economy));
+    const auto assimilation = environment_digest(economy);
+    economy.record_reproductive_investment(1.0);
+    EXPECT_NE(assimilation, environment_digest(economy));
+    economy.finalize_tick({.creature_metabolic = 12.0}, {.soil_mineral = 5.5});
+    const auto closing = environment_digest(economy);
+    economy.begin_tick(1, {.creature_metabolic = 12.0}, {.soil_mineral = 5.5});
+    EXPECT_NE(closing, environment_digest(economy));
+    EnergyEconomyState fresh;
+    fresh.set_mode(EnergyEconomyMode::V2Shadow);
+    fresh.begin_tick(1, {.creature_metabolic = 12.0}, {.soil_mineral = 5.5});
+    EXPECT_NE(environment_digest(fresh), environment_digest(economy));
+}
+
+class PendingCommandSystem final : public ISystem {
+public:
+    void tick(SimulationContext& context) override { enqueue(context.commands()); }
+    std::string_view name() const override { return "pending_command_test"; }
+private:
+    static void enqueue(FrameCommandBuffer& commands) {
+        // Each apply leaves a mutation for a later pass, without modifying the
+        // vector currently being traversed by apply.
+        commands.queue_registry_mutation([&commands](entt::registry&) {
+            commands.queue_creature_spawn([&commands](entt::registry&, entt::entity) {
+                enqueue(commands);
+                return false;
+            });
+        });
+    }
+};
+
+TEST(SystemStateDigest, CompletedTickRejectsPendingCommands) {
+    SimulationApp app;
+    app.scheduler().add_system(std::make_unique<PendingCommandSystem>());
+    EXPECT_THROW(app.tick(), std::logic_error);
+    EXPECT_EQ(app.tick_count(), 0U);
+    SimulationApp empty;
+    EXPECT_NO_THROW(empty.tick());
+    EXPECT_EQ(empty.tick_count(), 1U);
 }

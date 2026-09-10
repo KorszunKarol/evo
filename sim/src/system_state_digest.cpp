@@ -1,4 +1,6 @@
 #include "evolution/sim/motor_system.h"
+#include "evolution/sim/digestion_system.h"
+#include "evolution/sim/energy_accounting_system.h"
 #include "evolution/sim/reproduction_system.h"
 #include "evolution/sim/species_index_system.h"
 
@@ -7,6 +9,17 @@
 #include "evolution/sim/environment/feeding_system.h"
 
 namespace evolution::sim {
+StateDigestCoverage DigestionSystem::append_state_digest(StateDigestBuilder&) const {
+    // No private state: digestion persists in ECS and world resource owners.
+    return StateDigestCoverage::Covered;
+}
+
+StateDigestCoverage EnergyAccountingSystem::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [pass] = *this;
+    digest.add(pass);
+    return StateDigestCoverage::Covered;
+}
+
 namespace {
 void append_reproduction_config(StateDigestBuilder& digest, const genetics::ReproConfig& config) {
     const auto& [structure, parameter, sigma, rate_scale, sigma_scale,

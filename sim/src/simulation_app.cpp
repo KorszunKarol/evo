@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <stdexcept>
 
 #include <spdlog/spdlog.h>
 
@@ -71,6 +72,9 @@ void SimulationApp::tick() {
     }
     capture_performance(context.telemetry());
     frame_commands.apply(registry_);
+    if (!frame_commands.empty()) {
+        throw std::logic_error("Simulation tick ended with pending frame commands");
+    }
     end_tick();
 #ifdef TRACY_ENABLE
     FrameMark;

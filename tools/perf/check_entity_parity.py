@@ -2,8 +2,9 @@
 """Compare entity checkpoints across serial/1/2/4/8 and off/sampled telemetry.
 
 This is a same-binary determinism check, not a performance A/B comparison.
-Coverage excludes non-environment world services and private system state; do not use
-this check alone to claim full simulation-state equality.
+Requires all installed systems to declare state coverage and includes energy history.
+A passing matrix establishes equality for the documented checkpoint contract and
+these workloads; it is not a proof for arbitrary scenarios or unregistered state.
 """
 import argparse
 import hashlib
@@ -33,7 +34,7 @@ def main():
             ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
         "source_dirty": bool(subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=repo, text=True)),
-        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence, water cache and covered system configuration; uncovered systems explicitly marked",
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence, water cache, energy history and all installed system configuration; uncovered systems rejected; completed-tick command emptiness enforced",
     }
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     expected = None
@@ -70,6 +71,10 @@ def main():
                 "uncovered_systems": [line.split(" ", 1)[0] for line in text.splitlines()[2:]
                                       if line.split(" ", 1)[0].endswith("_uncovered")],
             }
+            if result["uncovered_systems"]:
+                raise RuntimeError(f"{run}: uncovered systems: {result['uncovered_systems']}")
+            if not any(line.startswith("energy_economy ") for line in text.splitlines()[2:]):
+                raise RuntimeError(f"{run}: energy history section is missing")
             if profile == "sampled":
                 with sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True) as db:
                     scenario = json.loads(db.execute("SELECT scenario_json FROM runs").fetchone()[0])

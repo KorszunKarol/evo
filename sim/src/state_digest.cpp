@@ -30,6 +30,20 @@ std::string StateDigest::hex() const {
         writer.fields(__VA_ARGS__); \
     }
 
+DIGEST_FIELDS(EnergyStockSnapshot,
+    creature_metabolic, creature_gut_substrate, plant_stored, creature_count, plant_count)
+DIGEST_FIELDS(NitrogenStockSnapshot,
+    soil_mineral, plant_stored, creature_gut)
+DIGEST_FIELDS(EnergyAccountingFrame,
+    tick, mode, opening, closing, tracked_storage_effects, opening_discontinuity,
+    observed_storage_delta, tracked_storage_delta, closure_error, primary_production,
+    consumer_demand, edible_biomass_local_demand_ratio, assimilated_energy,
+    metabolic_movement_expenditure, reproductive_investment, nutrient_uptake, nutrient_return,
+    opening_nitrogen, closing_nitrogen, nitrogen_opening_discontinuity, external_nitrogen_input,
+    nitrogen_export, observed_nitrogen_delta, nitrogen_closure_error, cumulative_assimilated_energy,
+    cumulative_reproductive_investment, resource_recovery_ticks, resource_recovery_active, started,
+    finalized)
+
 DIGEST_FIELDS(PopulationConfig,
     min_viable_population, max_carry_capacity, hard_cap, target_cap, max_culls_per_tick,
     rescue_batch_size, extinction_grace_ticks, monitor_ema_window, soil_depletion_threshold,
@@ -391,6 +405,15 @@ std::vector<NamedStateDigest> digest_live_ai_state(
     return {{"live_perceptions", perceptions.finish()}, {"live_decisions", decisions.finish()}};
 }
 
+void EnergyEconomyState::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [mode, frame, previous_energy, has_energy, previous_nitrogen,
+                 has_nitrogen, assimilation, reproduction, recovering, reference_biomass,
+                 recovery_start, sustained, last_recovery] = *this;
+    digest.fields(mode, frame, previous_energy, has_energy, previous_nitrogen,
+                  has_nitrogen, assimilation, reproduction, recovering, reference_biomass,
+                  recovery_start, sustained, last_recovery);
+}
+
 std::vector<NamedStateDigest> digest_world_control_state(const SimulationWorld& world) {
     std::vector<NamedStateDigest> result;
     const auto append = [&result](const char* name, const auto* state) {
@@ -404,6 +427,9 @@ std::vector<NamedStateDigest> digest_world_control_state(const SimulationWorld& 
     append("adaptive_control", world.adaptive_control_state());
     append("evolution_tuning", world.evolution_tuning());
     append("ecological_selection", &world.ecological_selection_config());
+    StateDigestBuilder energy;
+    world.energy_economy().append_state_digest(energy);
+    result.push_back({"energy_economy", energy.finish()});
     StateDigestBuilder control;
     world.append_control_state_digest(control);
     result.push_back({"world_control", control.finish()});

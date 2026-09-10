@@ -1,6 +1,6 @@
 # Slice A performance gates — current revalidation, 2026-09-10
 
-Slice A is **not complete against full scientific-state equality**. This report supersedes earlier blanket PASS claims. Performance and telemetry projection gates below are measured, not inferred.
+The checkpoint coverage gap is closed for the tested default workload. Current-binary performance and sanitizer revalidation remain outstanding; timing and sanitizer evidence below applies to the identified earlier binaries. The overall performance goal remains unmet.
 
 Configuration: default preset, 1,000 creatures, four workers for overhead pairs, fixed dt 1/60, 150 ticks, warm-up 100, measured ticks 100–149, probabilistic feeding, input-only scaffold, shadow selection. Three repeats per binary/profile for overhead pairs; medians of run percentiles are reported. Patch memory and evolution settings appear in the table. The worker sweep adds serial/1/2/8 with one repeat per profile, plus the four-worker pairs. Runs were sequential without concurrent builds or sanitizer runs.
 
@@ -22,7 +22,7 @@ Candidate SHA256: `660e8bd40340262e70ba120cebe51d2087bea8e3b2cd124a8a4c6c0e93937
 | Named feeding phases sum ≥90% | Frozen PM-on phase probe: 98.5847%; telemetry emit 0.149578 ms; pursuit 0.057758 ms; 0 negative phase samples. 49 targeted tests passed. | PASS for measured configuration |
 | Queue metrics in results and printed output | All 52 runs include queue metrics | PASS |
 | Ecological/conservation digests serial/1/2/4/8 and off/sampled | Exact equality across all 28 PM-on frozen baseline/candidate runs; all evolution-enabled paired runs also agree | PASS for telemetry projection |
-| Full deterministic state equality | 20/20 entity checkpoints now match across serial/1/2/4/8 and truly disabled/sampled telemetry, with frozen and enabled evolution. ECS fields, live AI, serialized genomes eight environmental owners, lineage and world-control state are covered; energy economy, species/private system state and completed-tick command invariants remain excluded. | FAIL — stronger harness required |
+| Full deterministic state equality | [20/20 completed-owner checkpoints](complete_owner_checkpoint_2026-09-10.json) match across serial/1/2/4/8 and disabled/sampled telemetry, frozen/enabled evolution. Zero uncovered installed systems; energy history included; command emptiness enforced. 63/63 tests and 2,000 unchanged-section comparisons pass. | PASS for documented default workload |
 | Committed manifest metadata | Crash, telemetry, CSR parity, sanitizer gate and feeding timing changes committed separately; manifests include exact binary hashes and checkout dirty flags. Unrelated ecology changes remain dirty. | PASS for bookkeeping |
 
 The 1,000-creature evolution-enabled sampled p95 of 30.477 ms exceeds the product target of 23 ms, and p99 of 31.235 ms exceeds 30 ms. The current vision kernel still reads candidate ECS components and exceeds Slice B's 3.5 ms target. The 600-creature target and Slice C scaling are not established by this matrix.
@@ -34,6 +34,8 @@ Supporting evidence:
 - [Current ASan validation](current_asan_2026-09-10.json): includes the feeding timing fix; leak detection enabled.
 - [Exclusive feeding phase coverage](feeding_phase_coverage_2026-09-10.json).
 - [Historical failing CSR matrix](patch_memory_on_2026-09-10.json): retained as historical evidence, superseded for parity by the correction.
+
+## Checkpoint progression (historical evidence)
 
 The telemetry-independent checkpoint now includes environmental fields and is validated in [the 20-run v2 matrix](environment_checkpoint_matrix_2026-09-10.json), with 11/11 targeted tests passing. Extend it to the remaining [world and private-system owners](../data-contracts/state_verification.md) before claiming full scientific state equality or advancing further architecture migration. Its schemas reflect the current working tree, including pre-existing ecology changes; clean integration with that lane has not been validated.
 
@@ -52,3 +54,5 @@ Vision cadence and feeding scientific tuning are now covered using the same comp
 Reproduction configuration and full species clustering continuation are now covered: [20/20 matrix runs and 2,020 unchanged section comparisons pass](reproduction_species_configuration_2026-09-10.json), with 37/37 targeted tests passing. Four installed system entries (energy accounting begin/finalize, digestion, physics), energy history and completed-tick command invariants remain uncovered. Validation still applies to the dirty ecology worktree; clean integration remains unverified.
 
 Physics configuration and persistent contact history are now covered, while unknown backends remain explicitly uncovered: [20/20 matrix runs and 2,040 unchanged section comparisons pass](physics_configuration_2026-09-10.json), with 36/36 targeted tests passing. Three installed entries (energy accounting begin/finalize and digestion), energy history and completed-tick command invariants remain uncovered. This is correctness evidence from the dirty ecology worktree, not a new performance measurement or clean-integration claim.
+
+Energy history, digestion and energy-accounting owners plus the completed-tick command invariant close the listed coverage gaps: [20/20 matrix runs and 2,000 unchanged section comparisons pass](complete_owner_checkpoint_2026-09-10.json), with 63/63 targeted tests passing and zero uncovered installed systems. The harness now rejects uncovered owners or missing energy history. Current binary preserved at `/tmp/complete-checkpoint-baseline/sim_app` for the next distinct-binary optimization comparison. Clean ecology integration remains unverified.
