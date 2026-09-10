@@ -20,6 +20,25 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(EVOLUTION_PRODUCT_FAST_MATH "Enable non-strict product-only fast-math Release optimizations" OFF)
+option(EVOLUTION_USE_CCACHE "Use ccache as the compiler launcher when available" OFF)
+option(EVOLUTION_UNITY_BUILD "Build project targets as unity translation units" OFF)
+option(EVOLUTION_PRECOMPILE_HEADERS "Precompile common C++ and EnTT headers" OFF)
+option(EVOLUTION_BUILD_GODOT_EXTENSION "Build the Godot native extension" ON)
+
+if(EVOLUTION_USE_CCACHE)
+    find_program(EVOLUTION_CCACHE_PROGRAM ccache)
+    if(EVOLUTION_CCACHE_PROGRAM)
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${EVOLUTION_CCACHE_PROGRAM}" CACHE STRING "Compiler launcher" FORCE)
+        message(STATUS "Using ccache: ${EVOLUTION_CCACHE_PROGRAM}")
+    else()
+        message(WARNING "EVOLUTION_USE_CCACHE=ON but ccache was not found; continuing without a launcher")
+    endif()
+endif()
+
+if(EVOLUTION_UNITY_BUILD)
+    set(CMAKE_UNITY_BUILD ON CACHE BOOL "" FORCE)
+    set(CMAKE_UNITY_BUILD_BATCH_SIZE 8 CACHE STRING "Unity source files per batch" FORCE)
+endif()
 
 # Release optimization. Keep strict floating-point by default for deterministic replay gates.
 if(NOT MSVC)
@@ -82,13 +101,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-# Godot C++ bindings for the product frontend GDExtension.
-FetchContent_Declare(
-    godot_cpp
-    GIT_REPOSITORY https://github.com/godotengine/godot-cpp.git
-    GIT_TAG godot-4.2.2-stable
-)
-FetchContent_MakeAvailable(godot_cpp)
+if(EVOLUTION_BUILD_GODOT_EXTENSION)
+    # Godot C++ bindings for the product frontend GDExtension.
+    FetchContent_Declare(
+        godot_cpp
+        GIT_REPOSITORY https://github.com/godotengine/godot-cpp.git
+        GIT_TAG godot-4.2.2-stable
+    )
+    FetchContent_MakeAvailable(godot_cpp)
+endif()
 
 # FlatBuffers (for future genome serialization)
 FetchContent_Declare(
@@ -97,6 +118,15 @@ FetchContent_Declare(
     GIT_TAG v24.3.25
 )
 FetchContent_MakeAvailable(flatbuffers)
+
+# FlatBuffers' generator sources contain same-named internal symbols across
+# language backends; unity-compiling flatc merges those translation units and
+# causes redefinitions. Keep unity enabled for project targets only.
+if(TARGET flatc)
+    set_target_properties(flatc PROPERTIES UNITY_BUILD OFF)
+elseif(TARGET flatbuffers::flatc)
+    set_target_properties(flatbuffers::flatc PROPERTIES UNITY_BUILD OFF)
+endif()
 
 find_package(SQLite3 REQUIRED)
 
@@ -164,6 +194,7 @@ add_dependencies(sim_genetics genome_schema_codegen)
 # Modular simulation libraries
 add_library(sim_runtime
     sim/src/state_digest.cpp
+    sim/src/energy_economy.cpp
     sim/src/job_system.cpp
     sim/src/scheduler.cpp
     sim/src/simulation_app.cpp
@@ -202,10 +233,15 @@ add_library(sim_telemetry
 )
 
 add_library(sim_ecology
+    sim/src/energy_accounting_system.cpp
+    sim/src/digestion_system.cpp
+    sim/src/creature_death_settlement.cpp
     sim/src/derived_state_refresh_system.cpp
     sim/src/lifecycle_update_system.cpp
     sim/src/metabolism_system.cpp
     sim/src/brain_inference_system.cpp
+    sim/src/brain_neural_kernel.cpp
+    sim/src/brain_inference_runtime.cpp
     sim/src/adaptive_control_system.cpp
     sim/src/perception/vision_system.cpp
     sim/src/motor_system.cpp
@@ -293,6 +329,27 @@ target_link_libraries(sim_api PUBLIC
     sim_core
 )
 
+if(EVOLUTION_PRECOMPILE_HEADERS)
+    foreach(_evolution_target IN ITEMS sim_genetics sim_runtime sim_environment sim_physics
+                                      sim_telemetry sim_ecology sim_api)
+        target_precompile_headers(${_evolution_target} PRIVATE
+            <algorithm>
+            <array>
+            <cmath>
+            <cstddef>
+            <cstdint>
+            <limits>
+            <memory>
+            <string>
+            <string_view>
+            <utility>
+            <vector>
+            <entt/entt.hpp>
+            <spdlog/spdlog.h>
+        )
+    endforeach()
+endif()
+
 if(WIN32)
     set(EVOLUTION_GDEXTENSION_PLATFORM windows)
 elseif(APPLE)
@@ -301,6 +358,7 @@ else()
     set(EVOLUTION_GDEXTENSION_PLATFORM linux)
 endif()
 
+if(EVOLUTION_BUILD_GODOT_EXTENSION)
 add_library(evolution_sim_gdextension SHARED
     game/native/evolution_sim/src/evolution_sim_node.cpp
     game/native/evolution_sim/src/register_types.cpp
@@ -320,6 +378,7 @@ set_target_properties(evolution_sim_gdextension PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/game/addons/evolution_sim
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/game/addons/evolution_sim
 )
+endif()
 
 # Main executable
 add_executable(sim_app
@@ -355,10 +414,12 @@ target_compile_options(sim_api PRIVATE
     ${PROJECT_WARNING_FLAGS}
     ${PROJECT_COMMON_SUPPRESSIONS}
 )
-target_compile_options(evolution_sim_gdextension PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
+if(EVOLUTION_BUILD_GODOT_EXTENSION)
+    target_compile_options(evolution_sim_gdextension PRIVATE
+        ${PROJECT_WARNING_FLAGS}
+        ${PROJECT_COMMON_SUPPRESSIONS}
+    )
+endif()
 
 target_compile_options(sim_app PRIVATE
     ${PROJECT_WARNING_FLAGS}
@@ -386,6 +447,8 @@ add_executable(sim_tests
     tests/physics/test_narrow_phase.cpp
     tests/physics/test_simple_backend.cpp
     tests/genetics/test_brain_mlp.cpp
+    tests/genetics/test_founder_eat_modulation.cpp
+    tests/genetics/test_genome_storage.cpp
     tests/genetics/test_trait_extraction.cpp
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
@@ -403,6 +466,7 @@ add_executable(sim_tests
     tests/sim/test_locomotion_system.cpp
     tests/sim/test_plant_species_mapping.cpp
     tests/sim/test_reproduction_determinism.cpp
+    tests/sim/test_offspring_first_feed.cpp
     tests/sim/test_integration_system_ordering.cpp
     tests/sim/test_telemetry.cpp
     tests/sim/test_state_digest.cpp
@@ -411,6 +475,8 @@ add_executable(sim_tests
     tests/sim/test_scenarios.cpp
     tests/sim/test_scenario_resolution.cpp
     tests/sim/test_ecs_lifecycle.cpp
+    tests/sim/test_energy_economy.cpp
+    tests/sim/test_consumer_energy_microcosms.cpp
     tests/sim/test_integration_invariants.cpp
     tests/sim/test_creature_spatial_index.cpp
     tests/sim/test_plant_spatial_index.cpp
