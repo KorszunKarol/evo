@@ -44,3 +44,14 @@ Plant defense cost uses the baseline's explicit fused-operation order. Payoff co
 [Plant CSR evidence](../validation/plant_vision_csr_2026-09-10.json): 24 focused tests pass, including exact dense/legacy vision snapshots, bounded-cell traversal, height-independent range, precision, and snapshot lifetime. All 20 completed-state checkpoints match the preserved baseline byte-for-byte (default, 1,000 creatures, patch memory on, 150 ticks; serial/1/2/4/8; off/sampled; frozen/enabled evolution). Plant CSR performance and sanitizer revalidation are pending. Carnivore prey search, local niche pressure, reproduction candidates and Slice C remain outstanding.
 
 The observer revision separately passed [10/10 TSan runs](../validation/vision_observer_tsan_2026-09-10.json), including matching completed-state checkpoints. This evidence predates the plant CSR changes.
+
+[Plant CSR product performance](../validation/plant_csr_performance_2026-09-10.json) records 24 alternating baseline/candidate runs at `2a72d36` with a dirty worktree. Default preset, four workers, patch memory on, evolution enabled, 150 ticks, measured ticks 100–149, three repeats. Distinct binary hashes and all per-run results are in the manifest. Values are medians of per-run statistics.
+
+| Population | Candidate profile | Tick p50 / p95 / p99 (ms) | Vision mean (ms) |
+| --- | --- | --- | --- |
+| 1,000 | Off, timing-only | 22.634 / 25.662 / 26.013 | 3.322 |
+| 1,000 | Sampled | 23.826 / 26.479 / 27.688 | 3.298 |
+| 600 | Off, timing-only | 15.214 / 18.865 / 19.893 | 1.871 |
+| 600 | Sampled | 15.853 / 17.379 / 20.078 | 1.885 |
+
+The 1,000-creature vision gate passes in both profiles. Sampled/off p50 is 1.053× at 1,000 and 1.042× at 600, passing 1.10×. Queue drops are zero. Ecology digests match within each population; full checkpoint parity is established separately above. Product sampled p95 still fails both population targets; p99 passes at 1,000 and narrowly fails at 600. This matrix compares the full vision migration against the preserved baseline, not the plant-only contribution. Current-revision sanitizer checks remain pending.
