@@ -280,29 +280,6 @@ struct PatchMemorySummary {
     return out;
 }
 
-[[nodiscard]] std::pair<double, double> ComputePlasticityAdjust(
-    const evolution::genome::ModulePlasticity* plasticity,
-    const std::array<double, kContextFeatureCount>& features) noexcept {
-    if (plasticity == nullptr) {
-        return {0.0, 1.0};
-    }
-    double bias_adjust = 0.0;
-    if (const auto* bias = plasticity->bias_coeffs()) {
-        const std::size_t count = std::min<std::size_t>(bias->size(), features.size());
-        for (std::size_t i = 0; i < count; ++i) {
-            bias_adjust += static_cast<double>((*bias)[i]) * features[i];
-        }
-    }
-    double scale_delta = 0.0;
-    if (const auto* scale = plasticity->scale_coeffs()) {
-        const std::size_t count = std::min<std::size_t>(scale->size(), features.size());
-        for (std::size_t i = 0; i < count; ++i) {
-            scale_delta += static_cast<double>((*scale)[i]) * features[i];
-        }
-    }
-    const double scale = std::clamp(1.0 + scale_delta, 0.1, 3.0);
-    return {bias_adjust, scale};
-}
 
 
 }  // namespace

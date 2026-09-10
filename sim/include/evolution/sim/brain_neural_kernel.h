@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <array>
 #include <span>
 #include <utility>
 #include <vector>
@@ -16,5 +17,6 @@ struct PreparedNeuralModule {
     double gate{1.0};
     std::pair<double, double> plasticity{0.0, 1.0};
 };
+[[nodiscard]] std::pair<double, double> ComputePlasticityAdjust(const evolution::genome::ModulePlasticity*, const std::array<double, 6>&) noexcept;
 void EvaluatePreparedNeuralModules(std::span<const PreparedNeuralModule> modules, std::span<const double> inputs, std::span<double> outputs, BrainRuntimeMemoryComponent* recurrent, bool blend_modules, std::vector<double>& module_buffer, std::vector<double>& module_weights);
 }

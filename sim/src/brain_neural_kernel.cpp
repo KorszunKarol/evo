@@ -1,8 +1,18 @@
 #include "evolution/sim/brain_neural_kernel.h"
 #include <algorithm>
 #include <array>
+#include <array>
 #include <cmath>
-namespace evolution::sim { namespace {
+namespace evolution::sim {
+std::pair<double, double> ComputePlasticityAdjust(const evolution::genome::ModulePlasticity* plasticity, const std::array<double, 6>& features) noexcept {
+    if (plasticity == nullptr) return {0.0, 1.0};
+    double bias_adjust = 0.0;
+    if (const auto* bias = plasticity->bias_coeffs()) for (std::size_t i = 0; i < std::min<std::size_t>(bias->size(), features.size()); ++i) bias_adjust += static_cast<double>((*bias)[i]) * features[i];
+    double scale_delta = 0.0;
+    if (const auto* scale = plasticity->scale_coeffs()) for (std::size_t i = 0; i < std::min<std::size_t>(scale->size(), features.size()); ++i) scale_delta += static_cast<double>((*scale)[i]) * features[i];
+    return {bias_adjust, std::clamp(1.0 + scale_delta, 0.1, 3.0)};
+}
+namespace {
 void EvaluateEvoRnn(const evolution::genome::EvoRnn& rnn, std::span<const double> inputs, BrainRuntimeMemoryComponent& runtime, std::span<double> outputs) noexcept {
     const auto* iw=rnn.input_weights(); const auto* rw=rnn.recurrent_weights(); const auto* gi=rnn.gate_input_weights(); const auto* gh=rnn.gate_hidden_weights(); const auto* hb=rnn.hidden_biases(); const auto* gb=rnn.gate_biases(); const auto* ow=rnn.output_weights(); const auto* ob=rnn.output_biases();
     if(!iw||!rw||!gi||!gh||!hb||!gb||!ow||!ob) return;
