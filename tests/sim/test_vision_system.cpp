@@ -7,6 +7,8 @@
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/creature_frame_query.h"
+#include "evolution/sim/hot/plant_frame_table.h"
+#include "evolution/sim/hot/plant_frame_query.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/perception/vision_system.h"
@@ -641,6 +643,78 @@ TEST(VisionSystem, ParallelPathMatchesSerialSnapshot) {
                    serial.local_competition_pressure);
 }
 
+TEST(PlantFrameTable, ExactQueryRowsOwnStateUntilRebuild) {
+  entt::registry registry;
+  const auto plant = registry.create();
+  const double exact_position = std::nextafter(4.0, 5.0);
+  const double exact_energy = std::nextafter(10.0, 11.0);
+  const double exact_radius = std::nextafter(0.5, 1.0);
+  registry.emplace<TransformComponent>(plant,
+      TransformComponent{Vec3{exact_position, 2.0, 3.0}});
+  registry.emplace<PlantComponent>(plant,
+      PlantComponent{.species_id = 2, .energy = exact_energy,
+                     .max_energy = 20.0, .radius = exact_radius, .alive = true});
+  PlantFrameTable table;
+  rebuild_plant_frame_table(registry, table);
+  ASSERT_EQ(table.size(), 1U);
+  ASSERT_EQ(table.query_position.size(), table.size());
+  ASSERT_EQ(table.query_state.size(), table.size());
+  EXPECT_EQ(table.query_position[0].x, exact_position);
+  EXPECT_EQ(table.query_state[0].energy, exact_energy);
+  EXPECT_EQ(table.query_state[0].radius, exact_radius);
+  EXPECT_EQ(table.query_state[0].species_id, 2U);
+  EXPECT_TRUE(table.query_state[0].alive);
+  registry.get<PlantComponent>(plant).energy = 0.0;
+  registry.get<PlantComponent>(plant).alive = false;
+  EXPECT_EQ(table.query_state[0].energy, exact_energy);
+  EXPECT_TRUE(table.query_state[0].alive);
+  rebuild_plant_frame_table(registry, table);
+  EXPECT_EQ(table.query_state[0].energy, 0.0);
+  EXPECT_FALSE(table.query_state[0].alive);
+  registry.destroy(plant);
+  rebuild_plant_frame_table(registry, table);
+  EXPECT_TRUE(table.query_state.empty());
+  EXPECT_TRUE(table.query_position.empty());
+}
+
+TEST(PlantFrameTable, CsrPreservesBoundedCellOrderAndPlanarRange) {
+  entt::registry registry;
+  PlantSpatialIndex index(4.0, 4, 3);
+  std::vector<entt::entity> plants;
+  for (const auto position : {Vec3{1, 100, 1}, Vec3{-2, 0, 1},
+                              Vec3{2, -100, 2}, Vec3{7, 0, 2}, Vec3{18, 0, 2}}) {
+    const auto entity = registry.create();
+    plants.push_back(entity);
+    registry.emplace<TransformComponent>(entity, TransformComponent{position});
+    registry.emplace<PlantComponent>(entity, PlantComponent{.energy = 10.0, .alive = true});
+    registry.emplace<EntityStableIdComponent>(entity,
+        EntityStableIdComponent{100 - plants.size()});
+  }
+  index.rebuild(registry);
+  PlantFrameTable table;
+  rebuild_plant_frame_table(registry, table, &index);
+  ASSERT_EQ(table.spatial_offsets.size(), 4U * 3U + 1U);
+  ASSERT_EQ(table.spatial_rows.size(), plants.size());
+  for (const auto center : {Vec3{0, 0, 0}, Vec3{5, 500, 2}, Vec3{17, 0, 2}}) {
+    std::vector<std::pair<entt::entity, double>> legacy, dense;
+    index.for_each_in_radius(registry, center, 5.0,
+        [&](entt::entity entity, double distance) { legacy.emplace_back(entity, distance); });
+    for_each_frame_plant_in_radius(table, center, 5.0,
+        [&](std::size_t row, double distance) { dense.emplace_back(table.entity[row], distance); });
+    EXPECT_EQ(dense, legacy);
+  }
+  // A published query must remain usable after the authoritative ECS changes.
+  registry.destroy(plants.front());
+  std::vector<entt::entity> snapshot_entities;
+  for_each_frame_plant_in_radius(table, Vec3{}, 5.0,
+      [&](std::size_t row, double) { snapshot_entities.push_back(table.entity[row]); });
+  EXPECT_NE(std::find(snapshot_entities.begin(), snapshot_entities.end(), plants.front()),
+            snapshot_entities.end());
+  index.rebuild(registry);
+  rebuild_plant_frame_table(registry, table, &index);
+  EXPECT_EQ(table.spatial_rows.size(), plants.size() - 1);
+}
+
 TEST(CreatureFrameTable, RebuildsStableAlignedRows) {
   entt::registry registry;
   const auto late = make_creature(registry, Vec3{9.0, 1.0, -2.0}, true);
@@ -803,6 +877,39 @@ TEST(CreatureFrameTable, QueryStateRetainsExactValuesAndOwnsItsSnapshot) {
   rebuild_creature_frame_table(registry, table, 1, 1);
   EXPECT_EQ(table.query_state[0].energy, 0.0);
   EXPECT_FALSE(table.query_state[0].has_ecology);
+}
+
+TEST(VisionSystem, DensePlantQueriesMatchLegacyExactSnapshots) {
+  auto run = [](bool dense) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    world.initialize_spatial_indexes(2.0, 16, 16, 4.0);
+    make_creature(registry, Vec3{3.0, 0.0, 3.0}, false);
+    for (int i = 0; i < 12; ++i) {
+      const auto entity = registry.create();
+      registry.emplace<TransformComponent>(entity,
+          TransformComponent{Vec3{double(i - 2), double(i * 10), double(i % 4)}});
+      registry.emplace<PlantComponent>(entity,
+          PlantComponent{.energy = std::nextafter(10.0 + i, 100.0),
+                         .max_energy = 30.123456789, .radius = 0.5123456789,
+                         .alive = i % 3 != 0});
+      registry.emplace<EntityStableIdComponent>(entity, EntityStableIdComponent{100U - unsigned(i)});
+    }
+    world.creature_spatial_index()->rebuild(registry);
+    world.plant_spatial_index()->rebuild(registry);
+    if (dense) {
+      world.ensure_hot_frame_tables();
+      rebuild_plant_frame_table(registry, *world.plant_frame_table(), world.plant_spatial_index());
+    }
+    RuntimeAiState ai;
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                              FramePhase::RefreshDerivedState, nullptr, &world, &ai);
+    context.prepare_caches();
+    context.begin_ai_tick();
+    VisionSystem{}.tick(context);
+    return digest_live_ai_state(registry, ai);
+  };
+  EXPECT_EQ(run(true), run(false));
 }
 
 TEST(VisionSystem, DenseCreatureQueriesMatchLegacyExactSnapshots) {

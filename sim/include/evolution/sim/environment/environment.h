@@ -20,6 +20,7 @@ class StateDigestBuilder;
 
 class SimulationWorld;
 class JobSystem;
+struct PlantFrameTable;
 
 /**
  * @brief Configuration parameters used when generating the terrain heightfield.
@@ -302,6 +303,9 @@ public:
     void clear() noexcept;
 
     void rebuild(entt::registry& registry);
+
+    // Publish the existing cell order as immutable dense row indices.
+    void copy_grid_to_frame(PlantFrameTable& table) const;
 
     template <typename Func>
     void for_each_in_radius(entt::registry& registry,

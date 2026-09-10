@@ -15,6 +15,7 @@
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_query.h"
+#include "evolution/sim/hot/plant_frame_query.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/temporal_bucketer.h"
@@ -154,7 +155,7 @@ struct VisionWorkResult {
 
 [[nodiscard]] VisionWorkResult compute_vision_item(
     entt::registry &registry, const VisionWorkItem &item,
-    const PlantSpatialIndex *plant_index,
+    const PlantSpatialIndex *plant_index, const PlantFrameTable *plant_table,
     const CreatureSpatialIndex *creature_index, const Terrain *terrain,
     const WaterMap *water_map, const PlantSpeciesRegistry *species_registry,
     const EcologicalMemoryField *ecological_memory,
@@ -367,17 +368,13 @@ struct VisionWorkResult {
     double best_positive_payoff = 0.0;
     double best_reachable_payoff = 0.0;
     const double feeding_reach = item.feeding_reach;
-    plant_index->for_each_in_radius(
-        registry, transform.position, max_range,
-        [&](entt::entity plant_entity, double distance_sq) {
-          const auto *plant = registry.try_get<PlantComponent>(plant_entity);
-          const auto *plant_transform =
-              registry.try_get<TransformComponent>(plant_entity);
-          if (plant == nullptr || plant_transform == nullptr || !plant->alive ||
-              plant->energy <= 1e-9) {
-            return;
-          }
-          const Vec3 to_target = plant_transform->position - transform.position;
+    // Keep payoff contributions separately rounded before accumulation. The
+    // volatile products below prevent contraction from changing with inlining.
+    auto process_plant = [&](const PlantQueryState& plant_state,
+                             const Vec3& plant_position, double distance_sq) {
+          const auto *plant = &plant_state;
+          if (!plant->alive || plant->energy <= 1e-9) return;
+          const Vec3 to_target = plant_position - transform.position;
           const double distance = std::sqrt(std::max(0.0, distance_sq));
           const double energy_fraction =
               plant->energy / std::max(1.0, plant->max_energy);
@@ -434,18 +431,20 @@ struct VisionWorkResult {
                   std::clamp(get_relative_angle() / kPi, -1.0, 1.0);
             }
             if (enable_food_payoff_sensors && plant->energy > 1e-6) {
+              // Explicitly retain the established defense-cost contraction order.
               const double defense_penalty =
-                  0.45 * traits.toxicity + 0.30 * traits.hardness +
-                  0.20 * traits.thorn_damage;
+                  std::fma(0.20, traits.thorn_damage,
+                           std::fma(0.45, traits.toxicity, 0.30 * traits.hardness));
               const double net_food_value =
-                  energy_fraction * traits.energy_density * access *
-                      traits.digestibility -
-                  defense_penalty;
+                  std::fma(energy_fraction * traits.energy_density * access,
+                           traits.digestibility, -defense_penalty);
               if (net_food_value > 0.0) {
                 const double distance_weight = 1.0 / (1.0 + distance);
                 const double payoff = net_food_value * distance_weight;
-                payoff_x += dir_x * payoff;
-                payoff_z += dir_z * payoff;
+                const volatile double payoff_x_product = dir_x * payoff;
+                payoff_x += payoff_x_product;
+                const volatile double payoff_z_product = dir_z * payoff;
+                payoff_z += payoff_z_product;
                 if (payoff > best_positive_payoff) {
                   best_positive_payoff = payoff;
                 }
@@ -453,8 +452,10 @@ struct VisionWorkResult {
                   snap.nearest_positive_food_dist_norm = distance_norm;
                 }
                 if (distance <= feeding_reach + plant->radius) {
-                  reachable_x += dir_x * payoff;
-                  reachable_z += dir_z * payoff;
+                  const volatile double reachable_x_product = dir_x * payoff;
+                  reachable_x += reachable_x_product;
+                  const volatile double reachable_z_product = dir_z * payoff;
+                  reachable_z += reachable_z_product;
                   best_reachable_payoff = std::max(best_reachable_payoff, payoff);
                   if (distance_norm < snap.reachable_food_dist_norm) {
                     snap.reachable_food_dist_norm = distance_norm;
@@ -466,15 +467,19 @@ struct VisionWorkResult {
             const double distance_norm = clamp01(distance / max_range);
             const double payoff =
                 energy_fraction / (1.0 + std::max(0.0, distance - plant->radius));
-            payoff_x += dir_x * payoff;
-            payoff_z += dir_z * payoff;
+            const volatile double payoff_x_product = dir_x * payoff;
+            payoff_x += payoff_x_product;
+            const volatile double payoff_z_product = dir_z * payoff;
+            payoff_z += payoff_z_product;
             best_positive_payoff = std::max(best_positive_payoff, payoff);
             if (distance_norm < snap.nearest_positive_food_dist_norm) {
               snap.nearest_positive_food_dist_norm = distance_norm;
             }
             if (distance <= feeding_reach + plant->radius) {
-              reachable_x += dir_x * payoff;
-              reachable_z += dir_z * payoff;
+              const volatile double reachable_x_product = dir_x * payoff;
+              reachable_x += reachable_x_product;
+              const volatile double reachable_z_product = dir_z * payoff;
+              reachable_z += reachable_z_product;
               best_reachable_payoff = std::max(best_reachable_payoff, payoff);
               if (distance_norm < snap.reachable_food_dist_norm) {
                 snap.reachable_food_dist_norm = distance_norm;
@@ -490,7 +495,24 @@ struct VisionWorkResult {
                               max_range, energy_fraction);
                 });
           }
-        });
+        };
+    if (plant_table != nullptr && !plant_table->spatial_offsets.empty()) {
+      for_each_frame_plant_in_radius(*plant_table, transform.position, max_range,
+          [&](std::size_t row, double distance_sq) {
+            process_plant(plant_table->query_state[row],
+                          plant_table->query_position[row], distance_sq);
+          });
+    } else {
+      plant_index->for_each_in_radius(registry, transform.position, max_range,
+          [&](entt::entity plant_entity, double distance_sq) {
+            const auto *plant = registry.try_get<PlantComponent>(plant_entity);
+            const auto *position = registry.try_get<TransformComponent>(plant_entity);
+            if (plant == nullptr || position == nullptr) return;
+            process_plant(PlantQueryState{plant->radius, plant->energy, plant->max_energy,
+                                         plant->species_id, plant->alive},
+                          position->position, distance_sq);
+          });
+    }
     if (weight_sum > 1e-9) {
       snap.local_food_toxicity_mean =
           std::clamp(toxicity_sum / weight_sum / 1.5, 0.0, 1.0);
@@ -828,6 +850,7 @@ void VisionSystem::tick(SimulationContext &context) {
   auto &registry = context.registry();
   const auto &world = context.world();
   const auto *plant_index = world.plant_spatial_index();
+  const auto *plant_table = world.plant_frame_table();
   const auto *creature_index = world.creature_spatial_index();
   const auto *creature_table = world.creature_frame_table();
   const auto *terrain = world.terrain();
@@ -903,7 +926,7 @@ void VisionSystem::tick(SimulationContext &context) {
   std::vector<VisionWorkResult> results(items.size());
   auto compute = [&](std::size_t i) {
     results[i] = compute_vision_item(
-        registry, items[i], plant_index, creature_index, terrain, water_map,
+        registry, items[i], plant_index, plant_table, creature_index, terrain, water_map,
         species_registry, ecological_memory, patch_grid,
         creature_table,
         frame_rows.contains(items[i].entity) ? frame_rows.at(items[i].entity) : std::numeric_limits<std::size_t>::max(),

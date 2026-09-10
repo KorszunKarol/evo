@@ -35,7 +35,7 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
         rebuild_creature_frame_table(registry, *creature_table, vision_interval_ticks_, brain_interval_ticks_);
     }
     if (auto* plant_table = world.plant_frame_table()) {
-        rebuild_plant_frame_table(registry, *plant_table);
+        rebuild_plant_frame_table(registry, *plant_table, world.plant_spatial_index());
     }
 
     // Populate value-only feeding buffers from the already rebuilt hot tables.
