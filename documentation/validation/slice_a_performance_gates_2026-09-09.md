@@ -1,39 +1,33 @@
-# Slice A performance gates — current revalidation, 2026-09-10
+# Slice A performance gates — revalidated 2026-09-10
 
-The checkpoint coverage gap is closed for the tested default workload. Current-binary performance revalidation remains outstanding; the timing evidence below applies to the identified earlier release binary. Sanitizer evidence has been refreshed after completing owner coverage. The overall performance goal remains unmet.
+Slice A gates pass for the measured worktree. The overall performance goal remains unmet: the product workload's sampled p95 is 28.720 ms against a 23 ms target. Clean integration of the pre-existing ecology lane remains unverified.
 
-Configuration: default preset, 1,000 creatures, four workers for overhead pairs, fixed dt 1/60, 150 ticks, warm-up 100, measured ticks 100–149, probabilistic feeding, input-only scaffold, shadow selection. Three repeats per binary/profile for overhead pairs; medians of run percentiles are reported. Patch memory and evolution settings appear in the table. The worker sweep adds serial/1/2/8 with one repeat per profile, plus the four-worker pairs. Runs were sequential without concurrent builds or sanitizer runs.
+Configuration: default preset, 1,000 creatures, four workers, fixed dt 1/60, 150 ticks, warm-up 100, measured ticks 100–149, probabilistic feeding, input-only scaffold, shadow selection. Three repeats per binary/profile/configuration, with alternating profile and binary order. Tables report medians of run percentiles. Runs were sequential without concurrent builds or sanitizer runs.
 
-Candidate SHA256: `660e8bd40340262e70ba120cebe51d2087bea8e3b2cd124a8a4c6c0e93937497`. Preserved distinct baseline SHA256: `de2a7a49f3b5768929f9f3501b6e81e4a899181832b446976537ac40e168d078`. Full manifests, checkout commit/dirty flags, resolved runtime configuration and per-run results are in [the matrix artifact](current_performance_matrix_2026-09-10.json). Checkout metadata does not establish an arbitrary baseline binary's source provenance.
+Current candidate SHA256: `35e5da9b3de05e6ffe183b018c95e511675f3040dd7ca88c20b1d5966ec81101`. Distinct preserved baseline SHA256: `de2a7a49f3b5768929f9f3501b6e81e4a899181832b446976537ac40e168d078`. [The 36-run matrix](complete_checkpoint_performance_2026-09-10.json) includes exact binary hashes, candidate checkout commit/dirty flag, configurations, queue/sampling metrics and results. Current checkout metadata does not establish the older baseline binary's source provenance.
 
 | Workload | Off p50 ms | Sampled p50 ms | Sampled/off | Sampled p95 / p99 ms |
 |---|---:|---:|---:|---:|
-| PM off, frozen | 24.133 | 25.274 | 1.047× | 27.455 / 27.887 |
-| PM on, frozen | 24.649 | 25.819 | 1.047× | 28.087 / 28.838 |
-| PM on, evolution enabled | 26.179 | 26.710 | 1.020× | 30.477 / 31.235 |
+| PM off, frozen | 24.988 | 25.185 | 1.008× | 27.515 / 28.273 |
+| PM on, frozen | 24.875 | 25.807 | 1.037× | 27.507 / 28.344 |
+| PM on, evolution enabled | 25.022 | 26.063 | 1.042× | 28.720 / 29.819 |
 
-“Off” above is the established timing-only benchmark lane: ordinary capture is disabled, but tick/system metrics still produce SQLite data. It is not a correctness test with the telemetry system entirely absent.
+“Off” is the timing-only benchmark lane: ordinary capture is disabled, but tick/system metrics still produce SQLite data. The separate correctness matrix tests truly disabled telemetry, with no database produced.
 
-| Gate | Current numerical evidence | Result |
+| Gate | Numerical evidence | Result |
 |---|---|---|
-| Parallel crash regression | Current owner-complete sources: [TSan 10/10](complete_checkpoint_tsan_2026-09-10.json) clean four-worker runs; [ASan 2/2](complete_checkpoint_asan_2026-09-10.json) clean serial/four-worker runs with leak detection. All twelve complete checkpoints match. | PASS for tested binaries |
-| Sampled/off p50 ≤1.10×, PM off/on | 1.047× / 1.047× frozen; 1.020× evolution enabled, PM on | PASS |
-| Sampling loss exported separately | `telemetry_sampled_out` and `telemetry_dropped` exported separately in all 52 runs; queue drops 0 | PASS |
-| Named feeding phases sum ≥90% | Frozen PM-on phase probe: 98.5847%; telemetry emit 0.149578 ms; pursuit 0.057758 ms; 0 negative phase samples. 49 targeted tests passed. | PASS for measured configuration |
-| Queue metrics in results and printed output | All 52 runs include queue metrics | PASS |
-| Ecological/conservation digests serial/1/2/4/8 and off/sampled | Exact equality across all 28 PM-on frozen baseline/candidate runs; all evolution-enabled paired runs also agree | PASS for telemetry projection |
-| Full deterministic state equality | [20/20 completed-owner checkpoints](complete_owner_checkpoint_2026-09-10.json) match across serial/1/2/4/8 and disabled/sampled telemetry, frozen/enabled evolution. Zero uncovered installed systems; energy history included; command emptiness enforced. 63/63 tests and 2,000 unchanged-section comparisons pass. | PASS for documented default workload |
-| Committed manifest metadata | Crash, telemetry, CSR parity, sanitizer gate and feeding timing changes committed separately; manifests include exact binary hashes and checkout dirty flags. Unrelated ecology changes remain dirty. | PASS for bookkeeping |
+| Parallel crash regression | [TSan 10/10](complete_checkpoint_tsan_2026-09-10.json) clean four-worker runs; [ASan 2/2](complete_checkpoint_asan_2026-09-10.json) clean serial/four-worker runs with leak detection. All twelve complete checkpoints match. | PASS for tested binaries |
+| Sampled/off p50 ≤1.10×, PM off/on | 1.008× / 1.037× frozen; 1.042× PM on, evolution enabled | PASS |
+| Sampling loss exported separately | Separate sampled-out and queue-drop counters in 36/36 runs; queue drops 0 | PASS |
+| Named feeding phases sum ≥90% | Minimum across 18 candidate runs: 98.380% | PASS |
+| Queue metrics exported and printed | Required queue/sampling columns in 36/36 runs; per-workload queue summaries printed during extraction | PASS |
+| Deterministic state serial/1/2/4/8 and off/sampled | [20/20 complete-owner checkpoints](complete_owner_checkpoint_2026-09-10.json), frozen/enabled evolution with PM on, use this exact release binary. Zero uncovered installed systems; 63/63 targeted tests; 2,000 unchanged-section comparisons pass. | PASS for documented default workload |
+| Distinct-binary ecological/conservation comparison | 36/36 runs agree within their scientific workload | PASS for telemetry projection |
+| Committed manifest metadata | Crash, telemetry and checkpoint changes committed; manifests retain exact binary hashes and checkout dirty flags | PASS for bookkeeping |
 
-The 1,000-creature evolution-enabled sampled p95 of 30.477 ms exceeds the product target of 23 ms, and p99 of 31.235 ms exceeds 30 ms. The current vision kernel still reads candidate ECS components and exceeds Slice B's 3.5 ms target. The 600-creature target and Slice C scaling are not established by this matrix.
+The product workload's sampled vision mean is 5.798 ms (median of three run means), above Slice B's 3.5 ms target. Candidate vision callbacks still read ECS components. The next migration replaces these reads with exact immutable frame data. The 600-creature policy and Slice C feeding scaling remain unproven.
 
-Supporting evidence:
-
-- [CSR parity correction](csr_query_parity_2026-09-10.json): restored baseline/candidate projected equality. Its sampled timing was excluded because compilation overlapped that earlier run.
-- [Ten-run TSan regression](csr_tsan_regression_2026-09-10.json): source before the later timing-only edits.
-- [Current ASan validation](current_asan_2026-09-10.json): includes the feeding timing fix; leak detection enabled.
-- [Exclusive feeding phase coverage](feeding_phase_coverage_2026-09-10.json).
-- [Historical failing CSR matrix](patch_memory_on_2026-09-10.json): retained as historical evidence, superseded for parity by the correction.
+Historical timing evidence is retained in [the earlier matrix](current_performance_matrix_2026-09-10.json). It should not replace the current baseline above.
 
 ## Checkpoint progression (historical evidence)
 
