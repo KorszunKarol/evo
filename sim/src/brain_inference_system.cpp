@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <tuple>
 
 #include <spdlog/spdlog.h>
 
@@ -18,6 +19,31 @@
 #include "evolution/sim/temporal_bucketer.h"
 
 namespace evolution::sim {
+
+StateDigestCoverage BrainInferenceSystem::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [storage, foraging, water, egocentric, timing, runtimes, input, output,
+                 context, gating, module_buffer, module_weights] = *this;
+    const auto& [interval, salt, max_age] = timing;
+    digest.fields(foraging, water, egocentric,
+                  interval, salt, max_age);
+    std::vector<NeatRuntimeKey> keys;
+    keys.reserve(runtimes.size());
+    for (const auto& [key, runtime] : runtimes) keys.push_back(key);
+    std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.entity, a.genome_id, a.module_index) <
+               std::tie(b.entity, b.genome_id, b.module_index);
+    });
+    digest.add(keys.size());
+    for (const auto& key : keys) {
+        const auto& [entity, genome, module] = key;
+        digest.fields(entity, genome, module);
+        runtimes.at(key).append_state_digest(digest);
+    }
+    // Genome storage is checkpointed separately. Evaluation working buffers are
+    // initialized before consumption and carry no recurrent state.
+    return StateDigestCoverage::Covered;
+}
+
 
 namespace {
 

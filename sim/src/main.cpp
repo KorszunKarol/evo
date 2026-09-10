@@ -118,7 +118,7 @@ int main() {
             std::ofstream checkpoint;
             checkpoint.exceptions(std::ios::failbit | std::ios::badbit);
             checkpoint.open(checkpoint_path);
-            checkpoint << "entity-checkpoint-v4\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control\n";
+            checkpoint << "entity-checkpoint-v5\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control schedule brain_recurrence seeding_rng soil_timing population_cadence\n";
             StateDigestBuilder clock;
             clock.fields(app.tick_count(), app.simulation_time(), app.fixed_dt());
             checkpoint << "clock " << clock.finish().hex() << '\n';
@@ -132,6 +132,9 @@ int main() {
                 checkpoint << section.name << ' ' << section.digest.hex() << '\n';
             }
             for (const auto& section : digest_world_control_state(app.world())) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            for (const auto& section : app.scheduler().state_digests()) {
                 checkpoint << section.name << ' ' << section.digest.hex() << '\n';
             }
             StateDigestBuilder lineage;

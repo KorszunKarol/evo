@@ -17,6 +17,13 @@
 
 namespace evolution::sim {
 
+StateDigestCoverage PopulationSystem::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [storage, config, seed, mode, tick] = *this;
+    digest.fields(config, seed, mode, tick);
+    return StateDigestCoverage::Covered;
+}
+
+
 namespace {
 
 [[nodiscard]] double safe_ratio(double numerator, double denominator) noexcept {

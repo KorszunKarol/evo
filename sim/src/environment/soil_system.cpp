@@ -13,6 +13,13 @@
 
 namespace evolution::sim {
 
+StateDigestCoverage SoilSystem::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [diffusion, regeneration, day_length, interval, accumulated] = *this;
+    digest.fields(diffusion, regeneration, day_length, interval, accumulated);
+    return StateDigestCoverage::Covered;
+}
+
+
 SoilSystem::SoilSystem(double diffusion_scale, double regeneration_scale, double day_length) noexcept
     : diffusion_scale_(diffusion_scale),
       regeneration_scale_(regeneration_scale),

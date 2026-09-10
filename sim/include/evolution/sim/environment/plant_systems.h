@@ -47,6 +47,8 @@ public:
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
+
     void reseed(unsigned int seed) noexcept { rng_.seed(seed); }
     [[nodiscard]] double debug_seeding_multiplier() const noexcept { return pressure_multiplier_; }
 

@@ -478,6 +478,9 @@ public:
   TelemetrySystem &operator=(const TelemetrySystem &) = delete;
 
   void tick(SimulationContext &context) override;
+  StateDigestCoverage append_state_digest(StateDigestBuilder&) const override {
+    return StateDigestCoverage::Observer;
+  }
   [[nodiscard]] std::string_view name() const noexcept override {
     return name_;
   }

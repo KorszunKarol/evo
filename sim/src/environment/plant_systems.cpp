@@ -5,6 +5,8 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <sstream>
+#include <locale>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -18,6 +20,19 @@
 #include "evolution/sim/population_monitor.h"
 
 namespace evolution::sim {
+
+StateDigestCoverage PlantSeedingSystem::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [tuning, multiplier, accumulator, pending_energy, rng] = *this;
+    const auto& [seed, interval] = tuning;
+    digest.fields(seed, interval, multiplier, accumulator);
+    std::ostringstream engine;
+    engine.imbue(std::locale::classic());
+    engine << rng;
+    digest.add(engine.str());
+    // pending_patch_seed_energy_ is assigned before reads in each seeding tick.
+    return StateDigestCoverage::Covered;
+}
+
 
 namespace {
 

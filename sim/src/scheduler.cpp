@@ -12,6 +12,31 @@
 
 namespace evolution::sim {
 
+std::vector<NamedStateDigest> Scheduler::state_digests() const {
+  std::vector<NamedStateDigest> result;
+  StateDigestBuilder schedule;
+  const auto& [stages] = *this;
+  for (std::size_t stage_index = 0; stage_index < stages.size(); ++stage_index) {
+    schedule.add(stage_index);
+    for (const auto& entry : stages[stage_index]) {
+      const auto& [system, policy, has_run, last_run_tick] = entry;
+      StateDigestBuilder state;
+      const auto coverage = system->append_state_digest(state);
+      if (coverage == StateDigestCoverage::Observer) continue;
+      const auto& [mode, interval, offset, accumulate, max_dt] = policy;
+      schedule.fields(system->name(), mode, interval, offset, accumulate, max_dt,
+                      has_run, last_run_tick);
+      state.add(coverage);
+      result.push_back({"system_" + std::to_string(stage_index) + "_" +
+                        std::to_string(result.size()) + "_" + std::string(system->name()) +
+                        (coverage == StateDigestCoverage::Covered ? "_covered" : "_uncovered"), state.finish()});
+    }
+  }
+  result.push_back({"schedule", schedule.finish()});
+  return result;
+}
+
+
 namespace {
 
 [[nodiscard]] bool is_commit_stage(Scheduler::SystemStage stage) noexcept {

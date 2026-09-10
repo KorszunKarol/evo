@@ -15,6 +15,10 @@
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/evolution_tuning.h"
+#include "evolution/genetics/brain_neat.h"
+#include "evolution/sim/environment/plant_systems.h"
+#include "evolution/sim/environment/soil_system.h"
+#include "evolution/sim/scheduler.h"
 
 using namespace evolution::sim;
 
@@ -281,4 +285,95 @@ TEST(WorldControlStateDigest, PreservesAllocatorWithoutInitializingIt) {
     first_registry.destroy(first_entity);
     second_registry.destroy(second_entity);
     EXPECT_NE(digest_world_control_state(first), digest_world_control_state(second));
+}
+
+TEST(SystemStateDigest, RetainsRecurrentBrainValuesAndReset) {
+    using namespace evolution::genome;
+    flatbuffers::FlatBufferBuilder builder;
+    std::vector<flatbuffers::Offset<NeatNode>> nodes{
+        CreateNeatNode(builder, 0, NodeType::Input, 0.0F, Activation::Linear),
+        CreateNeatNode(builder, 1, NodeType::Output, 0.0F, Activation::Linear)};
+    std::vector<flatbuffers::Offset<NeatConn>> connections{
+        CreateNeatConn(builder, 0, 1, 1.0F, true, 0, false),
+        CreateNeatConn(builder, 1, 1, 0.5F, true, 1, true)};
+    const auto network = CreateNEAT(builder, 1, 1, builder.CreateVector(nodes),
+                                    builder.CreateVector(connections), 60.0F);
+    builder.Finish(network);
+    evolution::genetics::BrainNeat first(*flatbuffers::GetRoot<NEAT>(builder.GetBufferPointer()));
+    evolution::genetics::BrainNeat second = first;
+    const auto initial = environment_digest(first);
+    std::array<double, 1> input{1.0}, output{};
+    first.evaluate(input, output);
+    EXPECT_DOUBLE_EQ(output[0], 1.0);
+    EXPECT_NE(environment_digest(first), initial);
+    first.evaluate(input, output);
+    EXPECT_DOUBLE_EQ(output[0], 1.5);
+    EXPECT_NE(environment_digest(first), environment_digest(second));
+    first.reset_state();
+    EXPECT_EQ(environment_digest(first), initial);
+}
+
+TEST(SystemStateDigest, RetainsSeedingEngineAndSoilConfiguration) {
+    PlantSeedingSystem first(7), second(7);
+    EXPECT_EQ(environment_digest(first), environment_digest(second));
+    first.reseed(8);
+    EXPECT_NE(environment_digest(first), environment_digest(second));
+    first.reseed(7);
+    EXPECT_EQ(environment_digest(first), environment_digest(second));
+    SoilSystem soil;
+    const auto initial = environment_digest(soil);
+    soil.set_tick_interval(0.5);
+    EXPECT_NE(environment_digest(soil), initial);
+}
+
+namespace {
+class DigestTestSystem final : public ISystem {
+public:
+    explicit DigestTestSystem(bool observer = false) : observer_(observer) {}
+    void tick(SimulationContext&) override {}
+    std::string_view name() const override { return "telemetry"; }
+    StateDigestCoverage append_state_digest(StateDigestBuilder&) const override {
+        return observer_ ? StateDigestCoverage::Observer : StateDigestCoverage::Uncovered;
+    }
+private:
+    bool observer_;
+};
+}
+
+TEST(SystemStateDigest, CoversScheduleHistoryAndMarksUnknownOwners) {
+    Scheduler first, second;
+    first.add_system(std::make_unique<DigestTestSystem>());
+    second.add_system(std::make_unique<DigestTestSystem>());
+    EXPECT_EQ(first.state_digests(), second.state_digests());
+    ASSERT_EQ(first.state_digests().size(), 2);
+    EXPECT_TRUE(first.state_digests()[0].name.ends_with("_uncovered"));
+    entt::registry registry;
+    SimulationContext context(registry, 1.0 / 60.0, 0.0);
+    first.tick_systems(context);
+    EXPECT_NE(first.state_digests(), second.state_digests());
+    Scheduler empty, observer;
+    observer.add_system(std::make_unique<DigestTestSystem>(true));
+    EXPECT_EQ(empty.state_digests(), observer.state_digests());
+}
+
+TEST(SystemStateDigest, RetainsSoilAndPopulationTickHistory) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    SoilSystem soil(0.0, 0.0);
+    soil.set_tick_interval(1.0);
+    const auto initial = environment_digest(soil);
+    for (std::size_t tick = 0; tick < 3; ++tick) {
+        SimulationContext context(registry, 0.25, tick * 0.25, tick,
+                                  FramePhase::WorldUpdate, nullptr, &world);
+        soil.tick(context);
+    }
+    EXPECT_NE(environment_digest(soil), initial);
+    SimulationContext due(registry, 0.25, 0.75, 3, FramePhase::WorldUpdate, nullptr, &world);
+    soil.tick(due);
+    EXPECT_EQ(environment_digest(soil), initial);
+    evolution::genetics::GenomeStorage storage;
+    PopulationSystem population(storage, PopulationConfig{}, 123, PopulationSystem::Mode::SnapshotOnly);
+    const auto before_population = environment_digest(population);
+    population.tick(due);
+    EXPECT_NE(environment_digest(population), before_population);
 }

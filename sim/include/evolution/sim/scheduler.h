@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "evolution/sim/simulation_context.h"
+#include "evolution/sim/state_digest.h"
 
 namespace evolution::sim {
 
@@ -17,10 +18,17 @@ namespace evolution::sim {
 /// @details Systems encapsulate independent logic (physics, AI, metabolism) and operate over the shared ECS state.
 /// @threadsafe Implementations must provide their own synchronization if accessing shared resources across threads.
 ///
+enum class StateDigestCoverage { Uncovered, Covered, Observer };
+
 class ISystem {
 public:
     /// @brief Virtual destructor for safe polymorphic deletion.
     virtual ~ISystem() = default;
+
+    // Post-tick diagnostic only; uncovered owners remain explicit in checkpoints.
+    virtual StateDigestCoverage append_state_digest(StateDigestBuilder&) const {
+        return StateDigestCoverage::Uncovered;
+    }
 
     ///
     /// @brief Performs a single tick of system logic.
@@ -62,6 +70,8 @@ struct SystemTimingPolicy {
 class Scheduler {
 public:
     using SystemStage = FramePhase;
+
+    [[nodiscard]] std::vector<NamedStateDigest> state_digests() const;
 
     ///
     /// @brief Adds a system to the execution list in registration order.

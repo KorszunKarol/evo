@@ -38,6 +38,8 @@ struct PopulationConfig {
     double world_area_override{0.0};
 };
 
+void append_state_digest(StateDigestBuilder& digest, const PopulationConfig& config);
+
 struct PopulationSnapshot {
     std::size_t creature_count{0};
     std::size_t herbivore_count{0};
@@ -110,6 +112,7 @@ public:
                      Mode mode = Mode::Combined) noexcept;
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 

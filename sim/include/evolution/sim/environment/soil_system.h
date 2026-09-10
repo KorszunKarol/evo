@@ -29,6 +29,7 @@ public:
                        double day_length = 600.0) noexcept;
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 

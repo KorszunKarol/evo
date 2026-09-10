@@ -33,7 +33,7 @@ def main():
             ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
         "source_dirty": bool(subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=repo, text=True)),
-        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control; excludes other world services and private system state",
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence; uncovered systems explicitly marked",
     }
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     expected = None
@@ -58,7 +58,7 @@ def main():
             if process.returncode:
                 raise RuntimeError(f"{run}: exit {process.returncode}; see {root / f'{run}.log'}")
             text = checkpoint.read_text()
-            if not text.startswith("entity-checkpoint-v4\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control\n"):
+            if not text.startswith("entity-checkpoint-v5\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control schedule brain_recurrence seeding_rng soil_timing population_cadence\n"):
                 raise RuntimeError(f"{run}: unexpected checkpoint schema")
             if expected is None:
                 expected = text
@@ -67,6 +67,8 @@ def main():
                 "run": run, "match": text == expected,
                 "checkpoint_sha256": hashlib.sha256(text.encode()).hexdigest(),
                 "telemetry_database_present": db_path.exists(),
+                "uncovered_systems": [line.split(" ", 1)[0] for line in text.splitlines()[2:]
+                                      if line.split(" ", 1)[0].endswith("_uncovered")],
             }
             if profile == "sampled":
                 with sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True) as db:
