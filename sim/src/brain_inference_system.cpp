@@ -260,35 +260,6 @@ struct PatchMemorySummary {
 
 }  // namespace
 
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             bool enable_hardcoded_foraging) noexcept
-    : storage_(storage),
-      foraging_scaffold_(enable_hardcoded_foraging ? ForagingScaffoldMode::FullOverride
-                                                   : ForagingScaffoldMode::Off) {}
-
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             bool enable_hardcoded_foraging,
-                                             Timing timing) noexcept
-    : storage_(storage),
-      foraging_scaffold_(enable_hardcoded_foraging ? ForagingScaffoldMode::FullOverride
-                                                   : ForagingScaffoldMode::Off),
-      timing_(timing) {}
-
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             ForagingScaffoldMode foraging_scaffold,
-                                             Timing timing,
-                                             ForagingScaffoldMode water_scaffold,
-                                             bool egocentric_locomotion_outputs) noexcept
-    : storage_(storage),
-      foraging_scaffold_(foraging_scaffold),
-      water_scaffold_(water_scaffold),
-      egocentric_locomotion_outputs_(egocentric_locomotion_outputs),
-      timing_(timing) {}
-
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             ForagingScaffoldMode foraging_scaffold) noexcept
-    : storage_(storage), foraging_scaffold_(foraging_scaffold) {}
-
 void BrainInferenceSystem::tick(SimulationContext& context) {
     const auto timing_begin = std::chrono::steady_clock::now();
     double neural_ms = 0.0;
