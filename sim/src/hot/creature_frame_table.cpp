@@ -19,6 +19,8 @@ void CreatureFrameTable::clear_keep_capacity() {
     sensory_acuity.clear(); niche_width.clear(); resource_specialization.clear();
     reproduction_ready.clear(); mate_signal_ready.clear();
     vision_bucket.clear(); brain_bucket.clear();
+    spatial_cell_x.clear(); spatial_cell_z.clear();
+    spatial_offsets.clear(); spatial_rows.clear();
 }
 
 void rebuild_creature_frame_table(entt::registry& registry,

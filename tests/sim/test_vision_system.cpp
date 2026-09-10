@@ -651,3 +651,33 @@ TEST(CreatureFrameTable, RebuildsStableAlignedRows) {
   ASSERT_EQ(neighbors.size(), 1U);
   EXPECT_EQ(neighbors[0], 1U);
 }
+
+TEST(CreatureFrameTable, RebuildReplacesSpatialRowsAfterEntityRemoval) {
+  entt::registry registry;
+  const auto a = make_creature(registry, Vec3{0, 0, 0}, false);
+  const auto b = make_creature(registry, Vec3{4, 0, 0}, false);
+  registry.emplace<GenomeHandleComponent>(a, GenomeHandleComponent{1});
+  registry.emplace<GenomeHandleComponent>(b, GenomeHandleComponent{2});
+  CreatureFrameTable table;
+  rebuild_creature_frame_table(registry, table, 1, 1);
+  ASSERT_EQ(table.spatial_rows.size(), 2U);
+  registry.destroy(b);
+  for (int iteration = 0; iteration < 3; ++iteration) {
+    rebuild_creature_frame_table(registry, table, 1, 1);
+    ASSERT_EQ(table.size(), 1U);
+    ASSERT_EQ(table.spatial_rows.size(), 1U);
+    ASSERT_EQ(table.spatial_offsets.size(), 2U);
+    EXPECT_EQ(table.spatial_offsets.front(), 0U);
+    EXPECT_EQ(table.spatial_offsets.back(), 1U);
+    EXPECT_EQ(table.spatial_rows.front(), 0U);
+    EXPECT_EQ(table.spatial_cell_x.size(), 1U);
+    EXPECT_EQ(table.spatial_cell_z.size(), 1U);
+    for_each_frame_creature_in_radius(table, 0, 100.0,
+        [](const CreatureFrameCandidate&, double) { ADD_FAILURE() << "Stale neighbor"; });
+  }
+  registry.destroy(a);
+  rebuild_creature_frame_table(registry, table, 1, 1);
+  EXPECT_TRUE(table.spatial_rows.empty());
+  ASSERT_EQ(table.spatial_offsets.size(), 1U);
+  EXPECT_EQ(table.spatial_offsets.front(), 0U);
+}
