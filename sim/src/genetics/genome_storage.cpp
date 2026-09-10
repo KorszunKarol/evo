@@ -726,6 +726,14 @@ const evolution::genome::Genome* GenomeStorage::get(GenomeId id) const noexcept 
     return flatbuffers::GetRoot<evolution::genome::Genome>(it->second.data());
 }
 
+std::span<const std::uint8_t> GenomeStorage::serialized(GenomeId id) const noexcept {
+    const auto it = genomes_.find(id);
+    if (it == genomes_.end()) {
+        return {};
+    }
+    return std::span<const std::uint8_t>{it->second.data(), it->second.size()};
+}
+
 bool GenomeStorage::contains(GenomeId id) const noexcept {
     return genomes_.find(id) != genomes_.end();
 }

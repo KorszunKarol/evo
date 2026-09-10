@@ -163,6 +163,7 @@ add_dependencies(sim_genetics genome_schema_codegen)
 
 # Modular simulation libraries
 add_library(sim_runtime
+    sim/src/state_digest.cpp
     sim/src/job_system.cpp
     sim/src/scheduler.cpp
     sim/src/simulation_app.cpp
@@ -401,6 +402,7 @@ add_executable(sim_tests
     tests/sim/test_reproduction_determinism.cpp
     tests/sim/test_integration_system_ordering.cpp
     tests/sim/test_telemetry.cpp
+    tests/sim/test_state_digest.cpp
     tests/sim/test_performance_cadence.cpp
     tests/sim/test_ecological_memory.cpp
     tests/sim/test_scenarios.cpp

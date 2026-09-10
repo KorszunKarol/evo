@@ -8,11 +8,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scenario_resolution.h"
+#include "evolution/sim/state_digest.h"
 
 namespace {
 
@@ -107,6 +109,35 @@ int main() {
     spdlog::info("Using scenario '{}'", resolved.provenance.scenario_name);
     spdlog::info("Executing scenario for {} steps", steps);
     app.run_for_steps(steps);
+    if (const char* checkpoint_path = std::getenv("EVOL_ENTITY_CHECKPOINT_PATH");
+        checkpoint_path != nullptr && *checkpoint_path != '\0') {
+        try {
+            // Diagnostic only, after completed ticks and outside their timings.
+            // This entity checkpoint is not yet a complete world-state digest.
+            std::ofstream checkpoint;
+            checkpoint.exceptions(std::ios::failbit | std::ios::badbit);
+            checkpoint.open(checkpoint_path);
+            checkpoint << "entity-checkpoint-v1\ncoverage ecs live_ai serialized_genomes\n";
+            StateDigestBuilder clock;
+            clock.fields(app.tick_count(), app.simulation_time(), app.fixed_dt());
+            checkpoint << "clock " << clock.finish().hex() << '\n';
+            for (const auto& section : digest_registry_state(app.registry())) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            for (const auto& section : digest_live_ai_state(app.registry(), app.ai_state())) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            StateDigestBuilder genomes;
+            const auto ids = genome_storage.ids();
+            genomes.add(ids);
+            for (const auto id : ids) genomes.add(genome_storage.serialized(id));
+            checkpoint << "genomes " << genomes.finish().hex() << '\n';
+            checkpoint.close();
+        } catch (const std::exception& ex) {
+            spdlog::error("Failed to export entity checkpoint '{}': {}", checkpoint_path, ex.what());
+            return 2;
+        }
+    }
     spdlog::info("Scenario complete at t={}s", app.simulation_time());
     return 0;
 }

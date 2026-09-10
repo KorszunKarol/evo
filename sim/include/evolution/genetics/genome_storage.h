@@ -90,6 +90,18 @@ public:
     [[nodiscard]] const evolution::genome::Genome* get(GenomeId id) const noexcept;
 
     /**
+     * @brief Access the stored serialized FlatBuffer for a genome.
+     * @param id Genome identifier previously returned by create_random/insert/import.
+     * @return Byte span over the immutable buffer; empty when id missing.
+     * @throws None.
+     * @complexity O(1) average hash lookup.
+     * @note Returned span remains valid until the storage mutates.
+     * @warning Do not retain beyond storage lifetime or across insert/import calls.
+     * @threadsafe @notthreadsafe.
+     */
+    [[nodiscard]] std::span<const std::uint8_t> serialized(GenomeId id) const noexcept;
+
+    /**
      * @brief Check whether the storage contains a genome identifier.
      * @param id Genome identifier to query.
      * @return true when present, false otherwise.
