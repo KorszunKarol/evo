@@ -1,28 +1,38 @@
-# Slice A performance gates (2026-09-09)
+# Slice A performance gates — current revalidation, 2026-09-10
 
-Configuration for benchmark measurements: `build/linux-release/bin/sim_app`, 1,000 creatures, 4 workers, fixed dt 1/60, 150 steps, warm-up 100, measured ticks 100–149, frozen evolution, probabilistic feeding, input-only foraging scaffold, shadow selection. The sampled comparison uses `/tmp/evolution-slice-a-baseline/sim_app` as the distinct baseline.
+Slice A is **not complete against full scientific-state equality**. This report supersedes earlier blanket PASS claims. Performance and telemetry projection gates below are measured, not inferred.
 
-| Gate | Evidence | Status |
+Configuration: default preset, 1,000 creatures, four workers for overhead pairs, fixed dt 1/60, 150 ticks, warm-up 100, measured ticks 100–149, probabilistic feeding, input-only scaffold, shadow selection. Three repeats per binary/profile for overhead pairs; medians of run percentiles are reported. Patch memory and evolution settings appear in the table. The worker sweep adds serial/1/2/8 with one repeat per profile, plus the four-worker pairs. Runs were sequential without concurrent builds or sanitizer runs.
+
+Candidate SHA256: `660e8bd40340262e70ba120cebe51d2087bea8e3b2cd124a8a4c6c0e93937497`. Preserved distinct baseline SHA256: `de2a7a49f3b5768929f9f3501b6e81e4a899181832b446976537ac40e168d078`. Full manifests, checkout commit/dirty flags, resolved runtime configuration and per-run results are in [the matrix artifact](current_performance_matrix_2026-09-10.json). Checkout metadata does not establish an arbitrary baseline binary's source provenance.
+
+| Workload | Off p50 ms | Sampled p50 ms | Sampled/off | Sampled p95 / p99 ms |
+|---|---:|---:|---:|---:|
+| PM off, frozen | 24.133 | 25.274 | 1.047× | 27.455 / 27.887 |
+| PM on, frozen | 24.649 | 25.819 | 1.047× | 28.087 / 28.838 |
+| PM on, evolution enabled | 26.179 | 26.710 | 1.020× | 30.477 / 31.235 |
+
+“Off” above is the established timing-only benchmark lane: ordinary capture is disabled, but tick/system metrics still produce SQLite data. It is not a correctness test with the telemetry system entirely absent.
+
+| Gate | Current numerical evidence | Result |
 |---|---|---|
-| Parallel crash eliminated | `tools/perf/check_parallel_regression.py`: 10/10 clean exits; digest identical on every run. CTest `ParallelSimulationRegression`: passed in 50.18 s. TSan repro 3/3 clean; ASan parallel and serial repros clean. | PASS |
-| Telemetry overhead ≤1.10× off | Distinct-binary candidate runs, patch memory off: telemetry-off p50 **24.770 ms**, sampled p50 **25.549 ms**, sampled/off **1.031×**. Queue drops 0. The gate is within the ≤1.10× limit. | PASS |
-| Sampling loss exported | `runtime_metrics.telemetry_sampled_out` is populated. Latest candidate: 7,524 sampled-out events, 22,678 enqueued/completed, 0 dropped. | PASS |
-| Feeding phase coverage ≥90% | Instrumented phases: actor scan, proposal generation, resolution/ledger, claims resolution/commit, telemetry emit. Prior extraction measured 99.3% phase-sum coverage; the current sampled run reports claims resolution 4.555 ms and telemetry emit 0 ms because all accepted payload timing is included in the enclosing commit phase. | PASS |
-| Queue metrics in benchmark results | `results.json` and printed output include queue depth, enqueued/completed, drops, enqueue wait, writer busy, and sampled-out counts. | PASS |
-| Deterministic state equality | Latest paired sampled run digest is identical between baseline and candidate; regression harness digest is identical across all 10 repeats. | PASS |
-| Committed manifest / clean Slice A commit | Performance fixes are committed in `185e7ff`, `7e881b1`, `b823f73`, and `ff6a557`. The worktree still contains unrelated pre-existing ecology/build changes, so the repository-wide dirty flag is not clean. | FAIL (bookkeeping) |
+| Parallel crash regression | TSan CSR candidate: 10/10 clean four-worker runs with matching ecological/conservation digests. ASan current candidate: 2/2 clean (serial and four workers), leak detection enabled. | PASS for tested binaries |
+| Sampled/off p50 ≤1.10×, PM off/on | 1.047× / 1.047× frozen; 1.020× evolution enabled, PM on | PASS |
+| Sampling loss exported separately | `telemetry_sampled_out` and `telemetry_dropped` exported separately in all 52 runs; queue drops 0 | PASS |
+| Named feeding phases sum ≥90% | Frozen PM-on phase probe: 98.5847%; telemetry emit 0.149578 ms; pursuit 0.057758 ms; 0 negative phase samples. 49 targeted tests passed. | PASS for measured configuration |
+| Queue metrics in results and printed output | All 52 runs include queue metrics | PASS |
+| Ecological/conservation digests serial/1/2/4/8 and off/sampled | Exact equality across all 28 PM-on frozen baseline/candidate runs; all evolution-enabled paired runs also agree | PASS for telemetry projection |
+| Full deterministic state equality | 0 complete-state digest checkpoints. Existing projection omits components, brains, genomes and mutable world services; truly disabled telemetry is not covered. | FAIL — stronger harness required |
+| Committed manifest metadata | Crash, telemetry, CSR parity, sanitizer gate and feeding timing changes committed separately; manifests include exact binary hashes and checkout dirty flags. Unrelated ecology changes remain dirty. | PASS for bookkeeping |
 
-The crash and runtime gates are green. Slice B may proceed after the intended Slice A commit set is integrated.
+The 1,000-creature evolution-enabled sampled p95 of 30.477 ms exceeds the product target of 23 ms, and p99 of 31.235 ms exceeds 30 ms. The current vision kernel still reads candidate ECS components and exceeds Slice B's 3.5 ms target. The 600-creature target and Slice C scaling are not established by this matrix.
 
-## Revalidation on 2026-09-10
+Supporting evidence:
 
-Earlier blanket claims that all runtime gates were green were too broad. Current source `fe54d75` (dirty worktree), distinct preserved baseline, default preset, 1,000 creatures, four workers, patch memory **on**, evolution **frozen**, probabilistic feeding, input-only scaffold, shadow selection, fixed dt 1/60, 150 steps, measured ticks 100–149, two repeats per profile:
+- [CSR parity correction](csr_query_parity_2026-09-10.json): restored baseline/candidate projected equality. Its sampled timing was excluded because compilation overlapped that earlier run.
+- [Ten-run TSan regression](csr_tsan_regression_2026-09-10.json): source before the later timing-only edits.
+- [Current ASan validation](current_asan_2026-09-10.json): includes the feeding timing fix; leak detection enabled.
+- [Exclusive feeding phase coverage](feeding_phase_coverage_2026-09-10.json).
+- [Historical failing CSR matrix](patch_memory_on_2026-09-10.json): retained as historical evidence, superseded for parity by the correction.
 
-| Gate | Measurement | Result |
-|---|---|---|
-| Sampled/off candidate p50 | Median run p50 26.025129 / 24.165347 ms = 1.076961× | PASS ≤1.10× |
-| Queue drops | 0 in all eight runs | PASS |
-| Off/sampled candidate digest | Identical in all four candidate runs | PASS (telemetry projection only) |
-| Baseline/candidate digest | Baseline ac3e74f8…, candidate 34b8e401… in both repeats and profiles | **FAIL** |
-
-Exact binary hashes, manifests and per-run timings are in `patch_memory_on_2026-09-10.json`. This is not the evolution-enabled product workload. The current CSR vision migration has not established baseline parity; Slice B is incomplete. The zero-valued feeding.telemetry_emit timer and the full cross-worker parity matrix also remain unresolved.
+Next required foundation is a canonical digest independent of telemetry, including all persistent scientific state and completed-tick AI caches. Use that to validate genuinely-off versus sampled and the worker matrix before claiming scientific state equality or advancing further architecture migration.
