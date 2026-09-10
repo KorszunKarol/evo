@@ -6,6 +6,7 @@
 #include <cmath>
 #include <chrono>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <tuple>
 
@@ -375,6 +376,60 @@ void EvaluateEvoRnn(const evolution::genome::EvoRnn& rnn,
     }
 }
 
+
+// A selected module carries no registry or system-map access into evaluation.
+// Each NEAT runtime belongs to one entity/module; recurrent memory is an owned
+// entity-local copy, shared by that entity's modules in their original order.
+struct PreparedNeuralModule {
+    const evolution::genome::MLP* mlp{nullptr};
+    genetics::BrainNeat* neat{nullptr};
+    const evolution::genome::EvoRnn* rnn{nullptr};
+    std::size_t output_count{0};
+    double gate{1.0};
+    std::pair<double, double> plasticity{0.0, 1.0};
+};
+
+void EvaluatePreparedNeuralModules(
+    std::span<const PreparedNeuralModule> modules,
+    std::span<const double> inputs,
+    std::span<double> outputs,
+    BrainRuntimeMemoryComponent* recurrent,
+    bool blend_modules,
+    std::vector<double>& module_buffer,
+    std::vector<double>& module_weights) {
+    std::fill(outputs.begin(), outputs.end(), 0.0);
+    module_weights.assign(outputs.size(), 0.0);
+    for (const auto& module : modules) {
+        std::span<double> destination = outputs;
+        if (blend_modules) {
+            module_buffer.assign(module.output_count, 0.0);
+            destination = module_buffer;
+        }
+        if (module.mlp != nullptr) {
+            genetics::BrainMlp::Evaluate(*module.mlp, inputs, destination);
+        } else if (module.neat != nullptr) {
+            module.neat->evaluate(inputs, destination);
+        } else if (module.rnn != nullptr) {
+            EvaluateEvoRnn(*module.rnn, inputs, *recurrent, destination);
+        }
+        if (blend_modules) {
+            const std::size_t contribution_count = std::min(outputs.size(), destination.size());
+            for (std::size_t out = 0; out < contribution_count; ++out) {
+                const double adjusted = (destination[out] + module.plasticity.first) *
+                                        module.plasticity.second;
+                outputs[out] += module.gate * adjusted;
+                module_weights[out] += module.gate;
+            }
+        }
+    }
+    if (blend_modules) {
+        // Preserve bounded expert mixing and its exact floating-point order.
+        for (std::size_t out = 0; out < outputs.size(); ++out) {
+            outputs[out] /= std::max(1.0, module_weights[out]);
+        }
+    }
+}
+
 }  // namespace
 
 BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
@@ -429,6 +484,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         std::clamp(static_cast<double>(registry.storage<entt::entity>().in_use()) / 250.0, 0.0, 1.0);
         const double fixed_dt = context.fixed_dt();
 
+    std::vector<PreparedNeuralModule> prepared_modules;
     for (auto entity : view) {
         auto& brain = view.get<BrainComponent>(entity);
         const auto& handle = view.get<GenomeHandleComponent>(entity);
@@ -995,116 +1051,62 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
-        module_buffer_.assign(output_count, 0.0);
-        module_weight_buffer_.assign(output_count, 0.0);
-
-        bool used_genome_recurrent_core = false;
-        if (modules_fb != nullptr && modules_fb->size() > 0) {
+        prepared_modules.clear();
+        std::optional<BrainRuntimeMemoryComponent> recurrent;
+        const bool blend_modules = modules_fb != nullptr && modules_fb->size() > 0;
+        const auto prepare_module = [&](evolution::genome::BrainKind kind,
+                                         const evolution::genome::MLP* mlp,
+                                         const evolution::genome::NEAT* neat,
+                                         const evolution::genome::EvoRnn* rnn,
+                                         std::uint32_t module_index,
+                                         double gate,
+                                         const evolution::genome::ModulePlasticity* plasticity) {
+            PreparedNeuralModule prepared;
+            prepared.gate = gate;
+            switch (kind) {
+                case evolution::genome::BrainKind::MLP:
+                    if (mlp == nullptr) return;
+                    prepared.mlp = mlp;
+                    prepared.output_count = std::max<std::size_t>(1, mlp->output_count());
+                    break;
+                case evolution::genome::BrainKind::NEAT:
+                    if (neat == nullptr) return;
+                    prepared.neat = &fetch_neat_runtime(entity, handle.id, module_index, *neat);
+                    prepared.output_count = std::max<std::size_t>(1, neat->output_count());
+                    break;
+                case evolution::genome::BrainKind::EvoRnn:
+                default:
+                    if (rnn == nullptr) return;
+                    prepared.rnn = rnn;
+                    prepared.output_count = std::max<std::size_t>(1, rnn->output_count());
+                    if (!recurrent) {
+                        recurrent = registry.get_or_emplace<BrainRuntimeMemoryComponent>(entity);
+                    }
+                    break;
+            }
+            if (blend_modules) prepared.plasticity = ComputePlasticityAdjust(plasticity, context_features);
+            prepared_modules.push_back(prepared);
+        };
+        if (blend_modules) {
             for (std::size_t idx = 0; idx < modules_fb->size(); ++idx) {
                 const auto* module = modules_fb->Get(idx);
-                if (module == nullptr) {
-                    continue;
-                }
-                const double gate_value =
-                    (idx < gating_buffer_.size()) ? gating_buffer_[idx] : 1.0;
-                if (gate_value <= gate_epsilon) {
-                    continue;
-                }
-                std::size_t module_output_size = output_count;
-                bool evaluated = false;
-                switch (module->kind()) {
-                    case evolution::genome::BrainKind::MLP: {
-                        if (const auto* mlp = module->mlp()) {
-                            module_output_size = std::max<std::size_t>(1, mlp->output_count());
-                            module_buffer_.assign(module_output_size, 0.0);
-                            genetics::BrainMlp::Evaluate(*mlp,
-                                                         std::span<const double>(input_buffer_),
-                                                         std::span<double>(module_buffer_));
-                            evaluated = true;
-                        }
-                        break;
-                    }
-                    case evolution::genome::BrainKind::NEAT:
-                    {
-                        if (const auto* neat = module->neat()) {
-                            module_output_size = std::max<std::size_t>(1, neat->output_count());
-                            module_buffer_.assign(module_output_size, 0.0);
-                            auto& runtime =
-                                fetch_neat_runtime(entity, handle.id, static_cast<std::uint32_t>(idx), *neat);
-                            runtime.evaluate(std::span<const double>(input_buffer_),
-                                             std::span<double>(module_buffer_));
-                            evaluated = true;
-                        }
-                        break;
-                    }
-                    case evolution::genome::BrainKind::EvoRnn:
-                    default: {
-                        if (const auto* rnn = module->evornn()) {
-                            module_output_size = std::max<std::size_t>(1, rnn->output_count());
-                            module_buffer_.assign(module_output_size, 0.0);
-                            auto& runtime_memory = registry.get_or_emplace<BrainRuntimeMemoryComponent>(entity);
-                            EvaluateEvoRnn(*rnn,
-                                           std::span<const double>(input_buffer_),
-                                           runtime_memory,
-                                           std::span<double>(module_buffer_));
-                            evaluated = true;
-                            used_genome_recurrent_core = true;
-                        }
-                        break;
-                    }
-                }
-                if (!evaluated) {
-                    continue;
-                }
-                const auto plasticity_adjust =
-                    ComputePlasticityAdjust(module->plasticity(), context_features);
-                const std::size_t contribution_count =
-                    std::min(output_count, module_buffer_.size());
-                for (std::size_t out = 0; out < contribution_count; ++out) {
-                    const double adjusted = (module_buffer_[out] + plasticity_adjust.first) *
-                                            plasticity_adjust.second;
-                    outputs[out] += gate_value * adjusted;
-                    module_weight_buffer_[out] += gate_value;
-                }
-            }
-            // Gates select and blend behavioral experts; the number of active modules must
-            // not be an implicit actuator-gain trait. Preserve attenuation when total gate
-            // weight is below one, and otherwise form a bounded weighted mixture.
-            for (std::size_t out = 0; out < outputs.size(); ++out) {
-                outputs[out] /= std::max(1.0, module_weight_buffer_[out]);
+                if (module == nullptr) continue;
+                const double gate = idx < gating_buffer_.size() ? gating_buffer_[idx] : 1.0;
+                if (gate <= gate_epsilon) continue;
+                prepare_module(module->kind(), module->mlp(), module->neat(), module->evornn(),
+                    static_cast<std::uint32_t>(idx), gate, module->plasticity());
             }
         } else {
-            switch (brain.kind) {
-                case BrainComponent::Kind::MLP: {
-                    const auto* mlp = genome->mlp();
-                    if (mlp != nullptr) {
-                        genetics::BrainMlp::Evaluate(*mlp,
-                                                     std::span<const double>(input_buffer_),
-                                                     outputs);
-                    }
-                    break;
-                }
-                case BrainComponent::Kind::NEAT:
-                {
-                    const auto* neat = genome->neat();
-                    if (neat != nullptr) {
-                        auto& runtime = fetch_neat_runtime(entity, handle.id, 0, *neat);
-                        runtime.evaluate(std::span<const double>(input_buffer_), outputs);
-                    }
-                    break;
-                }
-                case BrainComponent::Kind::EvoRnn:
-                default: {
-                    const auto* rnn = genome->evornn();
-                    if (rnn != nullptr) {
-                        auto& runtime_memory = registry.get_or_emplace<BrainRuntimeMemoryComponent>(entity);
-                        EvaluateEvoRnn(*rnn, std::span<const double>(input_buffer_), runtime_memory, outputs);
-                        used_genome_recurrent_core = true;
-                    }
-                    break;
-                }
-            }
+            const auto kind = brain.kind == BrainComponent::Kind::MLP
+                ? evolution::genome::BrainKind::MLP
+                : brain.kind == BrainComponent::Kind::NEAT
+                    ? evolution::genome::BrainKind::NEAT : evolution::genome::BrainKind::EvoRnn;
+            prepare_module(kind, genome->mlp(), genome->neat(), genome->evornn(), 0, 1.0, nullptr);
         }
+        EvaluatePreparedNeuralModules(prepared_modules, input_buffer_, outputs,
+            recurrent ? &*recurrent : nullptr, blend_modules, module_buffer_, module_weight_buffer_);
+        const bool used_genome_recurrent_core = recurrent.has_value();
+        if (recurrent) registry.get<BrainRuntimeMemoryComponent>(entity) = *recurrent;
 
         const auto neural_end = std::chrono::steady_clock::now();
         neural_ms += std::chrono::duration<double, std::milli>(neural_end - neural_begin).count();

@@ -377,3 +377,56 @@ TEST(RuntimeContracts, BrainInferenceStaggeringKeepsCachedDecisionAndAgesIt) {
     EXPECT_EQ(cached->last_update_tick, due_tick);
     EXPECT_NEAR(cached->age_s, 1.0 / 60.0, 1e-12);
 }
+
+TEST(RuntimeContracts, SelectedRecurrentModulesComposeStateInOrderAcrossTicks) {
+    entt::registry registry;
+    evolution::genetics::GenomeStorage storage;
+    SimulationWorld world(registry);
+    const auto original = create_evornn_genome(storage);
+    ASSERT_NE(original, 0U);
+    std::unique_ptr<evolution::genome::GenomeT> genome(storage.get(original)->UnPack());
+    genome->modules.clear();
+    genome->gating.reset();
+    for (const float bias : {0.4F, 10.0F, -0.2F}) {
+        auto module = std::make_unique<evolution::genome::BrainModuleT>();
+        module->kind = evolution::genome::BrainKind::EvoRnn;
+        auto& rnn = module->evornn = std::make_unique<evolution::genome::EvoRnnT>();
+        rnn->input_count = 1;
+        rnn->hidden_count = 1;
+        rnn->output_count = 16;
+        rnn->update_rate_hz = 60.0F;
+        rnn->input_weights.assign(1, 0.0F);
+        rnn->recurrent_weights.assign(1, 0.0F);
+        rnn->gate_input_weights.assign(1, 0.0F);
+        rnn->gate_hidden_weights.assign(1, 0.0F);
+        rnn->hidden_biases.assign(1, bias);
+        rnn->gate_biases.assign(1, 0.0F);
+        rnn->output_weights.assign(32, 0.0F);
+        rnn->output_biases.assign(16, 0.0F);
+        genome->modules.push_back(std::move(module));
+    }
+    const auto id = storage.insert(std::move(*genome));
+    ASSERT_NE(id, 0U);
+    const auto entity = registry.create();
+    const auto built = evolution::genetics::PhenotypeBuilder::build(id, registry, entity, storage, &world);
+    ASSERT_TRUE(built.ok) << built.msg;
+    registry.get<BrainComponent>(entity).update_interval = 0.0;
+    registry.get<LifecycleComponent>(entity).gate_multipliers = {1.0, 0.0, 1.0};
+    auto& runtime = registry.get_or_emplace<BrainRuntimeMemoryComponent>(entity);
+    runtime.hidden.fill(0.0);
+    runtime.hidden[0] = 0.125;
+    runtime.hidden[1] = 0.75;
+    BrainInferenceSystem system(storage, BrainInferenceSystem::ForagingScaffoldMode::Off);
+    double expected = 0.125;
+    for (std::uint64_t tick = 0; tick < 3; ++tick) {
+        SimulationContext context(registry, 1.0 / 60.0, tick / 60.0, tick,
+                                  FramePhase::Decide, nullptr, &world);
+        system.tick(context);
+        // Zero gate logits give update=1/2. The middle module is closed;
+        // the last module must consume the first module's newly written state.
+        expected = 0.5 * expected + 0.5 * std::tanh(static_cast<double>(0.4F));
+        expected = 0.5 * expected + 0.5 * std::tanh(static_cast<double>(-0.2F));
+        EXPECT_DOUBLE_EQ(runtime.hidden[0], expected);
+        EXPECT_DOUBLE_EQ(runtime.hidden[1], 0.75);
+    }
+}
