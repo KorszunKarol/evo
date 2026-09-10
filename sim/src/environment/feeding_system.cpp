@@ -578,6 +578,22 @@ void sort_candidates_deterministic(std::vector<PlantFeedCandidate>& candidates) 
 
 }  // namespace
 
+// Capacity persists, but every input/output is reset before use. No simulation
+// state lives here and workers never resize these outer arrays.
+struct FeedingSystem::Scratch {
+    std::vector<PlantFeedCandidate> plant_candidates, probabilistic_candidates;
+    std::vector<ProbabilisticFeedingBatch> probabilistic_batches;
+    std::vector<std::int32_t> food_lookup, food_by_row, geometry_by_entity;
+    std::vector<FeedingGeometryInput> geometry_inputs;
+    std::vector<FeedingGeometryOutput> geometry_outputs;
+};
+
+FeedingSystem::FeedingSystem() noexcept : FeedingSystem(Tuning{}) {}
+FeedingSystem::FeedingSystem(const Tuning& tuning) noexcept
+    : tuning_(tuning), debug_enabled_(tuning.enable_debug),
+      debug_interval_s_(tuning.debug_interval_s) {}
+FeedingSystem::~FeedingSystem() = default;
+
 void FeedingSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
     auto& world = context.world();
@@ -656,9 +672,13 @@ void FeedingSystem::tick(SimulationContext& context) {
     std::vector<entt::entity> to_destroy;
     std::vector<std::pair<entt::entity, DeathCause>> hazard_deaths;
     std::vector<HerbivoreFeedingClaim> herbivore_claims;
-    std::vector<PlantFeedCandidate> plant_candidates;
-    std::vector<PlantFeedCandidate> probabilistic_candidates;
-    std::vector<ProbabilisticFeedingBatch> probabilistic_batches;
+    if (!scratch_) scratch_ = std::make_unique<Scratch>();
+    auto& plant_candidates = scratch_->plant_candidates;
+    auto& probabilistic_candidates = scratch_->probabilistic_candidates;
+    auto& probabilistic_batches = scratch_->probabilistic_batches;
+    plant_candidates.clear();
+    probabilistic_candidates.clear();
+    probabilistic_batches.clear();
     const auto estimated_entities = static_cast<std::size_t>(registry.storage<entt::entity>().in_use());
     to_destroy.reserve(estimated_entities / 16U + 8U);
     hazard_deaths.reserve(estimated_entities / 16U + 8U);
@@ -668,7 +688,8 @@ void FeedingSystem::tick(SimulationContext& context) {
     probabilistic_batches.reserve(estimated_entities / 2U + 8U);
     const auto* feeding_state = tuning_.mode == FeedingMode::Legacy ? nullptr : context.ai_state();
     auto* feeding_frame = context.ai_state();
-    std::vector<std::int32_t> food_lookup;
+    auto& food_lookup = scratch_->food_lookup;
+    food_lookup.clear();
     if (feeding_state != nullptr) {
         food_lookup.assign(registry.storage<entt::entity>().size(), -1);
         for (std::size_t i = 0; i < feeding_state->feeding_foods.size(); ++i) {
@@ -709,7 +730,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     bool use_dense_geometry = tuning_.mode == FeedingMode::ProbabilisticInteraction &&
         feeding_frame != nullptr && plant_index != nullptr && geometry_plants != nullptr &&
         !geometry_plants->spatial_offsets.empty();
-    std::vector<std::int32_t> food_by_row;
+    auto& food_by_row = scratch_->food_by_row;
     if (use_dense_geometry) {
         food_by_row.assign(geometry_plants->size(), -1);
         for (const auto row : geometry_plants->spatial_rows) {
@@ -723,9 +744,10 @@ void FeedingSystem::tick(SimulationContext& context) {
             food_by_row[row] = record;
         }
     }
-    std::vector<FeedingGeometryInput> geometry_inputs;
-    std::vector<FeedingGeometryOutput> geometry_outputs;
-    std::vector<std::int32_t> geometry_by_entity;
+    auto& geometry_inputs = scratch_->geometry_inputs;
+    auto& geometry_outputs = scratch_->geometry_outputs;
+    auto& geometry_by_entity = scratch_->geometry_by_entity;
+    geometry_inputs.clear();
     if (use_dense_geometry) {
         geometry_by_entity.assign(registry.storage<entt::entity>().size(), -1);
         geometry_inputs.reserve(view.size_hint());
@@ -747,7 +769,14 @@ void FeedingSystem::tick(SimulationContext& context) {
                 .velocity = velocity != nullptr ? velocity->linear_velocity : Vec3{},
                 .reach = intent.reach, .relative_speed = speed});
         }
-        geometry_outputs.resize(geometry_inputs.size());
+        // Keep inactive slots so temporary population dips do not discard capacity.
+        if (geometry_outputs.size() < geometry_inputs.size())
+            geometry_outputs.resize(geometry_inputs.size());
+        for (std::size_t i = 0; i < geometry_inputs.size(); ++i) {
+            geometry_outputs[i].candidates.clear();
+            geometry_outputs[i].contacts.clear();
+            geometry_outputs[i].seen = 0;
+        }
         const auto gather = [&](std::size_t item) {
             gather_feeding_geometry(geometry_inputs[item], *geometry_plants,
                 feeding_state->feeding_foods, food_by_row, dt, geometry_outputs[item]);

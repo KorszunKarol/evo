@@ -80,9 +80,10 @@ StateDigestCoverage VisionSystem::append_state_digest(StateDigestBuilder& digest
 }
 
 StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [queries, tuning, debug, debug_interval, debug_elapsed] = *this;
+    const auto& [queries, scratch, tuning, debug, debug_interval, debug_elapsed] = *this;
     // Derived scratch is fully rebuilt before use on every feeding tick.
     (void)queries;
+    (void)scratch;
     const auto& [tuning_debug, tuning_interval, damage, conversion, pursuit, cooldown, mode] = tuning;
     // Debug output and its reporting clock never drive feeding decisions.
     (void)debug;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <memory>
 
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/scheduler.h"
@@ -22,12 +23,9 @@ public:
         double attack_cooldown_scale{1.0};
     };
 
-    FeedingSystem() noexcept : FeedingSystem(Tuning{}) {}
-
-    explicit FeedingSystem(const Tuning& tuning) noexcept
-        : tuning_(tuning),
-          debug_enabled_(tuning.enable_debug),
-          debug_interval_s_(tuning.debug_interval_s) {}
+    FeedingSystem() noexcept;
+    explicit FeedingSystem(const Tuning& tuning) noexcept;
+    ~FeedingSystem() override;
 
     void tick(SimulationContext& context) override;
     StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
@@ -38,6 +36,8 @@ private:
     static constexpr std::string_view name_ = "feeding";
     // Rebuilt before each actor scan; no authoritative state persists here.
     CreaturePhaseQueries creature_queries_;
+    struct Scratch;
+    std::unique_ptr<Scratch> scratch_;
     Tuning tuning_{};
     bool debug_enabled_{true};
     double debug_interval_s_{1.0};

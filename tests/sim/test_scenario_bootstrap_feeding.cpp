@@ -253,5 +253,17 @@ TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndA
             EXPECT_EQ(actual, reference);
             EXPECT_GT(jobs.stats().parallel_for_items, 0U);
         }
+        // Reuse the same system with changed inputs: retained output capacity
+        // must not retain contacts or alignments from the preceding tick.
+        for (const auto entity : registry.view<KinematicsComponent>()) {
+            registry.get<KinematicsComponent>(entity).linear_velocity.x = -1.0;
+        }
+        refresh.tick(publication);
+        feeding.tick(context);
+        ASSERT_EQ(app.ai_state().feeding_contacts.size(), 254U);
+        for (const auto& contact : app.ai_state().feeding_contacts) {
+            EXPECT_NE(contact.consumer, 128U);
+            EXPECT_EQ(contact.alignment, contact.resource == 1000 ? 1.0F : 0.0F);
+        }
     }
 }
