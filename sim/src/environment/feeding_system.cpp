@@ -21,6 +21,7 @@
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/hot/feeding_claims.h"
 #include "evolution/sim/hot/creature_frame_query.h"
+#include "evolution/sim/hot/plant_frame_query.h"
 #include "evolution/sim/species_index_system.h"
 #include "evolution/sim/telemetry_system.h"
 
@@ -219,6 +220,56 @@ struct PlantFeedCandidate {
     PlantSpeciesTraits traits{};
     float contact_alignment{1.0F};
 };
+
+struct FeedingGeometryInput {
+    entt::entity entity{entt::null};
+    EntityStableId stable_id{0};
+    Vec3 position{}, velocity{};
+    double reach{0.0};
+    float relative_speed{0.0F};
+};
+
+struct FeedingGeometryOutput {
+    std::vector<PlantFeedCandidate> candidates;
+    std::vector<FeedingContact> contacts;
+    std::size_t seen{0};
+};
+
+// All inputs are snapshots; each dispatched item exclusively owns its output.
+void gather_feeding_geometry(const FeedingGeometryInput& input,
+                             const PlantFrameTable& plants,
+                             const std::vector<FoodRecord>& foods,
+                             const std::vector<std::int32_t>& food_by_row,
+                             double dt, FeedingGeometryOutput& output) {
+    for_each_frame_plant_in_radius(plants, input.position, input.reach + 2.0,
+        [&](std::size_t row, double distance_sq) {
+            ++output.seen;
+            const auto record_index = food_by_row[row];
+            const auto& food = foods[static_cast<std::size_t>(record_index)];
+            if (!food.alive || food.energy <= 1e-9F) return;
+            const double reach_limit = input.reach + food.radius;
+            if (distance_sq > reach_limit * reach_limit) return;
+            float alignment = 1.0F;
+            if (input.relative_speed > 1e-4F) {
+                const double dx = food.position.x - input.position.x;
+                const double dz = food.position.z - input.position.z;
+                const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
+                alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
+                    (input.velocity.x * dx + input.velocity.z * dz) /
+                        (input.relative_speed * distance), -1.0, 1.0)));
+            }
+            output.contacts.push_back(FeedingContact{
+                .consumer = input.stable_id, .resource = food.stable_id,
+                .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
+                .relative_speed = input.relative_speed,
+                .contact_duration = static_cast<float>(dt), .alignment = alignment});
+            output.candidates.push_back(PlantFeedCandidate{
+                .plant = plants.entity[row], .stable_id = food.stable_id,
+                .species_id = static_cast<std::uint8_t>(food.species_id),
+                .distance_sq = distance_sq, .energy = food.energy,
+                .food_record_index = record_index, .contact_alignment = alignment});
+        });
+}
 
 struct HerbivoreFeedingClaim {
     FeedingClaim claim{};
@@ -651,6 +702,65 @@ void FeedingSystem::tick(SimulationContext& context) {
     // earlier cell membership and iteration order. Health/energy commits stay
     // live and serial so later predators observe earlier kills.
     creature_queries_.refresh(registry, creature_index, world.creature_frame_table());
+    // Resolve resource rows and snapshot consumers before dispatch. Worlds
+    // without a complete published food frame retain the legacy adapter below.
+    const auto geometry_begin = std::chrono::steady_clock::now();
+    const auto* geometry_plants = world.plant_frame_table();
+    bool use_dense_geometry = tuning_.mode == FeedingMode::ProbabilisticInteraction &&
+        feeding_frame != nullptr && plant_index != nullptr && geometry_plants != nullptr &&
+        !geometry_plants->spatial_offsets.empty();
+    std::vector<std::int32_t> food_by_row;
+    if (use_dense_geometry) {
+        food_by_row.assign(geometry_plants->size(), -1);
+        for (const auto row : geometry_plants->spatial_rows) {
+            const auto plant = geometry_plants->entity[row];
+            const auto id = static_cast<std::size_t>(entt::to_entity(plant));
+            const auto record = id < food_lookup.size() ? food_lookup[id] : -1;
+            if (record < 0 || feeding_state->feeding_foods[record].entity != plant) {
+                use_dense_geometry = false;
+                break;
+            }
+            food_by_row[row] = record;
+        }
+    }
+    std::vector<FeedingGeometryInput> geometry_inputs;
+    std::vector<FeedingGeometryOutput> geometry_outputs;
+    std::vector<std::int32_t> geometry_by_entity;
+    if (use_dense_geometry) {
+        geometry_by_entity.assign(registry.storage<entt::entity>().size(), -1);
+        geometry_inputs.reserve(view.size_hint());
+        for (const auto entity : view) {
+            if (view.get<DietComponent>(entity).type != DietType::Herbivore) continue;
+            const auto& transform = view.get<TransformComponent>(entity);
+            const auto& intent = view.get<FeedingIntent>(entity);
+            const auto* velocity = registry.try_get<KinematicsComponent>(entity);
+            const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+            const float speed = velocity != nullptr
+                ? static_cast<float>(std::sqrt(std::max(0.0,
+                    velocity->linear_velocity.x * velocity->linear_velocity.x +
+                    velocity->linear_velocity.z * velocity->linear_velocity.z))) : 0.0F;
+            geometry_by_entity[entt::to_entity(entity)] = static_cast<std::int32_t>(geometry_inputs.size());
+            geometry_inputs.push_back(FeedingGeometryInput{
+                .entity = entity,
+                .stable_id = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity)),
+                .position = transform.position,
+                .velocity = velocity != nullptr ? velocity->linear_velocity : Vec3{},
+                .reach = intent.reach, .relative_speed = speed});
+        }
+        geometry_outputs.resize(geometry_inputs.size());
+        const auto gather = [&](std::size_t item) {
+            gather_feeding_geometry(geometry_inputs[item], *geometry_plants,
+                feeding_state->feeding_foods, food_by_row, dt, geometry_outputs[item]);
+        };
+        if (auto* jobs = context.jobs(); jobs != nullptr && geometry_inputs.size() >= 64U) {
+            jobs->parallel_for(geometry_inputs.size(), 64U, gather);
+        } else {
+            for (std::size_t i = 0; i < geometry_inputs.size(); ++i) gather(i);
+        }
+    }
+    const double geometry_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - geometry_begin).count();
+    record_phase("feeding.candidate_contacts", geometry_begin);
     for (auto entity : view) {
         ++actor_count;
         auto& transform = view.get<TransformComponent>(entity);
@@ -811,84 +921,95 @@ void FeedingSystem::tick(SimulationContext& context) {
                 : 0.0F;
 
             plant_candidates.clear();
-            plant_index->for_each_entity_in_radius(
-                registry,
-                transform.position,
-                search_radius,
-                [&](entt::entity plant_entity, double distance_sq) {
-                    ++plant_candidates_seen;
-                    const auto entity_index = static_cast<std::size_t>(entt::to_entity(plant_entity));
-                    const auto record_index = entity_index < food_lookup.size()
-                                                  ? food_lookup[entity_index]
-                                                  : -1;
-                    double plant_radius = 0.0;
-                    double plant_energy = 0.0;
-                    EntityStableId plant_stable_id = static_cast<EntityStableId>(entt::to_integral(plant_entity));
-                    std::uint8_t plant_species_id = 0;
-                    if (feeding_state != nullptr && record_index >= 0) {
-                        const auto& record = feeding_state->feeding_foods[static_cast<std::size_t>(record_index)];
-                        if (!record.alive || record.energy <= 1e-9F) {
+            if (use_dense_geometry) {
+                auto& geometry = geometry_outputs[geometry_by_entity[entt::to_entity(entity)]];
+                plant_candidates_seen += geometry.seen;
+                plant_candidates_in_reach += geometry.candidates.size();
+                plant_candidates.swap(geometry.candidates);
+                // Merge only actors that pass the original serial feeding gates,
+                // in their original actor order. Unused speculative outputs vanish.
+                feeding_frame->feeding_contacts.insert(feeding_frame->feeding_contacts.end(),
+                    geometry.contacts.begin(), geometry.contacts.end());
+            } else {
+                plant_index->for_each_entity_in_radius(
+                    registry,
+                    transform.position,
+                    search_radius,
+                    [&](entt::entity plant_entity, double distance_sq) {
+                        ++plant_candidates_seen;
+                        const auto entity_index = static_cast<std::size_t>(entt::to_entity(plant_entity));
+                        const auto record_index = entity_index < food_lookup.size()
+                                                      ? food_lookup[entity_index]
+                                                      : -1;
+                        double plant_radius = 0.0;
+                        double plant_energy = 0.0;
+                        EntityStableId plant_stable_id = static_cast<EntityStableId>(entt::to_integral(plant_entity));
+                        std::uint8_t plant_species_id = 0;
+                        if (feeding_state != nullptr && record_index >= 0) {
+                            const auto& record = feeding_state->feeding_foods[static_cast<std::size_t>(record_index)];
+                            if (!record.alive || record.energy <= 1e-9F) {
+                                return;
+                            }
+                            plant_radius = record.radius;
+                            plant_energy = record.energy;
+                            plant_stable_id = record.stable_id;
+                            plant_species_id = static_cast<std::uint8_t>(record.species_id);
+                        } else {
+                            const auto* plant = registry.try_get<PlantComponent>(plant_entity);
+                            if (plant == nullptr || !plant->alive || plant->energy <= 1e-9) {
+                                return;
+                            }
+                            const auto* plant_transform = registry.try_get<TransformComponent>(plant_entity);
+                            if (plant_transform == nullptr) {
+                                return;
+                            }
+                            const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
+                            plant_radius = plant->radius;
+                            plant_energy = plant->energy;
+                            plant_species_id = plant->species_id;
+                            plant_stable_id = stable != nullptr ? stable->id : plant_stable_id;
+                        }
+                        const double reach_limit = intent.reach + plant_radius;
+                        if (distance_sq > reach_limit * reach_limit) {
                             return;
                         }
-                        plant_radius = record.radius;
-                        plant_energy = record.energy;
-                        plant_stable_id = record.stable_id;
-                        plant_species_id = static_cast<std::uint8_t>(record.species_id);
-                    } else {
-                        const auto* plant = registry.try_get<PlantComponent>(plant_entity);
-                        if (plant == nullptr || !plant->alive || plant->energy <= 1e-9) {
-                            return;
+                        ++plant_candidates_in_reach;
+                        float contact_alignment = 1.0F;
+                        if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction) {
+                            // This path runs after physics. Keep geometry attached to
+                            // its candidate: another resource's contact is not interchangeable.
+                            const Vec3 plant_position = record_index >= 0 && feeding_state != nullptr
+                                ? feeding_state->feeding_foods[static_cast<std::size_t>(record_index)].position
+                                : registry.get<TransformComponent>(plant_entity).position;
+                            if (kinematics != nullptr && relative_speed > 1e-4F) {
+                                const double dx = plant_position.x - transform.position.x;
+                                const double dz = plant_position.z - transform.position.z;
+                                const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
+                                contact_alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
+                                    (kinematics->linear_velocity.x * dx + kinematics->linear_velocity.z * dz) /
+                                        (relative_speed * distance), -1.0, 1.0)));
+                            }
+                            const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+                            feeding_frame->feeding_contacts.push_back(FeedingContact{
+                                .consumer = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity)),
+                                .resource = plant_stable_id,
+                                .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
+                                .relative_speed = relative_speed,
+                                .contact_duration = static_cast<float>(dt),
+                                .alignment = contact_alignment,
+                            });
                         }
-                        const auto* plant_transform = registry.try_get<TransformComponent>(plant_entity);
-                        if (plant_transform == nullptr) {
-                            return;
-                        }
-                        const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
-                        plant_radius = plant->radius;
-                        plant_energy = plant->energy;
-                        plant_species_id = plant->species_id;
-                        plant_stable_id = stable != nullptr ? stable->id : plant_stable_id;
-                    }
-                    const double reach_limit = intent.reach + plant_radius;
-                    if (distance_sq > reach_limit * reach_limit) {
-                        return;
-                    }
-                    ++plant_candidates_in_reach;
-                    float contact_alignment = 1.0F;
-                    if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction) {
-                        // This path runs after physics. Keep geometry attached to
-                        // its candidate: another resource's contact is not interchangeable.
-                        const Vec3 plant_position = record_index >= 0 && feeding_state != nullptr
-                            ? feeding_state->feeding_foods[static_cast<std::size_t>(record_index)].position
-                            : registry.get<TransformComponent>(plant_entity).position;
-                        if (kinematics != nullptr && relative_speed > 1e-4F) {
-                            const double dx = plant_position.x - transform.position.x;
-                            const double dz = plant_position.z - transform.position.z;
-                            const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
-                            contact_alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
-                                (kinematics->linear_velocity.x * dx + kinematics->linear_velocity.z * dz) /
-                                    (relative_speed * distance), -1.0, 1.0)));
-                        }
-                        const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
-                        feeding_frame->feeding_contacts.push_back(FeedingContact{
-                            .consumer = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity)),
-                            .resource = plant_stable_id,
-                            .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
-                            .relative_speed = relative_speed,
-                            .contact_duration = static_cast<float>(dt),
-                            .alignment = contact_alignment,
+                        plant_candidates.push_back(PlantFeedCandidate{
+                            .plant = plant_entity,
+                            .stable_id = plant_stable_id,
+                            .species_id = plant_species_id,
+                            .distance_sq = distance_sq,
+                            .energy = plant_energy,
+                            .food_record_index = record_index,
+                            .contact_alignment = contact_alignment,
                         });
-                    }
-                    plant_candidates.push_back(PlantFeedCandidate{
-                        .plant = plant_entity,
-                        .stable_id = plant_stable_id,
-                        .species_id = plant_species_id,
-                        .distance_sq = distance_sq,
-                        .energy = plant_energy,
-                        .food_record_index = record_index,
-                        .contact_alignment = contact_alignment,
                     });
-                });
+            }
             sort_candidates_deterministic(plant_candidates);
             if (tuning_.mode == FeedingMode::ProbabilisticInteraction && plant_candidates.size() > 64U) {
                 plant_candidates.resize(64U);
@@ -1307,7 +1428,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     }
 
     record_phase("feeding.actor_scan", actor_scan_begin,
-                 carnivore_pursuit_ms + telemetry_emit_ms);
+                 carnivore_pursuit_ms + telemetry_emit_ms + geometry_ms);
     if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction &&
         !probabilistic_batches.empty()) {
         const auto proposal_begin = std::chrono::steady_clock::now();

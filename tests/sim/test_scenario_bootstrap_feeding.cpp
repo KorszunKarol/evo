@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <tuple>
+#include "evolution/sim/job_system.h"
 
 #include <gtest/gtest.h>
 
@@ -196,4 +198,60 @@ TEST(ScenarioBootstrapFeeding, InitialBrainKindFilterCanSeedEvoRnnOnlyPopulation
     }
 
     EXPECT_EQ(creature_count, scenario.initial_population);
+}
+
+TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndActorOrder) {
+    std::vector<std::tuple<EntityStableId, EntityStableId, float, float>> reference;
+    for (const std::uint32_t workers : {0U, 4U}) {
+        SimulationApp app;
+        auto& registry = app.registry();
+        auto& world = app.world();
+        world.initialize_spatial_indexes(2.0, 8, 8, 2.0);
+        for (std::uint32_t i = 0; i < 128; ++i) {
+            const auto entity = registry.create();
+            registry.emplace<EntityStableIdComponent>(entity, EntityStableIdComponent{i + 1});
+            registry.emplace<TransformComponent>(entity, TransformComponent{Vec3{4.0, 0.0, 4.0}});
+            registry.emplace<MetabolismComponent>(entity, MetabolismComponent{.energy = 20.0, .max_energy = 100.0});
+            registry.emplace<DietComponent>(entity, DietComponent{DietType::Herbivore});
+            registry.emplace<FeedingIntent>(entity, FeedingIntent{.request_eat = i != 127, .reach = 2.0, .rate = 1.0});
+            registry.emplace<KinematicsComponent>(entity).linear_velocity = Vec3{1.0, 0.0, 0.0};
+        }
+        for (std::uint32_t i = 0; i < 2; ++i) {
+            const auto entity = registry.create();
+            registry.emplace<EntityStableIdComponent>(entity, EntityStableIdComponent{1000 + i});
+            registry.emplace<TransformComponent>(entity, TransformComponent{Vec3{3.0 + 2.0 * i, 0.0, 4.0}});
+            auto& plant = registry.emplace<PlantComponent>(entity);
+            plant.energy = plant.max_energy = 1000.0;
+            plant.radius = 0.5;
+            plant.alive = true;
+        }
+        DerivedStateRefreshSystem refresh;
+        SimulationContext publication(registry, 1.0 / 60.0, 0.0, 0,
+            FramePhase::RefreshDerivedState, nullptr, &world, &app.ai_state());
+        refresh.tick(publication);
+        JobSystem jobs(JobSystemConfig{.worker_count = workers, .serial_mode = workers == 0});
+        FeedingSystem::Tuning tuning;
+        tuning.enable_debug = false;
+        tuning.mode = FeedingMode::ProbabilisticInteraction;
+        FeedingSystem feeding(tuning);
+        SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+            FramePhase::Physics, nullptr, &world, &app.ai_state(), &jobs);
+        feeding.tick(context);
+        const auto& contacts = app.ai_state().feeding_contacts;
+        ASSERT_EQ(contacts.size(), 254U);
+        EXPECT_EQ(contacts.front().consumer, 127U);
+        EXPECT_EQ(contacts.back().consumer, 1U);
+        std::vector<std::tuple<EntityStableId, EntityStableId, float, float>> actual;
+        for (const auto& contact : contacts) {
+            EXPECT_NE(contact.consumer, 128U);
+            EXPECT_EQ(contact.alignment, contact.resource == 1000 ? 0.0F : 1.0F);
+            EXPECT_EQ(contact.distance, 1.0F);
+            actual.emplace_back(contact.consumer, contact.resource, contact.distance, contact.alignment);
+        }
+        if (workers == 0) reference = actual;
+        else {
+            EXPECT_EQ(actual, reference);
+            EXPECT_GT(jobs.stats().parallel_for_items, 0U);
+        }
+    }
 }
