@@ -215,6 +215,7 @@ TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndA
             registry.emplace<DietComponent>(entity, DietComponent{DietType::Herbivore});
             registry.emplace<FeedingIntent>(entity, FeedingIntent{.request_eat = i != 127, .reach = 2.0, .rate = 1.0});
             registry.emplace<KinematicsComponent>(entity).linear_velocity = Vec3{1.0, 0.0, 0.0};
+            registry.emplace<ForagingState>(entity).target = 1001;
         }
         for (std::uint32_t i = 0; i < 2; ++i) {
             const auto entity = registry.create();
@@ -237,6 +238,11 @@ TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndA
         SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
             FramePhase::Physics, nullptr, &world, &app.ai_state(), &jobs);
         feeding.tick(context);
+        for (const auto& proposal : app.ai_state().feeding_proposals) {
+            if (proposal.attempt_sequence == 0) {
+                EXPECT_EQ(proposal.resource, 1001U);
+            }
+        }
         const auto& contacts = app.ai_state().feeding_contacts;
         ASSERT_EQ(contacts.size(), 254U);
         EXPECT_EQ(contacts.front().consumer, 127U);
@@ -251,7 +257,7 @@ TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndA
         if (workers == 0) reference = actual;
         else {
             EXPECT_EQ(actual, reference);
-            EXPECT_GT(jobs.stats().parallel_for_items, 0U);
+            EXPECT_GT(jobs.stats().queue_depth_max, 0U);
         }
         // Reuse the same system with changed inputs: retained output capacity
         // must not retain contacts or alignments from the preceding tick.
@@ -307,6 +313,25 @@ TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndA
         for (const auto& contact : app.ai_state().feeding_contacts) {
             EXPECT_EQ(contact.resource, 2000U);
             EXPECT_EQ(contact.distance, 2.0F);
+        }
+        // Empty and then smaller eligible sets must not merge old worker slots.
+        for (const auto entity : registry.view<FeedingIntent>()) {
+            registry.get<FeedingIntent>(entity).request_eat = false;
+        }
+        refresh.tick(publication);
+        feeding.tick(context);
+        EXPECT_TRUE(app.ai_state().feeding_contacts.empty());
+        EXPECT_TRUE(app.ai_state().feeding_proposals.empty());
+        for (const auto entity : registry.view<FeedingIntent>()) {
+            registry.get<FeedingIntent>(entity).request_eat =
+                registry.get<EntityStableIdComponent>(entity).id <= 10;
+        }
+        refresh.tick(publication);
+        feeding.tick(context);
+        ASSERT_EQ(app.ai_state().feeding_contacts.size(), 10U);
+        for (const auto& contact : app.ai_state().feeding_contacts) {
+            EXPECT_LE(contact.consumer, 10U);
+            EXPECT_EQ(contact.resource, 2000U);
         }
     }
 }
