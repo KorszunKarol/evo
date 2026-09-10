@@ -86,7 +86,16 @@ def measure(binary, label, workers, repeat, args, root, *, checkpoint_path=None,
                     runtime["serial_jobs"] != (workers == 0) or
                     frozen != (not getattr(args, "evolution_enabled", False))):
                 raise RuntimeError(f"{run_id}: resolved worker/evolution configuration differs from request")
-            result.update(runtime_config=runtime, freeze_evolution=frozen)
+            scenario = resolved["scenario"]
+            population = scenario["population"]["initial_population"]
+            patch_memory = scenario["brain_and_movement"]["enable_personal_patch_memory"]
+            expected_patch_memory = env["EVOL_PATCH_MEMORY"].lower() not in ("0", "false", "no", "off")
+            if (population != args.population or patch_memory != expected_patch_memory or
+                    abs(runtime["fixed_dt"] - 1 / 60) > 1e-12):
+                raise RuntimeError(f"{run_id}: resolved population/patch-memory/fixed-dt differs from request")
+            result.update(runtime_config=runtime, freeze_evolution=frozen,
+                          initial_population=population, patch_memory=patch_memory,
+                          preset=resolved["scenario_name"])
             ticks = list(db.execute("SELECT * FROM ticks ORDER BY tick"))
             if len(ticks) != args.steps:
                 raise RuntimeError(f"{run_id}: expected {args.steps} tick rows, got {len(ticks)}")
