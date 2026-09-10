@@ -393,6 +393,10 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
                                            "brain", 0.125, &brain_job_delta);
   context.telemetry().record_subphase_timing(evolution::sim::FramePhase::Physics,
                                              "feeding.telemetry_emit", 0.025);
+  context.telemetry().kernel_timings.push_back(evolution::sim::KernelTimingSample{
+      .kernel_name = "feeding.interaction", .worker_count = 4, .chunks = 8,
+      .items = 64, .wall_ms = 2.0, .worker_busy_ms = 5.0, .caller_busy_ms = 1.0,
+      .min_chunk_ms = 0.5, .max_chunk_ms = 1.0, .total_chunk_ms = 6.0});
   telemetry.tick(context);
   // The queued writer must own the old timing vectors after the frame resets.
   context.telemetry().clear();
@@ -401,6 +405,13 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
 
   const SqliteDb db(temp_dir / "tick_run" / "telemetry.sqlite");
   EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM ticks;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM kernel_metrics;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT chunks FROM kernel_metrics;"), 8);
+  EXPECT_EQ(db.scalar_int("SELECT items FROM kernel_metrics;"), 64);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT worker_busy_ms FROM kernel_metrics;"), 5.0);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT caller_busy_ms FROM kernel_metrics;"), 1.0);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT max_chunk_ms FROM kernel_metrics;"), 1.0);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT total_chunk_ms FROM kernel_metrics;"), 6.0);
   EXPECT_DOUBLE_EQ(db.scalar_real(
       "SELECT duration_ms FROM system_timings WHERE system_name='feeding.telemetry_emit';"),
       0.025);

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+#include <thread>
 
 #include <spdlog/spdlog.h>
 
@@ -330,6 +331,8 @@ struct ForagingTargetUpdate {
 };
 
 struct ProbabilisticWorkerBuffer {
+    double chunk_ms{0.0};
+    bool ran_on_caller{false};
     std::vector<FeedingProposal> proposals{};
     std::vector<HerbivoreFeedingClaim> claims{};
     std::vector<ForagingTargetUpdate> target_updates{};
@@ -1520,7 +1523,11 @@ void FeedingSystem::tick(SimulationContext& context) {
             worker_buffers[i].target_updates.clear();
         }
         const std::uint64_t simulation_tick = context.tick_count();
+        const bool capture_kernel = context.ai_state() != nullptr;
+        const auto caller_thread = std::this_thread::get_id();
         const auto generate_buffer = [&](std::size_t buffer_index) {
+            const auto chunk_begin = capture_kernel ? std::chrono::steady_clock::now()
+                                                    : std::chrono::steady_clock::time_point{};
             const std::size_t begin = buffer_index * kProposalBatchGrain;
             const std::size_t end = std::min(begin + kProposalBatchGrain,
                                              probabilistic_batches.size());
@@ -1560,7 +1567,14 @@ void FeedingSystem::tick(SimulationContext& context) {
                         buffer.target_updates);
                 }
             }
+            if (capture_kernel) {
+                buffer.chunk_ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - chunk_begin).count();
+                buffer.ran_on_caller = std::this_thread::get_id() == caller_thread;
+            }
         };
+        record_phase("feeding.proposal_prepare", proposal_begin);
+        const auto dispatch_begin = std::chrono::steady_clock::now();
         if (auto* jobs = context.jobs(); jobs != nullptr && worker_buffer_count > 1U) {
             jobs->parallel_for_chunks(worker_buffer_count, generate_buffer);
         } else {
@@ -1568,6 +1582,28 @@ void FeedingSystem::tick(SimulationContext& context) {
                  ++buffer_index) {
                 generate_buffer(buffer_index);
             }
+        }
+        const auto dispatch_end = std::chrono::steady_clock::now();
+        if (capture_kernel) {
+            KernelTimingSample sample{
+                .kernel_name = use_dense_geometry ? "feeding.interaction" : "feeding.proposals",
+                .worker_count = context.jobs() != nullptr && worker_buffer_count > 1U
+                                    ? context.jobs()->worker_count() : 0U,
+                .chunks = worker_buffer_count,
+                .items = probabilistic_batches.size(),
+                .wall_ms = std::chrono::duration<double, std::milli>(dispatch_end - dispatch_begin).count(),
+                .min_chunk_ms = std::numeric_limits<double>::max(),
+            };
+            for (std::size_t i = 0; i < worker_buffer_count; ++i) {
+                const auto& buffer = worker_buffers[i];
+                (buffer.ran_on_caller ? sample.caller_busy_ms : sample.worker_busy_ms) += buffer.chunk_ms;
+                sample.min_chunk_ms = std::min(sample.min_chunk_ms, buffer.chunk_ms);
+                sample.max_chunk_ms = std::max(sample.max_chunk_ms, buffer.chunk_ms);
+                sample.total_chunk_ms += buffer.chunk_ms;
+            }
+            context.telemetry().record_subphase_timing(FramePhase::Physics,
+                "feeding.interaction_dispatch", sample.wall_ms);
+            context.telemetry().kernel_timings.push_back(std::move(sample));
         }
         // Merge in fixed chunk order. Worker scheduling cannot affect proposal
         // ordering, RNG sequence, resource grouping, or downstream commits.
@@ -1599,8 +1635,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 }
             }
         }
-        record_phase(use_dense_geometry ? "feeding.interaction_kernel" : "feeding.proposal_generation",
-                     proposal_begin);
+        record_phase("feeding.interaction_merge", dispatch_end);
     }
 
     const auto resolution_begin = std::chrono::steady_clock::now();

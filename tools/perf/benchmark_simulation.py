@@ -28,6 +28,25 @@ def percentile(values, fraction):
     return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)]
 
 
+def read_kernel_metrics(db, warmup, steps):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kernel_metrics'").fetchone():
+        return {}
+    result = {}
+    for row in db.execute(
+        "SELECT kernel_name, COUNT(*), AVG(wall_ms), AVG(chunks), AVG(items), "
+        "1.0*SUM(worker_busy_ms)/NULLIF(SUM(worker_count*wall_ms),0), "
+        "AVG(caller_busy_ms), AVG(worker_busy_ms), "
+        "AVG(1.0*max_chunk_ms*chunks/NULLIF(total_chunk_ms,0)), "
+        "MAX(1.0*max_chunk_ms*chunks/NULLIF(total_chunk_ms,0)) "
+        "FROM kernel_metrics WHERE tick>=? AND tick<? GROUP BY kernel_name",
+        (warmup, steps)):
+        result[row[0]] = dict(zip(
+            ("samples", "wall_mean_ms", "chunks_mean", "items_mean",
+             "worker_utilization", "caller_busy_mean_ms", "worker_busy_mean_ms",
+             "chunk_imbalance_mean", "chunk_imbalance_max"), row[1:]))
+    return result
+
+
 def completed_frame_times(db, tick_ids, warmup):
     table = db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='frame_timings'"
@@ -117,6 +136,7 @@ def measure(binary, label, workers, repeat, args, root, *, checkpoint_path=None,
                 "SELECT system_name, AVG(duration_ms) FROM system_timings "
                 "WHERE tick >= ? AND tick < ? GROUP BY system_name",
                 (args.warmup, args.steps)))
+            result["kernel_metrics"] = read_kernel_metrics(db, args.warmup, args.steps)
             metric_cols = ("telemetry_queue_depth_max", "telemetry_enqueued",
                            "telemetry_completed", "telemetry_dropped",
                            "telemetry_enqueue_wait_ms", "telemetry_writer_busy_ms",

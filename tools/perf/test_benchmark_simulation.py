@@ -2,7 +2,7 @@
 import sqlite3
 import unittest
 
-from benchmark_simulation import completed_frame_times, percentile
+from benchmark_simulation import completed_frame_times, percentile, read_kernel_metrics
 
 
 class CompletedFrameTimingTests(unittest.TestCase):
@@ -42,6 +42,30 @@ class CompletedFrameTimingTests(unittest.TestCase):
                 self.db.execute("INSERT INTO frame_timings VALUES (0, ?)", (duration,))
                 with self.assertRaisesRegex(RuntimeError, "finite and non-negative"):
                     completed_frame_times(self.db, [0], 0)
+
+
+class KernelTimingTests(unittest.TestCase):
+    def test_utilization_weights_available_worker_time_and_excludes_warmup(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE kernel_metrics(tick, kernel_name, worker_count, chunks, "
+                       "items, wall_ms, worker_busy_ms, caller_busy_ms, min_chunk_ms, max_chunk_ms, total_chunk_ms)")
+            db.executemany("INSERT INTO kernel_metrics VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
+                (0, "feeding.interaction", 4, 8, 64, 99, 99, 99, 1, 99, 99),
+                (100, "feeding.interaction", 4, 8, 64, 2, 5, 1, .5, 1, 6),
+                (101, "feeding.interaction", 4, 8, 64, 1, 3, .5, .1, .7, 3.5),
+                (100, "serial", 0, 1, 8, 1, 0, .8, .8, .8, .8),
+            ])
+            metrics = read_kernel_metrics(db, 100, 102)
+            feeding = metrics["feeding.interaction"]
+            self.assertEqual(feeding["samples"], 2)
+            self.assertAlmostEqual(feeding["worker_utilization"], 2 / 3)
+            self.assertAlmostEqual(feeding["caller_busy_mean_ms"], .75)
+            self.assertAlmostEqual(feeding["chunk_imbalance_max"], 1.6)
+            self.assertIsNone(metrics["serial"]["worker_utilization"])
+
+    def test_old_binary_has_no_kernel_claim(self):
+        with sqlite3.connect(":memory:") as db:
+            self.assertEqual(read_kernel_metrics(db, 100, 150), {})
 
 
 if __name__ == "__main__":

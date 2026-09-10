@@ -160,6 +160,20 @@ CREATE TABLE IF NOT EXISTS system_job_metrics (
     queue_depth_max INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS kernel_metrics (
+    tick INTEGER NOT NULL,
+    kernel_name TEXT NOT NULL,
+    worker_count INTEGER NOT NULL,
+    chunks INTEGER NOT NULL,
+    items INTEGER NOT NULL,
+    wall_ms REAL NOT NULL,
+    worker_busy_ms REAL NOT NULL,
+    caller_busy_ms REAL NOT NULL,
+    min_chunk_ms REAL NOT NULL,
+    max_chunk_ms REAL NOT NULL,
+    total_chunk_ms REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runtime_metrics (
     tick INTEGER PRIMARY KEY,
     worker_count INTEGER NOT NULL,
@@ -672,6 +686,7 @@ struct TelemetrySystem::Impl {
   Statement insert_energy_accounting;
   Statement insert_system_timing;
   Statement insert_system_job_metric;
+  Statement insert_kernel_metric;
   Statement insert_runtime_metrics;
   Statement insert_event;
   Statement insert_snapshot;
@@ -901,6 +916,7 @@ struct TelemetrySystem::Impl {
                        "INSERT OR REPLACE INTO runs(run_id, schema_version, "
                        "telemetry_profile, output_dir, scenario_json) "
                        "VALUES (?, ?, ?, ?, ?);");
+    insert_kernel_metric.prepare(db, "INSERT INTO kernel_metrics VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_frame_timing.prepare(db, "INSERT INTO frame_timings(tick, duration_ms) VALUES (?, ?);");
     insert_tick.prepare(
         db, "INSERT OR REPLACE INTO ticks(tick, sim_time, fixed_dt, wall_ms, "
@@ -2632,6 +2648,22 @@ void TelemetrySystem::RecordSystemTimings(SimulationContext &context) {
         impl.insert_system_job_metric.step("insert system job metric");
         ++impl.buffered_writes;
       }
+    }
+    for (const auto& kernel : telemetry.kernel_timings) {
+      auto* stmt = impl.insert_kernel_metric.get();
+      sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
+      BindText(stmt, 2, kernel.kernel_name);
+      sqlite3_bind_int64(stmt, 3, kernel.worker_count);
+      sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(kernel.chunks));
+      sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(kernel.items));
+      BindReal(stmt, 6, kernel.wall_ms);
+      BindReal(stmt, 7, kernel.worker_busy_ms);
+      BindReal(stmt, 8, kernel.caller_busy_ms);
+      BindReal(stmt, 9, kernel.min_chunk_ms);
+      BindReal(stmt, 10, kernel.max_chunk_ms);
+      BindReal(stmt, 11, kernel.total_chunk_ms);
+      impl.insert_kernel_metric.step("insert kernel metric");
+      ++impl.buffered_writes;
     }
     for (const auto &timing : telemetry.subphase_timings) {
       auto *stmt = impl.insert_system_timing.get();

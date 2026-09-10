@@ -19,7 +19,7 @@ namespace evolution::sim {
 
 using SpeciesId = std::uint32_t;
 
-constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 21;
+constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 22;
 
 enum class TelemetryProfile : std::uint8_t {
   Off,

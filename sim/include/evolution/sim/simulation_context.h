@@ -42,13 +42,29 @@ struct SystemTimingSample {
   JobSystemStats job_delta{};
 };
 
+// Completed chunk measurements, reduced serially after the kernel barrier.
+struct KernelTimingSample {
+  std::string kernel_name{};
+  std::uint32_t worker_count{0};
+  std::uint64_t chunks{0};
+  std::uint64_t items{0};
+  double wall_ms{0.0};
+  double worker_busy_ms{0.0};
+  double caller_busy_ms{0.0};
+  double min_chunk_ms{0.0};
+  double max_chunk_ms{0.0};
+  double total_chunk_ms{0.0};
+};
+
 struct FrameTelemetry {
   std::vector<SystemTimingSample> system_timings{};
+  std::vector<KernelTimingSample> kernel_timings{};
   std::uint64_t systems_due{0};
   std::uint64_t systems_skipped{0};
 
   void clear() {
     system_timings.clear();
+    kernel_timings.clear();
     systems_due = 0;
     systems_skipped = 0;
   }
