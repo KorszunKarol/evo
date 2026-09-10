@@ -578,10 +578,28 @@ struct VisionWorkResult {
           if (other_state.energy <= 0.0) {
             return;
           }
+          const bool can_signal_mate = other_state.mate_signal_ready &&
+              other_state.readiness_tick < tick_count &&
+              tick_count - other_state.readiness_tick == 1U;
+          // Competition above uses squared distance only. A distant creature
+          // without a current mate signal contributes no bearing or ray hit.
+          if (distance_sq > max_range_sq && !can_signal_mate) {
+            return;
+          }
           const VisionHitType hit_type = other_state.carnivore
               ? VisionHitType::Carnivore : VisionHitType::Herbivore;
-          const Vec3 to_target = other_position - transform.position;
           const double distance = std::sqrt(std::max(0.0, distance_sq));
+          double mate_distance_norm = 1.0;
+          bool improves_mate = false;
+          if (can_signal_mate && distance <= mate_signal_range) {
+            mate_distance_norm = clamp01(distance / mate_signal_range);
+            improves_mate = nearest_ready_mate == entt::null ||
+                mate_distance_norm < snap.nearest_ready_mate_dist_norm ||
+                (mate_distance_norm == snap.nearest_ready_mate_dist_norm &&
+                 entt::to_integral(other) < entt::to_integral(nearest_ready_mate));
+          }
+          if (distance_sq > max_range_sq && !improves_mate) return;
+          const Vec3 to_target = other_position - transform.position;
           double dir_x = heading.forward.x;
           double dir_z = heading.forward.z;
           double heading_dot = 1.0;
@@ -591,27 +609,21 @@ struct VisionWorkResult {
             dir_z = to_target.z * inv_distance;
             heading_dot = heading.forward.x * dir_x + heading.forward.z * dir_z;
           }
+          const bool visible_direction =
+              !(hit_coverage_angle < kPi && heading_dot < hit_coverage_cos);
+          if (!improves_mate && !visible_direction) return;
           const double relative_angle =
               relative_angle_from_unit_direction(heading.forward, dir_x, dir_z);
-          if (other_state.mate_signal_ready &&
-              other_state.readiness_tick < tick_count &&
-              tick_count - other_state.readiness_tick == 1U &&
-              distance <= mate_signal_range) {
-            const double distance_norm = clamp01(distance / mate_signal_range);
-            if (nearest_ready_mate == entt::null ||
-                distance_norm < snap.nearest_ready_mate_dist_norm ||
-                (distance_norm == snap.nearest_ready_mate_dist_norm &&
-                 entt::to_integral(other) < entt::to_integral(nearest_ready_mate))) {
-              nearest_ready_mate = other;
-              snap.nearest_ready_mate_dist_norm = distance_norm;
-              snap.nearest_ready_mate_bearing_rel =
-                  std::clamp(relative_angle / kPi, -1.0, 1.0);
-            }
+          if (improves_mate) {
+            nearest_ready_mate = other;
+            snap.nearest_ready_mate_dist_norm = mate_distance_norm;
+            snap.nearest_ready_mate_bearing_rel =
+                std::clamp(relative_angle / kPi, -1.0, 1.0);
           }
           if (distance_sq > max_range_sq) {
             return;
           }
-          if (hit_coverage_angle < kPi && heading_dot < hit_coverage_cos) {
+          if (!visible_direction) {
             return;
           }
           const double energy_fraction =

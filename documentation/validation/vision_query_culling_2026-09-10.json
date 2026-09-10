@@ -1,0 +1,692 @@
+{
+  "scope": "Dense creature reads plus ordered CSR Z bounds and bearing rejection. Remaining observer/plant ECS reads, other Slice B consumers and sanitizer revalidation are outstanding.",
+  "tests_passed": 21,
+  "source_commit": "4f53018346e7e6477b971893d5eb5e1d25afa0af",
+  "source_dirty": true,
+  "timing_probe": {
+    "manifest": {
+      "binary_sha256": {
+        "baseline": "35e5da9b3de05e6ffe183b018c95e511675f3040dd7ca88c20b1d5966ec81101",
+        "candidate": "bb78c40346fb75aed9c74ab142595f2329ffc4baa537cf982ef9a5aba71c8bda"
+      },
+      "config": {
+        "steps": 150,
+        "warmup": 100,
+        "population": 1000,
+        "profile": "off",
+        "timeout": 300,
+        "evolution_enabled": false
+      },
+      "preset": "default",
+      "workers": 4,
+      "patch_memory": true,
+      "repeats": 3
+    },
+    "results": [
+      {
+        "run_id": "baseline_w4_r0",
+        "label": "baseline",
+        "workers": 4,
+        "wall_s": 4.43,
+        "cpu_s": 6.88,
+        "peak_rss_kib": 220636,
+        "runtime_config": {
+          "deterministic_parallel": true,
+          "fixed_dt": 0.016666666666666666,
+          "serial_jobs": false,
+          "worker_count": 4
+        },
+        "freeze_evolution": true,
+        "tick_mean_ms": 24.529855,
+        "tick_p50_ms": 24.630749999999995,
+        "tick_p95_ms": 26.077219000000007,
+        "tick_p99_ms": 26.55603600000001,
+        "system_mean_ms": {
+          "adaptive_control": 0.0005284399999999999,
+          "brain_inference": 2.65794438,
+          "derived_state_refresh": 1.3821998900000008,
+          "digestion": 0.11432738000000002,
+          "energy_accounting_begin": 0.020895399999999995,
+          "energy_accounting_finalize": 0.11345674000000006,
+          "evolution_pressure": 0.2324754,
+          "feeding": 1.54417702,
+          "feeding.actor_scan": 0.5643650800000001,
+          "feeding.carnivore_pursuit": 0.058577899999999995,
+          "feeding.claims_resolution_and_commit": 0.5308239800000002,
+          "feeding.proposal_generation": 0.20389391999999995,
+          "feeding.resolution_and_ledger": 0.13239235999999996,
+          "feeding.telemetry_emit": 0.030321279999999964,
+          "fitness_update": 0.00559088,
+          "lifecycle_update": 0.6611424799999999,
+          "metabolism": 0.0140679,
+          "motor": 1.3250205400000001,
+          "patch_impact_resolve": 0.07799262,
+          "patch_resources": 0.5311640199999998,
+          "physics": 4.590718879999999,
+          "plant_cleanup": 0.00477646,
+          "plant_growth": 1.7311171799999996,
+          "plant_seeding": 0.23516778,
+          "population": 0.01279408,
+          "reproduction": 1.20434736,
+          "soil": 0.08168559999999997,
+          "soil_water": 0.8158783599999999,
+          "species_index": 0.0006284799999999998,
+          "stats": 0.008435719999999999,
+          "telemetry": 0.2736268399999999,
+          "vision": 5.781122119999999
+        },
+        "telemetry_metrics": {
+          "telemetry_queue_depth_max": 0,
+          "telemetry_enqueued": 0,
+          "telemetry_completed": 0,
+          "telemetry_dropped": 0,
+          "telemetry_enqueue_wait_ms": 0.0,
+          "telemetry_writer_busy_ms": 0.0,
+          "telemetry_sampled_out": 0
+        },
+        "sampled_state_sha256": "ac3e74f8dffdcc7f2bca023dfae94f1b1078f316d04cb42431ad7517cad29ab1"
+      },
+      {
+        "run_id": "candidate_w4_r0",
+        "label": "candidate",
+        "workers": 4,
+        "wall_s": 4.12,
+        "cpu_s": 5.3,
+        "peak_rss_kib": 221136,
+        "runtime_config": {
+          "deterministic_parallel": true,
+          "fixed_dt": 0.016666666666666666,
+          "serial_jobs": false,
+          "worker_count": 4
+        },
+        "freeze_evolution": true,
+        "tick_mean_ms": 22.545734,
+        "tick_p50_ms": 22.680637999999995,
+        "tick_p95_ms": 24.687689000000002,
+        "tick_p99_ms": 25.270508000000007,
+        "system_mean_ms": {
+          "adaptive_control": 0.0006245,
+          "brain_inference": 2.66065028,
+          "derived_state_refresh": 1.40907727,
+          "digestion": 0.11372141999999996,
+          "energy_accounting_begin": 0.01974355999999999,
+          "energy_accounting_finalize": 0.11325030000000001,
+          "evolution_pressure": 0.24259776000000002,
+          "feeding": 1.58723306,
+          "feeding.actor_scan": 0.59936524,
+          "feeding.carnivore_pursuit": 0.06090724000000001,
+          "feeding.claims_resolution_and_commit": 0.5441940600000001,
+          "feeding.proposal_generation": 0.18646598,
+          "feeding.resolution_and_ledger": 0.13773596000000005,
+          "feeding.telemetry_emit": 0.03480789999999998,
+          "fitness_update": 0.0053007,
+          "lifecycle_update": 0.6929882,
+          "metabolism": 0.013311299999999996,
+          "motor": 1.3915077399999998,
+          "patch_impact_resolve": 0.07500741999999999,
+          "patch_resources": 0.5265840599999999,
+          "physics": 4.69549472,
+          "plant_cleanup": 0.0052585800000000005,
+          "plant_growth": 1.7091626200000005,
+          "plant_seeding": 0.23640517999999996,
+          "population": 0.013096680000000001,
+          "reproduction": 1.2359293399999998,
+          "soil": 0.08350234000000001,
+          "soil_water": 0.8054228599999999,
+          "species_index": 0.0006939600000000001,
+          "stats": 0.008098399999999999,
+          "telemetry": 0.2726192600000001,
+          "vision": 3.491994479999999
+        },
+        "telemetry_metrics": {
+          "telemetry_queue_depth_max": 0,
+          "telemetry_enqueued": 0,
+          "telemetry_completed": 0,
+          "telemetry_dropped": 0,
+          "telemetry_enqueue_wait_ms": 0.0,
+          "telemetry_writer_busy_ms": 0.0,
+          "telemetry_sampled_out": 0
+        },
+        "sampled_state_sha256": "ac3e74f8dffdcc7f2bca023dfae94f1b1078f316d04cb42431ad7517cad29ab1"
+      },
+      {
+        "run_id": "candidate_w4_r1",
+        "label": "candidate",
+        "workers": 4,
+        "wall_s": 4.14,
+        "cpu_s": 5.33,
+        "peak_rss_kib": 221208,
+        "runtime_config": {
+          "deterministic_parallel": true,
+          "fixed_dt": 0.016666666666666666,
+          "serial_jobs": false,
+          "worker_count": 4
+        },
+        "freeze_evolution": true,
+        "tick_mean_ms": 22.41494822,
+        "tick_p50_ms": 22.291234,
+        "tick_p95_ms": 24.09325000000001,
+        "tick_p99_ms": 24.630219999999994,
+        "system_mean_ms": {
+          "adaptive_control": 0.0006142,
+          "brain_inference": 2.6773949399999997,
+          "derived_state_refresh": 1.4288287099999994,
+          "digestion": 0.11491465999999997,
+          "energy_accounting_begin": 0.02028404,
+          "energy_accounting_finalize": 0.1147901,
+          "evolution_pressure": 0.23399734000000003,
+          "feeding": 1.5764865799999999,
+          "feeding.actor_scan": 0.5917358000000003,
+          "feeding.carnivore_pursuit": 0.05828054000000002,
+          "feeding.claims_resolution_and_commit": 0.5485383599999999,
+          "feeding.proposal_generation": 0.18267656,
+          "feeding.resolution_and_ledger": 0.13711953999999998,
+          "feeding.telemetry_emit": 0.032855399999999965,
+          "fitness_update": 0.005534280000000002,
+          "lifecycle_update": 0.6461439400000002,
+          "metabolism": 0.013092139999999999,
+          "motor": 1.34138588,
+          "patch_impact_resolve": 0.07568088,
+          "patch_resources": 0.5334550000000001,
+          "physics": 4.6014905599999985,
+          "plant_cleanup": 0.00484236,
+          "plant_growth": 1.75239434,
+          "plant_seeding": 0.23633096000000006,
+          "population": 0.01294648,
+          "reproduction": 1.2052644199999998,
+          "soil": 0.08142104,
+          "soil_water": 0.8032778800000001,
+          "species_index": 0.00076214,
+          "stats": 0.007977040000000001,
+          "telemetry": 0.27358108000000003,
+          "vision": 3.4968096000000006
+        },
+        "telemetry_metrics": {
+          "telemetry_queue_depth_max": 0,
+          "telemetry_enqueued": 0,
+          "telemetry_completed": 0,
+          "telemetry_dropped": 0,
+          "telemetry_enqueue_wait_ms": 0.0,
+          "telemetry_writer_busy_ms": 0.0,
+          "telemetry_sampled_out": 0
+        },
+        "sampled_state_sha256": "ac3e74f8dffdcc7f2bca023dfae94f1b1078f316d04cb42431ad7517cad29ab1"
+      },
+      {
+        "run_id": "baseline_w4_r1",
+        "label": "baseline",
+        "workers": 4,
+        "wall_s": 4.5,
+        "cpu_s": 6.949999999999999,
+        "peak_rss_kib": 220116,
+        "runtime_config": {
+          "deterministic_parallel": true,
+          "fixed_dt": 0.016666666666666666,
+          "serial_jobs": false,
+          "worker_count": 4
+        },
+        "freeze_evolution": true,
+        "tick_mean_ms": 25.26671148,
+        "tick_p50_ms": 25.029147,
+        "tick_p95_ms": 27.618214000000002,
+        "tick_p99_ms": 28.453780999999996,
+        "system_mean_ms": {
+          "adaptive_control": 0.00053556,
+          "brain_inference": 2.7444005799999998,
+          "derived_state_refresh": 1.4342390699999996,
+          "digestion": 0.11632906000000004,
+          "energy_accounting_begin": 0.020184279999999995,
+          "energy_accounting_finalize": 0.12452798000000001,
+          "evolution_pressure": 0.24232963999999999,
+          "feeding": 1.5834791400000001,
+          "feeding.actor_scan": 0.5673638,
+          "feeding.carnivore_pursuit": 0.06108924000000002,
+          "feeding.claims_resolution_and_commit": 0.5821743199999999,
+          "feeding.proposal_generation": 0.17739491999999998,
+          "feeding.resolution_and_ledger": 0.13738852,
+          "feeding.telemetry_emit": 0.03330637999999999,
+          "fitness_update": 0.005513519999999998,
+          "lifecycle_update": 0.68067324,
+          "metabolism": 0.013015940000000002,
+          "motor": 1.4029185999999996,
+          "patch_impact_resolve": 0.08005049999999998,
+          "patch_resources": 0.54575336,
+          "physics": 4.67722564,
+          "plant_cleanup": 0.004562759999999999,
+          "plant_growth": 1.82983924,
+          "plant_seeding": 0.22806392000000006,
+          "population": 0.01667138,
+          "reproduction": 1.27808372,
+          "soil": 0.08942156000000002,
+          "soil_water": 0.8372205600000001,
+          "species_index": 0.0007640400000000001,
+          "stats": 0.0082484,
+          "telemetry": 0.28840052000000005,
+          "vision": 5.868420720000001
+        },
+        "telemetry_metrics": {
+          "telemetry_queue_depth_max": 0,
+          "telemetry_enqueued": 0,
+          "telemetry_completed": 0,
+          "telemetry_dropped": 0,
+          "telemetry_enqueue_wait_ms": 0.0,
+          "telemetry_writer_busy_ms": 0.0,
+          "telemetry_sampled_out": 0
+        },
+        "sampled_state_sha256": "ac3e74f8dffdcc7f2bca023dfae94f1b1078f316d04cb42431ad7517cad29ab1"
+      },
+      {
+        "run_id": "baseline_w4_r2",
+        "label": "baseline",
+        "workers": 4,
+        "wall_s": 4.5,
+        "cpu_s": 6.95,
+        "peak_rss_kib": 220692,
+        "runtime_config": {
+          "deterministic_parallel": true,
+          "fixed_dt": 0.016666666666666666,
+          "serial_jobs": false,
+          "worker_count": 4
+        },
+        "freeze_evolution": true,
+        "tick_mean_ms": 24.89353612,
+        "tick_p50_ms": 24.959864,
+        "tick_p95_ms": 26.594675000000002,
+        "tick_p99_ms": 27.795757000000002,
+        "system_mean_ms": {
+          "adaptive_control": 0.00049706,
+          "brain_inference": 2.6790188199999996,
+          "derived_state_refresh": 1.4049693999999997,
+          "digestion": 0.11803525999999998,
+          "energy_accounting_begin": 0.02031786,
+          "energy_accounting_finalize": 0.11410568,
+          "evolution_pressure": 0.23517695999999996,
+          "feeding": 1.57309602,
+          "feeding.actor_scan": 0.5752357200000001,
+          "feeding.carnivore_pursuit": 0.06049708,
+          "feeding.claims_resolution_and_commit": 0.5495447999999999,
+          "feeding.proposal_generation": 0.19068608,
+          "feeding.resolution_and_ledger": 0.13994937999999998,
+          "feeding.telemetry_emit": 0.033058359999999974,
+          "fitness_update": 0.005331159999999999,
+          "lifecycle_update": 0.6760255399999998,
+          "metabolism": 0.014096020000000003,
+          "motor": 1.37543476,
+          "patch_impact_resolve": 0.0753266,
+          "patch_resources": 0.5345965400000001,
+          "physics": 4.71107524,
+          "plant_cleanup": 0.004998940000000001,
+          "plant_growth": 1.75729562,
+          "plant_seeding": 0.23852275999999992,
+          "population": 0.013536539999999996,
+          "reproduction": 1.2076873799999996,
+          "soil": 0.08255856,
+          "soil_water": 0.8252427199999999,
+          "species_index": 0.0006955000000000002,
+          "stats": 0.009186099999999997,
+          "telemetry": 0.27684781999999997,
+          "vision": 5.811739680000003
+        },
+        "telemetry_metrics": {
+          "telemetry_queue_depth_max": 0,
+          "telemetry_enqueued": 0,
+          "telemetry_completed": 0,
+          "telemetry_dropped": 0,
+          "telemetry_enqueue_wait_ms": 0.0,
+          "telemetry_writer_busy_ms": 0.0,
+          "telemetry_sampled_out": 0
+        },
+        "sampled_state_sha256": "ac3e74f8dffdcc7f2bca023dfae94f1b1078f316d04cb42431ad7517cad29ab1"
+      },
+      {
+        "run_id": "candidate_w4_r2",
+        "label": "candidate",
+        "workers": 4,
+        "wall_s": 4.24,
+        "cpu_s": 5.42,
+        "peak_rss_kib": 221360,
+        "runtime_config": {
+          "deterministic_parallel": true,
+          "fixed_dt": 0.016666666666666666,
+          "serial_jobs": false,
+          "worker_count": 4
+        },
+        "freeze_evolution": true,
+        "tick_mean_ms": 22.94194898,
+        "tick_p50_ms": 23.118726,
+        "tick_p95_ms": 24.74571,
+        "tick_p99_ms": 25.353004999999996,
+        "system_mean_ms": {
+          "adaptive_control": 0.00090252,
+          "brain_inference": 2.6780953800000002,
+          "derived_state_refresh": 1.4649257900000001,
+          "digestion": 0.11781771999999996,
+          "energy_accounting_begin": 0.021421259999999998,
+          "energy_accounting_finalize": 0.11845805999999998,
+          "evolution_pressure": 0.24685296000000004,
+          "feeding": 1.60763084,
+          "feeding.actor_scan": 0.6029357599999998,
+          "feeding.carnivore_pursuit": 0.060302819999999986,
+          "feeding.claims_resolution_and_commit": 0.5846089800000001,
+          "feeding.proposal_generation": 0.16638431999999995,
+          "feeding.resolution_and_ledger": 0.13684542,
+          "feeding.telemetry_emit": 0.033645579999999974,
+          "fitness_update": 0.004972479999999999,
+          "lifecycle_update": 0.70186766,
+          "metabolism": 0.01286178,
+          "motor": 1.3584034200000001,
+          "patch_impact_resolve": 0.08450076,
+          "patch_resources": 0.5294000799999999,
+          "physics": 4.84556814,
+          "plant_cleanup": 0.00465308,
+          "plant_growth": 1.8054858799999993,
+          "plant_seeding": 0.2395278799999999,
+          "population": 0.01300084,
+          "reproduction": 1.2218905600000003,
+          "soil": 0.08667720000000001,
+          "soil_water": 0.81897258,
+          "species_index": 0.0006957199999999999,
+          "stats": 0.008618680000000004,
+          "telemetry": 0.28917478,
+          "vision": 3.4838219199999996
+        },
+        "telemetry_metrics": {
+          "telemetry_queue_depth_max": 0,
+          "telemetry_enqueued": 0,
+          "telemetry_completed": 0,
+          "telemetry_dropped": 0,
+          "telemetry_enqueue_wait_ms": 0.0,
+          "telemetry_writer_busy_ms": 0.0,
+          "telemetry_sampled_out": 0
+        },
+        "sampled_state_sha256": "ac3e74f8dffdcc7f2bca023dfae94f1b1078f316d04cb42431ad7517cad29ab1"
+      }
+    ],
+    "summary": {
+      "baseline": {
+        "vision_ms": 5.811739680000003,
+        "p50_ms": 24.959864
+      },
+      "candidate": {
+        "vision_ms": 3.491994479999999,
+        "p50_ms": 22.680637999999995
+      }
+    }
+  },
+  "parity": {
+    "frozen": {
+      "manifest": {
+        "binary_sha256": "bb78c40346fb75aed9c74ab142595f2329ffc4baa537cf982ef9a5aba71c8bda",
+        "steps": 150,
+        "population": 1000,
+        "patch_memory": 1,
+        "evolution": "frozen",
+        "workers": [
+          0,
+          1,
+          2,
+          4,
+          8
+        ],
+        "profiles": [
+          "off",
+          "sampled"
+        ],
+        "source_commit": "4f53018346e7e6477b971893d5eb5e1d25afa0af",
+        "source_dirty": true,
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence, water cache, energy history and all installed system configuration; uncovered systems rejected; completed-tick command emptiness enforced"
+      },
+      "results": [
+        {
+          "run": "off_w0",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w1",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w2",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w4",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w8",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "sampled_w0",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": true,
+            "worker_count": 0
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w1",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 1
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w2",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 2
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w4",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 4
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w8",
+          "match": true,
+          "checkpoint_sha256": "2f085701616c3bc3fc2384d16bb3f3a6aa238c334a873be780a9821f57f5e7d6",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 8
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        }
+      ],
+      "matching_baseline_checkpoints": 10,
+      "reference": "/tmp/evolution-entity-parity-qyaxu2im/off_w0.checkpoint"
+    },
+    "enabled": {
+      "manifest": {
+        "binary_sha256": "bb78c40346fb75aed9c74ab142595f2329ffc4baa537cf982ef9a5aba71c8bda",
+        "steps": 150,
+        "population": 1000,
+        "patch_memory": 1,
+        "evolution": "enabled",
+        "workers": [
+          0,
+          1,
+          2,
+          4,
+          8
+        ],
+        "profiles": [
+          "off",
+          "sampled"
+        ],
+        "source_commit": "4f53018346e7e6477b971893d5eb5e1d25afa0af",
+        "source_dirty": true,
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence, water cache, energy history and all installed system configuration; uncovered systems rejected; completed-tick command emptiness enforced"
+      },
+      "results": [
+        {
+          "run": "off_w0",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w1",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w2",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w4",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "off_w8",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": false,
+          "uncovered_systems": []
+        },
+        {
+          "run": "sampled_w0",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": true,
+            "worker_count": 0
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w1",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 1
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w2",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 2
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w4",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 4
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w8",
+          "match": true,
+          "checkpoint_sha256": "b1792ed80dc76f170fd84ff3d3506dafa37afa27497ae3d0a5d44cec5830ab9a",
+          "telemetry_database_present": true,
+          "uncovered_systems": [],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 8
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        }
+      ],
+      "matching_baseline_checkpoints": 10,
+      "reference": "/tmp/evolution-entity-parity-282s0gdt/off_w0.checkpoint"
+    }
+  }
+}

@@ -805,3 +805,27 @@ TEST(VisionSystem, DenseCreatureQueriesMatchLegacyExactSnapshots) {
   };
   EXPECT_EQ(run(false), run(true));
 }
+
+TEST(VisionSystem, CompetitionOutsideVisualRangeSurvivesBearingCulling) {
+  entt::registry registry;
+  SimulationWorld world(registry);
+  world.initialize_spatial_indexes(2.0, 16, 16, 4.0);
+  const auto observer = make_creature(registry, {0.0, 0.0, 0.0}, false);
+  const auto neighbor = make_creature(registry, {18.0, 0.0, 0.0}, false);
+  for (const auto entity : {observer, neighbor}) {
+    registry.emplace<GenomeHandleComponent>(entity, GenomeHandleComponent{1});
+    registry.emplace<EcologicalTraitComponent>(entity);
+  }
+  refresh_derived_state(registry, &world);
+  RuntimeAiState ai;
+  SimulationContext context(registry, 1.0/60.0, 0.0, 0,
+                            FramePhase::RefreshDerivedState, nullptr, &world, &ai);
+  context.prepare_caches();
+  context.begin_ai_tick();
+  VisionSystem{}.tick(context);
+  const auto* snapshot = ai.perception.try_get(observer);
+  ASSERT_NE(snapshot, nullptr);
+  EXPECT_GT(snapshot->local_competition_pressure, 0.0);
+  EXPECT_EQ(snapshot->nearest_ready_mate_dist_norm, 1.0);
+  EXPECT_EQ(snapshot->nearest_prey_dist_norm, 1.0);
+}

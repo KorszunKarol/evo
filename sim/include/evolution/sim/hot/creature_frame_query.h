@@ -52,9 +52,14 @@ void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
     const auto max_x = std::floor((ox + radius) * inv_cell);
     const auto min_z = std::floor((oz - radius) * inv_cell);
     const auto max_z = std::floor((oz + radius) * inv_cell);
-    for (std::size_t cell = 0; cell + 1 < table.spatial_offsets.size(); ++cell) {
-        if (table.spatial_cell_x[cell] < min_x || table.spatial_cell_x[cell] > max_x ||
-            table.spatial_cell_z[cell] < min_z || table.spatial_cell_z[cell] > max_z) continue;
+    // Sorted CSR cells let us skip whole Z bands without changing traversal or
+    // floating-point reduction order within the requested neighborhood.
+    const auto first = std::lower_bound(table.spatial_cell_z.begin(),
+                                        table.spatial_cell_z.end(), min_z);
+    for (std::size_t cell = static_cast<std::size_t>(first - table.spatial_cell_z.begin());
+         cell + 1 < table.spatial_offsets.size() && table.spatial_cell_z[cell] <= max_z;
+         ++cell) {
+        if (table.spatial_cell_x[cell] < min_x || table.spatial_cell_x[cell] > max_x) continue;
         for (std::uint32_t k = table.spatial_offsets[cell]; k < table.spatial_offsets[cell + 1]; ++k) {
             const auto row = table.spatial_rows[k];
             if (row == observer_row) continue;
