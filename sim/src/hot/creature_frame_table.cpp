@@ -4,11 +4,13 @@
 #include <map>
 #include <limits>
 #include <utility>
+#include <unordered_map>
 
 namespace evolution::sim {
 
 void CreatureFrameTable::clear_keep_capacity() {
     entity.clear();
+    query_position.clear();
     stable_id.clear();
     pos_x.clear(); pos_y.clear(); pos_z.clear();
     vel_x.clear(); vel_y.clear(); vel_z.clear();
@@ -45,6 +47,7 @@ void rebuild_creature_frame_table(entt::registry& registry,
 
     const auto reserve = table.entity.size();
     table.stable_id.reserve(reserve);
+    table.query_position.reserve(reserve);
     table.pos_x.reserve(reserve); table.pos_y.reserve(reserve); table.pos_z.reserve(reserve);
     table.vel_x.reserve(reserve); table.vel_y.reserve(reserve); table.vel_z.reserve(reserve);
     table.heading_x.reserve(reserve); table.heading_z.reserve(reserve);
@@ -74,6 +77,7 @@ void rebuild_creature_frame_table(entt::registry& registry,
         const EntityStableId id = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity));
 
         table.stable_id.push_back(id);
+        table.query_position.push_back(transform.position);
         table.pos_x.push_back(static_cast<float>(transform.position.x));
         table.pos_y.push_back(static_cast<float>(transform.position.y));
         table.pos_z.push_back(static_cast<float>(transform.position.z));
@@ -119,10 +123,18 @@ void rebuild_creature_frame_table(entt::registry& registry,
     std::map<std::pair<std::int32_t, std::int32_t>, std::vector<std::uint32_t>> cells;
     constexpr float cell_size = 4.0F;
     table.spatial_cell_size = cell_size;
-    for (std::uint32_t row = 0; row < table.size(); ++row) {
-        const double x = std::floor(static_cast<double>(table.pos_x[row]) / cell_size);
-        const double z = std::floor(static_cast<double>(table.pos_z[row]) / cell_size);
-        if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(table.pos_y[row]) ||
+    std::unordered_map<entt::entity, std::uint32_t> row_by_entity;
+    row_by_entity.reserve(table.size());
+    for (std::uint32_t row = 0; row < table.size(); ++row) row_by_entity.emplace(table.entity[row], row);
+    // Match the old grid's within-cell insertion order, including reduction order.
+    for (const auto entity : registry.view<TransformComponent, MetabolismComponent>()) {
+        if (registry.get<MetabolismComponent>(entity).energy <= 0.0) continue;
+        const auto found = row_by_entity.find(entity);
+        if (found == row_by_entity.end()) continue;
+        const auto row = found->second;
+        const double x = std::floor(table.query_position[row].x / cell_size);
+        const double z = std::floor(table.query_position[row].z / cell_size);
+        if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(table.query_position[row].y) ||
             x < std::numeric_limits<std::int32_t>::min() ||
             x > std::numeric_limits<std::int32_t>::max() ||
             z < std::numeric_limits<std::int32_t>::min() ||

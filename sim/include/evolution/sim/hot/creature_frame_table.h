@@ -15,6 +15,8 @@ struct CreatureFrameTable {
     std::vector<entt::entity> entity;
     std::vector<EntityStableId> stable_id;
     std::vector<float> pos_x, pos_y, pos_z;
+    // Scientific queries retain ECS precision; packed floats serve existing consumers.
+    std::vector<Vec3> query_position;
     std::vector<float> vel_x, vel_y, vel_z;
     std::vector<float> heading_x, heading_z;
     std::vector<float> energy, max_energy, age;

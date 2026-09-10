@@ -28,7 +28,7 @@ struct CreatureFrameCandidate {
                                                              std::size_t row) noexcept {
     return CreatureFrameCandidate{
         row, table.stable_id[row], table.entity[row],
-        Vec3{table.pos_x[row], table.pos_y[row], table.pos_z[row]},
+        table.query_position[row],
         table.energy[row], table.max_energy[row], table.diet[row],
         table.sensory_acuity[row], table.niche_width[row], table.resource_specialization[row],
         table.reproduction_ready[row] != 0, table.mate_signal_ready[row] != 0};
@@ -36,15 +36,15 @@ struct CreatureFrameCandidate {
 
 // Read-only neighborhood adapter for immutable frame data. Callers must not
 // mutate the table while iterating. Cells are visited in (z, x) order and
-// rows within a cell in stable-ID order.
+// rows within a cell in the legacy ECS insertion order.
 template <typename Func>
 void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
                                        std::size_t observer_row,
                                        double radius, Func&& func) {
     if (observer_row >= table.size() || !std::isfinite(radius) || radius < 0.0) return;
-    const double ox = table.pos_x[observer_row];
-    const double oy = table.pos_y[observer_row];
-    const double oz = table.pos_z[observer_row];
+    const double ox = table.query_position[observer_row].x;
+    const double oy = table.query_position[observer_row].y;
+    const double oz = table.query_position[observer_row].z;
     if (!std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(oz)) return;
     const double radius_sq = radius * radius;
     const double inv_cell = 1.0 / std::max(1e-6F, table.spatial_cell_size);
@@ -58,9 +58,9 @@ void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
         for (std::uint32_t k = table.spatial_offsets[cell]; k < table.spatial_offsets[cell + 1]; ++k) {
             const auto row = table.spatial_rows[k];
             if (row == observer_row) continue;
-            const double dx = table.pos_x[row] - ox;
-            const double dy = table.pos_y[row] - oy;
-            const double dz = table.pos_z[row] - oz;
+            const double dx = table.query_position[row].x - ox;
+            const double dy = table.query_position[row].y - oy;
+            const double dz = table.query_position[row].z - oz;
             const double distance_sq = dx * dx + dy * dy + dz * dz;
             if (distance_sq <= radius_sq) func(frame_candidate(table, row), distance_sq);
         }

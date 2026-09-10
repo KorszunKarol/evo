@@ -682,6 +682,43 @@ TEST(CreatureFrameTable, RebuildReplacesSpatialRowsAfterEntityRemoval) {
   EXPECT_EQ(table.spatial_offsets.front(), 0U);
 }
 
+TEST(CreatureFrameTable, QueryPreservesLegacyPrecisionAndReductionOrder) {
+  entt::registry registry;
+  std::vector<entt::entity> entities;
+  // Stable row order deliberately differs from ECS insertion order. Positions
+  // straddle a cell boundary and cannot be represented exactly as floats.
+  for (const double x : {0.1, 0.2, 0.3, 3.99999999, 4.00000001, -0.1}) {
+    const auto entity = make_creature(registry, Vec3{x, 0.1, 0.2}, false);
+    registry.emplace<GenomeHandleComponent>(entity, GenomeHandleComponent{1});
+    registry.emplace<EntityStableIdComponent>(entity,
+        EntityStableIdComponent{100 + entities.size()});
+    entities.push_back(entity);
+  }
+  registry.get<MetabolismComponent>(entities[2]).energy = 0.0;
+  CreatureFrameTable table;
+  CreatureSpatialIndex legacy;
+  for (int iteration = 0; iteration < 2; ++iteration) {
+    legacy.rebuild(registry);
+    rebuild_creature_frame_table(registry, table, 1, 1);
+    for (std::size_t observer = 0; observer < table.size(); ++observer) {
+      for (const double radius : {0.1, 3.9, 10.0}) {
+        std::vector<std::pair<entt::entity, double>> expected, actual;
+        legacy.for_each_in_radius(registry, table.query_position[observer], radius,
+            [&](entt::entity entity, double distance) {
+              if (entity != table.entity[observer]) expected.emplace_back(entity, distance);
+            });
+        for_each_frame_creature_in_radius(table, observer, radius,
+            [&](const CreatureFrameCandidate& candidate, double distance) {
+              actual.emplace_back(candidate.entity, distance);
+            });
+        EXPECT_EQ(actual, expected);
+      }
+    }
+    registry.destroy(entities.back());
+    entities.pop_back();
+  }
+}
+
 TEST(CreatureFrameTable, SpatialQueriesHandleNonFinitePositionsAndHugeRadii) {
   entt::registry registry;
   for (const double x : {0.0, 4.0, std::numeric_limits<double>::infinity(),
