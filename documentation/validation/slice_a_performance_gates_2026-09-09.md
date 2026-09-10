@@ -1,6 +1,6 @@
 # Slice A performance gates — current revalidation, 2026-09-10
 
-The checkpoint coverage gap is closed for the tested default workload. Current-binary performance and sanitizer revalidation remain outstanding; timing and sanitizer evidence below applies to the identified earlier binaries. The overall performance goal remains unmet.
+The checkpoint coverage gap is closed for the tested default workload. Current-binary performance revalidation remains outstanding; the timing evidence below applies to the identified earlier release binary. Sanitizer evidence has been refreshed after completing owner coverage. The overall performance goal remains unmet.
 
 Configuration: default preset, 1,000 creatures, four workers for overhead pairs, fixed dt 1/60, 150 ticks, warm-up 100, measured ticks 100–149, probabilistic feeding, input-only scaffold, shadow selection. Three repeats per binary/profile for overhead pairs; medians of run percentiles are reported. Patch memory and evolution settings appear in the table. The worker sweep adds serial/1/2/8 with one repeat per profile, plus the four-worker pairs. Runs were sequential without concurrent builds or sanitizer runs.
 
@@ -16,7 +16,7 @@ Candidate SHA256: `660e8bd40340262e70ba120cebe51d2087bea8e3b2cd124a8a4c6c0e93937
 
 | Gate | Current numerical evidence | Result |
 |---|---|---|
-| Parallel crash regression | TSan CSR candidate: 10/10 clean four-worker runs with matching ecological/conservation digests. ASan current candidate: 2/2 clean (serial and four workers), leak detection enabled. | PASS for tested binaries |
+| Parallel crash regression | Current owner-complete sources: [TSan 10/10](complete_checkpoint_tsan_2026-09-10.json) clean four-worker runs; [ASan 2/2](complete_checkpoint_asan_2026-09-10.json) clean serial/four-worker runs with leak detection. All twelve complete checkpoints match. | PASS for tested binaries |
 | Sampled/off p50 ≤1.10×, PM off/on | 1.047× / 1.047× frozen; 1.020× evolution enabled, PM on | PASS |
 | Sampling loss exported separately | `telemetry_sampled_out` and `telemetry_dropped` exported separately in all 52 runs; queue drops 0 | PASS |
 | Named feeding phases sum ≥90% | Frozen PM-on phase probe: 98.5847%; telemetry emit 0.149578 ms; pursuit 0.057758 ms; 0 negative phase samples. 49 targeted tests passed. | PASS for measured configuration |
