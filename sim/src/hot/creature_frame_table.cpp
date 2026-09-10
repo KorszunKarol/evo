@@ -202,7 +202,7 @@ void CreatureSpatialIndex::copy_grid_to_frame(CreatureFrameTable& table) const {
             const auto id = static_cast<std::size_t>(entt::to_entity(entity));
             if (id >= table.row_by_entity_index.size()) continue;
             const auto row = table.row_by_entity_index[id];
-            if (row < table.size() && table.entity[row] == entity && table.query_state[row].energy > 0.0) {
+            if (row < table.size() && table.entity[row] == entity) {
                 table.spatial_rows.push_back(row);
             }
         }

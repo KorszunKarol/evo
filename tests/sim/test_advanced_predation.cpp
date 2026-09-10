@@ -205,3 +205,72 @@ TEST(AdvancedPredation, ScaffoldedPursuitPropagatesAttackIntent) {
     EXPECT_LT(prey_health.health, 20.0);
     EXPECT_GT(combat.attack_timer, 0.0);
 }
+
+TEST(AdvancedPredation, FeedingQueriesUseCurrentPositionsWithPublishedCellMembership) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    const auto predator = spawn_predator(registry, Vec3{});
+    const auto reachable = spawn_prey(registry, Vec3{3.0, 0.0, 0.0}, 20.0);
+    const auto outside_cells = spawn_prey(registry, Vec3{30.0, 0.0, 0.0}, 20.0);
+    refresh_spatial_state(registry, &world);
+    registry.get<TransformComponent>(reachable).position = Vec3{1.0, 0.0, 0.0};
+    registry.get<TransformComponent>(outside_cells).position = Vec3{0.5, 0.0, 0.0};
+
+    FeedingSystem system;
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+    context.decisions().get_or_create(predator).attack = true;
+    system.tick(context);
+
+    EXPECT_EQ(registry.get<CombatComponent>(predator).target, reachable);
+    EXPECT_LT(registry.get<HealthComponent>(reachable).health, 20.0);
+    EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(outside_cells).health, 20.0);
+}
+
+TEST(AdvancedPredation, LaterPredatorSkipsPreyKilledEarlierInSameActorScan) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    const auto first = spawn_predator(registry, Vec3{});
+    const auto second = spawn_predator(registry, Vec3{});
+    const auto nearer = spawn_prey(registry, Vec3{0.5, 0.0, 0.0}, 1.0);
+    const auto farther = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 1.0);
+    refresh_spatial_state(registry, &world);
+
+    FeedingSystem system;
+    FrameCommandBuffer commands;
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    context.decisions().get_or_create(first).attack = true;
+    context.decisions().get_or_create(second).attack = true;
+    system.tick(context);
+
+    ASSERT_TRUE(registry.valid(nearer));
+    ASSERT_TRUE(registry.valid(farther));
+    EXPECT_LE(registry.get<HealthComponent>(nearer).health, 0.0);
+    EXPECT_LE(registry.get<HealthComponent>(farther).health, 0.0);
+    EXPECT_GT(registry.get<MetabolismComponent>(first).energy, 40.0);
+    EXPECT_GT(registry.get<MetabolismComponent>(second).energy, 40.0);
+    commands.apply(registry);
+    EXPECT_FALSE(registry.valid(nearer));
+    EXPECT_FALSE(registry.valid(farther));
+}
+
+TEST(AdvancedPredation, NewPreySearchRejectsEnergyDepletedAfterGridPublication) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    const auto predator = spawn_predator(registry, Vec3{});
+    const auto depleted = spawn_prey(registry, Vec3{0.5, 0.0, 0.0}, 20.0);
+    const auto available = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 20.0);
+    refresh_spatial_state(registry, &world);
+    registry.get<MetabolismComponent>(depleted).energy = 0.0;
+
+    FeedingSystem system;
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+    context.decisions().get_or_create(predator).attack = true;
+    system.tick(context);
+
+    EXPECT_EQ(registry.get<CombatComponent>(predator).target, available);
+    EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(depleted).health, 20.0);
+    EXPECT_LT(registry.get<HealthComponent>(available).health, 20.0);
+}
