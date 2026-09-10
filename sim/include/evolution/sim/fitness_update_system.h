@@ -59,6 +59,12 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [weights] = *this;
+        const auto& [age, energy, offspring] = weights;
+        digest.fields(age, energy, offspring);
+        return StateDigestCoverage::Covered;
+    }
 
     /**
      * @brief Retrieve the human-readable system name.

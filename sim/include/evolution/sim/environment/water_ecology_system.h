@@ -12,6 +12,12 @@ public:
     explicit SoilWaterSystem(PlantWaterEcologyConfig config) noexcept : config_(config) {}
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [config, tick, water_map, revision, width, depth, voxel_size, cache] = *this;
+        // Replacements advance the world revision, so pointer addresses are unnecessary.
+        digest.fields(config, tick, water_map != nullptr, revision, width, depth, voxel_size, cache);
+        return StateDigestCoverage::Covered;
+    }
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
 private:
@@ -25,6 +31,11 @@ public:
     explicit HydrationSystem(CreatureHydrationConfig config) noexcept : config_(config) {}
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [config] = *this;
+        digest.add(config);
+        return StateDigestCoverage::Covered;
+    }
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
 private:

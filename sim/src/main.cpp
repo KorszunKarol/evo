@@ -118,7 +118,7 @@ int main() {
             std::ofstream checkpoint;
             checkpoint.exceptions(std::ios::failbit | std::ios::badbit);
             checkpoint.open(checkpoint_path);
-            checkpoint << "entity-checkpoint-v5\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control schedule brain_recurrence seeding_rng soil_timing population_cadence\n";
+            checkpoint << "entity-checkpoint-v6\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control schedule brain_recurrence seeding_rng soil_timing population_cadence water_cache system_configuration\n";
             StateDigestBuilder clock;
             clock.fields(app.tick_count(), app.simulation_time(), app.fixed_dt());
             checkpoint << "clock " << clock.finish().hex() << '\n';

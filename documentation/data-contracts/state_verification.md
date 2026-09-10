@@ -2,7 +2,7 @@
 
 The performance track requires equality across serial/1/2/4/8 workers and disabled/sampled telemetry. Ecological tick totals and the energy ledger remain useful regression signals, but they cannot detect every entity-state difference.
 
-## Entity checkpoint v5
+## Entity checkpoint v6
 
 `EVOL_ENTITY_CHECKPOINT_PATH=/path/to/checkpoint` asks `sim_app` to emit a checkpoint after its requested ticks finish. This is opt-in, read-only, independent of telemetry, and outside measured tick timings. Export failure or an unknown populated ECS component pool causes a nonzero process exit. Ordinary execution does not compute a checkpoint.
 
@@ -38,7 +38,7 @@ Both commands use 1,000 creatures, 150 ticks, patch memory on, and serial/1/2/4/
 
 ## Remaining full-state coverage
 
-Entity checkpoint v5 does not yet satisfy the full simulation-state equality gate. The remaining integration is at the state owners:
+Entity checkpoint v6 does not yet satisfy the full simulation-state equality gate. The remaining integration is at the state owners:
 
 - Energy economy and species registries; system-specific configuration not owned by the world.
 - Remaining system-private state/configuration; each not-yet-covered installed system is explicitly named with an `_uncovered` section and exported in matrix results.
@@ -52,12 +52,15 @@ The production `registry.ctx()` call sites in `sim/src` and `sim/include` only c
 
 The next persistent owners are:
 
-- Soil-water tick index and conditionally rebuilt water-access cache.
-- Installed system behavior configuration, including reproduction, brain/vision cadence and physics configuration.
+- Remaining installed system behavior configuration, including reproduction, vision cadence and physics configuration.
 - Energy accounting history and species incremental clustering state, with observer-only exclusions justified against actual consumers.
 
-Completed-tick command-buffer emptiness still needs an explicit invariant. A passing v5 matrix must not be described as full-state equality while these owners remain excluded.
+Completed-tick command-buffer emptiness still needs an explicit invariant. A passing v6 matrix must not be described as full-state equality while these owners remain excluded.
 
 Scheduler diagnostics call each installed owner after ticks finish. The default reports `Uncovered`; only an explicitly implemented owner returns `Covered`. Telemetry returns `Observer` and is omitted from both scientific schedule and owner digests, allowing a comparison with the telemetry system absent. No name-based observer exclusion is used. These virtual calls do not run in the simulation tick path.
 
 Plant RNG state uses the standard complete `std::mt19937` stream representation with the classic locale; comparisons remain same-build checks. Brain runtime map entries are sorted by entity/genome/module key, including retained entries for destroyed entities. NEAT scratch values and brain working buffers are overwritten before use; recurrent values and graph topology are retained.
+
+The v6 checkpoint adds soil-water cache contents, cache geometry/revision and cadence, plus hydration, plant growth, patch resources, derived-frame refresh, motor, fitness, metabolism, adaptive-control and evolution-pressure configuration. Water-map addresses are represented by presence only: every world replacement advances its separately checkpointed revision, which is also retained in the cache key.
+
+Plant cleanup and patch-impact resolution have no private state; their persistent effects live in the already covered ECS/patch-grid owners. Lifecycle retains only its separately checkpointed genome-store reference. Metabolism death scratch is cleared before each scan and consumed in that pass. Stats reporting is an explicit observer: its cadence/counters and the EnvironmentStats report cache have no scientific consumers. These classifications apply at completed tick boundaries.

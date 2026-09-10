@@ -42,6 +42,9 @@ public:
      * @warning Logging is skipped if no entities carry MetabolismComponent to avoid division by zero.
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder&) const override {
+        return StateDigestCoverage::Observer;
+    }
 
     /**
      * @brief Returns the system's diagnostic name.

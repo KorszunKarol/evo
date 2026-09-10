@@ -19,6 +19,12 @@
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/environment/water_ecology_system.h"
+#include "evolution/sim/derived_state_refresh_system.h"
+#include "evolution/sim/motor_system.h"
+#include "evolution/sim/fitness_update_system.h"
+#include "evolution/sim/metabolism_system.h"
+#include "evolution/sim/stats_system.h"
 
 using namespace evolution::sim;
 
@@ -376,4 +382,57 @@ TEST(SystemStateDigest, RetainsSoilAndPopulationTickHistory) {
     const auto before_population = environment_digest(population);
     population.tick(due);
     EXPECT_NE(environment_digest(population), before_population);
+}
+
+TEST(SystemStateDigest, RetainsWaterCacheAndCadenceWithoutPointerAddresses) {
+    entt::registry a, b;
+    SimulationWorld first_world(a), second_world(b);
+    TerrainConfig terrain_config{};
+    terrain_config.width_cells = terrain_config.height_cells = 8;
+    Terrain terrain(terrain_config);
+    WaterConfig water_config{};
+    water_config.width_cells = water_config.height_cells = 8;
+    SoilVolumeConfig soil_config{};
+    soil_config.width = soil_config.depth = 4;
+    soil_config.height = 1;
+    for (auto* world : {&first_world, &second_world}) {
+        world->set_soil_volume(std::make_unique<SoilVolume>(soil_config));
+        world->set_water_map(std::make_unique<WaterMap>(water_config, terrain));
+    }
+    PlantWaterEcologyConfig config{};
+    config.enabled = true;
+    config.soil_update_interval_ticks = 4;
+    SoilWaterSystem first(config), second(config);
+    const auto initial = environment_digest(first);
+    SimulationContext first_tick(a, 0.125, 0.0, 0, FramePhase::WorldUpdate, nullptr, &first_world);
+    SimulationContext second_tick(b, 0.125, 0.0, 0, FramePhase::WorldUpdate, nullptr, &second_world);
+    first.tick(first_tick);
+    second.tick(second_tick);
+    EXPECT_NE(environment_digest(first), initial);
+    EXPECT_EQ(environment_digest(first), environment_digest(second));
+    first.tick(first_tick);
+    EXPECT_NE(environment_digest(first), environment_digest(second));
+    second_world.set_water_map(std::make_unique<WaterMap>(water_config, terrain));
+    second.tick(second_tick);
+    // Same cadence and field values, different cache revision after replacement.
+    EXPECT_NE(environment_digest(first), environment_digest(second));
+}
+
+TEST(SystemStateDigest, DetectsSystemSpecificConfiguration) {
+    EXPECT_NE(environment_digest(MotorSystem(35.0)), environment_digest(MotorSystem(36.0)));
+    EXPECT_NE(environment_digest(FitnessUpdateSystem(FitnessWeights{.age_weight = 0.2})),
+              environment_digest(FitnessUpdateSystem(FitnessWeights{.age_weight = 0.3})));
+    EXPECT_NE(environment_digest(MetabolismSystem(true)), environment_digest(MetabolismSystem(false)));
+    EXPECT_NE(environment_digest(DerivedStateRefreshSystem(DerivedStateRefreshSystem::Mode::SpatialOnly, {}, 1, 1)),
+              environment_digest(DerivedStateRefreshSystem(DerivedStateRefreshSystem::Mode::SpatialOnly, {}, 2, 1)));
+    EXPECT_NE(environment_digest(HydrationSystem(CreatureHydrationConfig{.drink_rate = 1.0})),
+              environment_digest(HydrationSystem(CreatureHydrationConfig{.drink_rate = 2.0})));
+    EXPECT_NE(environment_digest(PlantGrowthSystem(1.0)), environment_digest(PlantGrowthSystem(2.0)));
+}
+
+TEST(SystemStateDigest, StatsReportingIsAnExplicitObserver) {
+    StateDigestBuilder digest;
+    EXPECT_EQ(StatsSystem{}.append_state_digest(digest), StateDigestCoverage::Observer);
+    EXPECT_EQ(PlantCleanupSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
+    EXPECT_EQ(PatchImpactResolveSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
 }

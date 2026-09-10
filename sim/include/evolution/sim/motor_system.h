@@ -53,6 +53,11 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [impulse, jump, blend, model, pursuit] = *this;
+        digest.fields(impulse, jump, blend, model, pursuit);
+        return StateDigestCoverage::Covered;
+    }
 
     /**
      * @brief Human-readable system label.

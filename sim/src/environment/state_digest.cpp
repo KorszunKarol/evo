@@ -1,3 +1,4 @@
+#include "evolution/sim/scenario.h"
 #include "evolution/sim/state_digest.h"
 
 #include "evolution/sim/environment/environment.h"
@@ -7,6 +8,30 @@
 #include "evolution/sim/simulation_world.h"
 
 namespace evolution::sim {
+
+void append_state_digest(StateDigestBuilder& digest, const PlantWaterEcologyConfig& config) {
+    const auto& [enabled, soil_water_max, shore_recharge_radius, rain_regen_rate, evaporation_rate,
+        soil_update_interval_ticks, plant_uptake_per_growth, min_growth_multiplier,
+        max_growth_multiplier, drought_stress_threshold] = config;
+    digest.fields(enabled, soil_water_max, shore_recharge_radius, rain_regen_rate, evaporation_rate,
+        soil_update_interval_ticks, plant_uptake_per_growth, min_growth_multiplier,
+        max_growth_multiplier, drought_stress_threshold);
+}
+
+void append_state_digest(StateDigestBuilder& digest, const CreatureHydrationConfig& config) {
+    const auto& [enabled, max_water, basal_thirst_rate, movement_thirst_scale, drink_reach, drink_rate,
+        drink_threshold, critical_threshold, dehydration_energy_drain, dehydration_damage_rate,
+        lethal_dry_time_s] = config;
+    digest.fields(enabled, max_water, basal_thirst_rate, movement_thirst_scale, drink_reach, drink_rate,
+        drink_threshold, critical_threshold, dehydration_energy_drain, dehydration_damage_rate,
+        lethal_dry_time_s);
+}
+
+void append_state_digest(StateDigestBuilder& digest, const PrimaryProductionConfig& config) {
+    const auto& [solar_day_length_s, minimum_light_fraction, nitrogen_per_energy,
+        nitrogen_half_saturation] = config;
+    digest.fields(solar_day_length_s, minimum_light_fraction, nitrogen_per_energy, nitrogen_half_saturation);
+}
 
 // Binding every field makes schema drift a compile error. Observation-only
 // configuration is bound too, then deliberately excluded from scientific state.

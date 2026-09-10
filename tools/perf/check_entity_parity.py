@@ -33,7 +33,7 @@ def main():
             ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
         "source_dirty": bool(subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=repo, text=True)),
-        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence; uncovered systems explicitly marked",
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence, water cache and covered system configuration; uncovered systems explicitly marked",
     }
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     expected = None
@@ -58,7 +58,7 @@ def main():
             if process.returncode:
                 raise RuntimeError(f"{run}: exit {process.returncode}; see {root / f'{run}.log'}")
             text = checkpoint.read_text()
-            if not text.startswith("entity-checkpoint-v5\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control schedule brain_recurrence seeding_rng soil_timing population_cadence\n"):
+            if not text.startswith("entity-checkpoint-v6\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control schedule brain_recurrence seeding_rng soil_timing population_cadence water_cache system_configuration\n"):
                 raise RuntimeError(f"{run}: unexpected checkpoint schema")
             if expected is None:
                 expected = text

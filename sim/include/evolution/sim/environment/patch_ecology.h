@@ -243,6 +243,11 @@ class PatchResourceSystem final : public ISystem {
 public:
     explicit PatchResourceSystem(PatchEcologyConfig config) noexcept : config_(config) {}
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [config] = *this;
+        digest.add(config);
+        return StateDigestCoverage::Covered;
+    }
     [[nodiscard]] std::string_view name() const noexcept override { return "patch_resources"; }
 
 private:
@@ -252,6 +257,11 @@ private:
 class PatchImpactResolveSystem final : public ISystem {
 public:
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        // Queued impacts and fields are owned by the checkpointed EcoPatchGrid.
+        (void)digest;
+        return StateDigestCoverage::Covered;
+    }
     [[nodiscard]] std::string_view name() const noexcept override { return "patch_impact_resolve"; }
 };
 

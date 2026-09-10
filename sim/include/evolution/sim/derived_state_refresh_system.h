@@ -21,6 +21,11 @@ public:
                                        std::uint32_t brain_interval_ticks = 1) noexcept;
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [mode, population, vision_interval, brain_interval] = *this;
+        digest.fields(mode, population, vision_interval, brain_interval);
+        return StateDigestCoverage::Covered;
+    }
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 

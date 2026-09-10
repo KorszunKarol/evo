@@ -18,6 +18,11 @@ public:
     PlantGrowthSystem(double nutrient_to_energy, PlantWaterEcologyConfig water_config) noexcept;
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [solar, water, production] = *this;
+        digest.fields(solar, water, production);
+        return StateDigestCoverage::Covered;
+    }
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
@@ -69,6 +74,11 @@ public:
     PlantCleanupSystem() = default;
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        // No private state; plant ages and cleanup timers live in ECS components.
+        (void)digest;
+        return StateDigestCoverage::Covered;
+    }
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
