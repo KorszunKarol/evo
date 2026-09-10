@@ -11,6 +11,7 @@
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/state_digest.h"
+#include "evolution/sim/lineage_registry.h"
 
 using namespace evolution::sim;
 
@@ -195,4 +196,34 @@ TEST(EnvironmentStateDigest, WorldOwnerPresenceAndTerrainSamplesAreCovered) {
     config.seed += 1;
     world.set_terrain(std::make_unique<Terrain>(config));
     EXPECT_NE(digest_environment_state(world), present);
+}
+
+TEST(LineageStateDigest, IgnoresMapInsertionOrderButDetectsHistory) {
+    LineageRegistry first, second;
+    first.record_birth(17);
+    first.record_birth(29);
+    second.record_birth(29);
+    second.record_birth(17);
+    EXPECT_EQ(environment_digest(first), environment_digest(second));
+    const auto before = environment_digest(first);
+    first.record_maturity(17);
+    EXPECT_NE(environment_digest(first), before);
+    second.record_maturity(17);
+    EXPECT_EQ(environment_digest(first), environment_digest(second));
+    EcologicalFitnessLedgerComponent ledger{};
+    ledger.ecological_score = std::nextafter(0.0, 1.0);
+    first.record_death(17, ledger);
+    EXPECT_NE(environment_digest(first), environment_digest(second));
+}
+
+TEST(LineageStateDigest, DetectsFounderAndChildAllocation) {
+    LineageRegistry registry;
+    const auto empty = environment_digest(registry);
+    const auto founder = registry.create_founder(7);
+    EXPECT_NE(environment_digest(registry), empty);
+    const auto established = environment_digest(registry);
+    EXPECT_EQ(registry.create_founder(7), founder);
+    EXPECT_EQ(environment_digest(registry), established);
+    (void)registry.create_child(founder, 0, 8);
+    EXPECT_NE(environment_digest(registry), established);
 }

@@ -15,6 +15,7 @@
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/state_digest.h"
+#include "evolution/sim/lineage_registry.h"
 
 namespace {
 
@@ -117,7 +118,7 @@ int main() {
             std::ofstream checkpoint;
             checkpoint.exceptions(std::ios::failbit | std::ios::badbit);
             checkpoint.open(checkpoint_path);
-            checkpoint << "entity-checkpoint-v2\ncoverage ecs live_ai serialized_genomes environment_fields\n";
+            checkpoint << "entity-checkpoint-v3\ncoverage ecs live_ai serialized_genomes environment_fields lineage\n";
             StateDigestBuilder clock;
             clock.fields(app.tick_count(), app.simulation_time(), app.fixed_dt());
             checkpoint << "clock " << clock.finish().hex() << '\n';
@@ -130,6 +131,11 @@ int main() {
             for (const auto& section : digest_environment_state(app.world())) {
                 checkpoint << section.name << ' ' << section.digest.hex() << '\n';
             }
+            StateDigestBuilder lineage;
+            const auto* lineage_registry = app.world().lineage_registry();
+            lineage.add(lineage_registry != nullptr);
+            if (lineage_registry) lineage_registry->append_state_digest(lineage);
+            checkpoint << "lineage " << lineage.finish().hex() << '\n';
             StateDigestBuilder genomes;
             const auto ids = genome_storage.ids();
             genomes.add(ids);
