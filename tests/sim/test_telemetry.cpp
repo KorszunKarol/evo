@@ -350,6 +350,14 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
   registry.emplace<evolution::sim::MetabolismComponent>(creature);
   registry.emplace<evolution::sim::GenomeHandleComponent>(
       creature, evolution::sim::GenomeHandleComponent{.id = 99});
+  auto& memory = registry.emplace<evolution::sim::PatchMemoryComponent>(creature);
+  memory.current_patch_id = 17;
+  memory.slots[0].patch_id = 17;
+  memory.slots[0].visit_count = 3;
+  memory.slots[0].last_energy_gain = 4.5;
+  auto& experience = registry.emplace<evolution::sim::FeedingExperienceComponent>(creature);
+  experience.record_successful_feed(0);
+  registry.emplace<evolution::sim::EcologicalFitnessLedgerComponent>(creature);
   const entt::entity plant = registry.create();
   registry.emplace<evolution::sim::TransformComponent>(
       plant, evolution::sim::TransformComponent{.position = {2.0, 0.0, 4.0}});
@@ -416,6 +424,14 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
   EXPECT_EQ(db.scalar_int(
                 "SELECT COUNT(*) FROM entity_snapshots WHERE kind='creature';"),
             1);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.patch_memory.current_patch_id') "
+                          "FROM entity_snapshots WHERE kind='creature';"), 17);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.patch_memory.total_visits') "
+                          "FROM entity_snapshots WHERE kind='creature';"), 3);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT json_extract(payload_json, '$.patch_memory.slots[0].last_energy_gain') "
+                                 "FROM entity_snapshots WHERE kind='creature';"), 4.5);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.selection.recent_successful_feeds_500') "
+                          "FROM entity_snapshots WHERE kind='creature';"), 1);
   EXPECT_EQ(
       db.scalar_int(
           "SELECT live_plants FROM plant_patch_summaries WHERE patch_id=2;"),
