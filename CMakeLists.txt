@@ -193,6 +193,7 @@ add_library(sim_physics
     sim/src/physics/narrow_phase.cpp
     sim/src/physics/solver.cpp
     sim/src/physics/simple_backend.cpp
+    sim/src/physics/state_digest.cpp
 )
 
 add_library(sim_telemetry

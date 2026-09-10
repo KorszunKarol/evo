@@ -25,6 +25,8 @@
 #include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/stats_system.h"
+#include "evolution/sim/physics_system.h"
+#include "evolution/sim/physics/simple_backend.h"
 #include "evolution/sim/reproduction_system.h"
 #include "evolution/sim/species_index_system.h"
 #include "evolution/sim/perception/vision_system.h"
@@ -527,4 +529,66 @@ TEST(SystemStateDigest, SpeciesRetainsCadenceAndExcludesLogging) {
     SimulationContext context(registry, 0.25, 0.0, 0, FramePhase::WorldUpdate, nullptr, &world);
     first.tick(context);
     EXPECT_NE(initial, environment_digest(first));
+}
+
+class UncoveredPhysicsBackend final : public IPhysicsBackend {
+public:
+    void configure(const Config&) override {}
+    void sync_from_registry(entt::registry&, const SimulationWorld&) override {}
+    void step(entt::registry&, const SimulationWorld&, double) override {}
+    std::optional<ContactEvent> raycast(const Vec3&, const Vec3&, double) const override { return {}; }
+    std::span<const ContactEvent> contact_events() const override { return {}; }
+    Stats stats() const override { return {}; }
+};
+
+TEST(SystemStateDigest, PhysicsDoesNotClaimCoverageForUnknownBackends) {
+    PhysicsSystem unknown(std::make_unique<UncoveredPhysicsBackend>());
+    PhysicsSystem covered(std::make_unique<SimplePhysicsBackend>(SimplePhysicsConfig{}));
+    StateDigestBuilder digest;
+    EXPECT_EQ(unknown.append_state_digest(digest), StateDigestCoverage::Uncovered);
+    EXPECT_EQ(covered.append_state_digest(digest), StateDigestCoverage::Covered);
+}
+
+TEST(SystemStateDigest, PhysicsRetainsConfigurationAndGravityOverrides) {
+    SimplePhysicsBackend backend(SimplePhysicsConfig{});
+    const auto initial = environment_digest(backend);
+    backend.set_gravity({1.0, -9.81, 0.0});
+    EXPECT_NE(initial, environment_digest(backend));
+    backend.set_gravity({0.0, -9.81, 0.0});
+    EXPECT_EQ(initial, environment_digest(backend));
+    backend.set_ground_height(2.0);
+    EXPECT_NE(initial, environment_digest(backend));
+    backend.set_ground_height(0.0);
+    backend.configure({.solver_iterations = 12});
+    EXPECT_NE(initial, environment_digest(backend));
+    EXPECT_NE(initial, environment_digest(SimplePhysicsBackend({.enable_heightfield = false})));
+}
+
+TEST(SystemStateDigest, PhysicsRetainsContactsAcrossTicksAndDropsRebuiltScratch) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = {0.0, 0.25, 0.0};
+    registry.emplace<ColliderComponent>(entity).sphere.radius = 0.5;
+    SimplePhysicsBackend backend({.gravity = 0.0, .enable_heightfield = false});
+    const auto initial = environment_digest(backend);
+    backend.sync_from_registry(registry, world);
+    EXPECT_EQ(initial, environment_digest(backend));
+    backend.step(registry, world, 1.0 / 60.0);
+    ASSERT_EQ(backend.contact_events().size(), 1U);
+    EXPECT_TRUE(backend.contact_events()[0].begin);
+    const auto begin = environment_digest(backend);
+    EXPECT_NE(initial, begin);
+    backend.sync_from_registry(registry, world);
+    EXPECT_EQ(begin, environment_digest(backend));
+    backend.step(registry, world, 1.0 / 60.0);
+    ASSERT_EQ(backend.contact_events().size(), 1U);
+    EXPECT_TRUE(backend.contact_events()[0].stay);
+    EXPECT_NE(begin, environment_digest(backend));
+    registry.get<TransformComponent>(entity).position.y = 5.0;
+    backend.sync_from_registry(registry, world);
+    backend.step(registry, world, 1.0 / 60.0);
+    ASSERT_EQ(backend.contact_events().size(), 1U);
+    EXPECT_TRUE(backend.contact_events()[0].end);
+    EXPECT_EQ(initial, environment_digest(backend));
 }

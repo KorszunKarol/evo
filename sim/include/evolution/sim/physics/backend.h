@@ -13,6 +13,7 @@ namespace evolution::sim {
 
 class JobSystem;
 class SimulationWorld;
+class StateDigestBuilder;
 
 /**
  * @brief Low-level physics backend interface accessed by PhysicsSystem.
@@ -61,6 +62,9 @@ public:
 
   /// @brief Virtual destructor for polymorphic deletion.
   virtual ~IPhysicsBackend() = default;
+
+  // Completed-tick diagnostics. False keeps an uninstrumented backend uncovered.
+  virtual bool append_state_digest(StateDigestBuilder&) const { return false; }
 
   /**
    * @brief Applies configuration parameters to the backend.

@@ -36,6 +36,7 @@ public:
      * @complexity O(N + P) where N is body count and P is contact pair count.
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
     /**
      * @brief Human-readable identifier reported to the scheduler.

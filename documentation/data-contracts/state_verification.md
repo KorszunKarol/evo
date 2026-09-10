@@ -52,7 +52,7 @@ The production `registry.ctx()` call sites in `sim/src` and `sim/include` only c
 
 The next persistent owners are:
 
-- Remaining installed system behavior configuration, including physics configuration.
+- Remaining installed digestion and energy-accounting system coverage.
 - Energy accounting history, with observer-only exclusions justified against actual consumers.
 
 Completed-tick command-buffer emptiness still needs an explicit invariant. A passing v6 matrix must not be described as full-state equality while these owners remain excluded.
@@ -63,7 +63,7 @@ Plant RNG state uses the standard complete `std::mt19937` stream representation 
 
 The v6 checkpoint adds soil-water cache contents, cache geometry/revision and cadence, plus hydration, plant growth, patch resources, derived-frame refresh, motor, fitness, metabolism, adaptive-control and evolution-pressure configuration. Water-map addresses are represented by presence only: every world replacement advances its separately checkpointed revision, which is also retained in the cache key.
 
-Vision now retains its interval, bucket salt and maximum snapshot age. Its parallel dispatch threshold and grain size are execution settings and are excluded. Feeding retains its mode, predation damage/conversion scales, pursuit timeout scale and attack cooldown scale. Debug flags and reporting clocks are observer state and are excluded. Both diagnostic definitions live outside their kernel translation units. Their covered sections replace the previous uncovered markers; four installed system entries remain uncovered after the reproduction/species additions below.
+Vision now retains its interval, bucket salt and maximum snapshot age. Its parallel dispatch threshold and grain size are execution settings and are excluded. Feeding retains its mode, predation damage/conversion scales, pursuit timeout scale and attack cooldown scale. Debug flags and reporting clocks are observer state and are excluded. Both diagnostic definitions live outside their kernel translation units. Their covered sections replace the previous uncovered markers; three installed system entries remain uncovered after the reproduction/species and physics additions below.
 
 Plant cleanup and patch-impact resolution have no private state; their persistent effects live in the already covered ECS/patch-grid owners. Lifecycle retains only its separately checkpointed genome-store reference. Metabolism death scratch is cleared before each scan and consumed in that pass. Stats reporting is an explicit observer: its cadence/counters and the EnvironmentStats report cache have no scientific consumers. These classifications apply at completed tick boundaries.
 
@@ -78,3 +78,9 @@ The motor diagnostic definition now lives in `sim/src/system_state_digest.cpp`, 
 Reproduction retains all nine mutation/compatibility configuration values, global seed, asexual/freeze/density gates, successful-feed thresholds/window and brain-attribution requirement. The genome-store reference points to the separately checkpointed owner. The unused candidate member and preference input/output scratch are excluded; preference evaluation resets both buffers before use.
 
 Species retains its configuration, threshold, cadence, per-tick processing budget, published assignments and complete incremental clustering continuation. Both maps are encoded in sorted genome-ID order; the genome list and representatives retain sequence order. Logging verbosity is excluded. Keeping this state also verifies species-label continuity even though current consumers are telemetry and presentation. Tests exercise partially completed passes before labels are published.
+
+### Physics continuation
+
+Physics delegates completed-tick diagnostics to its backend. The backend default returns false, so an uninstrumented implementation remains explicitly uncovered. SimplePhysicsBackend retains all configuration values, the live gravity vector and both previous-contact records and their lookup keys in stored order. Contact records retain entity handles, begin/stay/end flags and all geometric/impulse values.
+
+The body records, spatial hash, candidate pairs and manifolds are rebuilt by sync/step before reuse. Terrain is rebound from the separately covered world. Current contact events have already been consumed into ECS contact sense; statistics and the job-system pointer are excluded. The separate physics diagnostic translation unit avoids adding hashing template instantiations to solver kernels. Tests exercise persistent begin/stay/end history and confirm rebuilding scratch alone does not alter the digest.
