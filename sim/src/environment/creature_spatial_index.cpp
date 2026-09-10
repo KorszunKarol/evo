@@ -9,6 +9,7 @@ CreatureSpatialIndex::CreatureSpatialIndex(double cell_size) noexcept
       inv_cell_size_(1.0 / cell_size_) {}
 
 void CreatureSpatialIndex::clear() noexcept {
+    ++revision_;
     grid_.clear();
     min_ix_ = 0;
     max_ix_ = -1;

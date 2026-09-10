@@ -28,18 +28,14 @@ constexpr double kOffspringInvestmentEfficiency = 1.00;
 constexpr double kAsexualOffspringInvestmentFraction = 0.65;
 
 [[nodiscard]] double ComputeDensityPressure(entt::registry& registry,
-                                            const CreatureFrameTable& table,
+                                            const CreaturePhaseQueries& queries,
                                             entt::entity entity,
                                             const ReproductionComponent& repro) {
-    const auto index = static_cast<std::size_t>(entt::to_entity(entity));
-    if (index >= table.row_by_entity_index.size()) return 0.0;
-    const auto row = table.row_by_entity_index[index];
-    if (row >= table.size() || table.entity[row] != entity) return 0.0;
     std::size_t local_count = 0;
-    for_each_frame_creature_in_radius(table, row, repro.density_query_radius,
-        [&](const CreatureFrameCandidate& other, double) {
+    queries.for_each(registry.get<TransformComponent>(entity).position, entity, repro.density_query_radius,
+        [&](std::size_t, entt::entity other, double) {
             // Reproduction commits can change energy before the next parent.
-            if (registry.get<MetabolismComponent>(other.entity).energy <= 0.0) return;
+            if (registry.get<MetabolismComponent>(other).energy <= 0.0) return;
             ++local_count;
         });
 
@@ -243,11 +239,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
     // Capture current positions after motor/metabolism while preserving the
     // published cell membership. Readiness and energy stay live during commits.
-    if (creature_index != nullptr) {
-        rebuild_creature_frame_table(registry, creature_queries_, 1, 1, creature_index);
-    } else {
-        creature_queries_.clear_keep_capacity();
-    }
+    creature_queries_.refresh(registry, creature_index, world.creature_frame_table());
 
     // Collect eligible parents
     for (auto entity : view) {
@@ -768,12 +760,10 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
 
     // Use spatial index when available — O(N) → O(K)
     if (creature_index != nullptr) {
-        const auto row = creature_queries_.row_by_entity_index[entt::to_entity(seeker)];
-        for_each_frame_creature_in_radius(
-            creature_queries_, row, radius,
-            [&](const CreatureFrameCandidate& candidate, double dist_sq) {
-                if (registry.get<MetabolismComponent>(candidate.entity).energy <= 0.0) return;
-                evaluate_candidate(candidate.entity, dist_sq);
+        creature_queries_.for_each(seeker_pos, seeker, radius,
+            [&](std::size_t, entt::entity candidate, double dist_sq) {
+                if (registry.get<MetabolismComponent>(candidate).energy <= 0.0) return;
+                evaluate_candidate(candidate, dist_sq);
             });
     } else {
         // Fallback: scan all eligible entities (used in tests without spatial index)

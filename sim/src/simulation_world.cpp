@@ -112,6 +112,7 @@ void SimulationWorld::initialize_spatial_indexes(double plant_cell_size,
     plant_spatial_index_ =
         std::make_unique<PlantSpatialIndex>(plant_cell_size, plant_grid_dim_x, plant_grid_dim_z);
     creature_spatial_index_ = std::make_unique<CreatureSpatialIndex>(creature_cell_size);
+    if (creature_frame_table_) creature_frame_table_->spatial_source = nullptr;
 }
 
 void SimulationWorld::ensure_feeding_statistics() {

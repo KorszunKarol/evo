@@ -1,3 +1,4 @@
+#include "evolution/sim/hot/creature_phase_queries.h"
 #include <gtest/gtest.h>
 
 #include "evolution/sim/components.h"
@@ -1017,4 +1018,40 @@ TEST(VisionSystem, CompetitionOutsideVisualRangeSurvivesBearingCulling) {
   EXPECT_GT(snapshot->local_competition_pressure, 0.0);
   EXPECT_EQ(snapshot->nearest_ready_mate_dist_norm, 1.0);
   EXPECT_EQ(snapshot->nearest_prey_dist_norm, 1.0);
+}
+
+TEST(CreatureFrameTable, PhaseQueriesShareGridAndValidateGenerationsForNewObservers) {
+  entt::registry registry;
+  CreatureSpatialIndex index(2.5);
+  const auto neighbor = make_creature(registry, Vec3{1.0, 0.0, 0.0}, false);
+  const auto removed = make_creature(registry, Vec3{2.0, 0.0, 0.0}, false);
+  index.rebuild(registry);
+  CreatureFrameTable table;
+  rebuild_creature_frame_table(registry, table, 1, 1, &index);
+  const auto observer = make_creature(registry, Vec3{}, false);
+  registry.destroy(removed);
+  const auto replacement = make_creature(registry, Vec3{0.5, 0.0, 0.0}, false);
+  registry.get<TransformComponent>(neighbor).position.x = 1.5;
+  CreaturePhaseQueries queries;
+  queries.refresh(registry, &index, &table);
+  EXPECT_EQ(queries.table, &table);
+  std::vector<std::pair<entt::entity, double>> actual, expected;
+  queries.for_each(Vec3{}, observer, 3.0,
+      [&](std::size_t, entt::entity entity, double distance) { actual.emplace_back(entity, distance); });
+  index.for_each_in_radius(registry, Vec3{}, 3.0,
+      [&](entt::entity entity, double distance) { if (entity != observer) expected.emplace_back(entity, distance); });
+  EXPECT_EQ(actual, expected);
+  ASSERT_EQ(actual.size(), 1U);
+  EXPECT_EQ(actual.front().first, neighbor);
+  EXPECT_EQ(actual.front().second, 2.25);
+  EXPECT_EQ(table.query_position[table.row_by_entity_index[entt::to_entity(neighbor)]].x, 1.0);
+  index.rebuild(registry);
+  queries.refresh(registry, &index, &table);
+  EXPECT_NE(queries.table, &table); // Standalone index rebuild invalidates publication.
+  actual.clear();
+  queries.for_each(Vec3{}, observer, 3.0,
+      [&](std::size_t, entt::entity entity, double distance) { actual.emplace_back(entity, distance); });
+  EXPECT_EQ(actual.size(), 2U);
+  EXPECT_TRUE(std::any_of(actual.begin(), actual.end(),
+      [&](const auto& item) { return item.first == replacement; }));
 }

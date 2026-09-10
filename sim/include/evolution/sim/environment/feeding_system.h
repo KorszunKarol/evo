@@ -4,7 +4,7 @@
 
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/scheduler.h"
-#include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/hot/creature_phase_queries.h"
 
 namespace evolution::sim {
 
@@ -37,7 +37,7 @@ public:
 private:
     static constexpr std::string_view name_ = "feeding";
     // Rebuilt before each actor scan; no authoritative state persists here.
-    CreatureFrameTable creature_queries_;
+    CreaturePhaseQueries creature_queries_;
     Tuning tuning_{};
     bool debug_enabled_{true};
     double debug_interval_s_{1.0};

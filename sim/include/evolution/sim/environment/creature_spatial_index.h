@@ -21,6 +21,7 @@ class CreatureSpatialIndex {
 public:
     explicit CreatureSpatialIndex(double cell_size = 4.0) noexcept;
 
+    [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
     void clear() noexcept;
     void rebuild(entt::registry& registry);
     void copy_grid_to_frame(CreatureFrameTable& table) const;
@@ -51,6 +52,7 @@ private:
 
     void insert(entt::entity entity, const Vec3& position);
 
+    std::uint64_t revision_{1};
     double cell_size_{4.0};
     double inv_cell_size_{0.25};
     std::unordered_map<CellKey, std::vector<entt::entity>, CellHasher> grid_{};

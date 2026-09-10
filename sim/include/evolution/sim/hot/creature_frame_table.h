@@ -45,6 +45,8 @@ struct CreatureFrameTable {
     std::vector<std::uint8_t> vision_bucket;
     std::vector<std::uint8_t> brain_bucket;
     // CSR spatial index over stable row indices; cells are sorted (z, x).
+    const CreatureSpatialIndex* spatial_source{nullptr};
+    std::uint64_t spatial_revision{0};
     double spatial_cell_size{4.0};
     std::vector<std::int32_t> spatial_cell_x, spatial_cell_z;
     std::vector<std::uint32_t> spatial_offsets;

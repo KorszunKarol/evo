@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <algorithm>
+#include <span>
 
 #include "evolution/sim/hot/creature_frame_table.h"
 
@@ -38,13 +39,13 @@ struct CreatureFrameCandidate {
 // mutate the table while iterating. Cells are visited in (z, x) order and
 // rows within a cell in the legacy ECS insertion order.
 template <typename Func>
-void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
-                                       std::size_t observer_row,
+void for_each_frame_creature_row_in_radius(const CreatureFrameTable& table,
+                                       std::span<const Vec3> positions, const Vec3& origin,
                                        double radius, Func&& func) {
-    if (observer_row >= table.size() || !std::isfinite(radius) || radius < 0.0) return;
-    const double ox = table.query_position[observer_row].x;
-    const double oy = table.query_position[observer_row].y;
-    const double oz = table.query_position[observer_row].z;
+    if (!std::isfinite(radius) || radius < 0.0) return;
+    const double ox = origin.x;
+    const double oy = origin.y;
+    const double oz = origin.z;
     if (!std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(oz)) return;
     const double radius_sq = radius * radius;
     const double inv_cell = 1.0 / std::max(1e-6, table.spatial_cell_size);
@@ -62,14 +63,24 @@ void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
         if (table.spatial_cell_x[cell] < min_x || table.spatial_cell_x[cell] > max_x) continue;
         for (std::uint32_t k = table.spatial_offsets[cell]; k < table.spatial_offsets[cell + 1]; ++k) {
             const auto row = table.spatial_rows[k];
-            if (row == observer_row) continue;
-            const double dx = table.query_position[row].x - ox;
-            const double dy = table.query_position[row].y - oy;
-            const double dz = table.query_position[row].z - oz;
+            const double dx = positions[row].x - ox;
+            const double dy = positions[row].y - oy;
+            const double dz = positions[row].z - oz;
             const double distance_sq = dx * dx + dy * dy + dz * dz;
-            if (distance_sq <= radius_sq) func(frame_candidate(table, row), distance_sq);
+            if (distance_sq <= radius_sq) func(row, distance_sq);
         }
     }
+}
+
+template <typename Func>
+void for_each_frame_creature_in_radius(const CreatureFrameTable& table,
+                                       std::size_t observer_row,
+                                       double radius, Func&& func) {
+    if (observer_row >= table.size()) return;
+    for_each_frame_creature_row_in_radius(table, table.query_position,
+        table.query_position[observer_row], radius, [&](std::size_t row, double distance_sq) {
+            if (row != observer_row) func(frame_candidate(table, row), distance_sq);
+        });
 }
 
 }  // namespace evolution::sim

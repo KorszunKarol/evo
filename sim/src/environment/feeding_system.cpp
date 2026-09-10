@@ -138,20 +138,19 @@ void record_successful_feed(FeedingExperienceComponent& experience,
 }
 
 [[nodiscard]] double ComputeLocalNichePressure(entt::registry& registry,
-                                               const CreatureFrameTable& table,
-                                               std::size_t subject_row,
+                                               const CreaturePhaseQueries& queries,
+                                               entt::entity subject, const Vec3& position,
                                                const EcologicalTraitComponent& traits) noexcept {
     constexpr double sigma_trait = 0.75;
     constexpr double sigma_space = 8.0;
     constexpr double inv_two_trait_sq = 1.0 / (2.0 * sigma_trait * sigma_trait);
     constexpr double inv_two_space_sq = 1.0 / (2.0 * sigma_space * sigma_space);
     double pressure = 0.0;
-    for_each_frame_creature_in_radius(
-        table, subject_row, sigma_space * 2.5,
-        [&](const CreatureFrameCandidate& other, double distance_sq) {
+    queries.for_each(position, subject, sigma_space * 2.5,
+        [&](std::size_t row, entt::entity other, double distance_sq) {
             // Earlier actors can change energy during this scan.
-            if (registry.get<MetabolismComponent>(other.entity).energy <= 0.0) return;
-            const auto& state = table.query_state[other.row];
+            if (registry.get<MetabolismComponent>(other).energy <= 0.0) return;
+            const auto& state = queries.states[row];
             if (!state.has_ecology) return;
             const double trait_distance_sq = ecological_trait_distance_sq(traits, state.ecology);
             const double similarity = std::exp(-trait_distance_sq * inv_two_trait_sq);
@@ -651,11 +650,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     // Feeding follows physics. Publish current values but retain the index's
     // earlier cell membership and iteration order. Health/energy commits stay
     // live and serial so later predators observe earlier kills.
-    if (creature_index != nullptr) {
-        rebuild_creature_frame_table(registry, creature_queries_, 1, 1, creature_index);
-    } else {
-        creature_queries_.clear_keep_capacity();
-    }
+    creature_queries_.refresh(registry, creature_index, world.creature_frame_table());
     for (auto entity : view) {
         ++actor_count;
         auto& transform = view.get<TransformComponent>(entity);
@@ -805,10 +800,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             const double local_pressure =
                 (tuning_.mode == FeedingMode::ProbabilisticInteraction && perception != nullptr)
                     ? std::clamp(perception->local_competition_pressure * 8.0, 0.0, 1000.0)
-                    : ComputeLocalNichePressure(registry, creature_queries_,
-                          creature_index != nullptr ? creature_queries_.row_by_entity_index[entt::to_entity(entity)]
-                                                    : creature_queries_.size(),
-                          *ecology_traits);
+                    : ComputeLocalNichePressure(registry, creature_queries_, entity, transform.position, *ecology_traits);
             const double local_competition_multiplier = competition_multiplier(local_pressure, competition_alpha);
             const double search_radius = intent.reach + 2.0;
             const auto* kinematics = registry.try_get<KinematicsComponent>(entity);
@@ -1137,11 +1129,8 @@ void FeedingSystem::tick(SimulationContext& context) {
         if (!has_target) {
             entt::entity nearest = entt::null;
             double nearest_dist_sq = std::numeric_limits<double>::max();
-            for_each_frame_creature_in_radius(
-                creature_queries_, creature_queries_.row_by_entity_index[entt::to_entity(entity)],
-                engage_distance,
-                [&](const CreatureFrameCandidate& candidate, double distance_sq) {
-                    const auto prey_entity = candidate.entity;
+            creature_queries_.for_each(transform.position, entity, engage_distance,
+                [&](std::size_t, entt::entity prey_entity, double distance_sq) {
                     if (registry.get<MetabolismComponent>(prey_entity).energy <= 0.0) return;
                     if (!is_valid_prey(registry, entity, prey_entity)) {
                         return;

@@ -1,4 +1,5 @@
 #include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/hot/creature_phase_queries.h"
 
 #include <algorithm>
 #include <map>
@@ -11,6 +12,8 @@
 namespace evolution::sim {
 
 void CreatureFrameTable::clear_keep_capacity() {
+    spatial_source = nullptr;
+    spatial_revision = 0;
     entity.clear();
     query_position.clear();
     query_state.clear();
@@ -187,6 +190,8 @@ void rebuild_creature_frame_table(entt::registry& registry,
 }
 
 void CreatureSpatialIndex::copy_grid_to_frame(CreatureFrameTable& table) const {
+    table.spatial_source = this;
+    table.spatial_revision = revision_;
     table.spatial_cell_size = cell_size_;
     table.spatial_cell_x.clear(); table.spatial_cell_z.clear();
     table.spatial_offsets.clear(); table.spatial_rows.clear();
@@ -216,3 +221,40 @@ void CreatureSpatialIndex::copy_grid_to_frame(CreatureFrameTable& table) const {
 }
 
 }  // namespace evolution::sim
+
+
+namespace evolution::sim {
+
+void CreaturePhaseQueries::refresh(entt::registry& registry, const CreatureSpatialIndex* index,
+                                   const CreatureFrameTable* published) {
+    table = nullptr;
+    if (index == nullptr) {
+        positions.clear();
+        states.clear();
+        return;
+    }
+    if (published == nullptr || published->spatial_source != index ||
+        published->spatial_revision != index->revision()) {
+        rebuild_creature_frame_table(registry, fallback, 1, 1, index);
+        published = &fallback;
+    }
+    table = published;
+    positions.resize(table->size());
+    states.resize(table->size());
+    const double invalid = std::numeric_limits<double>::quiet_NaN();
+    for (std::size_t row = 0; row < table->size(); ++row) {
+        const auto entity = table->entity[row];
+        const auto* transform = registry.valid(entity) ? registry.try_get<TransformComponent>(entity) : nullptr;
+        if (transform == nullptr || !registry.all_of<MetabolismComponent>(entity)) {
+            positions[row] = Vec3{invalid, invalid, invalid};
+            states[row].has_ecology = false;
+            continue;
+        }
+        positions[row] = transform->position;
+        const auto* ecology = registry.try_get<EcologicalTraitComponent>(entity);
+        states[row].has_ecology = ecology != nullptr;
+        if (ecology != nullptr) states[row].ecology = *ecology;
+    }
+}
+
+} // namespace evolution::sim
