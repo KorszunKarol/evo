@@ -39,16 +39,21 @@ void rebuild_creature_frame_table(entt::registry& registry,
     auto view = registry.view<TransformComponent, MetabolismComponent>();
     table.entity.reserve(view.size_hint());
 
+    // Snapshot sort keys once: comparison must not repeatedly probe sparse ECS
+    // storage. Stable sorting retains registry order for duplicate IDs.
+    std::vector<std::pair<EntityStableId, entt::entity>> ordered;
+    ordered.reserve(view.size_hint());
     for (auto entity : view) {
+        const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+        ordered.emplace_back(stable != nullptr ? stable->id
+                             : static_cast<EntityStableId>(entt::to_integral(entity)), entity);
+    }
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+        return a.first < b.first;
+    });
+    for (const auto& [id, entity] : ordered) {
         table.entity.push_back(entity);
     }
-    std::stable_sort(table.entity.begin(), table.entity.end(), [&](entt::entity a, entt::entity b) {
-        const auto* sid_a = registry.try_get<EntityStableIdComponent>(a);
-        const auto* sid_b = registry.try_get<EntityStableIdComponent>(b);
-        const EntityStableId id_a = sid_a != nullptr ? sid_a->id : static_cast<EntityStableId>(entt::to_integral(a));
-        const EntityStableId id_b = sid_b != nullptr ? sid_b->id : static_cast<EntityStableId>(entt::to_integral(b));
-        return id_a < id_b;
-    });
 
     const auto reserve = table.entity.size();
     table.stable_id.reserve(reserve);
