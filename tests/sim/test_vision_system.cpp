@@ -681,3 +681,25 @@ TEST(CreatureFrameTable, RebuildReplacesSpatialRowsAfterEntityRemoval) {
   ASSERT_EQ(table.spatial_offsets.size(), 1U);
   EXPECT_EQ(table.spatial_offsets.front(), 0U);
 }
+
+TEST(CreatureFrameTable, SpatialQueriesHandleNonFinitePositionsAndHugeRadii) {
+  entt::registry registry;
+  for (const double x : {0.0, 4.0, std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::quiet_NaN(), 1e20}) {
+    const auto entity = make_creature(registry, Vec3{x, 0, 0}, false);
+    registry.emplace<GenomeHandleComponent>(entity, GenomeHandleComponent{1});
+  }
+  CreatureFrameTable table;
+  rebuild_creature_frame_table(registry, table, 1, 1);
+  ASSERT_EQ(table.spatial_rows.size(), 2U);
+  std::size_t hits = 0;
+  for_each_frame_creature_in_radius(table, 0, std::numeric_limits<double>::max(),
+      [&](const CreatureFrameCandidate& candidate, double distance) {
+        EXPECT_DOUBLE_EQ(candidate.position.x, 4.0);
+        EXPECT_DOUBLE_EQ(distance, 16.0);
+        ++hits;
+      });
+  EXPECT_EQ(hits, 1U);
+  for_each_frame_creature_in_radius(table, 2, 100.0,
+      [](const CreatureFrameCandidate&, double) { ADD_FAILURE() << "Invalid observer"; });
+}

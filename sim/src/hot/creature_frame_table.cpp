@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <limits>
 #include <utility>
 
 namespace evolution::sim {
@@ -119,8 +120,15 @@ void rebuild_creature_frame_table(entt::registry& registry,
     constexpr float cell_size = 4.0F;
     table.spatial_cell_size = cell_size;
     for (std::uint32_t row = 0; row < table.size(); ++row) {
-        const auto cx = static_cast<std::int32_t>(std::floor(table.pos_x[row] / cell_size));
-        const auto cz = static_cast<std::int32_t>(std::floor(table.pos_z[row] / cell_size));
+        const double x = std::floor(static_cast<double>(table.pos_x[row]) / cell_size);
+        const double z = std::floor(static_cast<double>(table.pos_z[row]) / cell_size);
+        if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(table.pos_y[row]) ||
+            x < std::numeric_limits<std::int32_t>::min() ||
+            x > std::numeric_limits<std::int32_t>::max() ||
+            z < std::numeric_limits<std::int32_t>::min() ||
+            z > std::numeric_limits<std::int32_t>::max()) continue;
+        const auto cx = static_cast<std::int32_t>(x);
+        const auto cz = static_cast<std::int32_t>(z);
         cells[{cz, cx}].push_back(row);
     }
     table.spatial_offsets.reserve(cells.size() + 1U);
