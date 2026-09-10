@@ -11,3 +11,18 @@ Next: finish the table-only creature observation path, then migrate the remainin
 CSR queries now lower-bound the sorted Z cells and stop after the requested band, preserving cell/row order. Candidate competition is accumulated first; bearings are computed only when a candidate can contribute a visible ray or improve the nearest mate signal. Mate distance and entity tie-breaking use unchanged expressions.
 
 [Query-culling evidence](../validation/vision_query_culling_2026-09-10.json): 21 targeted tests and 20/20 complete checkpoint comparisons with the original baseline pass. The same three-pair frozen, PM-on, four-worker off probe measures vision 5.812 → 3.492 ms and tick p50 24.960 → 22.681 ms. This narrowly meets 3.5 ms in this probe; the margin is within machine noise, so it is not a robust final Slice B pass. Product sampled measurements, current sanitizer checks and remaining consumers are outstanding.
+
+## Product workload validation
+
+[Product matrix evidence](../validation/vision_product_matrix_2026-09-10.json) records 24 runs at commit `a22babe` with a dirty worktree, distinct baseline `35e5da9b…` and candidate `bb78c403…` binaries. Default preset, four workers, patch memory on, evolution enabled, 150 ticks, measured ticks 100–149, three alternating repeats per binary/profile/population. Values below are medians of per-run statistics, not pooled percentiles.
+
+| Population | Candidate profile | Tick p50 / p95 / p99 (ms) | Vision mean (ms) |
+| --- | --- | --- | --- |
+| 1,000 | Off, timing-only | 22.543 / 25.239 / 26.437 | 3.407 |
+| 1,000 | Sampled | 23.718 / 26.354 / 27.827 | 3.423 |
+| 600 | Off, timing-only | 15.463 / 17.556 / 19.530 | 1.964 |
+| 600 | Sampled | 15.471 / 18.227 / 20.105 | 1.886 |
+
+The 1,000-creature vision target passes in both profiles. Sampled/off p50 ratios are 1.052× and 1.001× respectively, passing 1.10×; queue drops are zero in all 24 runs. Ecology/conservation digests match across both binaries and profiles within each population. This matrix does not export complete-owner checkpoints and cannot establish full-state parity by itself.
+
+Product sampled p95 remains above 23 ms at 1,000 and 16.7 ms at 600; sampled p99 passes 30 ms at 1,000 and narrowly fails 20 ms at 600. The current release build and 20 focused VisionSystem/CreatureFrame tests pass. Sanitizer revalidation is pending. Slice B remains incomplete because observer/plant vision reads and the remaining neighborhood consumers still need migration.
