@@ -162,3 +162,18 @@ The serial actor scan now captures only eligible herbivore consumer batches at t
 [Combined-kernel full parity](../validation/feeding_fused_parity_2026-09-10.json): 20/20 complete checkpoints match the original preserved references byte-for-byte across serial/1/2/4/8, off/sampled and enabled/frozen evolution, default, 1,000 creatures, patch memory on, 150 ticks. All systems report coverage; SQLite files are deleted. Current `system_job_metrics` measures whole-system worker time, not kernel-only utilization or individual chunk imbalance, so those performance-policy gates remain unverified.
 
 [Combined-kernel A/B](../validation/feeding_fused_performance_2026-09-10.json): 12 alternating distinct-binary runs, default, 1,000 creatures, four workers, patch memory on, evolution enabled, off/sampled, three repeats, 150 ticks and ticks 100–149 measured. Median feeding mean improves 1.610→1.314 ms off (18.4%) and 1.695→1.437 ms sampled (15.2%). Candidate p50/p95/p99 is 22.384/25.541/25.915 ms off and 23.183/26.890/27.029 ms sampled. Sampled/off p50 is 1.036×; queue drops are zero. Vision mean is 3.324/3.394 ms. The p95 gate remains unmet and sampled p95 is slightly worse than the 26.552 ms baseline; no universal frame-time improvement is claimed. SQLite files are deleted. Worker scaling, 600-creature policy, and combined-revision sanitizers remain pending.
+
+[Combined-kernel workload policy](../validation/feeding_fused_policy_2026-09-10.json): 36 runs of one binary (a workload/scaling comparison, not an A/B claim), default, 150 ticks, measured 100–149, three repeats. Frozen means patch memory off/evolution frozen; product means patch memory on/evolution enabled. Four-worker results below are medians of run percentiles; maximum is the worst measured tick across all repeats.
+
+| Workload | Population | Profile | p95 / p99 / max ms | p95 gate | p99 gate |
+|---|---:|---|---|---|---|
+| Frozen | 1000 | Off | 24.390 / 25.770 / 35.286 | FAIL | PASS |
+| Frozen | 1000 | Sampled | 25.221 / 27.043 / 32.340 | FAIL | PASS |
+| Product | 1000 | Off | 24.678 / 25.451 / 25.941 | FAIL | PASS |
+| Product | 1000 | Sampled | 26.302 / 26.595 / 26.806 | FAIL | PASS |
+| Frozen | 600 | Off | 16.666 / 17.723 / 18.133 | PASS | PASS |
+| Frozen | 600 | Sampled | 16.975 / 17.562 / 17.896 | FAIL | PASS |
+| Product | 600 | Off | 16.766 / 18.852 / 19.133 | FAIL | PASS |
+| Product | 600 | Sampled | 17.311 / 18.956 / 29.518 | FAIL | PASS |
+
+The 1000-creature hard maximum gate fails frozen/off (35.286 ≥33.3 ms) and passes the other three configurations. Sampled/off p50 ratios pass: 1.040/1.030 frozen at 1000/600, and 1.069/1.054 product. Queue drops are zero. Within each population/workload, ecology/conservation digests match across profiles/workers. Feeding four/one-worker median ratios are 0.972 off and 0.998 sampled frozen, 0.997 off and 0.995 sampled product. These small differences do not establish reliable scaling beyond machine noise; the scaling gate remains unproven. Kernel-only utilization and chunk imbalance remain unmeasured. SQLite files are deleted. Next: test larger interaction chunks against a preserved distinct binary before current-revision sanitizers.
