@@ -35,10 +35,11 @@ def measure(binary, label, workers, repeat, args, root):
     env.update(SIM_PRESET="default", SIM_STEPS=str(args.steps), SIM_INITIAL_POPULATION=str(args.population),
                SIM_OUTPUT_DIR=str(root), SIM_RUN_ID=run_id,
                SIM_TELEMETRY_PROFILE=args.profile, EVOL_WORKER_COUNT=str(workers),
+               EVOL_JOBS_SERIAL="1" if workers == 0 else "0",
                EVOL_FORAGING_SCAFFOLD="input_only", EVOL_SELECTION_MODE="shadow",
                EVOL_LOG_LEVEL="off", EVOL_FEEDING_MODE="probabilistic",
                EVOL_PATCH_MEMORY=os.environ.get("EVOL_PATCH_MEMORY", "0"),
-               EVOL_FREEZE_EVOLUTION="1",
+               EVOL_FREEZE_EVOLUTION="0" if getattr(args, "evolution_enabled", False) else "1",
                SIM_TELEMETRY_TIMING_ONLY="1" if args.profile == "off" else "")
     usage_path = root / f"{run_id}.usage"
     with (root / f"{run_id}.log").open("w") as log:
@@ -60,6 +61,14 @@ def measure(binary, label, workers, repeat, args, root):
     if args.profile in ("sampled", "off"):
         db_path = root / run_id / "telemetry.sqlite"
         with sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True) as db:
+            resolved = json.loads(db.execute("SELECT scenario_json FROM runs").fetchone()[0])
+            runtime = resolved["runtime_config"]
+            frozen = resolved["scenario"]["evolution"]["freeze_evolution"]
+            if (runtime["worker_count"] != workers or
+                    runtime["serial_jobs"] != (workers == 0) or
+                    frozen != (not getattr(args, "evolution_enabled", False))):
+                raise RuntimeError(f"{run_id}: resolved worker/evolution configuration differs from request")
+            result.update(runtime_config=runtime, freeze_evolution=frozen)
             ticks = list(db.execute("SELECT * FROM ticks ORDER BY tick"))
             if len(ticks) != args.steps:
                 raise RuntimeError(f"{run_id}: expected {args.steps} tick rows, got {len(ticks)}")
@@ -107,11 +116,16 @@ def main():
     parser.add_argument("--warmup", type=int, default=50,
                         help="Initial ticks excluded from steady-state timing/digest statistics")
     parser.add_argument("--population", type=positive, default=120)
-    parser.add_argument("--workers", type=positive, nargs="+", default=[1, 2])
+    parser.add_argument("--workers", type=int, nargs="+", default=[1, 2],
+                        help="Worker counts; 0 explicitly enables serial jobs")
+    parser.add_argument("--evolution-enabled", action="store_true",
+                        help="Run evolution-enabled workload instead of frozen evolution")
     parser.add_argument("--repeats", type=positive, default=3)
     parser.add_argument("--profile", choices=["sampled", "off"], default="sampled")
     parser.add_argument("--timeout", type=positive, default=120)
     args = parser.parse_args()
+    if any(workers < 0 for workers in args.workers):
+        parser.error("--workers must be non-negative")
     if args.warmup < 0 or args.warmup >= args.steps:
         parser.error("--warmup must be non-negative and smaller than --steps")
     for field in ("baseline", "candidate"):
@@ -146,10 +160,11 @@ def main():
                     "EVOL_SELECTION_MODE": "shadow",
                     "EVOL_LOG_LEVEL": "off",
                     "EVOL_WORKER_COUNT": ",".join(map(str, args.workers)),
+                    "EVOL_JOBS_SERIAL": ",".join("1" if w == 0 else "0" for w in args.workers),
                     "EVOL_FEEDING_MODE": "probabilistic",
                     "EVOL_PATCH_MEMORY": os.environ.get("EVOL_PATCH_MEMORY", "0"),
                     "EVOL_BENCHMARK_SEED": os.environ.get("EVOL_BENCHMARK_SEED", "default"),
-                    "EVOL_FREEZE_EVOLUTION": "1",
+                    "EVOL_FREEZE_EVOLUTION": "0" if args.evolution_enabled else "1",
                 },
                 "environment": {k: v for k, v in os.environ.items()
                                 if k.startswith(("SIM_", "EVOL_"))},
