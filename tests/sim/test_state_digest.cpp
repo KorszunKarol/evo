@@ -25,6 +25,8 @@
 #include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/stats_system.h"
+#include "evolution/sim/perception/vision_system.h"
+#include "evolution/sim/environment/feeding_system.h"
 
 using namespace evolution::sim;
 
@@ -428,6 +430,25 @@ TEST(SystemStateDigest, DetectsSystemSpecificConfiguration) {
     EXPECT_NE(environment_digest(HydrationSystem(CreatureHydrationConfig{.drink_rate = 1.0})),
               environment_digest(HydrationSystem(CreatureHydrationConfig{.drink_rate = 2.0})));
     EXPECT_NE(environment_digest(PlantGrowthSystem(1.0)), environment_digest(PlantGrowthSystem(2.0)));
+}
+
+TEST(SystemStateDigest, VisionAndFeedingRetainScientificSettingsOnly) {
+    const auto vision = environment_digest(VisionSystem{});
+    EXPECT_NE(vision, environment_digest(VisionSystem({.interval_ticks = 2})));
+    EXPECT_NE(vision, environment_digest(VisionSystem({.bucket_salt = 7})));
+    EXPECT_NE(vision, environment_digest(VisionSystem({.max_snapshot_age_s = 0.5})));
+    EXPECT_EQ(vision, environment_digest(VisionSystem({.parallel_min_entities = 1, .parallel_grain_size = 64})));
+
+    const auto feeding = environment_digest(FeedingSystem{});
+    EXPECT_NE(feeding, environment_digest(FeedingSystem({.predation_damage_scale = 2.0})));
+    EXPECT_NE(feeding, environment_digest(FeedingSystem({.predation_conversion_efficiency_scale = 2.0})));
+    EXPECT_NE(feeding, environment_digest(FeedingSystem({.pursuit_timeout_scale = 2.0})));
+    EXPECT_NE(feeding, environment_digest(FeedingSystem({.attack_cooldown_scale = 2.0})));
+    EXPECT_NE(feeding, environment_digest(FeedingSystem({.mode = FeedingMode::ProbabilisticInteraction})));
+    EXPECT_EQ(feeding, environment_digest(FeedingSystem({.enable_debug = false, .debug_interval_s = 9.0})));
+    StateDigestBuilder digest;
+    EXPECT_EQ(VisionSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
+    EXPECT_EQ(FeedingSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
 }
 
 TEST(SystemStateDigest, StatsReportingIsAnExplicitObserver) {

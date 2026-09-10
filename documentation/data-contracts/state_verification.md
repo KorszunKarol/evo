@@ -52,7 +52,7 @@ The production `registry.ctx()` call sites in `sim/src` and `sim/include` only c
 
 The next persistent owners are:
 
-- Remaining installed system behavior configuration, including reproduction, vision cadence and physics configuration.
+- Remaining installed system behavior configuration, including reproduction and physics configuration.
 - Energy accounting history and species incremental clustering state, with observer-only exclusions justified against actual consumers.
 
 Completed-tick command-buffer emptiness still needs an explicit invariant. A passing v6 matrix must not be described as full-state equality while these owners remain excluded.
@@ -62,6 +62,8 @@ Scheduler diagnostics call each installed owner after ticks finish. The default 
 Plant RNG state uses the standard complete `std::mt19937` stream representation with the classic locale; comparisons remain same-build checks. Brain runtime map entries are sorted by entity/genome/module key, including retained entries for destroyed entities. NEAT scratch values and brain working buffers are overwritten before use; recurrent values and graph topology are retained.
 
 The v6 checkpoint adds soil-water cache contents, cache geometry/revision and cadence, plus hydration, plant growth, patch resources, derived-frame refresh, motor, fitness, metabolism, adaptive-control and evolution-pressure configuration. Water-map addresses are represented by presence only: every world replacement advances its separately checkpointed revision, which is also retained in the cache key.
+
+Vision now retains its interval, bucket salt and maximum snapshot age. Its parallel dispatch threshold and grain size are execution settings and are excluded. Feeding retains its mode, predation damage/conversion scales, pursuit timeout scale and attack cooldown scale. Debug flags and reporting clocks are observer state and are excluded. Both diagnostic definitions live outside their kernel translation units. Their covered sections replace the previous uncovered markers; six installed system entries remain uncovered.
 
 Plant cleanup and patch-impact resolution have no private state; their persistent effects live in the already covered ECS/patch-grid owners. Lifecycle retains only its separately checkpointed genome-store reference. Metabolism death scratch is cleared before each scan and consumed in that pass. Stats reporting is an explicit observer: its cadence/counters and the EnvironmentStats report cache have no scientific consumers. These classifications apply at completed tick boundaries.
 
