@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 #include <unordered_map>
 
@@ -134,6 +135,13 @@ struct VisionWorkItem {
   bool has_kinematics{false};
   Vec3 linear_velocity{0.0, 0.0, 0.0};
   bool has_debug_result{false};
+  std::optional<EcologicalTraitComponent> ecology{};
+  std::optional<DietComponent> diet{};
+  std::optional<ContactSenseComponent> contact{};
+  std::optional<ThreatComponent> threat{};
+  double feeding_reach{1.5};
+  std::optional<PursuitComponent> pursuit{};
+  std::optional<TransformComponent> pursuit_transform{};
 };
 
 struct VisionWorkResult {
@@ -347,7 +355,7 @@ struct VisionWorkResult {
   }
 
   if (plant_index != nullptr) {
-    const auto *ecology = registry.try_get<EcologicalTraitComponent>(entity);
+    const auto *ecology = item.ecology ? &*item.ecology : nullptr;
     double toxicity_sum = 0.0;
     double hardness_sum = 0.0;
     double energy_sum = 0.0;
@@ -358,9 +366,7 @@ struct VisionWorkResult {
     double reachable_z = 0.0;
     double best_positive_payoff = 0.0;
     double best_reachable_payoff = 0.0;
-    const auto *feeding_intent = registry.try_get<FeedingIntent>(entity);
-    const double feeding_reach =
-        feeding_intent != nullptr ? std::max(0.0, feeding_intent->reach) : 1.5;
+    const double feeding_reach = item.feeding_reach;
     plant_index->for_each_in_radius(
         registry, transform.position, max_range,
         [&](entt::entity plant_entity, double distance_sq) {
@@ -522,7 +528,7 @@ struct VisionWorkResult {
     }
   }
 
-  const auto *observer_diet = registry.try_get<DietComponent>(entity);
+  const auto *observer_diet = item.diet ? &*item.diet : nullptr;
   if (observer_diet != nullptr && observer_diet->type == DietType::Herbivore) {
     if (snap.positive_food_confidence > 0.0) {
       snap.distant_food_bearing_rel = snap.food_payoff_bearing_rel;
@@ -539,7 +545,7 @@ struct VisionWorkResult {
   }
 
   if (creature_index != nullptr) {
-    const auto *ecology = registry.try_get<EcologicalTraitComponent>(entity);
+    const auto *ecology = item.ecology ? &*item.ecology : nullptr;
     constexpr double sigma_trait = 0.75;
     constexpr double sigma_space = 8.0;
     constexpr double inv_two_trait_sq = 1.0 / (2.0 * sigma_trait * sigma_trait);
@@ -720,7 +726,7 @@ struct VisionWorkResult {
     snap.nearest_prey_bearing_rel = rel_bearing(prey_bearing + heading_angle);
   }
 
-  if (const auto *contact = registry.try_get<ContactSenseComponent>(entity)) {
+  if (const auto &contact = item.contact) {
     snap.contact_count_norm =
         std::clamp(static_cast<double>(contact->contact_count) / 6.0, 0.0, 1.0);
     snap.contact_normal_sum = contact->contact_normal_sum;
@@ -762,7 +768,7 @@ struct VisionWorkResult {
     result.record_memory_sample = true;
   }
 
-  if (const auto *threat = registry.try_get<ThreatComponent>(entity)) {
+  if (const auto &threat = item.threat) {
     snap.threat_present = true;
     snap.threat_direction = threat->threat_direction;
   } else {
@@ -773,14 +779,16 @@ struct VisionWorkResult {
   snap.pursuit_target = entt::null;
   snap.pursuit_distance_norm = 0.0;
   snap.pursuit_bearing = 0.0;
-  if (const auto *pursuit = registry.try_get<PursuitComponent>(entity);
+  if (const auto *pursuit = (item.pursuit ? &*item.pursuit : nullptr);
       pursuit != nullptr && pursuit->target_entity != entt::null &&
-      registry.valid(pursuit->target_entity)) {
+      item.pursuit_transform.has_value()) {
     if (const auto *target_transform =
-            registry.try_get<TransformComponent>(pursuit->target_entity)) {
+            (item.pursuit_transform ? &*item.pursuit_transform : nullptr)) {
       const Vec3 delta = target_transform->position - transform.position;
+      // Preserve the established pursuit rounding: round X squared first,
+      // then fuse Z squared. Implicit contraction changes with kernel layout.
       const double planar_dist =
-          std::sqrt(delta.x * delta.x + delta.z * delta.z);
+          std::sqrt(std::fma(delta.z, delta.z, delta.x * delta.x));
       const double max_dist = std::max(0.1, pursuit->engage_distance);
       snap.pursuit_target = pursuit->target_entity;
       snap.pursuit_distance_norm = std::clamp(planar_dist / max_dist, 0.0, 1.0);
@@ -862,6 +870,30 @@ void VisionSystem::tick(SimulationContext &context) {
                                                  : Vec3{0.0, 0.0, 0.0},
         .has_debug_result = registry.all_of<VisionResult>(entity),
     });
+    // Own all observer inputs before dispatch; workers only read this snapshot.
+    auto &item = items.back();
+    if (const auto *value = registry.try_get<EcologicalTraitComponent>(entity)) {
+      item.ecology = *value;
+    }
+    if (const auto *value = registry.try_get<DietComponent>(entity)) {
+      item.diet = *value;
+    }
+    if (const auto *value = registry.try_get<ContactSenseComponent>(entity)) {
+      item.contact = *value;
+    }
+    if (const auto *value = registry.try_get<ThreatComponent>(entity)) {
+      item.threat = *value;
+    }
+    if (const auto *value = registry.try_get<FeedingIntent>(entity)) {
+      item.feeding_reach = std::max(0.0, value->reach);
+    }
+    if (const auto *pursuit = registry.try_get<PursuitComponent>(entity);
+        pursuit != nullptr && pursuit->target_entity != entt::null && registry.valid(pursuit->target_entity)) {
+      if (const auto *target = registry.try_get<TransformComponent>(pursuit->target_entity)) {
+        item.pursuit = *pursuit;
+        item.pursuit_transform = *target;
+      }
+    }
   }
 
   if (items.empty()) {

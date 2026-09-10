@@ -484,6 +484,26 @@ TEST(VisionSystem, PursuitBearingIsHeadingRelative) {
   EXPECT_NEAR(snap->pursuit_bearing, -0.5, 1e-12);
 }
 
+TEST(VisionSystem, PursuitDistancePreservesContractionOrder) {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+  const auto observer = make_creature(registry, Vec3{}, true);
+  const auto target = make_creature(
+      registry, Vec3{0x1.108b134a1f085p+1, 0.0, 0x1.9161470d14d50p+1}, false);
+  registry.emplace<PursuitComponent>(
+      observer, PursuitComponent{.target_entity = target, .engage_distance = 20.0});
+  refresh_derived_state(registry, &world);
+  VisionSystem system;
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                            FramePhase::RefreshDerivedState, nullptr, &world);
+  system.tick(context);
+  const auto *snapshot = context.perception().try_get(observer);
+  ASSERT_NE(snapshot, nullptr);
+  // The opposite fused operand order produces the adjacent double ...94a.
+  EXPECT_EQ(snapshot->pursuit_distance_norm, 0x1.8421eddb9b949p-3);
+}
+
 TEST(VisionSystem, StaggeredCadenceKeepsCachedSnapshotAndAgesIt) {
   entt::registry registry;
   SimulationWorld world{registry};
@@ -556,6 +576,10 @@ TEST(VisionSystem, ParallelPathMatchesSerialSnapshot) {
 
     const entt::entity observer =
         make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+    registry.emplace_or_replace<ContactSenseComponent>(observer,
+        ContactSenseComponent{3, Vec3{0.0, 1.0, 0.0}, 100.0});
+    registry.emplace_or_replace<ThreatComponent>(observer,
+        ThreatComponent{entt::null, Vec3{1.0, 0.0, 0.0}});
     for (int i = 1; i < 6; ++i) {
       make_creature(registry, Vec3{static_cast<double>(i * 2), 0.0, 1.0},
                     i % 2 == 0);
@@ -602,6 +626,13 @@ TEST(VisionSystem, ParallelPathMatchesSerialSnapshot) {
                      serial.vision_rays[i].hit_energy_fraction);
   }
   EXPECT_EQ(parallel.vision_buffer, serial.vision_buffer);
+  EXPECT_DOUBLE_EQ(serial.contact_count_norm, 0.5);
+  EXPECT_DOUBLE_EQ(parallel.contact_count_norm, serial.contact_count_norm);
+  EXPECT_DOUBLE_EQ(parallel.contact_force_norm, 0.5);
+  EXPECT_DOUBLE_EQ(parallel.contact_normal_sum.y, 1.0);
+  EXPECT_TRUE(serial.threat_present);
+  EXPECT_EQ(parallel.threat_present, serial.threat_present);
+  EXPECT_DOUBLE_EQ(parallel.threat_direction.x, 1.0);
   EXPECT_DOUBLE_EQ(parallel.nearest_plant_dist_norm,
                    serial.nearest_plant_dist_norm);
   EXPECT_DOUBLE_EQ(parallel.nearest_prey_dist_norm,

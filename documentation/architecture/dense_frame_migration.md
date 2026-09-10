@@ -26,3 +26,11 @@ CSR queries now lower-bound the sorted Z cells and stop after the requested band
 The 1,000-creature vision target passes in both profiles. Sampled/off p50 ratios are 1.052× and 1.001× respectively, passing 1.10×; queue drops are zero in all 24 runs. Ecology/conservation digests match across both binaries and profiles within each population. This matrix does not export complete-owner checkpoints and cannot establish full-state parity by itself.
 
 Product sampled p95 remains above 23 ms at 1,000 and 16.7 ms at 600; sampled p99 passes 30 ms at 1,000 and narrowly fails 20 ms at 600. The current release build and 20 focused VisionSystem/CreatureFrame tests pass. Sanitizer revalidation is pending. Slice B remains incomplete because observer/plant vision reads and the remaining neighborhood consumers still need migration.
+
+## Observer snapshot migration
+
+Vision now copies observer ecology, diet, feeding reach, contact, threat, pursuit, and pursuit-target transform into work items before dispatch. Workers read those immutable values. Plant candidate reads and the explicit legacy creature adapter still use ECS; the other neighborhood consumers remain outstanding.
+
+The pursuit distance now explicitly rounds X squared before fusing Z squared, matching the preserved baseline's compiled arithmetic. Moving the reads changed implicit contraction order and initially caused perception divergence after tick 2, despite worker/profile equality. The new golden pursuit-distance test checks the exact result for an operand pair where the opposite order differs by one ULP. No food-payoff arithmetic changes or diagnostic instrumentation remain.
+
+[Observer evidence](../validation/vision_observer_snapshot_2026-09-10.json): 21 focused tests pass, and all 20 complete checkpoints match the preserved baseline byte-for-byte across serial/1/2/4/8 workers, off/sampled telemetry, and frozen/enabled evolution (default, 1,000 creatures, patch memory on, 150 ticks). Performance and sanitizer checks for this observer revision remain pending. The preceding query revision passed [10/10 TSan runs](../validation/vision_query_tsan_2026-09-10.json); that result does not cover the newer observer change.
