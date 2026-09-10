@@ -65,6 +65,7 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
     /**
      * @brief Retrieve system identifier.

@@ -40,7 +40,7 @@ Both commands use 1,000 creatures, 150 ticks, patch memory on, and serial/1/2/4/
 
 Entity checkpoint v6 does not yet satisfy the full simulation-state equality gate. The remaining integration is at the state owners:
 
-- Energy economy and species registries; system-specific configuration not owned by the world.
+- Energy economy; remaining system-specific configuration not owned by the world.
 - Remaining system-private state/configuration; each not-yet-covered installed system is explicitly named with an `_uncovered` section and exported in matrix results.
 - Completed-tick command invariants and explicit accounting for registry context state.
 
@@ -52,8 +52,8 @@ The production `registry.ctx()` call sites in `sim/src` and `sim/include` only c
 
 The next persistent owners are:
 
-- Remaining installed system behavior configuration, including reproduction and physics configuration.
-- Energy accounting history and species incremental clustering state, with observer-only exclusions justified against actual consumers.
+- Remaining installed system behavior configuration, including physics configuration.
+- Energy accounting history, with observer-only exclusions justified against actual consumers.
 
 Completed-tick command-buffer emptiness still needs an explicit invariant. A passing v6 matrix must not be described as full-state equality while these owners remain excluded.
 
@@ -63,7 +63,7 @@ Plant RNG state uses the standard complete `std::mt19937` stream representation 
 
 The v6 checkpoint adds soil-water cache contents, cache geometry/revision and cadence, plus hydration, plant growth, patch resources, derived-frame refresh, motor, fitness, metabolism, adaptive-control and evolution-pressure configuration. Water-map addresses are represented by presence only: every world replacement advances its separately checkpointed revision, which is also retained in the cache key.
 
-Vision now retains its interval, bucket salt and maximum snapshot age. Its parallel dispatch threshold and grain size are execution settings and are excluded. Feeding retains its mode, predation damage/conversion scales, pursuit timeout scale and attack cooldown scale. Debug flags and reporting clocks are observer state and are excluded. Both diagnostic definitions live outside their kernel translation units. Their covered sections replace the previous uncovered markers; six installed system entries remain uncovered.
+Vision now retains its interval, bucket salt and maximum snapshot age. Its parallel dispatch threshold and grain size are execution settings and are excluded. Feeding retains its mode, predation damage/conversion scales, pursuit timeout scale and attack cooldown scale. Debug flags and reporting clocks are observer state and are excluded. Both diagnostic definitions live outside their kernel translation units. Their covered sections replace the previous uncovered markers; four installed system entries remain uncovered after the reproduction/species additions below.
 
 Plant cleanup and patch-impact resolution have no private state; their persistent effects live in the already covered ECS/patch-grid owners. Lifecycle retains only its separately checkpointed genome-store reference. Metabolism death scratch is cleared before each scan and consumed in that pass. Stats reporting is an explicit observer: its cadence/counters and the EnvironmentStats report cache have no scientific consumers. These classifications apply at completed tick boundaries.
 
@@ -72,3 +72,9 @@ Plant cleanup and patch-impact resolution have no private state; their persisten
 GCC 13 changed the implicit fused multiply-add operand order in the unchanged motor squared-speed expression when an inline diagnostic method instantiated hashing templates in the same translation unit. In the default 1,000-creature, 150-tick frozen run, 76 speed fractions and nine last movement-cost values differed by at most two ULPs. The other 76 previously covered sections matched.
 
 The motor diagnostic definition now lives in `sim/src/system_state_digest.cpp`, keeping those template instantiations out of the motor kernel translation unit. The motor tick expressions are unchanged. A golden bit-pattern regression test exercises a velocity pair sensitive to contraction order; full checkpoint comparisons remain necessary to catch differences outside that pair. Do not relax exact field hashing to hide small floating-point differences.
+
+### Reproduction and species continuation
+
+Reproduction retains all nine mutation/compatibility configuration values, global seed, asexual/freeze/density gates, successful-feed thresholds/window and brain-attribution requirement. The genome-store reference points to the separately checkpointed owner. The unused candidate member and preference input/output scratch are excluded; preference evaluation resets both buffers before use.
+
+Species retains its configuration, threshold, cadence, per-tick processing budget, published assignments and complete incremental clustering continuation. Both maps are encoded in sorted genome-ID order; the genome list and representatives retain sequence order. Logging verbosity is excluded. Keeping this state also verifies species-label continuity even though current consumers are telemetry and presentation. Tests exercise partially completed passes before labels are published.

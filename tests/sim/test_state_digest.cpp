@@ -25,6 +25,8 @@
 #include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/stats_system.h"
+#include "evolution/sim/reproduction_system.h"
+#include "evolution/sim/species_index_system.h"
 #include "evolution/sim/perception/vision_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 
@@ -456,4 +458,73 @@ TEST(SystemStateDigest, StatsReportingIsAnExplicitObserver) {
     EXPECT_EQ(StatsSystem{}.append_state_digest(digest), StateDigestCoverage::Observer);
     EXPECT_EQ(PlantCleanupSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
     EXPECT_EQ(PatchImpactResolveSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
+}
+
+TEST(SystemStateDigest, ReproductionRetainsSeedConfigurationAndGates) {
+    evolution::genetics::GenomeStorage storage;
+    const auto initial = environment_digest(ReproductionSystem(storage, {}, 7));
+    EXPECT_NE(initial, environment_digest(ReproductionSystem(storage, {}, 8)));
+    EXPECT_NE(initial, environment_digest(ReproductionSystem(storage, {.mutation_rate_scale = 2.0}, 7)));
+    ReproductionSystem system(storage, {}, 7);
+    system.set_asexual_fallback(true);
+    EXPECT_NE(initial, environment_digest(system));
+    system.set_asexual_fallback(false);
+    EXPECT_EQ(initial, environment_digest(system));
+    system.set_freeze_evolution(true);
+    EXPECT_NE(initial, environment_digest(system));
+    system.set_freeze_evolution(false);
+    system.set_density_gate_enabled(false);
+    EXPECT_NE(initial, environment_digest(system));
+    system.set_density_gate_enabled(true);
+    system.set_min_successful_feeds(2);
+    EXPECT_NE(initial, environment_digest(system));
+    system.set_min_successful_feeds(0);
+    system.set_recent_successful_feed_gate(2, 10);
+    EXPECT_NE(initial, environment_digest(system));
+    system.set_recent_successful_feed_gate(0, 0);
+    system.set_require_brain_attributed_feeds(true);
+    EXPECT_NE(initial, environment_digest(system));
+    StateDigestBuilder digest;
+    EXPECT_EQ(system.append_state_digest(digest), StateDigestCoverage::Covered);
+}
+
+TEST(SystemStateDigest, SpeciesRetainsIncrementalProgressBeforePublication) {
+    evolution::genetics::GenomeStorage storage;
+    for (std::uint64_t seed = 1; seed <= 4; ++seed) (void)storage.create_random(seed);
+    entt::registry registry;
+    SimulationWorld world(registry);
+    SimulationContext context(registry, 0.25, 0.0, 0, FramePhase::WorldUpdate, nullptr, &world);
+    SpeciesIndexSystem first(storage, {}, 10, 3.0, 0.0, false, 1);
+    SpeciesIndexSystem second(storage, {}, 10, 3.0, 0.0, false, 1);
+    const auto initial = environment_digest(first);
+    EXPECT_EQ(initial, environment_digest(second));
+    first.tick(context);
+    EXPECT_EQ(first.species_count(), 0U); // No labels published during this partial pass.
+    EXPECT_NE(initial, environment_digest(first));
+    second.tick(context);
+    EXPECT_EQ(environment_digest(first), environment_digest(second));
+    const auto partial = environment_digest(first);
+    first.tick(context);
+    EXPECT_EQ(first.species_count(), 0U);
+    EXPECT_NE(partial, environment_digest(first));
+    for (int tick = 0; tick < 2; ++tick) first.tick(context);
+    EXPECT_GT(first.species_count(), 0U);
+    for (int tick = 0; tick < 3; ++tick) second.tick(context);
+    EXPECT_EQ(environment_digest(first), environment_digest(second));
+    StateDigestBuilder digest;
+    EXPECT_EQ(first.append_state_digest(digest), StateDigestCoverage::Covered);
+}
+
+TEST(SystemStateDigest, SpeciesRetainsCadenceAndExcludesLogging) {
+    evolution::genetics::GenomeStorage storage;
+    SpeciesIndexSystem first(storage, {}, 10, 3.0, 1.0, false);
+    SpeciesIndexSystem verbose(storage, {}, 10, 3.0, 1.0, true);
+    const auto initial = environment_digest(first);
+    EXPECT_EQ(initial, environment_digest(verbose));
+    EXPECT_NE(initial, environment_digest(SpeciesIndexSystem(storage, {}, 10, 4.0, 1.0)));
+    entt::registry registry;
+    SimulationWorld world(registry);
+    SimulationContext context(registry, 0.25, 0.0, 0, FramePhase::WorldUpdate, nullptr, &world);
+    first.tick(context);
+    EXPECT_NE(initial, environment_digest(first));
 }
