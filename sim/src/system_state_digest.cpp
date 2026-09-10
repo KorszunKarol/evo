@@ -30,8 +30,10 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
 }
 
 StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [storage, config, seed, asexual, freeze, density, feeds, recent_feeds,
+    const auto& [queries, storage, config, seed, asexual, freeze, density, feeds, recent_feeds,
                  window, brain_feeds, candidates, inputs, outputs] = *this;
+    // Query scratch is rebuilt before use; it carries no authoritative state.
+    (void)queries;
     // Genome storage is checkpointed by its owner. Preference buffers are fully
     // overwritten before evaluation; candidate_buffer_ is unused.
     (void)storage;

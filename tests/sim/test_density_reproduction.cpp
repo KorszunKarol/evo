@@ -468,3 +468,49 @@ TEST(DensityReproduction, ActiveSelectionMultiplierChangesAsexualEnergyGate) {
     EXPECT_GT(active_after, active_before)
         << "Active mode should let positive ecological selection reach offspring count";
 }
+
+TEST(DensityReproduction, QueriesRefreshPositionsAndEnergyWithoutRebuildingMembership) {
+    DensityReproductionFixture fixture;
+    fixture.Initialize();
+    auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+    const auto gid = fixture.create_test_genome(8301);
+    const auto parent = fixture.spawn_herbivore(Vec3{}, gid);
+    registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
+    auto& repro = registry.get<ReproductionComponent>(parent);
+    repro.timer = 0.0;
+    repro.ideal_local_density = 1.0;
+    repro.density_query_radius = 3.0;
+    repro.critical_density_pressure = 0.5;
+    const auto near_a = registry.create();
+    const auto near_b = registry.create();
+    const auto outside = registry.create();
+    for (const auto entity : {near_a, near_b, outside}) {
+        registry.emplace<TransformComponent>(entity,
+            TransformComponent{Vec3{entity == outside ? 30.0 : 1.0, 0.0, 0.0}});
+        registry.emplace<MetabolismComponent>(entity,
+            MetabolismComponent{.energy = 20.0, .max_energy = 20.0});
+    }
+    refresh_spatial_state(registry, &world);
+    ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    system.set_freeze_evolution(true);
+    FrameCommandBuffer commands;
+    const auto tick = [&](std::uint64_t number) {
+        SimulationContext ctx(registry, 1.0 / 60.0, 0.0, number,
+                              FramePhase::ResolveEcology, &commands, &world);
+        system.tick(ctx);
+        return registry.get<ReproductionReadinessComponent>(parent).density_allowed;
+    };
+
+    EXPECT_FALSE(tick(0)); // Two positive-energy neighbors exceed the density limit.
+    registry.get<TransformComponent>(near_a).position.x = 30.0;
+    registry.get<TransformComponent>(near_b).position.x = 30.0;
+    registry.get<TransformComponent>(outside).position.x = 1.0;
+    EXPECT_TRUE(tick(1)); // Current distance matters; outside's old cell stays excluded.
+    registry.get<TransformComponent>(near_a).position.x = 1.0;
+    registry.get<TransformComponent>(near_b).position.x = 1.0;
+    registry.get<MetabolismComponent>(near_b).energy = 0.0;
+    EXPECT_TRUE(tick(2)); // Depleted neighbors do not contribute density.
+    registry.get<MetabolismComponent>(near_b).energy = 20.0;
+    EXPECT_FALSE(tick(3));
+}

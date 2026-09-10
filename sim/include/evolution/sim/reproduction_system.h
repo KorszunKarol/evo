@@ -15,6 +15,7 @@
 #include "evolution/genetics/brain_mlp.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/hot/creature_frame_table.h"
 
 namespace evolution::sim {
 
@@ -117,6 +118,8 @@ private:
         double sim_time) const;
 
     static constexpr std::string_view name_ = "reproduction";
+    // Derived phase scratch, rebuilt before any neighborhood query.
+    CreatureFrameTable creature_queries_;
     genetics::GenomeStorage& storage_;
     genetics::ReproConfig config_;
     std::uint64_t global_seed_;
