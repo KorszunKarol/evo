@@ -39,13 +39,14 @@ void BrainMlp::Evaluate(const evolution::genome::MLP& mlp,
         return;
     }
 
-    std::vector<double> layer_input;
+    thread_local std::vector<double> layer_input;
+    thread_local std::vector<double> layer_output;
+    layer_input.clear();
     layer_input.reserve(static_cast<std::size_t>(mlp.input_count()));
     for (std::size_t i = 0; i < static_cast<std::size_t>(mlp.input_count()); ++i) {
         layer_input.push_back(SanitizeSignal(i < inputs.size() ? inputs[i] : 0.0));
     }
 
-    std::vector<double> layer_output;
     std::size_t weight_offset = 0;
     std::size_t bias_offset = 0;
     std::size_t previous_width = layer_input.size();
