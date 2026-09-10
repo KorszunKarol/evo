@@ -13,3 +13,16 @@ Configuration for benchmark measurements: `build/linux-release/bin/sim_app`, 1,0
 | Committed manifest / clean Slice A commit | Performance fixes are committed in `185e7ff`, `7e881b1`, `b823f73`, and `ff6a557`. The worktree still contains unrelated pre-existing ecology/build changes, so the repository-wide dirty flag is not clean. | FAIL (bookkeeping) |
 
 The crash and runtime gates are green. Slice B may proceed after the intended Slice A commit set is integrated.
+
+## Revalidation on 2026-09-10
+
+Earlier blanket claims that all runtime gates were green were too broad. Current source `fe54d75` (dirty worktree), distinct preserved baseline, default preset, 1,000 creatures, four workers, patch memory **on**, evolution **frozen**, probabilistic feeding, input-only scaffold, shadow selection, fixed dt 1/60, 150 steps, measured ticks 100–149, two repeats per profile:
+
+| Gate | Measurement | Result |
+|---|---|---|
+| Sampled/off candidate p50 | Median run p50 26.025129 / 24.165347 ms = 1.076961× | PASS ≤1.10× |
+| Queue drops | 0 in all eight runs | PASS |
+| Off/sampled candidate digest | Identical in all four candidate runs | PASS (telemetry projection only) |
+| Baseline/candidate digest | Baseline ac3e74f8…, candidate 34b8e401… in both repeats and profiles | **FAIL** |
+
+Exact binary hashes, manifests and per-run timings are in `patch_memory_on_2026-09-10.json`. This is not the evolution-enabled product workload. The current CSR vision migration has not established baseline parity; Slice B is incomplete. The zero-valued feeding.telemetry_emit timer and the full cross-worker parity matrix also remain unresolved.
