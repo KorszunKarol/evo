@@ -15,12 +15,15 @@
 
 namespace evolution::sim {
 
+struct CreatureFrameTable;
+
 class CreatureSpatialIndex {
 public:
     explicit CreatureSpatialIndex(double cell_size = 4.0) noexcept;
 
     void clear() noexcept;
     void rebuild(entt::registry& registry);
+    void copy_grid_to_frame(CreatureFrameTable& table) const;
 
     template <typename Func>
     void for_each_in_radius(entt::registry& registry,

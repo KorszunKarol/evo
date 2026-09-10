@@ -32,7 +32,8 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
     }
     world.ensure_hot_frame_tables();
     if (auto* creature_table = world.creature_frame_table()) {
-        rebuild_creature_frame_table(registry, *creature_table, vision_interval_ticks_, brain_interval_ticks_);
+        rebuild_creature_frame_table(registry, *creature_table, vision_interval_ticks_,
+                                     brain_interval_ticks_, world.creature_spatial_index());
     }
     if (auto* plant_table = world.plant_frame_table()) {
         rebuild_plant_frame_table(registry, *plant_table, world.plant_spatial_index());

@@ -11,6 +11,8 @@
 
 namespace evolution::sim {
 
+class CreatureSpatialIndex;
+
 // Exact scientific values for neighborhood kernels. Packed legacy columns
 // remain available to consumers whose established arithmetic uses floats.
 struct CreatureQueryState {
@@ -43,10 +45,11 @@ struct CreatureFrameTable {
     std::vector<std::uint8_t> vision_bucket;
     std::vector<std::uint8_t> brain_bucket;
     // CSR spatial index over stable row indices; cells are sorted (z, x).
-    float spatial_cell_size{4.0F};
+    double spatial_cell_size{4.0};
     std::vector<std::int32_t> spatial_cell_x, spatial_cell_z;
     std::vector<std::uint32_t> spatial_offsets;
     std::vector<std::uint32_t> spatial_rows;
+    std::vector<std::uint32_t> row_by_entity_index;
 
     void clear_keep_capacity();
     [[nodiscard]] std::size_t size() const noexcept { return entity.size(); }
@@ -55,6 +58,7 @@ struct CreatureFrameTable {
 void rebuild_creature_frame_table(entt::registry& registry,
                                   CreatureFrameTable& table,
                                   std::uint32_t vision_interval_ticks,
-                                  std::uint32_t brain_interval_ticks);
+                                  std::uint32_t brain_interval_ticks,
+                                  const CreatureSpatialIndex* index = nullptr);
 
 }  // namespace evolution::sim

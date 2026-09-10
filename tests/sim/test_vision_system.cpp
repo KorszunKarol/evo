@@ -735,6 +735,37 @@ TEST(CreatureFrameTable, IncludesSpatialNeighborsWithoutGenomes) {
   EXPECT_EQ(neighbors, std::vector<entt::entity>{neighbor});
 }
 
+TEST(CreatureFrameTable, PublishedGridRetainsConfiguredMembershipWithCurrentPositions) {
+  entt::registry registry;
+  CreatureSpatialIndex index(2.5);
+  const auto observer = make_creature(registry, Vec3{8.0, 0.0, 0.0}, false);
+  const auto moving = make_creature(registry, Vec3{1.0, 0.0, 0.0}, true);
+  make_creature(registry, Vec3{8.0, 1.0, 1.0}, true);
+  index.rebuild(registry);
+  // Physics may move an entity after grid rebuild, before feeding queries.
+  registry.get<TransformComponent>(moving).position.x = 9.0;
+  CreatureFrameTable table;
+  rebuild_creature_frame_table(registry, table, 1, 1, &index);
+  EXPECT_EQ(table.spatial_cell_size, 2.5);
+  const auto row = table.row_by_entity_index[entt::to_entity(observer)];
+  for (const double radius : {2.0, 20.0}) {
+    std::vector<std::pair<entt::entity, double>> legacy, dense;
+    index.for_each_in_radius(registry, Vec3{8.0, 0.0, 0.0}, radius,
+        [&](entt::entity entity, double distance) {
+          if (entity != observer) legacy.emplace_back(entity, distance);
+        });
+    for_each_frame_creature_in_radius(table, row, radius,
+        [&](const CreatureFrameCandidate& candidate, double distance) {
+          dense.emplace_back(candidate.entity, distance);
+        });
+    EXPECT_EQ(dense, legacy);
+    if (radius == 2.0) {
+      EXPECT_EQ(std::count_if(dense.begin(), dense.end(),
+          [&](const auto& candidate) { return candidate.first == moving; }), 0);
+    }
+  }
+}
+
 TEST(CreatureFrameTable, RebuildsStableAlignedRows) {
   entt::registry registry;
   const auto late = make_creature(registry, Vec3{9.0, 1.0, -2.0}, true);

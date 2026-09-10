@@ -6,6 +6,8 @@
 #include <utility>
 #include <unordered_map>
 
+#include "evolution/sim/environment/creature_spatial_index.h"
+
 namespace evolution::sim {
 
 void CreatureFrameTable::clear_keep_capacity() {
@@ -25,12 +27,14 @@ void CreatureFrameTable::clear_keep_capacity() {
     vision_bucket.clear(); brain_bucket.clear();
     spatial_cell_x.clear(); spatial_cell_z.clear();
     spatial_offsets.clear(); spatial_rows.clear();
+    row_by_entity_index.clear();
 }
 
 void rebuild_creature_frame_table(entt::registry& registry,
                                   CreatureFrameTable& table,
                                   std::uint32_t vision_interval_ticks,
-                                  std::uint32_t brain_interval_ticks) {
+                                  std::uint32_t brain_interval_ticks,
+                                  const CreatureSpatialIndex* index) {
     table.clear_keep_capacity();
     auto view = registry.view<TransformComponent, MetabolismComponent>();
     table.entity.reserve(view.size_hint());
@@ -63,7 +67,15 @@ void rebuild_creature_frame_table(entt::registry& registry,
 
     const std::uint32_t vision_mod = std::max<std::uint32_t>(1, vision_interval_ticks);
     const std::uint32_t brain_mod = std::max<std::uint32_t>(1, brain_interval_ticks);
+    table.row_by_entity_index.assign(registry.storage<entt::entity>().size(),
+                                     std::numeric_limits<std::uint32_t>::max());
     for (auto entity : table.entity) {
+        const auto entity_index = static_cast<std::size_t>(entt::to_entity(entity));
+        if (entity_index >= table.row_by_entity_index.size()) {
+            table.row_by_entity_index.resize(entity_index + 1,
+                                             std::numeric_limits<std::uint32_t>::max());
+        }
+        table.row_by_entity_index[entity_index] = static_cast<std::uint32_t>(table.query_state.size());
         const auto& transform = registry.get<TransformComponent>(entity);
         const auto& metabolism = registry.get<MetabolismComponent>(entity);
         const auto* genome = registry.try_get<GenomeHandleComponent>(entity);
@@ -132,6 +144,10 @@ void rebuild_creature_frame_table(entt::registry& registry,
         table.brain_bucket.push_back(static_cast<std::uint8_t>(id % brain_mod));
     }
 
+    if (index != nullptr) {
+        index->copy_grid_to_frame(table);
+        return;
+    }
     std::map<std::pair<std::int32_t, std::int32_t>, std::vector<std::uint32_t>> cells;
     constexpr float cell_size = 4.0F;
     table.spatial_cell_size = cell_size;
@@ -161,6 +177,35 @@ void rebuild_creature_frame_table(entt::registry& registry,
         table.spatial_cell_z.push_back(key.first);
         table.spatial_cell_x.push_back(key.second);
         table.spatial_rows.insert(table.spatial_rows.end(), rows.begin(), rows.end());
+        table.spatial_offsets.push_back(static_cast<std::uint32_t>(table.spatial_rows.size()));
+    }
+}
+
+void CreatureSpatialIndex::copy_grid_to_frame(CreatureFrameTable& table) const {
+    table.spatial_cell_size = cell_size_;
+    table.spatial_cell_x.clear(); table.spatial_cell_z.clear();
+    table.spatial_offsets.clear(); table.spatial_rows.clear();
+    using Cell = std::pair<const CellKey, std::vector<entt::entity>>;
+    std::vector<const Cell*> ordered;
+    ordered.reserve(grid_.size());
+    for (const auto& cell : grid_) ordered.push_back(&cell);
+    std::sort(ordered.begin(), ordered.end(), [](const Cell* a, const Cell* b) {
+        return std::pair{a->first.iz, a->first.ix} < std::pair{b->first.iz, b->first.ix};
+    });
+    table.spatial_offsets.reserve(ordered.size() + 1);
+    table.spatial_rows.reserve(table.size());
+    table.spatial_offsets.push_back(0);
+    for (const auto* cell : ordered) {
+        table.spatial_cell_x.push_back(cell->first.ix);
+        table.spatial_cell_z.push_back(cell->first.iz);
+        for (const auto entity : cell->second) {
+            const auto id = static_cast<std::size_t>(entt::to_entity(entity));
+            if (id >= table.row_by_entity_index.size()) continue;
+            const auto row = table.row_by_entity_index[id];
+            if (row < table.size() && table.entity[row] == entity && table.query_state[row].energy > 0.0) {
+                table.spatial_rows.push_back(row);
+            }
+        }
         table.spatial_offsets.push_back(static_cast<std::uint32_t>(table.spatial_rows.size()));
     }
 }
