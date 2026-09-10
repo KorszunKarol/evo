@@ -85,8 +85,8 @@ void SoilVolume::mark_soil_water_active_region(const Vec3& position, int radius_
     const int cx = std::clamp(static_cast<int>(position.x / config_.voxel_size), 0, config_.width - 1);
     const int cz = std::clamp(static_cast<int>(position.z / config_.voxel_size), 0, config_.depth - 1);
     const int radius = std::max(0, radius_cells);
-    soil_water_active_columns_.reserve(soil_water_active_columns_.size() +
-                                       static_cast<std::size_t>((radius * 2 + 1) * (radius * 2 + 1)));
+    // Let push_back grow geometrically: reserving one region at a time
+    // repeatedly copies the growing activity list before each tick drains it.
     for (int dz = -radius; dz <= radius; ++dz) {
         const int z = cz + dz;
         if (z < 0 || z >= config_.depth) {
