@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <limits>
 #include <utility>
 #include <tuple>
@@ -406,6 +407,10 @@ BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
     : storage_(storage), foraging_scaffold_(foraging_scaffold) {}
 
 void BrainInferenceSystem::tick(SimulationContext& context) {
+    const auto timing_begin = std::chrono::steady_clock::now();
+    double neural_ms = 0.0;
+    double output_ms = 0.0;
+    double telemetry_ms = 0.0;
     auto& registry = context.registry();
     auto& world = context.world();
     auto& perception = context.perception();
@@ -933,6 +938,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         write_feature(stuck_signal);
         write_feature(path_efficiency);
 
+        const auto neural_begin = std::chrono::steady_clock::now();
         const std::size_t output_count = static_cast<std::size_t>(brain.output_count);
         auto outputs = ensure_output_buffer(output_count);
         std::fill(outputs.begin(), outputs.end(), 0.0);
@@ -1100,6 +1106,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
+        const auto neural_end = std::chrono::steady_clock::now();
+        neural_ms += std::chrono::duration<double, std::milli>(neural_end - neural_begin).count();
         double impulse_x = 0.0;
         double impulse_z = 0.0;
         bool jump = false;
@@ -1693,6 +1701,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
+        const auto telemetry_begin = std::chrono::steady_clock::now();
+        output_ms += std::chrono::duration<double, std::milli>(telemetry_begin - neural_end).count();
         if (auto* telemetry = world.telemetry_system(); telemetry != nullptr) {
             if (has_prediction_sample) {
                 if (const auto* species_index = world.species_index_system(); species_index != nullptr) {
@@ -1824,8 +1834,20 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             telemetry->emit_brain_output(context.simulation_time(), bd);
         }
 
+        telemetry_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - telemetry_begin).count();
         brain.accumulator = bucket_cadence_enabled ? 0.0 : std::fmod(brain.accumulator, brain.update_interval);
     }
+    // The residual includes view setup, skipped entities, sensor preparation,
+    // cadence bookkeeping and timer overhead; these phases never overlap.
+    const double total_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - timing_begin).count();
+    auto& timings = context.telemetry();
+    timings.record_subphase_timing(FramePhase::Decide, "brain.input_and_cadence",
+        std::max(0.0, total_ms - neural_ms - output_ms - telemetry_ms));
+    timings.record_subphase_timing(FramePhase::Decide, "brain.neural_evaluation", neural_ms);
+    timings.record_subphase_timing(FramePhase::Decide, "brain.output_and_commit", output_ms);
+    timings.record_subphase_timing(FramePhase::Decide, "brain.telemetry_emit", telemetry_ms);
 }
 
 std::span<double> BrainInferenceSystem::ensure_output_buffer(std::size_t count) {
