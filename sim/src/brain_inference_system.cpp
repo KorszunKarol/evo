@@ -485,6 +485,9 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         const double fixed_dt = context.fixed_dt();
 
     std::vector<PreparedNeuralModule> prepared_modules;
+    // Most entities use a single module; reserve enough for the common cohort
+    // up front so preparation never reallocates while walking the registry.
+    prepared_modules.reserve(static_cast<std::size_t>(view.size_hint()));
     for (auto entity : view) {
         auto& brain = view.get<BrainComponent>(entity);
         const auto& handle = view.get<GenomeHandleComponent>(entity);
