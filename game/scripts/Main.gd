@@ -76,7 +76,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_HOME:
 				camera.call("reset_frame")
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			_pick_entity(event.position)
+		_pick_entity(event.position)
 
 func _build_static_world_once() -> void:
 	world_renderer.call("set_biomes", sim_controller.call("get_static_biomes"))
