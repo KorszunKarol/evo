@@ -64,6 +64,12 @@ def main():
         log = (root / f"{run_id}.log").read_text()
         if any(marker in log for marker in ("WARNING: ThreadSanitizer", "ERROR: AddressSanitizer", "LeakSanitizer", "DEADLYSIGNAL")):
             raise RuntimeError(f"{run_id}: sanitizer diagnostic; see log")
+        # A clean process alone cannot prove the telemetry boundary stayed
+        # healthy. Require the counter explicitly rather than treating missing
+        # instrumentation as zero drops.
+        queue_drops = result.get("telemetry_metrics", {}).get("telemetry_dropped")
+        if queue_drops != 0:
+            raise RuntimeError(f"{run_id}: missing queue-drop counter or dropped telemetry: {queue_drops}")
         db_path = root / run_id / "telemetry.sqlite"
         with sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True) as db:
             config = json.loads(db.execute("SELECT scenario_json FROM runs").fetchone()[0])
@@ -100,7 +106,8 @@ def main():
         (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
         # Preserve extracted evidence and logs; avoid accumulating SQLite files.
         db_path.unlink()
-        print(f"{repeat + 1}/10 clean; ecology/conservation digest {digest}", flush=True)
+        print(f"{repeat + 1}/10 clean; queue drops {queue_drops}; "
+              f"checkpoint {result['checkpoint_sha256']}; ecology/conservation digest {digest}", flush=True)
     return 0
 
 
