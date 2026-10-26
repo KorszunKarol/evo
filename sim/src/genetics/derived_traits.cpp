@@ -433,13 +433,17 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 [[nodiscard]] double ComputeMass(const evolution::genome::Body& body) noexcept {
     const double density = std::clamp(static_cast<double>(body.mass_density()), 50.0, 2000.0);
     const double volume = ExtractVolume(body);
-    return std::max(0.5, density * volume * 0.001);
+    constexpr double kVolumeToMass =
+        0.001 / (kBodyLengthScale * kBodyLengthScale * kBodyLengthScale);
+    return std::max(0.5, density * volume * kVolumeToMass);
 }
 
 [[nodiscard]] double ComputeMass(const evolution::genome::BodyT& body) noexcept {
     const double density = std::clamp(static_cast<double>(body.mass_density), 50.0, 2000.0);
     const double volume = ExtractVolume(body);
-    return std::max(0.5, density * volume * 0.001);
+    constexpr double kVolumeToMass =
+        0.001 / (kBodyLengthScale * kBodyLengthScale * kBodyLengthScale);
+    return std::max(0.5, density * volume * kVolumeToMass);
 }
 
 }  // namespace

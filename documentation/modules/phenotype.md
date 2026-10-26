@@ -84,6 +84,12 @@ The builder creates the following components:
    - `material.friction`: `0.8`
    - `material.restitution`: `0.05`
 
+   Body extents are in metres. Founder ranges are authored at
+   `kBodyLengthScale` (0.4, `genome_types.h`) of the original ranges, so most
+   founders stand roughly 0.5-1 m tall. `ComputeMass` divides volume by
+   `kBodyLengthScale^3` and species body distance divides by `kBodyLengthScale`,
+   so mass, every mass-derived trait and clustering are unchanged by the scale.
+
 4. **RigidbodyComponent**: Default-constructed
 
 5. **MetabolismComponent**:

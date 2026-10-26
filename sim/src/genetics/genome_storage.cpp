@@ -20,8 +20,9 @@ namespace evolution::genetics {
 
 namespace {
 
-constexpr float kMinRadius = 0.25f;
-constexpr float kMaxRadius = 1.5f;
+constexpr float kBodyScale = static_cast<float>(evolution::genetics::kBodyLengthScale);
+constexpr float kMinRadius = 0.25f * kBodyScale;
+constexpr float kMaxRadius = 1.5f * kBodyScale;
 constexpr float kMinDensity = 250.0f;
 constexpr float kMaxDensity = 900.0f;
 constexpr std::array<char, 8> kCohortMagic{'E', 'V', 'O', 'G', 'C', 'O', 'H', '1'};
@@ -48,13 +49,13 @@ void PopulateBody(evolution::genome::BodyT& body, Pcg32& rng) {
     } else if (choice < 0.67) {
         body.shape = evolution::genome::ShapeType::CapsuleY;
         const float radius = RandomBetween(rng, kMinRadius * 0.75f, kMaxRadius * 0.8f);
-        const float half_height = RandomBetween(rng, 0.4f, 2.5f);
+        const float half_height = RandomBetween(rng, 0.4f * kBodyScale, 2.5f * kBodyScale);
         body.size = MakeVec3Ptr(radius, half_height, 0.0f);
     } else {
         body.shape = evolution::genome::ShapeType::Box;
-        const float hx = RandomBetween(rng, 0.3f, 1.0f);
-        const float hy = RandomBetween(rng, 0.3f, 1.2f);
-        const float hz = RandomBetween(rng, 0.3f, 1.0f);
+        const float hx = RandomBetween(rng, 0.3f * kBodyScale, 1.0f * kBodyScale);
+        const float hy = RandomBetween(rng, 0.3f * kBodyScale, 1.2f * kBodyScale);
+        const float hz = RandomBetween(rng, 0.3f * kBodyScale, 1.0f * kBodyScale);
         body.size = MakeVec3Ptr(hx, hy, hz);
     }
 
