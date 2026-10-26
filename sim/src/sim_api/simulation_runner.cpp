@@ -346,6 +346,12 @@ std::uint64_t SimulationRunner::hash_creature_render_state(const CreatureRenderI
     mix_float(hash, creature.visual_traits.body_length);
     mix_float(hash, creature.visual_traits.body_height);
     mix_float(hash, creature.visual_traits.body_width);
+    mix_float(hash, creature.visual_traits.genome_color_r);
+    mix_float(hash, creature.visual_traits.genome_color_g);
+    mix_float(hash, creature.visual_traits.genome_color_b);
+    mix_float(hash, creature.visual_traits.density);
+    mix_float(hash, creature.visual_traits.brain_complexity);
+    mix(hash, creature.visual_traits.generation);
     return hash;
 }
 

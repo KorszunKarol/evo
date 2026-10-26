@@ -1,4 +1,6 @@
 #include "evolution/sim_api/evolution_sim.h"
+#include "evolution/genetics/genome_storage.h"
+#include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim_api/product_runtime.h"
 #include "evolution/sim_api/snapshot_hash.h"
 #include "evolution/sim_api/snapshot_ring_buffer.h"
@@ -91,6 +93,56 @@ TEST(SimApi, InitialEntitiesHaveStableIdsBeforeFirstTick) {
         EXPECT_NE(creature.id, 0U);
         EXPECT_TRUE(ids.insert(creature.id).second);
     }
+}
+
+TEST(SimApi, VisualTraitsMatchHeritableGenomeFields) {
+    SimConfig config{};
+    config.scenario_name = "product_viewer";
+    config.serial_jobs = true;
+    EvolutionSim sim(config);
+    const auto snapshot = sim.build_world_snapshot();
+
+    sim::SimulationConfig runtime{};
+    runtime.jobs.serial_mode = true;
+    sim::SimulationApp reference(runtime);
+    genetics::GenomeStorage genomes;
+    const auto resolved = sim::resolve_scenario(sim::ScenarioRequest{.scenario_name = "product_viewer"});
+    sim::setup_scenario(reference, genomes, resolved.scenario);
+    ASSERT_FALSE(snapshot.creatures.empty());
+    for (const auto& creature : snapshot.creatures) {
+        const auto* genome = genomes.get(creature.genome_id);
+        ASSERT_NE(genome, nullptr);
+        const auto* body = genome->body();
+        ASSERT_NE(body, nullptr);
+        const auto& traits = creature.visual_traits;
+        EXPECT_EQ(traits.body_family, static_cast<std::uint8_t>(body->shape()));
+        EXPECT_EQ(traits.generation, genome->generation());
+        EXPECT_FLOAT_EQ(traits.genome_color_r, body->color()->x());
+        EXPECT_FLOAT_EQ(traits.genome_color_g, body->color()->y());
+        EXPECT_FLOAT_EQ(traits.genome_color_b, body->color()->z());
+        EXPECT_FLOAT_EQ(traits.density, (genome->cached()->trait_latent()->Get(2) + 1.0F) * 0.5F);
+        EXPECT_FLOAT_EQ(traits.brain_complexity, genome->cached()->trait_latent()->Get(6));
+        EXPECT_EQ(traits.pattern_seed,
+                  static_cast<std::uint32_t>(traits.genome_color_r * 31.0F) * 1024U +
+                  static_cast<std::uint32_t>(traits.genome_color_g * 31.0F) * 32U +
+                  static_cast<std::uint32_t>(traits.genome_color_b * 31.0F));
+    }
+}
+
+TEST(ProductRuntime, SnapshotHashCapturesGenomeVisualFields) {
+    RenderSnapshot original{};
+    original.world.creatures.emplace_back();
+    const auto hash = hash_render_snapshot(original);
+    for (auto field : {&CreatureVisualTraits::genome_color_r, &CreatureVisualTraits::genome_color_g,
+                       &CreatureVisualTraits::genome_color_b, &CreatureVisualTraits::density,
+                       &CreatureVisualTraits::brain_complexity}) {
+        auto changed = original;
+        changed.world.creatures.front().visual_traits.*field += 0.1F;
+        EXPECT_NE(hash, hash_render_snapshot(changed));
+    }
+    auto changed = original;
+    changed.world.creatures.front().visual_traits.generation = 1;
+    EXPECT_NE(hash, hash_render_snapshot(changed));
 }
 
 TEST(SimApi, BuildsProductSnapshotWithStableIds) {
