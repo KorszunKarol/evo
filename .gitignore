@@ -180,9 +180,10 @@ assets/temp/
 
 # Chat logs and development artifacts
 previous_chats/
+.pi/
 
 # Runtime and telemetry outputs
-output/
+/output
 output.csv
 experiments/
 *.pid
@@ -201,3 +202,6 @@ tools/godot/Godot_*
 .codex
 .sisyphus/
 .local/
+
+# Local research corpus
+/papers/
