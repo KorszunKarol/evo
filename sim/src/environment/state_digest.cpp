@@ -12,10 +12,10 @@ namespace evolution::sim {
 void append_state_digest(StateDigestBuilder& digest, const PlantWaterEcologyConfig& config) {
     const auto& [enabled, soil_water_max, shore_recharge_radius, rain_regen_rate, evaporation_rate,
         soil_update_interval_ticks, plant_uptake_per_growth, min_growth_multiplier,
-        max_growth_multiplier, drought_stress_threshold] = config;
+        max_growth_multiplier, drought_stress_threshold, lethal_stress_time_s] = config;
     digest.fields(enabled, soil_water_max, shore_recharge_radius, rain_regen_rate, evaporation_rate,
         soil_update_interval_ticks, plant_uptake_per_growth, min_growth_multiplier,
-        max_growth_multiplier, drought_stress_threshold);
+        max_growth_multiplier, drought_stress_threshold, lethal_stress_time_s);
 }
 
 void append_state_digest(StateDigestBuilder& digest, const CreatureHydrationConfig& config) {
@@ -29,8 +29,8 @@ void append_state_digest(StateDigestBuilder& digest, const CreatureHydrationConf
 
 void append_state_digest(StateDigestBuilder& digest, const PrimaryProductionConfig& config) {
     const auto& [solar_day_length_s, minimum_light_fraction, nitrogen_per_energy,
-        nitrogen_half_saturation] = config;
-    digest.fields(solar_day_length_s, minimum_light_fraction, nitrogen_per_energy, nitrogen_half_saturation);
+        nitrogen_half_saturation, plant_development_enabled] = config;
+    digest.fields(solar_day_length_s, minimum_light_fraction, nitrogen_per_energy, nitrogen_half_saturation, plant_development_enabled);
 }
 
 // Binding every field makes schema drift a compile error. Observation-only
@@ -85,12 +85,12 @@ void append_state_digest(StateDigestBuilder& digest, const PlantSpeciesTraits& c
     [[maybe_unused]] const auto& [
         energy_density, digestibility, hardness, toxicity,
         height, water_affinity, handling_time, thorn_damage,
-        regrowth_efficiency
+        regrowth_efficiency, minimum_water
     ] = config;
     digest.fields(
         energy_density, digestibility, hardness, toxicity,
         height, water_affinity, handling_time, thorn_damage,
-        regrowth_efficiency);
+        regrowth_efficiency, minimum_water);
 }
 
 void append_state_digest(StateDigestBuilder& digest, const PlantSpecies& config) {
@@ -98,13 +98,13 @@ void append_state_digest(StateDigestBuilder& digest, const PlantSpecies& config)
         id, resource_bucket, growth_rate, max_energy,
         radius, seed_interval, seed_radius, establish_prob,
         biome_mask, zone_mask, aquatic_depth_min, shoreline_depth_max,
-        shoreline_distance_min, shoreline_distance_max, traits
+        shoreline_distance_min, shoreline_distance_max, traits, growth_form, crown_radius
     ] = config;
     digest.fields(
         id, resource_bucket, growth_rate, max_energy,
         radius, seed_interval, seed_radius, establish_prob,
         biome_mask, zone_mask, aquatic_depth_min, shoreline_depth_max,
-        shoreline_distance_min, shoreline_distance_max, traits);
+        shoreline_distance_min, shoreline_distance_max, traits, growth_form, crown_radius);
 }
 
 void append_state_digest(StateDigestBuilder& digest, const SoilVolumeConfig& config) {
@@ -138,14 +138,14 @@ void append_state_digest(StateDigestBuilder& digest, const PatchEcologyConfig& c
         width_cells, height_cells, carrying_capacity_per_patch, grazing_short_half_life_s,
         grazing_long_half_life_s, corpse_half_life_s, danger_half_life_s, traffic_half_life_s,
         disturbance_half_life_s, update_interval_ticks, succession_interval_ticks, telemetry_interval_ticks,
-        telemetry_top_patch_count
+        telemetry_top_patch_count, enable_canopy_competition
     ] = config;
     digest.fields(
         enabled, affect_plant_growth, affect_plant_seeding, enable_depletion,
         enable_recovery_lag, enable_succession_stage, enable_corpse_nutrients, cell_size,
         width_cells, height_cells, carrying_capacity_per_patch, grazing_short_half_life_s,
         grazing_long_half_life_s, corpse_half_life_s, danger_half_life_s, traffic_half_life_s,
-        disturbance_half_life_s, update_interval_ticks, succession_interval_ticks);
+        disturbance_half_life_s, update_interval_ticks, succession_interval_ticks, enable_canopy_competition);
 }
 
 void append_state_digest(StateDigestBuilder& digest, const PatchImpact& config) {
@@ -241,7 +241,7 @@ void EcoPatchGrid::append_state_digest(StateDigestBuilder& digest) const {
         state_config, state_width, state_height, state_nutrient_fast,
         state_nutrient_slow, state_moisture, state_grazing_short, state_grazing_long,
         state_traffic, state_danger, state_corpse_nutrients, state_disturbance,
-        state_biomass, state_food_field, state_food_field_scratch, state_food_field_prefix,
+        state_biomass, state_canopy, state_food_field, state_food_field_scratch, state_food_field_prefix,
         state_food_field_support_cells, state_plant_count, state_consumer_demand_by_patch, state_recent_food_gain,
         state_recent_births, state_recent_deaths, state_stage, state_dirty,
         state_version, state_dirty_indices, state_queued_impacts, state_last_resolved_impacts,
@@ -249,7 +249,7 @@ void EcoPatchGrid::append_state_digest(StateDigestBuilder& digest) const {
     ] = *this;
     digest.fields(state_config, state_width, state_height, state_nutrient_fast, state_nutrient_slow, state_moisture,
                   state_grazing_short, state_grazing_long, state_traffic, state_danger, state_corpse_nutrients,
-                  state_disturbance, state_biomass, state_food_field, state_food_field_support_cells,
+                  state_disturbance, state_biomass, state_canopy, state_food_field, state_food_field_support_cells,
                   state_plant_count, state_consumer_demand_by_patch, state_stage, state_queued_impacts, state_sequence_counter);
     // Exclude overwritten food-field work buffers and reporting-only interval,
     // dirty/version and last-resolved-impact records. Pending impacts are included.

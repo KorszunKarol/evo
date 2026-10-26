@@ -2,6 +2,7 @@
 
 #include <random>
 #include <string_view>
+#include <vector>
 
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/scenario.h"
@@ -10,12 +11,14 @@
 namespace evolution::sim {
 
 /**
- * @brief Grows living plants by consuming soil nutrients and replenishing plant energy.
+ * @brief Captures external light energy subject to mineral, water, and space limits.
  */
 class PlantGrowthSystem final : public ISystem {
 public:
     explicit PlantGrowthSystem(double nutrient_to_energy = 1.0) noexcept;
-    PlantGrowthSystem(double nutrient_to_energy, PlantWaterEcologyConfig water_config) noexcept;
+    PlantGrowthSystem(double solar_capture_scale,
+                      PlantWaterEcologyConfig water_config,
+                      PrimaryProductionConfig primary_production = {}) noexcept;
 
     void tick(SimulationContext& context) override;
     StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
@@ -26,12 +29,13 @@ public:
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
-    void set_conversion(double scale) noexcept { nutrient_to_energy_ = scale; }
+    void set_conversion(double scale) noexcept { solar_capture_scale_ = scale; }
 
 private:
     static constexpr std::string_view name_ = "plant_growth";
-    double nutrient_to_energy_{1.0};
+    double solar_capture_scale_{1.0};
     PlantWaterEcologyConfig water_config_{};
+    PrimaryProductionConfig primary_production_{};
 };
 
 /**
@@ -42,6 +46,7 @@ public:
     struct Tuning {
         unsigned int seed{0xC0FFEEU};
         double update_interval_s{1.0};
+        PlantWaterEcologyConfig establishment_water{};
     };
 
     PlantSeedingSystem() noexcept;
@@ -63,6 +68,7 @@ private:
     Tuning tuning_{};
     double pressure_multiplier_{1.0};
     double pressure_accumulator_{0.0};
+    std::vector<double> pending_patch_seed_energy_{};
     std::mt19937 rng_;
 };
 

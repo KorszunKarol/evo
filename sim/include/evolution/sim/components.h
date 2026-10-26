@@ -237,7 +237,7 @@ struct PlantComponent {
     static constexpr std::uint32_t kNoPatch = std::numeric_limits<std::uint32_t>::max();
     /// @brief Species identifier (0-4 for MVP).
     std::uint8_t species_id{0};
-    /// @brief Optional resource patch identifier for structured ecology experiments.
+    /// @brief Ecological grid cell, or kNoPatch when no grid is active.
     std::uint32_t patch_id{kNoPatch};
     /// @brief Current stored energy available for herbivores.
     double energy{10.0};
@@ -265,6 +265,13 @@ struct PlantComponent {
     double cleanup_delay{10.0};
     /// @brief Whether the established plant individual can still grow or resprout.
     bool alive{true};
+    /// @brief Bootstrap cluster provenance; never an ecological cell identifier.
+    std::uint32_t establishment_cluster{kNoPatch};
+    /// @brief Funded developmental progress, independent of edible foliage stock.
+    double development{1.0};
+    double age_seconds{0.0};
+    /// @brief 0 living, 1 terminal depletion, 2 sustained habitat-water stress.
+    std::uint8_t death_cause{0};
 };
 
 /**
@@ -292,6 +299,7 @@ struct PlantSeedParams {
     double seed_radius{6.0};
     /// @brief Probability that a sampled location establishes a new plant.
     double establish_probability{0.65};
+    double minimum_development{0.0}; ///< 0 retains immediate legacy reproductive eligibility.
 };
 
 ///

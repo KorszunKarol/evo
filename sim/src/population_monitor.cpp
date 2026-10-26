@@ -11,6 +11,7 @@
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
+#include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/telemetry_system.h"
@@ -320,11 +321,11 @@ void PopulationSystem::maybe_cull(SimulationContext& context, PopulationMonitor&
             break;
         }
         if (registry.valid(c.entity)) {
-            context.commands().queue_destroy(c.entity, [counters = world.population_event_counters()](entt::registry& apply_registry, entt::entity) {
-                if (counters != nullptr) {
-                    ++counters->deaths_total;
-                }
-            });
+            defer_creature_death_settlement(
+                context,
+                c.entity,
+                DeathCause::UNKNOWN,
+                CreatureDeathDisposition::PopulationCullExport);
             --current;
             ++culled;
         }

@@ -499,6 +499,16 @@ void setup_scenario(SimulationApp& app,
                      tuning.heritable_diet);
     }
     seed_initial_plants(app.registry(), app.world(), scenario.environment);
+    if (scenario.primary_production.plant_development_enabled) {
+        for (auto entity : app.registry().view<PlantComponent>()) {
+            auto& plant = app.registry().get<PlantComponent>(entity);
+            if (auto* seeds = app.registry().try_get<PlantSeedParams>(entity)) {
+                seeds->minimum_development = 0.65;
+            }
+            plant.development = std::clamp(
+                (plant.energy + plant.resprout_reserve_energy) / plant.max_energy, 0.05, 1.0);
+        }
+    }
     seed_initial_population(app.registry(), app.world(), storage, scenario);
     attach_water_ecology_components(app.registry(), scenario.water_ecology);
 
@@ -529,8 +539,13 @@ void setup_scenario(SimulationApp& app,
         auto grid = std::make_unique<EcoPatchGrid>(patch_config);
         grid->resize_for_world(static_cast<double>(terrain->width()) * terrain->cell_size(),
                                static_cast<double>(terrain->height_cells()) * terrain->cell_size());
-        grid->refresh_plant_aggregates(app.registry());
+        grid->refresh_plant_aggregates(app.registry(), 128.0, app.world().plant_species_registry());
         app.world().set_eco_patch_grid(std::move(grid));
+        for (auto entity : app.registry().view<PlantComponent, TransformComponent>()) {
+            auto& plant = app.registry().get<PlantComponent>(entity);
+            plant.patch_id = app.world().eco_patch_grid()->patch_at(
+                app.registry().get<TransformComponent>(entity).position);
+        }
         spdlog::info("Patch ecology enabled: cell_size={} interval_ticks={}",
                      patch_config.cell_size,
                      patch_config.telemetry_interval_ticks);
@@ -575,6 +590,9 @@ void setup_scenario(SimulationApp& app,
                                    std::make_unique<PatchResourceSystem>(scenario.patch_ecology));
     }
     PlantSeedingSystem::Tuning plant_seeding_tuning{};
+    if (scenario.primary_production.plant_development_enabled) {
+        plant_seeding_tuning.establishment_water = scenario.water_ecology.plant_water;
+    }
     plant_seeding_tuning.seed = scenario.environment.plants.seed + 7;
     plant_seeding_tuning.update_interval_s = std::max(0.0, scenario.population.seeding_update_interval_s);
     app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
@@ -704,8 +722,10 @@ void setup_scenario(SimulationApp& app,
     }
 
     TelemetrySystem* telemetry_ptr = nullptr;
-    if (scenario.telemetry.enabled) {
-        auto telemetry = std::make_unique<TelemetrySystem>(scenario.telemetry);
+    if (scenario.telemetry.enabled || std::getenv("SIM_TELEMETRY_TIMING_ONLY") != nullptr) {
+        auto telemetry_config = scenario.telemetry;
+        if (!telemetry_config.enabled) telemetry_config.enabled = true;
+        auto telemetry = std::make_unique<TelemetrySystem>(telemetry_config);
         telemetry_ptr = telemetry.get();
         app.scheduler().add_system(Scheduler::SystemStage::Accounting, std::move(telemetry));
     }

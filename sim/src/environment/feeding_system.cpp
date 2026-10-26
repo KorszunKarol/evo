@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -137,7 +138,7 @@ void record_successful_feed(FeedingExperienceComponent& experience,
     const double dot = heading->forward.x * dir.x + heading->forward.z * dir.z;
     const double cross = heading->forward.x * dir.z - heading->forward.z * dir.x;
     const double angle = std::atan2(cross, dot);
-    return std::clamp(angle / M_PI, -1.0, 1.0);
+    return std::clamp(angle / std::numbers::pi_v<double>, -1.0, 1.0);
 }
 
 [[nodiscard]] double ComputeLocalNichePressure(entt::registry& registry,

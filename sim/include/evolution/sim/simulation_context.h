@@ -58,15 +58,32 @@ struct KernelTimingSample {
 
 struct FrameTelemetry {
   std::vector<SystemTimingSample> system_timings{};
+  // Sub-phase timings are diagnostic only and are intentionally excluded from
+  // total frame time; they may overlap their owning system.
+  std::vector<SystemTimingSample> subphase_timings{};
   std::vector<KernelTimingSample> kernel_timings{};
   std::uint64_t systems_due{0};
   std::uint64_t systems_skipped{0};
 
   void clear() {
     system_timings.clear();
+    subphase_timings.clear();
     kernel_timings.clear();
     systems_due = 0;
     systems_skipped = 0;
+  }
+
+  void record_subphase_timing(FramePhase phase, std::string_view name,
+                              double duration_ms) {
+    subphase_timings.push_back(SystemTimingSample{
+        .phase = phase,
+        .system_name = std::string(name),
+        .duration_ms = duration_ms,
+        .skipped = false,
+        .effective_dt = 0.0,
+        .has_job_delta = false,
+        .job_delta = {},
+    });
   }
 
   void record_system_timing(FramePhase phase, std::string_view system_name,
@@ -191,6 +208,8 @@ public:
   [[nodiscard]] const DecisionBuffer &decisions() const noexcept {
     return ai_state_ != nullptr ? ai_state_->decisions : decisions_;
   }
+  [[nodiscard]] RuntimeAiState *ai_state() noexcept { return ai_state_; }
+  [[nodiscard]] const RuntimeAiState *ai_state() const noexcept { return ai_state_; }
   [[nodiscard]] FrameTelemetry &telemetry() noexcept {
     return frame_telemetry_;
   }

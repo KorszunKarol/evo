@@ -27,6 +27,8 @@ struct ReproConfig {
     double mutate_rate_struct{0.05};
     double mutate_rate_param{0.2};
     double weight_sigma{0.2};
+    double mutation_rate_scale{1.0};
+    double mutation_sigma_scale{1.0};
     double neat_excess_weight{1.0};
     double neat_disjoint_weight{1.0};
     double neat_weight_diff_weight{0.4};
@@ -48,6 +50,12 @@ struct ReproConfig {
 [[nodiscard]] evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
                                                 const ReproConfig& config,
                                                 std::uint64_t seed) noexcept;
+
+/// Which parent crossover treats as fitter. This is the only way parental
+/// fitness influences the child, so callers may key reuse on it.
+enum class CrossoverParentOrder : std::uint8_t { Random, AFitter, BFitter };
+
+[[nodiscard]] CrossoverParentOrder crossover_parent_order(float fitness_a, float fitness_b) noexcept;
 
 /**
  * @brief Combine two parent genomes using deterministic crossover.
@@ -89,5 +97,4 @@ struct ReproConfig {
                                             const ReproConfig& config) noexcept;
 
 }  // namespace evolution::genetics
-
 

@@ -1,6 +1,5 @@
 #include "evolution/sim/lifecycle_update_system.h"
 
-#include <cmath>
 #include <limits>
 
 #include <spdlog/spdlog.h>
@@ -10,13 +9,6 @@
 namespace evolution::sim {
 
 namespace {
-
-[[nodiscard]] double SafeDivide(double numerator, double denominator, double default_value) noexcept {
-    if (std::abs(denominator) < 1e-9) {
-        return default_value;
-    }
-    return numerator / denominator;
-}
 
 void EnsureGateMultipliers(LifecycleComponent& lifecycle, std::size_t module_count) noexcept {
     if (lifecycle.gate_multipliers.size() != module_count) {
@@ -39,10 +31,11 @@ void ApplyLifeStage(const evolution::genome::LifeStage& stage,
         }
     }
     if (lifecycle.base_max_energy > 0.0) {
-        const double ratio =
-            SafeDivide(metabolism.energy, std::max(1e-6, metabolism.max_energy), 1.0);
+        const double stored_energy = metabolism.energy;
         metabolism.max_energy = std::max(1.0, lifecycle.base_max_energy * lifecycle.energy_scale);
-        metabolism.energy = std::clamp(ratio * metabolism.max_energy, 0.0, metabolism.max_energy);
+        // Capacity is not stored energy. Growth must be funded by later resource
+        // transfers; shrinking capacity may only discard the explicit overflow.
+        metabolism.energy = std::clamp(stored_energy, 0.0, metabolism.max_energy);
     }
     if (lifecycle.base_basal_rate > 0.0) {
         const double stage_metabolic_scale =
@@ -64,6 +57,7 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
                               LifecycleComponent>();
 
     const double dt = context.fixed_dt();
+    double lifecycle_energy_adjustment = 0.0;
 
     for (auto entity : view) {
         const auto& handle = view.get<GenomeHandleComponent>(entity);
@@ -89,6 +83,9 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
             lifecycle.base_basal_rate = metabolism.basal_rate;
         }
         lifecycle.age += dt;
+        // Lifecycle owns biological age. Keep the legacy metabolism field as a
+        // compatibility projection until all readers migrate.
+        metabolism.age = lifecycle.age;
         const auto* life_stages = genome->life_stages();
         if (life_stages != nullptr && life_stages->size() > 0) {
             std::uint32_t desired_index = lifecycle.stage_index;
@@ -103,7 +100,9 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
                 lifecycle.stage_index = desired_index;
                 const auto* stage = life_stages->Get(desired_index);
                 if (stage != nullptr) {
+                    const double energy_before = metabolism.energy;
                     ApplyLifeStage(*stage, lifecycle, metabolism, module_count);
+                    lifecycle_energy_adjustment += metabolism.energy - energy_before;
                 }
             }
         } else {
@@ -118,6 +117,8 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
             }
         }
     }
+    context.world().energy_economy().record_storage_effect(
+        EnergyFlowKind::LifecycleAdjustment, lifecycle_energy_adjustment);
 }
 
 }  // namespace evolution::sim

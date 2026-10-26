@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
 
 #include <spdlog/spdlog.h>
@@ -247,9 +248,9 @@ EcologicalMemorySample EcologicalMemoryField::sample_all(const Vec3& position,
         const double wz = (static_cast<double>(best_z) + 0.5) * config_.cell_size;
         const double angle = std::atan2(wz - position.z, wx - position.x);
         double rel = angle - heading_angle;
-        while (rel > M_PI) rel -= 2.0 * M_PI;
-        while (rel < -M_PI) rel += 2.0 * M_PI;
-        bearing = std::clamp(rel / M_PI, -1.0, 1.0);
+        while (rel > std::numbers::pi_v<double>) rel -= 2.0 * std::numbers::pi_v<double>;
+        while (rel < -std::numbers::pi_v<double>) rel += 2.0 * std::numbers::pi_v<double>;
+        bearing = std::clamp(rel / std::numbers::pi_v<double>, -1.0, 1.0);
         distance_norm = clamp01(std::sqrt(std::max(0.0, best_dist_sq)) /
                                 static_cast<double>(std::max(1, radius_cells)));
     };

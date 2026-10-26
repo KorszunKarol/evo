@@ -65,10 +65,7 @@ private:
     double day_length_{600.0};
     double tick_interval_{0.0};
     double accumulated_dt_{0.0};
-    std::array<float, 4> biome_regen_rates_{0.06F, 0.08F, 0.10F, 0.04F};
-    std::array<float, 4> biome_baselines_{4.0F, 5.0F, 6.0F, 3.0F};
 };
 
 }  // namespace evolution::sim
-
 

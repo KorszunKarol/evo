@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(evolution LANGUAGES CXX)
+project(evolution LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)
+    add_compile_definitions(_USE_MATH_DEFINES)
     set(PROJECT_WARNING_FLAGS /W4 /permissive-)
     set(PROJECT_COMMON_SUPPRESSIONS /wd4100) # unreferenced formal parameter
 else()
@@ -128,7 +129,20 @@ elseif(TARGET flatbuffers::flatc)
     set_target_properties(flatbuffers::flatc PROPERTIES UNITY_BUILD OFF)
 endif()
 
-find_package(SQLite3 REQUIRED)
+if(WIN32)
+    # Keep the Windows viewer build self-contained; SQLite is not part of the
+    # MSVC SDK and is otherwise unavailable to a clean developer machine.
+    FetchContent_Declare(
+        sqlite3
+        URL https://www.sqlite.org/2024/sqlite-amalgamation-3450300.zip
+    )
+    FetchContent_MakeAvailable(sqlite3)
+    add_library(sqlite3_static STATIC ${sqlite3_SOURCE_DIR}/sqlite3.c)
+    target_include_directories(sqlite3_static PUBLIC ${sqlite3_SOURCE_DIR})
+    add_library(SQLite::SQLite3 ALIAS sqlite3_static)
+else()
+    find_package(SQLite3 REQUIRED)
+endif()
 
 if(TARGET flatbuffers::flatc)
     set(FLATBUFFERS_FLATC_EXECUTABLE $<TARGET_FILE:flatbuffers::flatc>)
@@ -370,6 +384,7 @@ target_include_directories(evolution_sim_gdextension PRIVATE
 
 target_link_libraries(evolution_sim_gdextension PRIVATE
     sim_api
+    sim_core
     godot-cpp
 )
 
@@ -388,6 +403,9 @@ add_executable(sim_app
 target_link_libraries(sim_app PRIVATE
     sim_core
 )
+
+add_executable(plant_community_probe tools/ecology/plant_community_probe.cpp)
+target_link_libraries(plant_community_probe PRIVATE sim_core)
 
 # Compiler warnings
 target_compile_options(sim_runtime PRIVATE
@@ -476,6 +494,7 @@ add_executable(sim_tests
     tests/sim/test_scenario_resolution.cpp
     tests/sim/test_ecs_lifecycle.cpp
     tests/sim/test_energy_economy.cpp
+    tests/sim/test_plant_community.cpp
     tests/sim/test_consumer_energy_microcosms.cpp
     tests/sim/test_integration_invariants.cpp
     tests/sim/test_creature_spatial_index.cpp

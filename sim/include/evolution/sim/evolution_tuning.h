@@ -8,6 +8,8 @@ struct EvolutionTuning {
     double starting_energy_fraction{0.70};
     double feeding_rate_scale{1.0};
     double reproduction_energy_threshold_scale{1.0};
+    double asexual_offspring_start_energy_fraction{0.40};
+    double sexual_offspring_start_energy_fraction{0.45};
     bool heritable_diet{true};
     double forage_radius{128.0};
     double niche_competition_alpha{0.08};

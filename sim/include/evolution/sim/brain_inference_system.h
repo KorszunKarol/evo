@@ -126,6 +126,7 @@ private:
     std::vector<double> context_buffer_{};
     std::vector<double> gating_buffer_{};
     std::vector<double> module_buffer_{};
+    std::vector<double> module_weight_buffer_{};
 };
 
 }  // namespace evolution::sim

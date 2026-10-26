@@ -149,12 +149,31 @@ TEST(ScenarioBootstrapFeeding, FeedingTransfersEnergyAfterBootstrap) {
         const auto& diet = hungry_view.get<DietComponent>(entity);
         if (diet.type == DietType::Herbivore) {
             metabolism.energy = metabolism.max_energy * 0.5;
+            registry.get<FeedingIntent>(entity).request_eat = true;
+            auto& decision = app.ai_state().decisions.get_or_create(entity);
+            decision.eat = true;
+            decision.eat_source = ActionSource::Brain;
+            decision.valid = true;
+            decision.fresh_this_tick = true;
+            decision.last_update_tick = app.tick_count();
+            decision.age_s = 0.0;
+            decision.meta.valid = true;
+            decision.meta.fresh_this_tick = true;
+            decision.meta.last_update_tick = app.tick_count();
+            decision.meta.age_s = 0.0;
         }
     }
 
     FeedingSystem feeding;
     SimulationContext context(
-        registry, 0.016666666666666666, 0.0, 0, FramePhase::ResolveEcology, nullptr, &app.world());
+        registry,
+        0.016666666666666666,
+        0.0,
+        0,
+        FramePhase::ResolveEcology,
+        nullptr,
+        &app.world(),
+        &app.ai_state());
     feeding.tick(context);
 
     const auto* stats = app.world().feeding_statistics();

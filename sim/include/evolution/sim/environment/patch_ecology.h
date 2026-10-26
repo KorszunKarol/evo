@@ -6,12 +6,15 @@
 #include <string_view>
 #include <vector>
 
+#include <entt/entt.hpp>
+
 #include "evolution/sim/math_types.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {
 
 class StateDigestBuilder;
+class PlantSpeciesRegistry;
 
 using EcoPatchId = std::uint32_t;
 
@@ -39,7 +42,6 @@ enum class PatchImpactKind : std::uint8_t {
     PredationDanger = 7,
     Traffic = 8,
     SeedDispersal = 9,
-    Colonization = 10,
 };
 
 struct PatchEcologyConfig {
@@ -54,21 +56,17 @@ struct PatchEcologyConfig {
     std::uint32_t width_cells{0};
     std::uint32_t height_cells{0};
     double carrying_capacity_per_patch{80.0};
-    double nutrient_regen_rate{0.025};
-    double moisture_regen_rate{0.015};
     double grazing_short_half_life_s{35.0};
     double grazing_long_half_life_s{240.0};
     double corpse_half_life_s{180.0};
     double danger_half_life_s{90.0};
     double traffic_half_life_s{120.0};
     double disturbance_half_life_s{220.0};
-    double corpse_mineralization_rate{0.020};
-    double biomass_regrowth_rate{0.055};
-    double seed_bank_decay_rate{0.002};
     std::uint32_t update_interval_ticks{1};
     std::uint32_t succession_interval_ticks{32};
     std::uint32_t telemetry_interval_ticks{300};
     std::uint32_t telemetry_top_patch_count{24};
+    bool enable_canopy_competition{false};
 };
 
 struct PatchImpact {
@@ -111,15 +109,6 @@ struct PatchGrowthFactors {
     double corpse_nutrients{0.0};
     double danger{0.0};
     double moisture{0.0};
-};
-
-struct PatchForageSignal {
-    EcoPatchId patch_id{kInvalidEcoPatchId};
-    Vec3 direction{0.0, 0.0, 0.0};
-    double distance_norm{1.0};
-    double score{0.0};
-    double recovery_score{0.0};
-    PatchGrowthFactors sample{};
 };
 
 struct PatchFoodGradientSignal {
@@ -185,14 +174,21 @@ public:
     [[nodiscard]] EcoPatchId patch_at(const Vec3& position) const noexcept;
     [[nodiscard]] PatchGrowthFactors sample(EcoPatchId patch_id, std::uint8_t plant_species_id = 0) const noexcept;
     [[nodiscard]] PatchGrowthFactors sample(const Vec3& position, std::uint8_t plant_species_id = 0) const noexcept;
-    [[nodiscard]] PatchForageSignal best_patch_near(const Vec3& position,
-                                                    double search_radius,
-                                                    std::uint8_t plant_species_id = 0) const noexcept;
-    [[nodiscard]] PatchFoodGradientSignal food_gradient_near(const Vec3& position,
-                                                             double search_radius,
-                                                             std::uint8_t plant_species_id = 0) const noexcept;
+    // Optical cover by height band; own leaf area is excluded from shading.
+    [[nodiscard]] double light_availability(const Vec3& position, double height,
+                                            double own_leaf_area = 0.0) const noexcept;
+    [[nodiscard]] double canopy_cover(EcoPatchId patch_id) const noexcept;
+    [[nodiscard]] PatchFoodGradientSignal food_field_gradient(
+        const Vec3& position) const noexcept;
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> coords(EcoPatchId patch_id) const noexcept;
     [[nodiscard]] Vec3 patch_center(EcoPatchId patch_id) const noexcept;
+    void refresh_plant_aggregates(const entt::registry& registry,
+                                  double sensory_support_radius = 128.0,
+                                  const PlantSpeciesRegistry* species_registry = nullptr);
+    void begin_consumer_demand_window() noexcept;
+    void record_consumer_demand(const Vec3& position, double energy) noexcept;
+    [[nodiscard]] double edible_biomass_local_demand_ratio(
+        const entt::registry& registry) const noexcept;
 
     void queue_impact(PatchImpact impact);
     void apply_queued_impacts();
@@ -225,8 +221,14 @@ private:
     std::vector<float> danger_{};
     std::vector<float> corpse_nutrients_{};
     std::vector<float> disturbance_{};
-    std::array<std::vector<float>, kEcoPatchGuildCount> biomass_{};
-    std::array<std::vector<float>, kEcoPatchGuildCount> seed_bank_{};
+    std::array<std::vector<double>, kEcoPatchGuildCount> biomass_{};
+    std::array<std::vector<double>, 3> canopy_{};
+    std::vector<double> food_field_{};
+    std::vector<double> food_field_scratch_{};
+    std::vector<double> food_field_prefix_{};
+    std::uint32_t food_field_support_cells_{1};
+    std::vector<std::uint32_t> plant_count_{};
+    std::vector<double> consumer_demand_by_patch_{};
     std::vector<float> recent_food_gain_{};
     std::vector<float> recent_births_{};
     std::vector<float> recent_deaths_{};

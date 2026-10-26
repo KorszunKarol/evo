@@ -5,12 +5,13 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/energy_economy.h"
 
 namespace evolution::sim {
 
 struct AdaptiveControlConfig;
 struct AdaptiveControlState;
-struct BiomeMap;
+class BiomeMap;
 struct EnvironmentStats;
 struct EvolutionTuning;
 struct FeedingStatistics;
@@ -18,13 +19,13 @@ struct EcologicalMemoryConfig;
 class EcoPatchGrid;
 struct CreatureFrameTable;
 struct PlantFrameTable;
-struct PlantSpeciesRegistry;
+class PlantSpeciesRegistry;
 struct PopulationConfig;
 struct PopulationEventCounters;
 struct PopulationMonitor;
-struct SoilGrid;
-struct Terrain;
-struct WaterMap;
+class SoilGrid;
+class Terrain;
+class WaterMap;
 class CreatureSpatialIndex;
 class EcologicalMemoryField;
 class PlantSpatialIndex;
@@ -54,6 +55,12 @@ public:
     [[nodiscard]] entt::registry* registry() noexcept { return registry_; }
     [[nodiscard]] const entt::registry* registry() const noexcept { return registry_; }
 
+    [[nodiscard]] entt::entity create_entity();
+    [[nodiscard]] static entt::entity create_entity(entt::registry& registry);
+    [[nodiscard]] EntityStableId assign_stable_id(entt::entity entity);
+    [[nodiscard]] static EntityStableId assign_stable_id(entt::registry& registry,
+                                                         entt::entity entity);
+
     void set_telemetry_system(TelemetrySystem* telemetry) noexcept { telemetry_system_ = telemetry; }
     [[nodiscard]] TelemetrySystem* telemetry_system() noexcept;
     [[nodiscard]] const TelemetrySystem* telemetry_system() const noexcept;
@@ -68,6 +75,7 @@ public:
     void set_soil_volume(std::unique_ptr<SoilVolume> soil_volume) noexcept;
     void set_biome_map(std::unique_ptr<BiomeMap> biome_map) noexcept;
     void set_water_map(std::unique_ptr<WaterMap> water_map) noexcept;
+    [[nodiscard]] std::uint64_t water_map_revision() const noexcept { return water_map_revision_; }
     void set_plant_species_registry(std::unique_ptr<PlantSpeciesRegistry> plant_species_registry) noexcept;
     void set_evolution_tuning(std::unique_ptr<EvolutionTuning> evolution_tuning) noexcept;
     void set_ecological_memory(std::unique_ptr<EcologicalMemoryField> ecological_memory) noexcept;
@@ -145,8 +153,23 @@ public:
     [[nodiscard]] const EcologicalSelectionConfig& ecological_selection_config() const noexcept {
         return ecological_selection_config_;
     }
+    void set_energy_economy_mode(EnergyEconomyMode mode) noexcept {
+        energy_economy_.set_mode(mode);
+    }
+    [[nodiscard]] EnergyEconomyState& energy_economy() noexcept {
+        return energy_economy_;
+    }
+    [[nodiscard]] const EnergyEconomyState& energy_economy() const noexcept {
+        return energy_economy_;
+    }
 
 private:
+    struct StableIdAllocatorState {
+        EntityStableId next_id{1};
+    };
+    [[nodiscard]] static StableIdAllocatorState& stable_id_allocator(
+        entt::registry& registry);
+
     entt::registry* registry_{nullptr};
     TelemetrySystem* telemetry_system_{nullptr};
     const SpeciesIndexSystem* species_index_system_{nullptr};
@@ -156,6 +179,7 @@ private:
     std::unique_ptr<SoilVolume> soil_volume_{};
     std::unique_ptr<BiomeMap> biome_map_{};
     std::unique_ptr<WaterMap> water_map_{};
+    std::uint64_t water_map_revision_{0};
     std::unique_ptr<PlantSpeciesRegistry> plant_species_registry_{};
     std::unique_ptr<EvolutionTuning> evolution_tuning_{};
     std::unique_ptr<EcologicalMemoryField> ecological_memory_{};
@@ -171,6 +195,7 @@ private:
     std::unique_ptr<AdaptiveControlState> adaptive_control_state_{};
     std::unique_ptr<LineageRegistry> lineage_registry_{};
     EcologicalSelectionConfig ecological_selection_config_{};
+    EnergyEconomyState energy_economy_{};
 };
 
 }  // namespace evolution::sim

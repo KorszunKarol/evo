@@ -109,6 +109,36 @@ TEST(SchedulerStages, ResolveStageFlushesAtCommitBarrier) {
     scheduler.tick_systems(context);
 }
 
+TEST(FrameCommandBuffer, DeferredSpawnHasStableNonReusedIdBeforeMaterialization) {
+    entt::registry registry;
+    FrameCommandBuffer deferred_commands;
+    bool identity_observed = false;
+    EntityStableId failed_spawn_id = 0;
+
+    deferred_commands.queue_plant_spawn(
+        [&](entt::registry& target, entt::entity entity) {
+            failed_spawn_id = target.get<EntityStableIdComponent>(entity).id;
+            return false;
+        });
+
+    deferred_commands.queue_plant_spawn(
+        [&](entt::registry& target, entt::entity entity) {
+            const auto* stable = target.try_get<EntityStableIdComponent>(entity);
+            identity_observed = stable != nullptr && stable->id != 0;
+            target.emplace<TransformComponent>(entity);
+            target.emplace<PlantComponent>(entity);
+            return true;
+        });
+
+    deferred_commands.apply(registry);
+
+    EXPECT_TRUE(identity_observed);
+    EXPECT_EQ(failed_spawn_id, 1U);
+    auto plants = registry.view<EntityStableIdComponent, PlantComponent>();
+    ASSERT_EQ(plants.size_hint(), 1U);
+    EXPECT_EQ(plants.get<EntityStableIdComponent>(*plants.begin()).id, 2U);
+}
+
 TEST(SchedulerStages, FixedIntervalSkipsUntilDueAndAccumulatesEffectiveDt) {
     entt::registry registry;
     FrameCommandBuffer deferred_commands;

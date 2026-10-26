@@ -11,27 +11,28 @@ namespace evolution::sim {
 
 namespace {
 
-constexpr double kMaxPlanarSpeed = 12.0;
 constexpr double kBoundaryVelocityDamping = 0.35;
 constexpr double kBoundarySoftReturnMargin = 28.0;
+// The return band is an edge guard. In compact worlds a fixed 28 m band met in
+// the middle and herded every body toward the map centre at up to 10 m/s.
+constexpr double kBoundarySoftReturnMaxFraction = 0.1;
 constexpr double kBoundarySoftReturnSpeed = 10.0;
 
 void apply_soft_boundary_return(double position,
                                 double max_position,
                                 double &axis_velocity) {
-  if (max_position <= kBoundarySoftReturnMargin * 2.0) {
+  const double margin = std::min(kBoundarySoftReturnMargin,
+                                 max_position * kBoundarySoftReturnMaxFraction);
+  if (margin <= 0.0) {
     return;
   }
 
-  if (position < kBoundarySoftReturnMargin) {
-    const double strength =
-        (kBoundarySoftReturnMargin - position) / kBoundarySoftReturnMargin;
+  if (position < margin) {
+    const double strength = (margin - position) / margin;
     axis_velocity =
         std::max(axis_velocity, kBoundarySoftReturnSpeed * strength);
-  } else if (position > max_position - kBoundarySoftReturnMargin) {
-    const double strength =
-        (position - (max_position - kBoundarySoftReturnMargin)) /
-        kBoundarySoftReturnMargin;
+  } else if (position > max_position - margin) {
+    const double strength = (position - (max_position - margin)) / margin;
     axis_velocity =
         std::min(axis_velocity, -kBoundarySoftReturnSpeed * strength);
   }
@@ -41,8 +42,8 @@ void cap_planar_speed(Vec3 &velocity) {
   const double vx = velocity.x;
   const double vz = velocity.z;
   const double planar_speed = std::sqrt(vx * vx + vz * vz);
-  if (planar_speed > kMaxPlanarSpeed) {
-    const double scale = kMaxPlanarSpeed / std::max(planar_speed, 1e-9);
+  if (planar_speed > kMaximumPlanarSpeed) {
+    const double scale = kMaximumPlanarSpeed / std::max(planar_speed, 1e-9);
     velocity.x *= scale;
     velocity.z *= scale;
   }

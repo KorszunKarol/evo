@@ -17,21 +17,39 @@ namespace {
 
 [[nodiscard]] SimulationScenario make_product_viewer_scenario() {
     SimulationScenario scenario = make_default_scenario();
-    scenario.initial_population = 48;
-    scenario.environment.plants.initial_count = 900;
+    // Keep the interactive product world compact enough for close camera work.
+    scenario.environment.terrain.width_cells = 64;
+    scenario.environment.terrain.height_cells = 64;
+    scenario.environment.terrain.cell_size = 1.0;
+    scenario.environment.terrain.elevation_scale = 9.0;
+    scenario.environment.terrain.octaves = 4;
+    scenario.environment.terrain.base_frequency = 0.035;
+    // Preserve landscape variation after reducing the default kilometre world.
+    scenario.environment.biome.base_frequency = 0.04;
+    scenario.environment.soil.width_cells = 32;
+    scenario.environment.soil.height_cells = 32;
+    scenario.environment.soil.cell_size = 2.0;
+    scenario.environment.plants.patch_count = 10;
+    scenario.environment.plants.patch_radius = 8.0;
+    scenario.initial_population = 36;
+    scenario.environment.plants.initial_count = 1680;
     scenario.population.rescue_batch_size = 0;
     scenario.population.min_viable_population = 12;
-    scenario.population.max_carry_capacity = 220;
-    scenario.population.target_cap = 180;
-    scenario.population.hard_cap = 360;
-    scenario.population.plant_soft_capacity = 1800;
-    scenario.population.plant_high_pressure_capacity = 2800;
+    scenario.population.max_carry_capacity = 120;
+    scenario.population.target_cap = 96;
+    scenario.population.hard_cap = 180;
+    scenario.population.plant_soft_capacity = 800;
+    scenario.population.plant_high_pressure_capacity = 1200;
     scenario.adaptive_control.enabled = false;
     scenario.stats_interval_s = 99999.0;
     scenario.telemetry.enabled = false;
     scenario.telemetry.profile = TelemetryProfile::Off;
     scenario.basal_rate_scale = 0.75;
     scenario.plant_growth_scale = 0.08;
+    scenario.primary_production.plant_development_enabled = true;
+    scenario.patch_ecology.enable_canopy_competition = true;
+    scenario.patch_ecology.carrying_capacity_per_patch = 320.0;
+    scenario.water_ecology.plant_water.lethal_stress_time_s = 240.0;
     scenario.max_age_seconds = 900.0;
     scenario.species_index_interval_s = 12.0;
     scenario.vision_interval_ticks = 3;

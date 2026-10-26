@@ -112,16 +112,27 @@ TEST(PlantSeedingScaling, HerbivorePressureRelaxesPlantThrottle) {
     world.ensure_population_state(monitor.config);
     *world.population_monitor() = monitor;
 
+    const auto total_plant_energy = [&registry]() {
+        double total = 0.0;
+        registry.view<PlantComponent>().each(
+            [&](const PlantComponent& plant) { total += plant.energy; });
+        return total;
+    };
+    const double initial_stored_energy = total_plant_energy();
+
     PlantSeedingSystem system(PlantSeedingSystem::Tuning{.seed = 77, .update_interval_s = 0.0});
     SimulationContext ctx_low(registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveWorld, nullptr, &world);
     system.tick(ctx_low);
+    EXPECT_LE(total_plant_energy(), initial_stored_energy + 1e-9);
     const double low_pressure_multiplier = system.debug_seeding_multiplier();
     EXPECT_LT(low_pressure_multiplier, 0.30);
 
     auto& monitor_ref = *world.population_monitor();
     monitor_ref.latest.herbivore_count = 40;
     SimulationContext ctx_high(registry, 1.0 / 60.0, 1.0, 1, FramePhase::ResolveWorld, nullptr, &world);
+    const double before_high_pressure_seeding = total_plant_energy();
     system.tick(ctx_high);
+    EXPECT_LE(total_plant_energy(), before_high_pressure_seeding + 1e-9);
     const double high_pressure_multiplier = system.debug_seeding_multiplier();
     EXPECT_GT(high_pressure_multiplier, low_pressure_multiplier);
 }

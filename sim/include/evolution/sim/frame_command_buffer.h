@@ -8,6 +8,8 @@
 
 #include <entt/entt.hpp>
 
+#include "evolution/sim/simulation_world.h"
+
 namespace evolution::sim {
 
 class FrameCommandBuffer {
@@ -66,7 +68,7 @@ public:
             return;
         }
         if (immediate_registry_ != nullptr) {
-            const entt::entity entity = immediate_registry_->create();
+            const entt::entity entity = SimulationWorld::create_entity(*immediate_registry_);
             if (!materialize(*immediate_registry_, entity) && immediate_registry_->valid(entity)) {
                 immediate_registry_->destroy(entity);
             }
@@ -80,7 +82,7 @@ public:
             return;
         }
         if (immediate_registry_ != nullptr) {
-            const entt::entity entity = immediate_registry_->create();
+            const entt::entity entity = SimulationWorld::create_entity(*immediate_registry_);
             if (!materialize(*immediate_registry_, entity) && immediate_registry_->valid(entity)) {
                 immediate_registry_->destroy(entity);
             }
@@ -123,7 +125,7 @@ public:
         destroy_commands_.clear();
 
         for (auto& materialize : plant_spawns_) {
-            const entt::entity entity = registry.create();
+            const entt::entity entity = SimulationWorld::create_entity(registry);
             if (!materialize(registry, entity) && registry.valid(entity)) {
                 registry.destroy(entity);
             }
@@ -131,7 +133,7 @@ public:
         plant_spawns_.clear();
 
         for (auto& materialize : creature_spawns_) {
-            const entt::entity entity = registry.create();
+            const entt::entity entity = SimulationWorld::create_entity(registry);
             if (!materialize(registry, entity) && registry.valid(entity)) {
                 registry.destroy(entity);
             }

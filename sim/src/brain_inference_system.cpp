@@ -7,6 +7,7 @@
 #include <cmath>
 #include <chrono>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <tuple>
@@ -862,7 +863,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 const double phase = static_cast<double>(
                     (static_cast<std::uint32_t>(entity) * 747796405U +
                      context.tick_count() * 2891336453U) & 0xFFFFU) *
-                                     (2.0 * M_PI / 65536.0);
+                                     (2.0 * std::numbers::pi_v<double> / 65536.0);
                 const double lateral = std::sin(phase);
                 const Vec3 right{heading->forward.z, 0.0, -heading->forward.x};
                 const double explore_strength = 0.10 * explore_drive * (0.35 + hunger_signal);
@@ -1099,7 +1100,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             const double lateral = std::sin(static_cast<double>(
                                 (static_cast<std::uint32_t>(entity) * 1103515245U +
                                  context.tick_count() * 2654435761U) & 0xFFFFU) *
-                                                           (2.0 * M_PI / 65536.0));
+                                                           (2.0 * std::numbers::pi_v<double> / 65536.0));
                             const Vec3 right{heading->forward.z, 0.0, -heading->forward.x};
                             impulse_x = std::clamp(impulse_x + right.x * lateral * explore_strength,
                                                    -kImpulseClamp,

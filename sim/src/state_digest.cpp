@@ -110,11 +110,11 @@ DIGEST_FIELDS(RigidbodyComponent,
 DIGEST_FIELDS(PlantComponent,
     species_id, patch_id, energy, max_energy, nitrogen,
     resprout_reserve_energy, max_resprout_reserve_energy, resprout_reserve_nitrogen, growth_rate, radius,
-    seed_interval, seed_timer, time_since_depleted, cleanup_delay, alive)
+    seed_interval, seed_timer, time_since_depleted, cleanup_delay, alive, establishment_cluster, development, age_seconds, death_cause)
 DIGEST_FIELDS(PlantWaterComponent,
     availability, stress, growth_multiplier, drought_time, water_zone)
 DIGEST_FIELDS(PlantSeedParams,
-    seed_min_energy, seed_cost, seed_radius, establish_probability)
+    seed_min_energy, seed_cost, seed_radius, establish_probability, minimum_development)
 DIGEST_FIELDS(FeedingIntent,
     request_eat, reach, rate, food_drive, risk_tolerance,
     exploration, bite_effort, target_hint, interaction_rate)

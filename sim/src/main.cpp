@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -76,6 +77,18 @@ std::size_t steps_from_env() {
         }
     }
     return steps;
+}
+
+std::size_t max_exported_genomes_from_env() {
+    if (const char* env = std::getenv("EVOL_EXPORT_ALIVE_GENOME_COHORT_MAX");
+        env != nullptr && *env != '\0') {
+        try {
+            return static_cast<std::size_t>(std::stoull(env));
+        } catch (...) {
+            spdlog::warn("Invalid EVOL_EXPORT_ALIVE_GENOME_COHORT_MAX '{}'", env);
+        }
+    }
+    return 0;
 }
 
 }  // namespace
@@ -162,6 +175,20 @@ int main() {
             checkpoint.close();
         } catch (const std::exception& ex) {
             spdlog::error("Failed to export entity checkpoint '{}': {}", checkpoint_path, ex.what());
+            return 2;
+        }
+    }
+    if (const char* export_path = std::getenv("EVOL_EXPORT_ALIVE_GENOME_COHORT");
+        export_path != nullptr && *export_path != '\0') {
+        try {
+            const std::size_t exported = export_alive_genome_cohort(
+                app.registry(),
+                genome_storage,
+                std::filesystem::path(export_path),
+                max_exported_genomes_from_env());
+            spdlog::info("Exported {} alive genomes to {}", exported, export_path);
+        } catch (const std::exception& ex) {
+            spdlog::error("Failed to export alive genome cohort '{}': {}", export_path, ex.what());
             return 2;
         }
     }

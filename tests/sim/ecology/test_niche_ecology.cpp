@@ -27,6 +27,7 @@ EcologicalTraitComponent Grazer() {
         .movement_efficiency = 1.35,
         .sensory_acuity = 0.85,
         .niche_width = 1.1,
+        .resource_specialization = -0.65,
     };
 }
 
@@ -41,6 +42,7 @@ EcologicalTraitComponent DetoxSpecialist() {
         .movement_efficiency = 0.95,
         .sensory_acuity = 0.95,
         .niche_width = 0.8,
+        .resource_specialization = 0.75,
     };
 }
 
@@ -55,6 +57,7 @@ EcologicalTraitComponent Browser() {
         .movement_efficiency = 0.85,
         .sensory_acuity = 1.0,
         .niche_width = 0.75,
+        .resource_specialization = -0.15,
     };
 }
 
@@ -69,6 +72,7 @@ EcologicalTraitComponent ShorelineSpecialist() {
         .movement_efficiency = 1.05,
         .sensory_acuity = 0.95,
         .niche_width = 0.75,
+        .resource_specialization = -0.05,
     };
 }
 
@@ -83,6 +87,7 @@ EcologicalTraitComponent ArmoredHardPlantEater() {
         .movement_efficiency = 0.55,
         .sensory_acuity = 0.8,
         .niche_width = 0.65,
+        .resource_specialization = 0.90,
     };
 }
 
@@ -117,6 +122,14 @@ double FeedOnce(SimulationFixture& fixture, entt::entity eater) {
                               &fixture.app().world());
     feeding.tick(context);
     return metabolism.energy - before;
+}
+
+void DisableBrainControl(SimulationFixture& fixture, entt::entity entity) {
+    auto& registry = fixture.app().registry();
+    if (registry.all_of<BrainComponent>(entity)) {
+        registry.remove<BrainComponent>(entity);
+    }
+    registry.get<FeedingIntent>(entity).request_eat = true;
 }
 
 class NicheEcologyFixture : public SimulationFixture {
@@ -191,6 +204,28 @@ TEST(NicheEcologyTraits, TraitEffectsMoveFeedingInExpectedDirections) {
               compute_access_score(low_water, registry.get(2).traits));
 }
 
+TEST(NicheEcologyTraits, ThornExposureScalesWithHarvestedEnergy) {
+    PlantSpeciesRegistry registry;
+    const auto grazer = Grazer();
+    const auto& thorns = registry.get(7).traits;
+
+    const auto full_bite =
+        compute_trait_mediated_feeding(grazer, thorns, 100.0, 12.0, 1.0);
+    const auto half_bite =
+        compute_trait_mediated_feeding(grazer, thorns, 100.0, 6.0, 1.0);
+    EXPECT_NEAR(full_bite.thorn_damage,
+                2.0 * half_bite.thorn_damage,
+                1e-12);
+
+    const auto full_bite_v2 =
+        compute_v2_trait_mediated_feeding(grazer, thorns, 100.0, 12.0, 1.0);
+    const auto half_bite_v2 =
+        compute_v2_trait_mediated_feeding(grazer, thorns, 100.0, 6.0, 1.0);
+    EXPECT_NEAR(full_bite_v2.thorn_damage,
+                2.0 * half_bite_v2.thorn_damage,
+                1e-12);
+}
+
 TEST(NicheEcologyTraits, NoSyntheticCreatureDominatesEveryResource) {
     PlantSpeciesRegistry registry;
     const std::array<EcologicalTraitComponent, 5> profiles{
@@ -220,6 +255,18 @@ TEST(NicheEcologyTraits, NoSyntheticCreatureDominatesEveryResource) {
     EXPECT_LT(max_wins, static_cast<int>(resources.size()));
 }
 
+TEST(NicheEcologyTraits, SpecialistGeneralistTradeoffIsMutual) {
+    PlantSpeciesRegistry registry;
+    const auto grazer = Grazer();
+    const auto hard_specialist = ArmoredHardPlantEater();
+    const auto detox_specialist = DetoxSpecialist();
+
+    EXPECT_GT(NetGain(grazer, registry.get(0)), NetGain(hard_specialist, registry.get(0)));
+    EXPECT_GT(NetGain(grazer, registry.get(4)), NetGain(detox_specialist, registry.get(4)));
+    EXPECT_GT(NetGain(hard_specialist, registry.get(5)), NetGain(grazer, registry.get(5)));
+    EXPECT_GT(NetGain(detox_specialist, registry.get(6)), NetGain(grazer, registry.get(6)));
+}
+
 TEST(NicheEcologyLive, SameNicheCompetitionReducesFeedingMoreThanDissimilarNeighbors) {
     NicheEcologyFixture fixture;
     fixture.Initialize();
@@ -227,28 +274,33 @@ TEST(NicheEcologyLive, SameNicheCompetitionReducesFeedingMoreThanDissimilarNeigh
     auto& registry = fixture.app().registry();
 
     const auto alone = fixture.spawn_herbivore({20.0, 0.0, 20.0}, genome);
+    DisableBrainControl(fixture, alone);
     registry.get<MetabolismComponent>(alone).energy = 20.0;
     registry.get<EcologicalTraitComponent>(alone) = Grazer();
     [[maybe_unused]] const auto alone_plant = fixture.spawn_plant({20.5, 0.0, 20.0}, 0, 10.0);
     const double alone_gain = FeedOnce(fixture, alone);
 
     const auto crowded = fixture.spawn_herbivore({40.0, 0.0, 20.0}, genome);
+    DisableBrainControl(fixture, crowded);
     registry.get<MetabolismComponent>(crowded).energy = 20.0;
     registry.get<EcologicalTraitComponent>(crowded) = Grazer();
     [[maybe_unused]] const auto crowded_plant = fixture.spawn_plant({40.5, 0.0, 20.0}, 0, 10.0);
     for (int i = 0; i < 6; ++i) {
         const auto neighbor = fixture.spawn_herbivore({40.0 + std::cos(i), 0.0, 20.0 + std::sin(i)}, genome);
+        DisableBrainControl(fixture, neighbor);
         registry.get<MetabolismComponent>(neighbor).energy = registry.get<MetabolismComponent>(neighbor).max_energy;
         registry.get<EcologicalTraitComponent>(neighbor) = Grazer();
     }
     const double crowded_gain = FeedOnce(fixture, crowded);
 
     const auto mixed = fixture.spawn_herbivore({60.0, 0.0, 20.0}, genome);
+    DisableBrainControl(fixture, mixed);
     registry.get<MetabolismComponent>(mixed).energy = 20.0;
     registry.get<EcologicalTraitComponent>(mixed) = Grazer();
     [[maybe_unused]] const auto mixed_plant = fixture.spawn_plant({60.5, 0.0, 20.0}, 0, 10.0);
     for (int i = 0; i < 6; ++i) {
         const auto neighbor = fixture.spawn_herbivore({60.0 + std::cos(i), 0.0, 20.0 + std::sin(i)}, genome);
+        DisableBrainControl(fixture, neighbor);
         registry.get<MetabolismComponent>(neighbor).energy = registry.get<MetabolismComponent>(neighbor).max_energy;
         registry.get<EcologicalTraitComponent>(neighbor) = ArmoredHardPlantEater();
     }
@@ -256,6 +308,67 @@ TEST(NicheEcologyLive, SameNicheCompetitionReducesFeedingMoreThanDissimilarNeigh
 
     EXPECT_GT(alone_gain, crowded_gain);
     EXPECT_GT(mixed_gain, crowded_gain);
+}
+
+TEST(NicheEcologyLive, V2ActiveAccessLimitsPlantDebitAndTransfersRawEnergyToGut) {
+    NicheEcologyFixture legacy_fixture;
+    NicheEcologyFixture active_fixture;
+    legacy_fixture.Initialize();
+    active_fixture.Initialize();
+    active_fixture.app().world().set_energy_economy_mode(
+        EnergyEconomyMode::V2Active);
+
+    const auto legacy_genome = legacy_fixture.create_test_genome(7771);
+    const auto active_genome = active_fixture.create_test_genome(7771);
+    auto& legacy_registry = legacy_fixture.app().registry();
+    auto& active_registry = active_fixture.app().registry();
+    const auto legacy_eater =
+        legacy_fixture.spawn_herbivore({20.0, 0.0, 20.0}, legacy_genome);
+    const auto active_eater =
+        active_fixture.spawn_herbivore({20.0, 0.0, 20.0}, active_genome);
+    DisableBrainControl(legacy_fixture, legacy_eater);
+    DisableBrainControl(active_fixture, active_eater);
+
+    EcologicalTraitComponent poor_access = Grazer();
+    poor_access.reach = 0.2;
+    poor_access.bite_force = 0.1;
+    legacy_registry.get<EcologicalTraitComponent>(legacy_eater) = poor_access;
+    active_registry.get<EcologicalTraitComponent>(active_eater) = poor_access;
+    legacy_registry.get<MetabolismComponent>(legacy_eater).energy = 20.0;
+    active_registry.get<MetabolismComponent>(active_eater).energy = 20.0;
+
+    const auto legacy_plant =
+        legacy_fixture.spawn_plant({20.5, 0.0, 20.0}, 5, 10.0);
+    const auto active_plant =
+        active_fixture.spawn_plant({20.5, 0.0, 20.0}, 5, 10.0);
+    const double legacy_gain = FeedOnce(legacy_fixture, legacy_eater);
+    const double active_gain = FeedOnce(active_fixture, active_eater);
+    const double legacy_debit =
+        10.0 - legacy_registry.get<PlantComponent>(legacy_plant).energy;
+    const double active_debit =
+        10.0 - active_registry.get<PlantComponent>(active_plant).energy;
+    const auto& active_digestion =
+        active_registry.get<DigestionComponent>(active_eater);
+
+    EXPECT_GT(legacy_debit, 0.0);
+    EXPECT_GT(active_debit, 0.0);
+    EXPECT_GE(legacy_gain, 0.0);
+    EXPECT_LT(active_debit, legacy_debit);
+    EXPECT_NEAR(active_digestion.substrate_by_plant_species[5],
+                active_debit,
+                1e-9);
+    EXPECT_NEAR(active_digestion.total_substrate(), active_debit, 1e-9);
+    const auto& active_ledger =
+        active_registry.get<EcologicalFitnessLedgerComponent>(active_eater);
+    const auto resource_bucket = resource_bucket_for_species(
+        active_fixture.app().world().plant_species_registry()->get(5));
+    EXPECT_NEAR(active_ledger.gross_resource_energy[resource_bucket],
+                active_debit,
+                1e-9);
+    EXPECT_DOUBLE_EQ(
+        active_ledger.net_resource_energy[resource_bucket],
+        0.0);
+    EXPECT_LE(active_gain, 0.0);
 }
 
 TEST(NicheEcologyLive, RareDetoxSpecialistHasOpportunityNearUnderusedToxicPlants) {
@@ -266,6 +379,7 @@ TEST(NicheEcologyLive, RareDetoxSpecialistHasOpportunityNearUnderusedToxicPlants
 
     for (int i = 0; i < 8; ++i) {
         const auto common = fixture.spawn_herbivore({15.0 + std::cos(i), 0.0, 15.0 + std::sin(i)}, genome);
+        DisableBrainControl(fixture, common);
         registry.get<MetabolismComponent>(common).energy = 20.0;
         registry.get<EcologicalTraitComponent>(common) = Grazer();
         [[maybe_unused]] const auto plant =
@@ -273,6 +387,7 @@ TEST(NicheEcologyLive, RareDetoxSpecialistHasOpportunityNearUnderusedToxicPlants
     }
 
     const auto rare = fixture.spawn_herbivore({35.0, 0.0, 15.0}, genome);
+    DisableBrainControl(fixture, rare);
     registry.get<MetabolismComponent>(rare).energy = 20.0;
     registry.get<EcologicalTraitComponent>(rare) = DetoxSpecialist();
     [[maybe_unused]] const auto toxic = fixture.spawn_plant({35.5, 0.0, 15.0}, 6, 12.0);

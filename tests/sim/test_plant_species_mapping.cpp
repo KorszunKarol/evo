@@ -200,6 +200,19 @@ TEST(PlantSpeciesMapping, SpeciesRegistryValid) {
     }
 }
 
+TEST(PlantSpeciesMapping, ResourceBucketsAreExplicitAndSemantic) {
+    PlantSpeciesRegistry species;
+
+    EXPECT_EQ(species.get(0).resource_bucket, EcologyResourceBucket::Grass);
+    EXPECT_EQ(species.get(1).resource_bucket, EcologyResourceBucket::Shoreline);
+    EXPECT_EQ(species.get(2).resource_bucket, EcologyResourceBucket::Aquatic);
+    EXPECT_EQ(species.get(3).resource_bucket, EcologyResourceBucket::TallFruit);
+    EXPECT_EQ(species.get(4).resource_bucket, EcologyResourceBucket::MossFungus);
+    EXPECT_EQ(species.get(5).resource_bucket, EcologyResourceBucket::HardShrub);
+    EXPECT_EQ(species.get(6).resource_bucket, EcologyResourceBucket::ToxicFern);
+    EXPECT_EQ(species.get(7).resource_bucket, EcologyResourceBucket::ThornBush);
+}
+
 TEST(PlantSpeciesMapping, BiomeMaskFiltering) {
     EnvironmentConfig config = create_test_env_config(2025);
     SimulationFixture fixture;

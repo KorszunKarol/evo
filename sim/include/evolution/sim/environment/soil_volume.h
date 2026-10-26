@@ -68,6 +68,9 @@ struct SoilVolumeConfig {
     int depth{64};   ///< Z axis
     double voxel_size{1.0};
     float diffusion_rate{0.1F};
+    float max_nutrient{10.0F};
+    float regeneration_rate{0.05F}; ///< Fractional relaxation toward biome baseline (1/s).
+    float baseline_nutrient{4.0F};
 };
 
 /**
@@ -151,7 +154,7 @@ public:
     void diffuse(double dt, JobSystem& jobs);
 
     /**
-     * @brief Regenerate nutrients based on biomes.
+     * @brief Restore mineral nitrogen toward the configured biome baseline.
      * @param dt Time step in seconds.
      * @param biome_map Optional biome map for per-biome rates (nullable).
      * @param climate_mult Climate multiplier applied to regeneration rates.
@@ -171,6 +174,11 @@ public:
      * @complexity O(W*H*D).
      */
     [[nodiscard]] double mean_nitrogen() const noexcept;
+    [[nodiscard]] double total_nitrogen() const noexcept;
+
+    // Returns mineral nitrogen to the surface cell at a world position. The
+    // return is locally capped; the accepted amount is reported to callers.
+    double add_nitrogen_at(const Vec3& position, double amount) noexcept;
 
     /**
      * @brief Precompute per-column biome indices for hot regeneration loops.
@@ -228,6 +236,7 @@ public:
      * @threadsafe @threadsafe Read-only accessor.
      */
     [[nodiscard]] double voxel_size() const { return config_.voxel_size; }
+    [[nodiscard]] float max_nutrient() const { return config_.max_nutrient; }
 
     void mark_soil_water_active_region(const Vec3& position, int radius_cells = 1);
     [[nodiscard]] std::vector<std::uint32_t> drain_soil_water_active_columns();
@@ -246,6 +255,7 @@ private:
      * @threadsafe @notthreadsafe.
      */
     [[nodiscard]] std::size_t index(int x, int y, int z) const;
+    void restore_surface_nitrogen_total(double target_total) noexcept;
 
     SoilVolumeConfig config_;
 

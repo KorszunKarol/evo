@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <numeric>
 #include <span>
 
@@ -11,8 +12,10 @@
 #include <spdlog/spdlog.h>
 
 #include "genome_generated.h"
+#include "evolution/genetics/derived_traits.h"
 #include "evolution/genetics/trait_extraction.h"
 #include "evolution/sim/evolution_pressure_system.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/lineage_registry.h"
@@ -25,7 +28,86 @@ namespace evolution::sim {
 namespace {
 
 constexpr double kOffspringInvestmentEfficiency = 1.00;
-constexpr double kAsexualOffspringInvestmentFraction = 0.65;
+constexpr double kMinOffspringStartEnergyFraction = 0.05;
+constexpr double kMaxOffspringStartEnergyFraction = 1.00;
+constexpr double kMaximumWaterLocomotionCostMultiplier = 1.35;
+constexpr std::uint32_t kAsexualParentSeedTag = 0x41504152U;
+constexpr std::uint32_t kAsexualSequenceSeedTag = 0x41534551U;
+constexpr std::uint32_t kSexualFirstParentSeedTag = 0x53504131U;
+constexpr std::uint32_t kSexualFirstSequenceSeedTag = 0x53535131U;
+constexpr std::uint32_t kSexualSecondParentSeedTag = 0x53504132U;
+constexpr std::uint32_t kSexualSecondSequenceSeedTag = 0x53535132U;
+constexpr std::uint32_t kCrossoverSeedTag = 0x43524F53U;
+constexpr std::uint32_t kMutationSeedTag = 0x4D555441U;
+
+struct ReproductionEnergyBudget {
+    double offspring_investment_energy{0.0};
+    double parent_share_energy{0.0};
+    double parent_reserve_energy{0.0};
+    double parent_required_energy{0.0};
+};
+
+struct FundedOffspringInvestment {
+    double investment_energy{0.0};
+    double contribution_a{0.0};
+    double contribution_b{0.0};
+};
+
+struct ParentSeedState {
+    EntityStableId identity{0};
+    std::uint64_t sequence{0};
+};
+
+[[nodiscard]] EntityStableId StableParentIdentity(const entt::registry& registry,
+                                                  entt::entity parent) noexcept {
+    const auto* stable = registry.try_get<EntityStableIdComponent>(parent);
+    if (stable != nullptr && stable->id != 0) {
+        return stable->id;
+    }
+    return static_cast<EntityStableId>(entt::to_integral(parent));
+}
+
+[[nodiscard]] std::uint64_t MixSeedValue(std::uint64_t seed,
+                                         std::uint64_t value,
+                                         std::uint32_t tag) noexcept {
+    return genetics::derive_seed(seed, value, tag, static_cast<std::uint32_t>(value >> 32U));
+}
+
+[[nodiscard]] std::uint64_t DeriveAsexualEventSeed(const entt::registry& registry,
+                                                   entt::entity parent,
+                                                   const ReproductionComponent& reproduction,
+                                                   std::uint64_t global_seed) noexcept {
+    const std::uint64_t parent_seed = MixSeedValue(
+        global_seed, StableParentIdentity(registry, parent), kAsexualParentSeedTag);
+    return MixSeedValue(parent_seed,
+                        reproduction.successful_birth_sequence,
+                        kAsexualSequenceSeedTag);
+}
+
+[[nodiscard]] std::uint64_t DeriveSexualEventSeed(const entt::registry& registry,
+                                                  entt::entity parent_a,
+                                                  const ReproductionComponent& reproduction_a,
+                                                  entt::entity parent_b,
+                                                  const ReproductionComponent& reproduction_b,
+                                                  std::uint64_t global_seed) noexcept {
+    ParentSeedState first{
+        .identity = StableParentIdentity(registry, parent_a),
+        .sequence = reproduction_a.successful_birth_sequence,
+    };
+    ParentSeedState second{
+        .identity = StableParentIdentity(registry, parent_b),
+        .sequence = reproduction_b.successful_birth_sequence,
+    };
+    if (second.identity < first.identity) {
+        std::swap(first, second);
+    }
+
+    std::uint64_t event_seed =
+        MixSeedValue(global_seed, first.identity, kSexualFirstParentSeedTag);
+    event_seed = MixSeedValue(event_seed, first.sequence, kSexualFirstSequenceSeedTag);
+    event_seed = MixSeedValue(event_seed, second.identity, kSexualSecondParentSeedTag);
+    return MixSeedValue(event_seed, second.sequence, kSexualSecondSequenceSeedTag);
+}
 
 [[nodiscard]] double ComputeDensityPressure(entt::registry& registry,
                                             const CreaturePhaseQueries& queries,
@@ -43,57 +125,13 @@ constexpr double kAsexualOffspringInvestmentFraction = 0.65;
     return std::max(0.0, (static_cast<double>(local_count) / ideal) - 1.0);
 }
 
-[[nodiscard]] double ComputeDensityPressure(entt::registry& registry,
-                                            const CreatureSpatialIndex* index,
-                                            entt::entity entity,
-                                            const Vec3& position,
-                                            const ReproductionComponent& repro) {
-    if (index == nullptr) {
-        return 0.0;
-    }
-    std::size_t local_count = 0;
-    index->for_each_in_radius(registry, position, repro.density_query_radius, [&](entt::entity other, double) {
-        if (other != entity) {
-            ++local_count;
-        }
-    });
-
-    const double ideal = std::max(1.0, repro.ideal_local_density);
-    return std::max(0.0, (static_cast<double>(local_count) / ideal) - 1.0);
-}
-
-[[nodiscard]] double EffectiveEnergyThreshold(entt::registry& registry,
-                                              const CreatureSpatialIndex* index,
-                                              entt::entity entity,
-                                              const Vec3& position,
-                                              const ReproductionComponent& repro) {
-    const double pressure = ComputeDensityPressure(registry, index, entity, position, repro);
-    return repro.energy_threshold * (1.0 + repro.density_sensitivity * pressure);
-}
-
-[[nodiscard]] double ApplySelectionEnergyGate(entt::registry& registry,
-                                              entt::entity entity,
-                                              double threshold,
-                                              const EcologicalSelectionConfig& selection_config) {
-    if (selection_config.mode != EcologicalSelectionMode::Active) {
-        return threshold;
-    }
-    const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
-    if (ledger == nullptr || !std::isfinite(ledger->selection_multiplier)) {
-        return threshold;
-    }
-    const double multiplier = std::clamp(ledger->selection_multiplier,
-                                         selection_config.min_multiplier,
-                                         selection_config.max_multiplier);
-    return threshold / std::max(0.05, multiplier);
-}
-
 [[nodiscard]] bool MeetsFeedingExperienceGate(entt::registry& registry,
                                               entt::entity entity,
                                               const ReproductionComponent& repro,
                                               std::uint32_t system_min_successful_feeds,
                                               std::uint32_t system_min_recent_successful_feeds,
                                               std::uint32_t system_feed_window_ticks,
+                                              bool require_brain_attributed_feeds,
                                               std::uint64_t current_tick) {
     const std::uint32_t required = std::max(repro.min_successful_feeds, system_min_successful_feeds);
     const std::uint32_t recent_required =
@@ -103,20 +141,302 @@ constexpr double kAsexualOffspringInvestmentFraction = 0.65;
     if (required == 0 && (recent_required == 0 || window_ticks == 0)) {
         return true;
     }
-    const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
-    if (ledger == nullptr || ledger->successful_feeds < required) {
+    const auto* experience = registry.try_get<FeedingExperienceComponent>(entity);
+    if (experience == nullptr) {
+        return false;
+    }
+    const std::uint32_t lifetime_feeds = require_brain_attributed_feeds
+                                             ? experience->brain_attributed_successful_feeds
+                                             : experience->successful_feeds;
+    if (lifetime_feeds < required) {
         return false;
     }
     if (recent_required == 0 || window_ticks == 0) {
         return true;
     }
-    return ledger->recent_successful_feeds(current_tick, window_ticks) >= recent_required;
+    const std::uint32_t recent_feeds = require_brain_attributed_feeds
+                                           ? experience->recent_brain_attributed_successful_feeds(
+                                                 current_tick, window_ticks)
+                                           : experience->recent_successful_feeds(current_tick,
+                                                                                 window_ticks);
+    return recent_feeds >= recent_required;
+}
+
+[[nodiscard]] std::uint32_t EffectiveFeedWindowTicks(
+    const ReproductionComponent& reproduction,
+    std::uint32_t system_feed_window_ticks) noexcept {
+    return reproduction.successful_feed_window_ticks != 0
+               ? reproduction.successful_feed_window_ticks
+               : system_feed_window_ticks;
 }
 
 [[nodiscard]] double OffspringStartingEnergy(double investment_energy, double child_max_energy) noexcept {
     return std::clamp(investment_energy * kOffspringInvestmentEfficiency,
                       0.0,
                       std::max(0.0, child_max_energy));
+}
+
+[[nodiscard]] double EnergyFraction(const MetabolismComponent* metabolism) noexcept {
+    if (metabolism == nullptr || metabolism->max_energy <= 0.0) {
+        return 0.0;
+    }
+    return std::clamp(metabolism->energy / metabolism->max_energy, 0.0, 1.0);
+}
+
+[[nodiscard]] double HungerFraction(const MetabolismComponent* metabolism) noexcept {
+    return 1.0 - EnergyFraction(metabolism);
+}
+
+[[nodiscard]] double BrainAttributedFeedFraction(const FeedingExperienceComponent* experience) noexcept {
+    if (experience == nullptr || experience->successful_feeds == 0) {
+        return 0.0;
+    }
+    return static_cast<double>(experience->brain_attributed_successful_feeds) /
+           static_cast<double>(experience->successful_feeds);
+}
+
+[[nodiscard]] std::uint32_t SuccessfulFeedCount(const FeedingExperienceComponent* experience) noexcept {
+    return experience != nullptr ? experience->successful_feeds : 0U;
+}
+
+[[nodiscard]] double JuvenileEnergyScale(const evolution::genome::GenomeT& genome) noexcept {
+    if (genome.life_stages.empty() || genome.life_stages.front() == nullptr) {
+        return 1.0;
+    }
+    return std::clamp(static_cast<double>(genome.life_stages.front()->energy_scale), 0.05, 4.0);
+}
+
+[[nodiscard]] double EstimateJuvenileMaxEnergy(const evolution::genome::GenomeT& genome) noexcept {
+    const auto traits = genetics::ComputeDerivedTraits(genome);
+    return std::max(50.0, traits.mass * 140.0) * JuvenileEnergyScale(genome);
+}
+
+[[nodiscard]] double JuvenileEnergyScale(const evolution::genome::Genome& genome) noexcept {
+    const auto* stages = genome.life_stages();
+    if (stages == nullptr || stages->size() == 0 || stages->Get(0) == nullptr) {
+        return 1.0;
+    }
+    return std::clamp(static_cast<double>(stages->Get(0)->energy_scale()), 0.05, 4.0);
+}
+
+[[nodiscard]] double EstimateJuvenileMaxEnergy(const evolution::genome::Genome& genome) noexcept {
+    const double mass = genome.cached() != nullptr
+                            ? static_cast<double>(genome.cached()->mass())
+                            : genetics::ComputeDerivedTraits(genome).mass;
+    return std::max(50.0, mass * 140.0) * JuvenileEnergyScale(genome);
+}
+
+[[nodiscard]] double ParentSurvivalReserveEnergy(
+    const entt::registry& registry,
+    entt::entity parent,
+    const ReproductionComponent& reproduction,
+    const MetabolismComponent& metabolism,
+    std::uint32_t system_feed_window_ticks,
+    double fixed_dt) noexcept {
+    const double feed_horizon_s =
+        static_cast<double>(EffectiveFeedWindowTicks(reproduction, system_feed_window_ticks)) *
+        std::max(0.0, fixed_dt);
+    const double survival_horizon_s =
+        std::max(std::max(0.0, reproduction.cooldown), feed_horizon_s);
+
+    double locomotion_cost_rate = 0.0;
+    if (const auto* locomotion = registry.try_get<LocomotionTraitsComponent>(parent)) {
+        const double maximum_effort =
+            std::max(std::max(0.0, locomotion->acceleration),
+                     std::max(0.0, locomotion->braking));
+        const double efficiency =
+            std::clamp(locomotion->movement_efficiency, 0.25, 2.0);
+        locomotion_cost_rate = maximum_effort *
+                               kLocomotionEnergyPerEffortSecond *
+                               kMaximumWaterLocomotionCostMultiplier / efficiency;
+    }
+    const double computed = survival_horizon_s *
+           (std::max(0.0, metabolism.basal_rate) + locomotion_cost_rate);
+    // Preserve the genome's explicit energy gate as the upper bound for protected reserve.
+    // This keeps reserve protection proportional to the declared reproductive contract.
+    return std::min(computed, std::max(0.0, reproduction.energy_threshold));
+}
+
+[[nodiscard]] double OffspringStartEnergyFraction(const EvolutionTuning* tuning, bool asexual) noexcept {
+    const double fraction =
+        tuning != nullptr
+            ? (asexual ? tuning->asexual_offspring_start_energy_fraction
+                       : tuning->sexual_offspring_start_energy_fraction)
+            : (asexual ? 0.40 : 0.45);
+    return std::clamp(fraction, kMinOffspringStartEnergyFraction, kMaxOffspringStartEnergyFraction);
+}
+
+[[nodiscard]] double OffspringTargetEnergy(const EvolutionTuning* tuning,
+                                           bool asexual,
+                                           double child_max_energy) noexcept {
+    return std::max(0.0, child_max_energy) * OffspringStartEnergyFraction(tuning, asexual);
+}
+
+[[nodiscard]] ReproductionEnergyBudget MakeReproductionEnergyBudget(
+    const EvolutionTuning* tuning,
+    bool asexual,
+    double child_max_energy,
+    double parent_reserve_energy,
+    double parent_share_fraction = 1.0) noexcept {
+    const double offspring_investment_energy =
+        OffspringTargetEnergy(tuning, asexual, child_max_energy) /
+        std::max(0.05, kOffspringInvestmentEfficiency);
+    const double parent_share_energy =
+        std::max(0.0, offspring_investment_energy) *
+        std::clamp(parent_share_fraction, 0.0, 1.0);
+    return ReproductionEnergyBudget{
+        .offspring_investment_energy = offspring_investment_energy,
+        .parent_share_energy = parent_share_energy,
+        .parent_reserve_energy = parent_reserve_energy,
+        .parent_required_energy = parent_reserve_energy,
+    };
+}
+
+[[nodiscard]] double AvailableReproductiveEnergy(
+    const MetabolismComponent& metabolism,
+    double protected_reserve) noexcept {
+    return std::max(0.0, metabolism.energy - std::max(0.0, protected_reserve));
+}
+
+[[nodiscard]] FundedOffspringInvestment FundFromParentalEnergy(
+    double target_energy,
+    double available_a,
+    double available_b) noexcept {
+    const double target = std::max(0.0, target_energy);
+    const double capacity_a = std::max(0.0, available_a);
+    const double capacity_b = std::max(0.0, available_b);
+    // Fund sexual offspring from both parents when possible. A sequential
+    // greedy debit lets the first parent pay the entire investment and makes
+    // contribution symmetry depend on entity ordering.
+    const double total_capacity = capacity_a + capacity_b;
+    const double funded = std::min(target, total_capacity);
+    const double nominal_share = funded * 0.5;
+    double contribution_a = std::min(capacity_a, nominal_share);
+    double contribution_b = std::min(capacity_b, nominal_share);
+    double remainder = funded - contribution_a - contribution_b;
+    if (remainder > 0.0) {
+        const double extra_a = std::min(remainder, capacity_a - contribution_a);
+        contribution_a += extra_a;
+        remainder -= extra_a;
+        contribution_b += std::min(remainder, capacity_b - contribution_b);
+    }
+    return FundedOffspringInvestment{
+        .investment_energy = contribution_a + contribution_b,
+        .contribution_a = contribution_a,
+        .contribution_b = contribution_b,
+    };
+}
+
+[[nodiscard]] double SumResourceEnergy(const std::array<double, kMaxEcologyResourceBuckets>& values) noexcept {
+    return std::accumulate(values.begin(), values.end(), 0.0);
+}
+
+[[nodiscard]] double ReproductiveFitnessFor(entt::registry& registry, entt::entity entity) noexcept {
+    const double baseline = [&]() {
+        if (const auto* fitness = registry.try_get<FitnessComponent>(entity); fitness != nullptr) {
+            return std::max(0.0, fitness->last_fitness);
+        }
+        return 0.0;
+    }();
+    const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+    const auto* experience = registry.try_get<FeedingExperienceComponent>(entity);
+    if (ledger == nullptr || experience == nullptr ||
+        experience->successful_feeds == 0) {
+        return baseline;
+    }
+
+    const double energy_return =
+        SumResourceEnergy(ledger->net_resource_energy) + ledger->prey_energy_gained - ledger->movement_cost;
+    const double brain_feed_fraction = BrainAttributedFeedFraction(experience);
+    const double brain_feed_term =
+        static_cast<double>(experience->brain_attributed_successful_feeds) *
+        (1.0 + brain_feed_fraction);
+    const double ecological_multiplier =
+        std::clamp(1.0 + 0.35 * ledger->ecological_score, 0.25, 2.5);
+    const double ecological_score =
+        std::max(0.0, energy_return) + 2.0 * brain_feed_term + 25.0 * ledger->offspring_survival_credit;
+    return std::max(baseline, ecological_score * ecological_multiplier);
+}
+
+[[nodiscard]] double NearestPlantDistance(entt::registry& registry,
+                                          const SimulationWorld* world,
+                                          const Vec3& position) {
+    const auto* plant_index = world != nullptr ? world->plant_spatial_index() : nullptr;
+    if (plant_index == nullptr) {
+        return -1.0;
+    }
+    double nearest_dist_sq = std::numeric_limits<double>::infinity();
+    plant_index->for_each_in_radius(registry, position, 256.0, [&](entt::entity plant_entity, double dist_sq) {
+        const auto* plant = registry.try_get<PlantComponent>(plant_entity);
+        if (plant != nullptr && plant->alive && plant->energy > 0.0) {
+            nearest_dist_sq = std::min(nearest_dist_sq, dist_sq);
+        }
+    });
+    return std::isfinite(nearest_dist_sq) ? std::sqrt(std::max(0.0, nearest_dist_sq)) : -1.0;
+}
+
+void FillColdStartDiagnostics(entt::registry& registry,
+                              entt::entity child_entity,
+                              entt::entity parent_entity,
+                              SimulationWorld* world,
+                              PatchLifeHistoryComponent& life_history) {
+    const auto* child_metabolism = registry.try_get<MetabolismComponent>(child_entity);
+    life_history.spawn_energy_fraction = EnergyFraction(child_metabolism);
+    life_history.child_start_energy_fraction = life_history.spawn_energy_fraction;
+    life_history.spawn_hunger = HungerFraction(child_metabolism);
+    life_history.child_max_energy = child_metabolism != nullptr ? child_metabolism->max_energy : 0.0;
+    if (const auto* transform = registry.try_get<TransformComponent>(child_entity)) {
+        life_history.birth_nearest_plant_distance = NearestPlantDistance(registry, world, transform->position);
+    }
+    if (const auto* parent_experience =
+            registry.try_get<FeedingExperienceComponent>(parent_entity)) {
+        life_history.parent_lifetime_feed_count = parent_experience->successful_feeds;
+        life_history.parent_brain_attributed_feed_fraction =
+            BrainAttributedFeedFraction(parent_experience);
+    }
+}
+
+void EmitOffspringColdStart(TelemetrySystem* telemetry,
+                            double sim_time,
+                            entt::registry& registry,
+                            entt::entity child_entity,
+                            genetics::GenomeId child_id,
+                            SpeciesId species_id,
+                            const PatchLifeHistoryComponent& life_history,
+                            LineageId child_lineage,
+                            LineageId founder_lineage,
+                            std::uint32_t generation) {
+    if (telemetry == nullptr) {
+        return;
+    }
+    telemetry->emit_offspring_cold_start(
+        sim_time,
+        OffspringColdStartEventData{
+            .entity_id = static_cast<std::uint32_t>(child_entity),
+            .genome_id = child_id,
+            .species_id = species_id,
+            .lineage_id = child_lineage,
+            .founder_lineage = founder_lineage,
+            .generation = generation,
+            .birth_patch_id = life_history.birth_patch_id,
+            .birth_patch_stage = life_history.birth_patch_stage,
+            .birth_patch_food_density = life_history.birth_patch_food_density,
+            .birth_patch_grazing = life_history.birth_patch_grazing,
+            .birth_patch_danger = life_history.birth_patch_danger,
+            .offspring_investment_energy = life_history.offspring_investment_energy,
+            .spawn_energy_fraction = life_history.spawn_energy_fraction,
+            .spawn_hunger = life_history.spawn_hunger,
+            .child_max_energy = life_history.child_max_energy,
+            .child_start_energy_fraction = life_history.child_start_energy_fraction,
+            .parent_energy_before = life_history.parent_energy_before,
+            .parent_energy_after = life_history.parent_energy_after,
+            .parent_successful_feeds = life_history.parent_successful_feeds,
+            .effective_reproduction_threshold = life_history.effective_reproduction_threshold,
+            .nearest_reachable_plant_distance = life_history.birth_nearest_plant_distance,
+            .parent_lifetime_feed_count = life_history.parent_lifetime_feed_count,
+            .parent_brain_attributed_feed_fraction =
+                life_history.parent_brain_attributed_feed_fraction,
+        });
 }
 
 [[nodiscard]] double MatureFounderShare(entt::registry& registry,
@@ -167,63 +487,14 @@ void ReproductionSystem::tick(SimulationContext& context) {
     const auto* population_monitor = world.population_monitor();
     auto* counters = world.population_event_counters();
     const auto& selection_config = world.ecological_selection_config();
+    const auto* tuning = world.evolution_tuning();
+    child_energy_previous_ = std::move(child_energy_current_);
+    child_energy_current_.clear();
 
     auto view = registry.view<ReproductionComponent,
                               GenomeHandleComponent,
                               MetabolismComponent,
                               TransformComponent>();
-
-    std::vector<LineageId> founder_ids;
-    std::vector<std::uint32_t> founder_counts;
-    std::uint32_t founder_population = 0;
-    if (selection_config.mode == EcologicalSelectionMode::Active) {
-        auto lineage_view = registry.view<LineageComponent, MetabolismComponent>();
-        for (auto entity : lineage_view) {
-            const auto& metabolism = lineage_view.get<MetabolismComponent>(entity);
-            if (metabolism.age < selection_config.min_selection_age_s) {
-                continue;
-            }
-            const auto& lineage = lineage_view.get<LineageComponent>(entity);
-            const LineageId founder =
-                lineage.founder_lineage != 0 ? lineage.founder_lineage : lineage.lineage_id;
-            auto it = std::find(founder_ids.begin(), founder_ids.end(), founder);
-            if (it == founder_ids.end()) {
-                founder_ids.push_back(founder);
-                founder_counts.push_back(1);
-            } else {
-                const auto idx = static_cast<std::size_t>(std::distance(founder_ids.begin(), it));
-                ++founder_counts[idx];
-            }
-            ++founder_population;
-        }
-    }
-
-    auto founder_share = [&](entt::entity entity) {
-        if (founder_population == 0) {
-            return 0.0;
-        }
-        const auto* lineage = registry.try_get<LineageComponent>(entity);
-        if (lineage == nullptr) {
-            return 0.0;
-        }
-        const LineageId founder =
-            lineage->founder_lineage != 0 ? lineage->founder_lineage : lineage->lineage_id;
-        auto it = std::find(founder_ids.begin(), founder_ids.end(), founder);
-        if (it == founder_ids.end()) {
-            return 0.0;
-        }
-        const auto idx = static_cast<std::size_t>(std::distance(founder_ids.begin(), it));
-        return static_cast<double>(founder_counts[idx]) / static_cast<double>(founder_population);
-    };
-    const bool founder_diversity_gate_active =
-        selection_config.mode == EcologicalSelectionMode::Active &&
-        founder_ids.size() > 2 &&
-        founder_population >= std::max<std::uint32_t>(
-                                 16U,
-                                 population_monitor != nullptr
-                                     ? static_cast<std::uint32_t>(
-                                           std::max<std::size_t>(1, population_monitor->config.min_viable_population) * 2U)
-                                     : 16U);
 
     std::vector<entt::entity> ready_parents;
     ready_parents.reserve(view.size_hint());
@@ -243,20 +514,23 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
     // Collect eligible parents
     for (auto entity : view) {
-        if (const auto* lifecycle = registry.try_get<LifecycleComponent>(entity);
-            lifecycle != nullptr && !lifecycle->reproduction_allowed) {
+        auto& readiness = registry.get_or_emplace<ReproductionReadinessComponent>(entity);
+        readiness = ReproductionReadinessComponent{.evaluation_tick = context.tick_count()};
+
+        const auto* lifecycle = registry.try_get<LifecycleComponent>(entity);
+        readiness.lifecycle_allowed =
+            lifecycle == nullptr || lifecycle->reproduction_allowed;
+        if (!readiness.lifecycle_allowed) {
             continue;
         }
         auto& repro = view.get<ReproductionComponent>(entity);
-        const auto& metabolism = view.get<MetabolismComponent>(entity);
-        const auto& transform = view.get<TransformComponent>(entity);
+        auto& metabolism = view.get<MetabolismComponent>(entity);
 
         repro.timer = std::max(0.0, repro.timer - dt);
+        readiness.timer_ready = repro.timer <= 0.0;
 
-        double global_capacity_pressure = 0.0;
         if (density_gate_enabled_ && population_monitor != nullptr && population_monitor->config.max_carry_capacity > 0) {
             const double count = static_cast<double>(population_monitor->latest.creature_count);
-            const double target = static_cast<double>(std::max<std::size_t>(1, population_monitor->config.target_cap));
             const double carrying =
                 static_cast<double>(std::max(population_monitor->config.max_carry_capacity,
                                              population_monitor->config.target_cap + 1));
@@ -264,40 +538,49 @@ void ReproductionSystem::tick(SimulationContext& context) {
                 ++blocked_density_count;
                 continue;
             }
-            global_capacity_pressure = std::clamp((count - target) / std::max(1.0, carrying - target), 0.0, 1.0);
         }
 
         const double density_pressure = density_gate_enabled_
                                             ? ComputeDensityPressure(registry, creature_queries_, entity, repro)
                                             : 0.0;
-        if (density_pressure >= repro.critical_density_pressure) {
+        readiness.density_allowed = density_pressure < repro.critical_density_pressure;
+        if (!readiness.density_allowed) {
             ++blocked_density_count;
             continue;
         }
-        if (founder_diversity_gate_active &&
-            founder_share(entity) > selection_config.founder_dominance_target + 0.02) {
+        const auto& handle = view.get<GenomeHandleComponent>(entity);
+        const auto* parent_genome = storage_.get(handle.id);
+        if (parent_genome == nullptr) {
             continue;
         }
-        double effective_threshold = density_gate_enabled_
-                                         ? EffectiveEnergyThreshold(registry, creature_index, entity, transform.position, repro)
-                                         : repro.energy_threshold;
-        effective_threshold *= 1.0 + 3.0 * global_capacity_pressure;
-        if (selection_config.mode == EcologicalSelectionMode::Active) {
-            const double share = founder_share(entity);
-            const double dominance_excess =
-                std::max(0.0, share - selection_config.founder_dominance_target);
-            const double underuse =
-                std::max(0.0, selection_config.founder_dominance_target - share);
-            effective_threshold *= 1.0 + 8.0 * selection_config.founder_diversity_gamma * dominance_excess;
-            effective_threshold *= std::clamp(
-                1.0 - 1.5 * selection_config.founder_diversity_gamma * underuse,
-                0.4,
-                1.0);
-        }
-        effective_threshold =
-            ApplySelectionEnergyGate(registry, entity, effective_threshold, selection_config);
-        const bool has_timer = repro.timer <= 0.0;
-        const bool has_energy = metabolism.energy >= effective_threshold;
+        const double estimated_child_max_energy =
+            EstimateJuvenileMaxEnergy(*parent_genome);
+        const double protected_reserve = ParentSurvivalReserveEnergy(
+            registry,
+            entity,
+            repro,
+            metabolism,
+            successful_feed_window_ticks_,
+            dt);
+        const ReproductionEnergyBudget asexual_budget =
+            MakeReproductionEnergyBudget(tuning,
+                                         true,
+                                         estimated_child_max_energy,
+                                         protected_reserve,
+                                         1.0);
+        const ReproductionEnergyBudget sexual_budget =
+            MakeReproductionEnergyBudget(tuning,
+                                         false,
+                                         estimated_child_max_energy,
+                                         protected_reserve,
+                                         0.5);
+        const double minimum_investment = asexual_fallback_
+                                              ? std::min(asexual_budget.parent_share_energy,
+                                                         sexual_budget.parent_share_energy)
+                                              : sexual_budget.parent_share_energy;
+        const double available_investment =
+            AvailableReproductiveEnergy(metabolism, protected_reserve);
+        const bool has_energy = available_investment + 1e-9 >= minimum_investment;
         const bool has_feeding_experience =
             MeetsFeedingExperienceGate(registry,
                                        entity,
@@ -305,23 +588,41 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                        min_successful_feeds_,
                                        min_recent_successful_feeds_,
                                        successful_feed_window_ticks_,
+                                       require_brain_attributed_feeds_,
                                        context.tick_count());
-        timer_ok_count += has_timer ? 1U : 0U;
+        readiness.required_energy = protected_reserve + minimum_investment;
+        readiness.available_energy = std::max(0.0, metabolism.energy);
+        readiness.energy_ready = has_energy;
+        readiness.feeding_ready = has_feeding_experience;
+        readiness.mate_signal_ready = readiness.timer_ready && readiness.feeding_ready;
+        readiness.ready = readiness.mate_signal_ready && readiness.energy_ready;
+
+        timer_ok_count += readiness.timer_ready ? 1U : 0U;
         energy_ok_count += has_energy ? 1U : 0U;
         if (!has_energy) {
             ++blocked_energy_count;
         }
-        if (has_timer && has_energy && !has_feeding_experience) {
+        if (readiness.timer_ready && has_energy && !has_feeding_experience) {
             ++blocked_feeding_count;
         }
-        if (has_timer && has_energy && has_feeding_experience) {
+        if (readiness.ready) {
             ++ready_count;
+        }
+        if (readiness.mate_signal_ready) {
             ready_parents.push_back(entity);
         }
     }
 
+
     // Process each eligible parent
     for (entt::entity parent_a : ready_parents) {
+        const auto* current_readiness =
+            registry.try_get<ReproductionReadinessComponent>(parent_a);
+        if (current_readiness == nullptr ||
+            current_readiness->evaluation_tick != context.tick_count() ||
+            !current_readiness->mate_signal_ready) {
+            continue;
+        }
         auto& repro_a = view.get<ReproductionComponent>(parent_a);
         const auto& transform_a = view.get<TransformComponent>(parent_a);
         const auto& handle_a = view.get<GenomeHandleComponent>(parent_a);
@@ -344,12 +645,52 @@ void ReproductionSystem::tick(SimulationContext& context) {
         if (candidates.empty()) {
             if (asexual_fallback_) {
                 ++attempt_count;
-                const std::uint64_t seed = genetics::derive_seed(
-                    global_seed_, handle_a.id, 0x4550524FU, static_cast<std::uint32_t>(parent_a));
+                const std::uint64_t event_seed =
+                    DeriveAsexualEventSeed(registry, parent_a, repro_a, global_seed_);
+                const std::uint64_t mutation_seed =
+                    genetics::derive_seed(event_seed, 0, kMutationSeedTag, 0);
                 if (const auto* genome_ptr = storage_.get(handle_a.id)) {
-                    auto genome_obj = genome_ptr->UnPack();
-                    auto mutated = genetics::mutate(std::move(*genome_obj), config_, seed);
-                    const genetics::GenomeId child_id = storage_.insert(std::move(mutated));
+                    std::unique_ptr<evolution::genome::GenomeT> genome_obj(genome_ptr->UnPack());
+                    auto child_genome =
+                        freeze_evolution_
+                            ? std::move(*genome_obj)
+                            : genetics::mutate(std::move(*genome_obj), config_, mutation_seed);
+                    const auto* tuning = context.world().evolution_tuning();
+                    auto& parent_metabolism = view.get<MetabolismComponent>(parent_a);
+                    const double parent_energy_before = parent_metabolism.energy;
+                    const double child_max_energy_estimate = EstimateJuvenileMaxEnergy(child_genome);
+                    const double parent_reserve_energy = ParentSurvivalReserveEnergy(
+                        registry,
+                        parent_a,
+                        repro_a,
+                        parent_metabolism,
+                        successful_feed_window_ticks_,
+                        context.fixed_dt());
+                    const ReproductionEnergyBudget energy_budget =
+                        MakeReproductionEnergyBudget(tuning,
+                                                     true,
+                                                     child_max_energy_estimate,
+                                                     parent_reserve_energy);
+                    const double target_investment_energy =
+                        energy_budget.offspring_investment_energy;
+                    const double offspring_investment_energy =
+                        std::min(target_investment_energy,
+                                 AvailableReproductiveEnergy(
+                                     parent_metabolism,
+                                     energy_budget.parent_reserve_energy));
+                    const double effective_reproduction_threshold =
+                        energy_budget.parent_required_energy + offspring_investment_energy;
+                    if (offspring_investment_energy <= 0.0) {
+                        ++blocked_energy_count;
+                        continue;
+                    }
+                    const auto* parent_experience =
+                        registry.try_get<FeedingExperienceComponent>(parent_a);
+                    const std::uint32_t parent_successful_feeds =
+                        SuccessfulFeedCount(parent_experience);
+                    const double parent_energy_after =
+                        parent_energy_before - offspring_investment_energy;
+                    const genetics::GenomeId child_id = storage_.insert(std::move(child_genome));
 
                     std::vector<float> traits_vec;
                     if (const auto* inserted_genome = storage_.get(child_id)) {
@@ -369,8 +710,11 @@ void ReproductionSystem::tick(SimulationContext& context) {
                          telemetry,
                          species_index,
                          counters,
-                         offspring_investment_energy =
-                             repro_a.energy_threshold * kAsexualOffspringInvestmentFraction,
+                         offspring_investment_energy,
+                         parent_energy_before,
+                         parent_energy_after,
+                         parent_successful_feeds,
+                         effective_reproduction_threshold,
                          parent_lineage_a = registry.try_get<LineageComponent>(parent_a) != nullptr
                                                 ? registry.get<LineageComponent>(parent_a).lineage_id
                                                 : LineageId{0},
@@ -404,6 +748,11 @@ void ReproductionSystem::tick(SimulationContext& context) {
 	                                child_metabolism->energy =
 	                                    OffspringStartingEnergy(offspring_investment_energy,
 	                                                            child_metabolism->max_energy);
+	                                if (world != nullptr) {
+	                                    world->energy_economy().record_storage_effect(
+	                                        EnergyFlowKind::ReproductionConversion,
+	                                        child_metabolism->energy);
+	                                }
 	                            }
 	                            LineageId child_lineage = 0;
                             if (world != nullptr) {
@@ -438,57 +787,61 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                 ++counters->births_total;
                             }
 
+                            SpawnEventData spawn_d;
+                            spawn_d.entity_id = static_cast<std::uint32_t>(child_entity);
+                            spawn_d.genome_id = child_id;
+                            spawn_d.parent_a = static_cast<std::uint32_t>(parent_a);
+                            spawn_d.asexual = true;
+                            spawn_d.x = static_cast<float>(child_transform.position.x);
+                            spawn_d.z = static_cast<float>(child_transform.position.z);
+                            spawn_d.offspring_investment_energy = offspring_investment_energy;
+                            spawn_d.lineage_id = child_lineage;
+                            spawn_d.founder_lineage = split_founder || founder_lineage == 0
+                                                         ? child_lineage
+                                                         : founder_lineage;
+                            spawn_d.generation = parent_generation + 1;
+                            if (world != nullptr && world->eco_patch_grid() != nullptr &&
+                                world->eco_patch_grid()->enabled()) {
+                                auto* patch_grid = world->eco_patch_grid();
+                                const EcoPatchId patch_id = patch_grid->patch_at(child_transform.position);
+                                const auto sample = patch_grid->sample(patch_id, 0);
+                                spawn_d.birth_patch_id = patch_id == kInvalidEcoPatchId ? 0 : patch_id;
+                                spawn_d.parent_a_patch_id = spawn_d.birth_patch_id;
+                                spawn_d.birth_patch_stage = static_cast<std::uint8_t>(sample.stage);
+                                spawn_d.birth_patch_food_density = sample.total_biomass;
+                                spawn_d.birth_patch_grazing = sample.grazing_short + sample.grazing_long;
+                                spawn_d.birth_patch_danger = sample.danger;
+                                patch_grid->queue_impact(PatchImpact{
+                                    .tick = tick,
+                                    .patch_id = patch_id,
+                                    .kind = PatchImpactKind::Birth,
+                                    .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(parent_a)),
+                                    .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(child_entity)),
+                                    .lineage_id = child_lineage,
+                                    .founder_lineage = spawn_d.founder_lineage,
+                                    .generation = spawn_d.generation,
+                                    .energy_milli = static_cast<std::int32_t>(spawn_d.birth_patch_food_density * 1000.0),
+                                });
+                            }
+                            if (species_index != nullptr) {
+                                spawn_d.species_id = species_index->get_species(child_id);
+                            }
+                            auto& life_history = apply_registry.emplace_or_replace<PatchLifeHistoryComponent>(
+                                child_entity,
+                                PatchLifeHistoryComponent{
+                                    .birth_patch_id = spawn_d.birth_patch_id,
+                                    .birth_patch_stage = spawn_d.birth_patch_stage,
+                                    .birth_patch_food_density = spawn_d.birth_patch_food_density,
+                                    .birth_patch_grazing = spawn_d.birth_patch_grazing,
+                                    .birth_patch_danger = spawn_d.birth_patch_danger,
+                                    .offspring_investment_energy = offspring_investment_energy,
+                                    .parent_energy_before = parent_energy_before,
+                                    .parent_energy_after = parent_energy_after,
+                                    .parent_successful_feeds = parent_successful_feeds,
+                                    .effective_reproduction_threshold =
+                                        effective_reproduction_threshold});
+                            FillColdStartDiagnostics(apply_registry, child_entity, parent_a, world, life_history);
                             if (telemetry != nullptr) {
-                                SpawnEventData spawn_d;
-                                spawn_d.entity_id =
-                                    static_cast<std::uint32_t>(child_entity);
-                                spawn_d.genome_id = child_id;
-                                spawn_d.parent_a =
-                                    static_cast<std::uint32_t>(parent_a);
-                                spawn_d.asexual = true;
-                                spawn_d.x = static_cast<float>(position.x);
-                                spawn_d.z = static_cast<float>(position.z);
-                                spawn_d.offspring_investment_energy = offspring_investment_energy;
-                                spawn_d.lineage_id = child_lineage;
-                                spawn_d.founder_lineage = split_founder || founder_lineage == 0
-                                                             ? child_lineage
-                                                             : founder_lineage;
-                                spawn_d.generation = parent_generation + 1;
-                                if (world != nullptr && world->eco_patch_grid() != nullptr &&
-                                    world->eco_patch_grid()->enabled()) {
-                                    auto* patch_grid = world->eco_patch_grid();
-                                    const EcoPatchId patch_id = patch_grid->patch_at(position);
-                                    const auto sample = patch_grid->sample(patch_id, 0);
-                                    spawn_d.birth_patch_id = patch_id == kInvalidEcoPatchId ? 0 : patch_id;
-                                    spawn_d.parent_a_patch_id = spawn_d.birth_patch_id;
-                                    spawn_d.birth_patch_stage = static_cast<std::uint8_t>(sample.stage);
-                                    spawn_d.birth_patch_food_density = sample.total_biomass;
-                                    spawn_d.birth_patch_grazing = sample.grazing_short + sample.grazing_long;
-                                    spawn_d.birth_patch_danger = sample.danger;
-                                    apply_registry.emplace_or_replace<PatchLifeHistoryComponent>(
-                                        child_entity,
-                                        PatchLifeHistoryComponent{
-                                            .birth_patch_id = spawn_d.birth_patch_id,
-                                            .birth_patch_stage = spawn_d.birth_patch_stage,
-                                            .birth_patch_food_density = spawn_d.birth_patch_food_density,
-                                            .birth_patch_grazing = spawn_d.birth_patch_grazing,
-                                            .birth_patch_danger = spawn_d.birth_patch_danger,
-                                            .offspring_investment_energy = offspring_investment_energy});
-                                    patch_grid->queue_impact(PatchImpact{
-                                        .tick = tick,
-                                        .patch_id = patch_id,
-                                        .kind = PatchImpactKind::Birth,
-                                        .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(parent_a)),
-                                        .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(child_entity)),
-                                        .lineage_id = child_lineage,
-                                        .founder_lineage = spawn_d.founder_lineage,
-                                        .generation = spawn_d.generation,
-                                        .energy_milli = static_cast<std::int32_t>(spawn_d.birth_patch_food_density * 1000.0),
-                                    });
-                                }
-                                if (species_index != nullptr) {
-                                    spawn_d.species_id = species_index->get_species(child_id);
-                                }
                                 telemetry->emit_spawn(sim_time, spawn_d);
                                 telemetry->emit_lineage(
                                     sim_time,
@@ -513,14 +866,36 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                     telemetry->emit_traits(
                                         sim_time, child_id, traits_vec);
                                 }
+                                EmitOffspringColdStart(telemetry,
+                                                       sim_time,
+                                                       apply_registry,
+                                                       child_entity,
+                                                       child_id,
+                                                       spawn_d.species_id,
+                                                       life_history,
+                                                       child_lineage,
+                                                       spawn_d.founder_lineage,
+                                                       spawn_d.generation);
+                            }
+                            if (auto* parent_reproduction =
+                                    apply_registry.try_get<ReproductionComponent>(parent_a)) {
+                                ++parent_reproduction->successful_birth_sequence;
                             }
                             return true;
-                        });
+                    });
 
-                    auto& parent_metabolism = view.get<MetabolismComponent>(parent_a);
-                    parent_metabolism.energy -=
-                        repro_a.energy_threshold * kAsexualOffspringInvestmentFraction;
+                    parent_metabolism.energy = parent_energy_after;
+                    world.energy_economy().record_reproductive_investment(
+                        offspring_investment_energy);
+                    world.energy_economy().record_storage_effect(
+                        EnergyFlowKind::ReproductionConversion,
+                        -offspring_investment_energy);
                     repro_a.timer = repro_a.cooldown;
+                    if (auto* readiness =
+                            registry.try_get<ReproductionReadinessComponent>(parent_a)) {
+                        readiness->ready = false;
+                        readiness->timer_ready = false;
+                    }
                     ++success_count;
                 } else {
                     ++blocked_mate_count;
@@ -543,13 +918,18 @@ void ReproductionSystem::tick(SimulationContext& context) {
         for (const auto& candidate : candidates) {
             if (candidate.acceptance_prob > 0.1) {
                 ++attempt_count;
-                if (AttemptReproduction(context,
+                const ReproductionAttemptResult result =
+                    AttemptReproduction(context,
                                         parent_a,
                                         candidate.entity,
                                         rng.next_u64(),
-                                        context.simulation_time())) {
+                                        context.simulation_time());
+                if (result == ReproductionAttemptResult::Success) {
                     ++success_count;
                     break;  // Successfully reproduced
+                }
+                if (result == ReproductionAttemptResult::BlockedEnergy) {
+                    ++blocked_energy_count;
                 }
             }
         }
@@ -660,20 +1040,28 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
                              TransformComponent>(candidate_entity)) {
             return;
         }
-        if (const auto* lifecycle = registry.try_get<LifecycleComponent>(candidate_entity);
-            lifecycle != nullptr && !lifecycle->reproduction_allowed) {
+        const auto* readiness =
+            registry.try_get<ReproductionReadinessComponent>(candidate_entity);
+        if (readiness == nullptr ||
+            readiness->evaluation_tick != current_tick ||
+            !readiness->mate_signal_ready) {
+            return;
+        }
+        const auto* candidate_lifecycle =
+            registry.try_get<LifecycleComponent>(candidate_entity);
+        if (candidate_lifecycle != nullptr && !candidate_lifecycle->reproduction_allowed) {
             return;
         }
 
         const auto& repro_candidate = registry.get<ReproductionComponent>(candidate_entity);
         const auto& metabolism_candidate = registry.get<MetabolismComponent>(candidate_entity);
-        const auto& transform_candidate = registry.get<TransformComponent>(candidate_entity);
         if (!MeetsFeedingExperienceGate(registry,
                                         candidate_entity,
                                         repro_candidate,
                                         min_successful_feeds_,
                                         min_recent_successful_feeds_,
                                         successful_feed_window_ticks_,
+                                        require_brain_attributed_feeds_,
                                         current_tick)) {
             return;
         }
@@ -688,22 +1076,12 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
         if (density_pressure >= repro_candidate.critical_density_pressure) {
             return;
         }
-        const double effective_threshold = density_gate_enabled_
-                                               ? EffectiveEnergyThreshold(registry,
-                                                                          creature_index,
-                                                                          candidate_entity,
-                                                                          transform_candidate.position,
-                                                                          repro_candidate)
-                                               : repro_candidate.energy_threshold;
-        const double selected_threshold =
-            ApplySelectionEnergyGate(registry, candidate_entity, effective_threshold, selection_config);
-        if (repro_candidate.timer > 0.0 || metabolism_candidate.energy < selected_threshold) {
-            return;
-        }
-
         const auto& handle_candidate = registry.get<GenomeHandleComponent>(candidate_entity);
         const auto* genome_candidate = storage_.get(handle_candidate.id);
         if (genome_candidate == nullptr) {
+            return;
+        }
+        if (repro_candidate.timer > 0.0) {
             return;
         }
 
@@ -715,7 +1093,8 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
         acceptance *= distance_factor;
 
         // Energy weighting: higher energy = higher acceptance
-        const double energy_factor = metabolism_candidate.energy / std::max(1.0, selected_threshold);
+        const double energy_factor =
+            metabolism_candidate.energy / std::max(1.0, readiness->required_energy);
         acceptance *= std::min(energy_factor, 1.5);
 
         // Fitness weighting: higher lifetime fitness = higher acceptance
@@ -788,6 +1167,23 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     return candidates;
 }
 
+std::size_t ReproductionSystem::ChildEnergyKeyHash::operator()(const ChildEnergyKey& key) const noexcept {
+    const std::uint64_t hash = genetics::derive_seed(
+        key.event_seed, key.genome_a, static_cast<std::uint32_t>(key.parent_order), 0);
+    return static_cast<std::size_t>(genetics::derive_seed(hash, key.genome_b, 0, 0));
+}
+
+const double* ReproductionSystem::FindCachedChildEnergy(const ChildEnergyKey& key) const {
+    if (const auto current = child_energy_current_.find(key); current != child_energy_current_.end()) {
+        return &current->second;
+    }
+    const auto previous = child_energy_previous_.find(key);
+    if (previous == child_energy_previous_.end()) {
+        return nullptr;
+    }
+    return &child_energy_current_.emplace(key, previous->second).first->second;
+}
+
 double ReproductionSystem::EvaluatePreference(
     const evolution::genome::Genome& evaluator_genome,
     const evolution::genome::Genome& candidate_genome) const noexcept {
@@ -838,11 +1234,11 @@ double ReproductionSystem::EvaluatePreference(
     return std::clamp(probability, 0.0, 1.0);
 }
 
-bool ReproductionSystem::AttemptReproduction(
+ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReproduction(
     SimulationContext& context,
     entt::entity parent_a,
     entt::entity parent_b,
-    std::uint64_t seed,
+    std::uint64_t /*seed*/,
     double sim_time) const {
 
     auto& registry = context.registry();
@@ -851,56 +1247,151 @@ bool ReproductionSystem::AttemptReproduction(
                               GenomeHandleComponent,
                               MetabolismComponent,
                               TransformComponent>();
+    const auto* readiness_a = registry.try_get<ReproductionReadinessComponent>(parent_a);
+    const auto* readiness_b = registry.try_get<ReproductionReadinessComponent>(parent_b);
+    if (readiness_a == nullptr || readiness_b == nullptr ||
+        readiness_a->evaluation_tick != context.tick_count() ||
+        readiness_b->evaluation_tick != context.tick_count() ||
+        !readiness_a->mate_signal_ready || !readiness_b->mate_signal_ready) {
+        return ReproductionAttemptResult::Failed;
+    }
 
     const auto& handle_a = view.get<GenomeHandleComponent>(parent_a);
     const auto& handle_b = view.get<GenomeHandleComponent>(parent_b);
     const auto& transform_a = view.get<TransformComponent>(parent_a);
-    const auto& repro_a = view.get<ReproductionComponent>(parent_a);
-    const auto& repro_b = view.get<ReproductionComponent>(parent_b);
+    auto& repro_a = view.get<ReproductionComponent>(parent_a);
+    auto& repro_b = view.get<ReproductionComponent>(parent_b);
 
     const auto* genome_a = storage_.get(handle_a.id);
     const auto* genome_b = storage_.get(handle_b.id);
 
     if (genome_a == nullptr || genome_b == nullptr) {
-        return false;
+        return ReproductionAttemptResult::Failed;
     }
 
-    // Crossover — pass parent fitness so fitter parent contributes more traits
-    auto genome_a_obj = genome_a->UnPack();
-    auto genome_b_obj = genome_b->UnPack();
-    float fitness_a_val = 0.0f;
-    float fitness_b_val = 0.0f;
-    if (auto* fitness_a_comp = registry.try_get<FitnessComponent>(parent_a)) {
-        fitness_a_val = static_cast<float>(fitness_a_comp->last_fitness);
-    }
-    if (auto* fitness_b_comp = registry.try_get<FitnessComponent>(parent_b)) {
-        fitness_b_val = static_cast<float>(fitness_b_comp->last_fitness);
-    }
-    auto offspring = genetics::crossover(
-        *genome_a_obj, *genome_b_obj, config_, seed, fitness_a_val, fitness_b_val);
-
-    // Mutate
-    const std::uint64_t mutate_seed = genetics::derive_seed(
-        global_seed_, handle_a.id ^ handle_b.id, 0x4D555441, 0);
-    offspring = genetics::mutate(std::move(offspring), config_, mutate_seed);
-
-    // Insert into storage
-    const genetics::GenomeId child_id = storage_.insert(std::move(offspring));
+    const float fitness_a_val = static_cast<float>(ReproductiveFitnessFor(registry, parent_a));
+    const float fitness_b_val = static_cast<float>(ReproductiveFitnessFor(registry, parent_b));
+    const std::uint64_t event_seed =
+        DeriveSexualEventSeed(registry, parent_a, repro_a, parent_b, repro_b, global_seed_);
+    const ChildEnergyKey child_key{
+        .genome_a = handle_a.id,
+        .genome_b = handle_b.id,
+        .event_seed = event_seed,
+        .parent_order = genetics::crossover_parent_order(fitness_a_val, fitness_b_val),
+    };
 
     const Vec3 midpoint = (transform_a.position + view.get<TransformComponent>(parent_b).position) * 0.5;
+    auto& metabolism_a = view.get<MetabolismComponent>(parent_a);
+    auto& metabolism_b = view.get<MetabolismComponent>(parent_b);
+    const auto* tuning = context.world().evolution_tuning();
+    const double parent_a_energy_before = metabolism_a.energy;
+    const double parent_b_energy_before = metabolism_b.energy;
+    const double reserve_a = ParentSurvivalReserveEnergy(
+        registry,
+        parent_a,
+        repro_a,
+        metabolism_a,
+        successful_feed_window_ticks_,
+        context.fixed_dt());
+    const double reserve_b = ParentSurvivalReserveEnergy(
+        registry,
+        parent_b,
+        repro_b,
+        metabolism_b,
+        successful_feed_window_ticks_,
+        context.fixed_dt());
+    // A pair blocked on energy retries every tick and would rebuild the same
+    // child each time; its cached energy need decides the block without it.
+    if (const double* cached = freeze_evolution_ ? nullptr : FindCachedChildEnergy(child_key)) {
+        const double target = MakeReproductionEnergyBudget(tuning, false, *cached, reserve_a, 0.5)
+                                  .offspring_investment_energy;
+        const FundedOffspringInvestment funded =
+            FundFromParentalEnergy(target,
+                                   AvailableReproductiveEnergy(metabolism_a, reserve_a),
+                                   AvailableReproductiveEnergy(metabolism_b, reserve_b));
+        if (funded.investment_energy + 1e-9 < target) {
+            return ReproductionAttemptResult::BlockedEnergy;
+        }
+    }
+
+    std::unique_ptr<evolution::genome::GenomeT> genome_a_obj(genome_a->UnPack());
+    std::unique_ptr<evolution::genome::GenomeT> genome_b_obj(genome_b->UnPack());
+    evolution::genome::GenomeT child_genome;
+
+    if (freeze_evolution_) {
+        const bool choose_a = fitness_a_val >= fitness_b_val;
+        child_genome = choose_a ? std::move(*genome_a_obj) : std::move(*genome_b_obj);
+    } else {
+        const std::uint64_t crossover_seed =
+            genetics::derive_seed(event_seed, 0, kCrossoverSeedTag, 0);
+        const std::uint64_t mutation_seed =
+            genetics::derive_seed(event_seed, 0, kMutationSeedTag, 0);
+
+        // Pass parent fitness so the fitter parent contributes more traits.
+        auto offspring = genetics::crossover(
+            *genome_a_obj, *genome_b_obj, config_, crossover_seed, fitness_a_val, fitness_b_val);
+        child_genome = genetics::mutate(std::move(offspring), config_, mutation_seed);
+    }
+
+    const double child_max_energy_estimate = EstimateJuvenileMaxEnergy(child_genome);
+    const ReproductionEnergyBudget budget_a =
+        MakeReproductionEnergyBudget(tuning,
+                                     false,
+                                     child_max_energy_estimate,
+                                     reserve_a,
+                                     0.5);
+    const ReproductionEnergyBudget budget_b =
+        MakeReproductionEnergyBudget(tuning,
+                                     false,
+                                     child_max_energy_estimate,
+                                     reserve_b,
+                                     0.5);
+    const double target_investment_energy = budget_a.offspring_investment_energy;
+    const FundedOffspringInvestment funded = FundFromParentalEnergy(
+        target_investment_energy,
+        AvailableReproductiveEnergy(metabolism_a, budget_a.parent_reserve_energy),
+        AvailableReproductiveEnergy(metabolism_b, budget_b.parent_reserve_energy));
+    const double offspring_investment_energy = funded.investment_energy;
+    if (offspring_investment_energy + 1e-9 < target_investment_energy) {
+        if (!freeze_evolution_) {
+            child_energy_current_.insert_or_assign(child_key, child_max_energy_estimate);
+        }
+        return ReproductionAttemptResult::BlockedEnergy;
+    }
+    const double effective_reproduction_threshold =
+        std::max(budget_a.parent_required_energy, budget_b.parent_required_energy) +
+        offspring_investment_energy;
+    const double parent_a_energy_after =
+        parent_a_energy_before - funded.contribution_a;
+    const double parent_b_energy_after =
+        parent_b_energy_before - funded.contribution_b;
+    const auto* parent_a_experience = registry.try_get<FeedingExperienceComponent>(parent_a);
+    const auto* parent_b_experience = registry.try_get<FeedingExperienceComponent>(parent_b);
+    const std::uint32_t parent_successful_feeds =
+        SuccessfulFeedCount(parent_a_experience) +
+        SuccessfulFeedCount(parent_b_experience);
+    const genetics::GenomeId child_id = storage_.insert(std::move(child_genome));
 
     auto& repro_a_mut = view.get<ReproductionComponent>(parent_a);
     auto& repro_b_mut = view.get<ReproductionComponent>(parent_b);
-    repro_a_mut.timer = repro_a.cooldown;
-    repro_b_mut.timer = repro_b.cooldown;
-
-    // Deduct energy costs
-    auto& metabolism_a = view.get<MetabolismComponent>(parent_a);
-    auto& metabolism_b = view.get<MetabolismComponent>(parent_b);
-    const double cost_a = repro_a.energy_threshold * 0.4;
-    const double cost_b = repro_b.energy_threshold * 0.4;
-    metabolism_a.energy = std::max(0.0, metabolism_a.energy - cost_a);
-    metabolism_b.energy = std::max(0.0, metabolism_b.energy - cost_b);
+    repro_a_mut.timer = repro_a_mut.cooldown;
+    repro_b_mut.timer = repro_b_mut.cooldown;
+    if (auto* readiness = registry.try_get<ReproductionReadinessComponent>(parent_a)) {
+        readiness->ready = false;
+        readiness->timer_ready = false;
+        readiness->mate_signal_ready = false;
+    }
+    if (auto* readiness = registry.try_get<ReproductionReadinessComponent>(parent_b)) {
+        readiness->ready = false;
+        readiness->timer_ready = false;
+        readiness->mate_signal_ready = false;
+    }
+    metabolism_a.energy = parent_a_energy_after;
+    metabolism_b.energy = parent_b_energy_after;
+    context.world().energy_economy().record_reproductive_investment(
+        offspring_investment_energy);
+    context.world().energy_economy().record_storage_effect(
+        EnergyFlowKind::ReproductionConversion, -offspring_investment_energy);
 
     // Increment offspring count for parents
     if (auto* fitness_a = registry.try_get<FitnessComponent>(parent_a)) {
@@ -931,7 +1422,11 @@ bool ReproductionSystem::AttemptReproduction(
          parent_b,
          parent_a_position = transform_a.position,
          parent_b_position = view.get<TransformComponent>(parent_b).position,
-         offspring_investment_energy = cost_a + cost_b,
+         offspring_investment_energy,
+         parent_energy_before = parent_a_energy_before + parent_b_energy_before,
+         parent_energy_after = parent_a_energy_after + parent_b_energy_after,
+         parent_successful_feeds,
+         effective_reproduction_threshold,
          parent_a_genome = handle_a.id,
          parent_b_genome = handle_b.id,
          parent_lineage_a = registry.try_get<LineageComponent>(parent_a) != nullptr
@@ -971,6 +1466,11 @@ bool ReproductionSystem::AttemptReproduction(
             if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity)) {
                 child_metabolism->energy =
                     OffspringStartingEnergy(offspring_investment_energy, child_metabolism->max_energy);
+                if (world != nullptr) {
+                    world->energy_economy().record_storage_effect(
+                        EnergyFlowKind::ReproductionConversion,
+                        child_metabolism->energy);
+                }
             }
             LineageId child_lineage = 0;
             if (world != nullptr) {
@@ -1009,59 +1509,64 @@ bool ReproductionSystem::AttemptReproduction(
                 ++counters->births_total;
             }
 
+            SpawnEventData spawn_d;
+            spawn_d.entity_id = static_cast<std::uint32_t>(child_entity);
+            spawn_d.genome_id = child_id;
+            spawn_d.parent_a = static_cast<std::uint32_t>(parent_a);
+            spawn_d.parent_b = static_cast<std::uint32_t>(parent_b);
+            spawn_d.asexual = false;
+            spawn_d.x = static_cast<float>(child_transform.position.x);
+            spawn_d.z = static_cast<float>(child_transform.position.z);
+            spawn_d.offspring_investment_energy = offspring_investment_energy;
+            spawn_d.lineage_id = child_lineage;
+            spawn_d.founder_lineage = split_founder || founder_lineage == 0
+                                         ? child_lineage
+                                         : founder_lineage;
+            spawn_d.generation = parent_generation + 1;
+            if (world != nullptr && world->eco_patch_grid() != nullptr &&
+                world->eco_patch_grid()->enabled()) {
+                auto* patch_grid = world->eco_patch_grid();
+                const EcoPatchId patch_id = patch_grid->patch_at(child_transform.position);
+                const auto sample = patch_grid->sample(patch_id, 0);
+                spawn_d.birth_patch_id = patch_id == kInvalidEcoPatchId ? 0 : patch_id;
+                const EcoPatchId parent_a_patch_id = patch_grid->patch_at(parent_a_position);
+                const EcoPatchId parent_b_patch_id = patch_grid->patch_at(parent_b_position);
+                spawn_d.parent_a_patch_id = parent_a_patch_id == kInvalidEcoPatchId ? 0 : parent_a_patch_id;
+                spawn_d.parent_b_patch_id = parent_b_patch_id == kInvalidEcoPatchId ? 0 : parent_b_patch_id;
+                spawn_d.birth_patch_stage = static_cast<std::uint8_t>(sample.stage);
+                spawn_d.birth_patch_food_density = sample.total_biomass;
+                spawn_d.birth_patch_grazing = sample.grazing_short + sample.grazing_long;
+                spawn_d.birth_patch_danger = sample.danger;
+                patch_grid->queue_impact(PatchImpact{
+                    .tick = tick,
+                    .patch_id = patch_id,
+                    .kind = PatchImpactKind::Birth,
+                    .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(parent_a)),
+                    .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(child_entity)),
+                    .lineage_id = child_lineage,
+                    .founder_lineage = spawn_d.founder_lineage,
+                    .generation = spawn_d.generation,
+                    .energy_milli = static_cast<std::int32_t>(spawn_d.birth_patch_food_density * 1000.0),
+                });
+            }
+            if (species_index != nullptr) {
+                spawn_d.species_id = species_index->get_species(child_id);
+            }
+            auto& life_history = apply_registry.emplace_or_replace<PatchLifeHistoryComponent>(
+                child_entity,
+                PatchLifeHistoryComponent{
+                    .birth_patch_id = spawn_d.birth_patch_id,
+                    .birth_patch_stage = spawn_d.birth_patch_stage,
+                    .birth_patch_food_density = spawn_d.birth_patch_food_density,
+                    .birth_patch_grazing = spawn_d.birth_patch_grazing,
+                    .birth_patch_danger = spawn_d.birth_patch_danger,
+                    .offspring_investment_energy = offspring_investment_energy,
+                    .parent_energy_before = parent_energy_before,
+                    .parent_energy_after = parent_energy_after,
+                    .parent_successful_feeds = parent_successful_feeds,
+                    .effective_reproduction_threshold = effective_reproduction_threshold});
+            FillColdStartDiagnostics(apply_registry, child_entity, parent_a, world, life_history);
             if (telemetry != nullptr) {
-                SpawnEventData spawn_d;
-                spawn_d.entity_id = static_cast<std::uint32_t>(child_entity);
-                spawn_d.genome_id = child_id;
-                spawn_d.parent_a = static_cast<std::uint32_t>(parent_a);
-                spawn_d.parent_b = static_cast<std::uint32_t>(parent_b);
-                spawn_d.asexual = false;
-                spawn_d.x = static_cast<float>(child_transform.position.x);
-                spawn_d.z = static_cast<float>(child_transform.position.z);
-                spawn_d.offspring_investment_energy = offspring_investment_energy;
-                spawn_d.lineage_id = child_lineage;
-                spawn_d.founder_lineage = split_founder || founder_lineage == 0
-                                             ? child_lineage
-                                             : founder_lineage;
-                spawn_d.generation = parent_generation + 1;
-                if (world != nullptr && world->eco_patch_grid() != nullptr &&
-                    world->eco_patch_grid()->enabled()) {
-                    auto* patch_grid = world->eco_patch_grid();
-                    const EcoPatchId patch_id = patch_grid->patch_at(child_transform.position);
-                    const auto sample = patch_grid->sample(patch_id, 0);
-                    spawn_d.birth_patch_id = patch_id == kInvalidEcoPatchId ? 0 : patch_id;
-                    const EcoPatchId parent_a_patch_id = patch_grid->patch_at(parent_a_position);
-                    const EcoPatchId parent_b_patch_id = patch_grid->patch_at(parent_b_position);
-                    spawn_d.parent_a_patch_id = parent_a_patch_id == kInvalidEcoPatchId ? 0 : parent_a_patch_id;
-                    spawn_d.parent_b_patch_id = parent_b_patch_id == kInvalidEcoPatchId ? 0 : parent_b_patch_id;
-                    spawn_d.birth_patch_stage = static_cast<std::uint8_t>(sample.stage);
-                    spawn_d.birth_patch_food_density = sample.total_biomass;
-                    spawn_d.birth_patch_grazing = sample.grazing_short + sample.grazing_long;
-                    spawn_d.birth_patch_danger = sample.danger;
-                    apply_registry.emplace_or_replace<PatchLifeHistoryComponent>(
-                        child_entity,
-                        PatchLifeHistoryComponent{
-                            .birth_patch_id = spawn_d.birth_patch_id,
-                            .birth_patch_stage = spawn_d.birth_patch_stage,
-                            .birth_patch_food_density = spawn_d.birth_patch_food_density,
-                            .birth_patch_grazing = spawn_d.birth_patch_grazing,
-                            .birth_patch_danger = spawn_d.birth_patch_danger,
-                            .offspring_investment_energy = offspring_investment_energy});
-                    patch_grid->queue_impact(PatchImpact{
-                        .tick = tick,
-                        .patch_id = patch_id,
-                        .kind = PatchImpactKind::Birth,
-                        .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(parent_a)),
-                        .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(child_entity)),
-                        .lineage_id = child_lineage,
-                        .founder_lineage = spawn_d.founder_lineage,
-                        .generation = spawn_d.generation,
-                        .energy_milli = static_cast<std::int32_t>(spawn_d.birth_patch_food_density * 1000.0),
-                    });
-                }
-                if (species_index != nullptr) {
-                    spawn_d.species_id = species_index->get_species(child_id);
-                }
                 telemetry->emit_spawn(sim_time, spawn_d);
                 telemetry->emit_lineage(
                     sim_time,
@@ -1085,11 +1590,29 @@ bool ReproductionSystem::AttemptReproduction(
                 if (!traits_vec.empty()) {
                     telemetry->emit_traits(sim_time, child_id, traits_vec);
                 }
+                EmitOffspringColdStart(telemetry,
+                                       sim_time,
+                                       apply_registry,
+                                       child_entity,
+                                       child_id,
+                                       spawn_d.species_id,
+                                       life_history,
+                                       child_lineage,
+                                       spawn_d.founder_lineage,
+                                       spawn_d.generation);
+            }
+            if (auto* parent_reproduction =
+                    apply_registry.try_get<ReproductionComponent>(parent_a)) {
+                ++parent_reproduction->successful_birth_sequence;
+            }
+            if (auto* parent_reproduction =
+                    apply_registry.try_get<ReproductionComponent>(parent_b)) {
+                ++parent_reproduction->successful_birth_sequence;
             }
             return true;
         });
 
-    return true;
+    return ReproductionAttemptResult::Success;
 }
 
 }  // namespace evolution::sim

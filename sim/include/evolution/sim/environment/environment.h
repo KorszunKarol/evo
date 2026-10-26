@@ -390,11 +390,14 @@ struct PlantSpeciesTraits {
     double handling_time{1.0};
     double thorn_damage{0.0};
     double regrowth_efficiency{1.0};
+    double minimum_water{0.10}; ///< Physiological deficit threshold; affinity is a preference.
 };
 
 /**
  * @brief Plant species definition with biome, water zone, and ecological resource traits.
  */
+enum class PlantGrowthForm : std::uint8_t { Grass, Reed, Aquatic, Shrub, Moss, Fern };
+
 struct PlantSpecies {
     std::uint8_t id{0};                    ///< Unique species ID.
     EcologyResourceBucket resource_bucket{EcologyResourceBucket::Grass};
@@ -411,6 +414,8 @@ struct PlantSpecies {
     double shoreline_distance_min{0.0};     ///< Minimum shore distance for shoreline zone (m).
     double shoreline_distance_max{8.0};     ///< Maximum shore distance for shoreline zone (m).
     PlantSpeciesTraits traits{};
+    PlantGrowthForm growth_form{PlantGrowthForm::Grass};
+    double crown_radius{0.75}; ///< Mature structural footprint, distinct from feeding reach.
 };
 
 /**

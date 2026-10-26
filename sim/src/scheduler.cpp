@@ -57,9 +57,14 @@ job_stats_delta(const JobSystemStats &before,
           after.parallel_for_items - before.parallel_for_items,
       .main_thread_wait_ns =
           after.main_thread_wait_ns - before.main_thread_wait_ns,
+      .caller_busy_ns = after.caller_busy_ns - before.caller_busy_ns,
       .worker_busy_ns = after.worker_busy_ns - before.worker_busy_ns,
       .worker_idle_ns = after.worker_idle_ns - before.worker_idle_ns,
       .queue_depth_max = after.queue_depth_max,
+      .worker_busy_min_ns = after.worker_busy_min_ns,
+      .worker_busy_max_ns = after.worker_busy_max_ns,
+      .worker_idle_min_ns = after.worker_idle_min_ns,
+      .worker_idle_max_ns = after.worker_idle_max_ns,
   };
 }
 

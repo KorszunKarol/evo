@@ -1,6 +1,8 @@
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/state_digest.h"
 
+#include <limits>
+#include <stdexcept>
 #include <utility>
 
 #include "evolution/sim/adaptive_control_system.h"
@@ -35,6 +37,73 @@ SimulationWorld::SimulationWorld(entt::registry& registry) noexcept
     : registry_(&registry) {}
 SimulationWorld::~SimulationWorld() = default;
 
+SimulationWorld::StableIdAllocatorState& SimulationWorld::stable_id_allocator(
+    entt::registry& registry) {
+    if (auto* allocator = registry.ctx().find<StableIdAllocatorState>()) {
+        return *allocator;
+    }
+    return registry.ctx().emplace<StableIdAllocatorState>();
+}
+
+entt::entity SimulationWorld::create_entity() {
+    if (registry_ == nullptr) {
+        throw std::logic_error("SimulationWorld has no bound registry");
+    }
+    return create_entity(*registry_);
+}
+
+entt::entity SimulationWorld::create_entity(entt::registry& registry) {
+    auto& allocator = stable_id_allocator(registry);
+    if (allocator.next_id == std::numeric_limits<EntityStableId>::max()) {
+        throw std::overflow_error("stable entity ID space exhausted");
+    }
+
+    const EntityStableId stable_id = allocator.next_id++;
+    const entt::entity entity = registry.create();
+    try {
+        registry.emplace<EntityStableIdComponent>(
+            entity, EntityStableIdComponent{.id = stable_id});
+    } catch (...) {
+        registry.destroy(entity);
+        throw;
+    }
+    return entity;
+}
+
+EntityStableId SimulationWorld::assign_stable_id(entt::entity entity) {
+    if (registry_ == nullptr) {
+        throw std::logic_error("SimulationWorld has no bound registry");
+    }
+    return assign_stable_id(*registry_, entity);
+}
+
+EntityStableId SimulationWorld::assign_stable_id(entt::registry& registry,
+                                                  entt::entity entity) {
+    if (!registry.valid(entity)) {
+        throw std::invalid_argument("cannot assign stable ID to an invalid entity");
+    }
+    if (const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+        stable != nullptr && stable->id != 0) {
+        auto& allocator = stable_id_allocator(registry);
+        if (stable->id >= allocator.next_id) {
+            if (stable->id == std::numeric_limits<EntityStableId>::max()) {
+                throw std::overflow_error("stable entity ID space exhausted");
+            }
+            allocator.next_id = stable->id + 1;
+        }
+        return stable->id;
+    }
+
+    auto& allocator = stable_id_allocator(registry);
+    if (allocator.next_id == std::numeric_limits<EntityStableId>::max()) {
+        throw std::overflow_error("stable entity ID space exhausted");
+    }
+    const EntityStableId stable_id = allocator.next_id++;
+    registry.emplace_or_replace<EntityStableIdComponent>(
+        entity, EntityStableIdComponent{.id = stable_id});
+    return stable_id;
+}
+
 TelemetrySystem* SimulationWorld::telemetry_system() noexcept {
     return telemetry_system_;
 }
@@ -65,6 +134,7 @@ void SimulationWorld::set_biome_map(std::unique_ptr<BiomeMap> biome_map) noexcep
 
 void SimulationWorld::set_water_map(std::unique_ptr<WaterMap> water_map) noexcept {
     water_map_ = std::move(water_map);
+    ++water_map_revision_;
 }
 
 void SimulationWorld::set_plant_species_registry(

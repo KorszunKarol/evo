@@ -10,6 +10,8 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/plant_structure.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
 #include "evolution/sim/scenario.h"
@@ -41,9 +43,7 @@ namespace {
     sim::ResolvedScenario resolved = sim::resolve_scenario(request);
     if (config.telemetry_profile.has_value()) {
         resolved.scenario.telemetry.profile = *config.telemetry_profile;
-        if (*config.telemetry_profile == sim::TelemetryProfile::Off) {
-            resolved.scenario.telemetry.enabled = false;
-        }
+        resolved.scenario.telemetry.enabled = *config.telemetry_profile != sim::TelemetryProfile::Off;
     }
     if (config.telemetry_enabled.has_value()) {
         resolved.scenario.telemetry.enabled = *config.telemetry_enabled;
@@ -101,22 +101,12 @@ struct EvolutionSim::Impl {
         config = new_config;
         app = std::make_unique<sim::SimulationApp>(make_runtime_config(config));
         genome_storage = std::make_unique<genetics::GenomeStorage>();
-        sim::setup_scenario(*app, *genome_storage, resolve_api_scenario(config).scenario);
-        next_stable_id = 1;
+        const auto resolved = resolve_api_scenario(config);
+        plant_development_enabled = resolved.scenario.primary_production.plant_development_enabled;
+        sim::setup_scenario(*app, *genome_storage, resolved.scenario);
         pending_commands.clear();
         selected_entity = 0;
         time_scale_value = 1.0;
-        ensure_stable_ids();
-    }
-
-    void ensure_stable_ids() {
-        auto& registry = app->registry();
-        for (const auto [entity] : registry.storage<entt::entity>().each()) {
-            if (!registry.all_of<sim::EntityStableIdComponent>(entity)) {
-                registry.emplace<sim::EntityStableIdComponent>(
-                    entity, sim::EntityStableIdComponent{.id = next_stable_id++});
-            }
-        }
     }
 
     [[nodiscard]] entt::entity find_entity(sim::EntityStableId id) const {
@@ -198,13 +188,11 @@ struct EvolutionSim::Impl {
 
         switch (command.type) {
             case SimCommandType::SpawnPlant: {
-                const entt::entity entity = registry.create();
+                const entt::entity entity = app->world().create_entity();
                 sim::Vec3 position = command.world_position;
                 if (const auto* terrain = app->world().terrain()) {
                     position.y = terrain->height(position.x, position.z);
                 }
-                registry.emplace<sim::EntityStableIdComponent>(
-                    entity, sim::EntityStableIdComponent{.id = next_stable_id++});
                 registry.emplace<sim::TransformComponent>(entity,
                                                           sim::TransformComponent{.position = position});
 
@@ -217,8 +205,18 @@ struct EvolutionSim::Impl {
                     plant.growth_rate = species.growth_rate;
                     plant.radius = species.radius;
                     plant.seed_interval = species.seed_interval;
+                    plant.energy = std::clamp(plant.energy, 0.0, plant.max_energy);
+                    plant.nitrogen = plant.energy * sim::kDefaultPlantNitrogenPerEnergy;
+                    auto seeds = sim::plant_seed_params(species);
+                    seeds.minimum_development = plant_development_enabled ? 0.65 : 0.0;
+                    registry.emplace<sim::PlantSeedParams>(entity, seeds);
+                    plant.development = plant_development_enabled
+                        ? std::clamp(plant.energy / plant.max_energy, 0.05, 1.0) : 1.0;
                 } else {
                     plant.energy = command.amount > 0.0 ? command.amount : plant.energy;
+                }
+                if (const auto* grid = app->world().eco_patch_grid()) {
+                    plant.patch_id = grid->patch_at(position);
                 }
                 registry.emplace<sim::PlantComponent>(entity, plant);
                 return {ResultCode::Ok, "plant spawned"};
@@ -287,13 +285,12 @@ struct EvolutionSim::Impl {
             (void)apply_command(command);
         }
         pending_commands.clear();
-        ensure_stable_ids();
     }
 
+    bool plant_development_enabled{false};
     SimConfig config{};
     std::unique_ptr<sim::SimulationApp> app{};
     std::unique_ptr<genetics::GenomeStorage> genome_storage{};
-    sim::EntityStableId next_stable_id{1};
     std::vector<SimCommand> pending_commands{};
     sim::EntityStableId selected_entity{0};
     double time_scale_value{1.0};
@@ -311,7 +308,6 @@ void EvolutionSim::reset(const SimConfig& config) {
 void EvolutionSim::tick() {
     impl_->apply_pending_commands();
     impl_->app->tick();
-    impl_->ensure_stable_ids();
 }
 
 void EvolutionSim::tick_n(std::uint32_t count) {
@@ -395,7 +391,6 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
     const auto* biome_map = world.biome_map();
 
     const auto append_plant = [&](entt::entity entity,
-                                  sim::EntityStableId stable_id,
                                   const sim::Vec3& position,
                                   const sim::PlantComponent& plant) {
         if (snapshot.plants.size() >= config.max_plants) {
@@ -404,8 +399,12 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         if (!plant.alive) {
             return;
         }
+        const auto* stable = registry.try_get<sim::EntityStableIdComponent>(entity);
+        if (stable == nullptr || stable->id == 0) {
+            return;
+        }
         PlantRenderInstance instance{};
-        instance.id = stable_id;
+        instance.id = stable->id;
         instance.position = position;
         instance.radius = static_cast<float>(plant.radius);
         instance.energy_fraction = fraction_f(plant.energy, plant.max_energy);
@@ -416,6 +415,21 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         instance.visual_traits.archetype = static_cast<std::uint8_t>(plant.species_id % 8);
         instance.visual_traits.scale = std::max(0.15F, instance.radius);
         instance.visual_traits.water_zone = static_cast<std::uint8_t>(instance.zone);
+        if (plant.species_id == 2 && water != nullptr) {
+            instance.position.y = std::max(instance.position.y, water->water_level());
+        }
+        if (const auto* species = world.plant_species_registry()) {
+            const auto& definition = species->get(plant.species_id);
+            const auto dimensions = sim::plant_dimensions(plant, definition);
+            instance.height = static_cast<float>(dimensions.height);
+            instance.crown_radius = static_cast<float>(dimensions.crown_radius);
+            instance.foliage_fraction = static_cast<float>(dimensions.foliage);
+            instance.development = static_cast<float>(plant.development);
+            instance.visual_traits.archetype = static_cast<std::uint8_t>(definition.growth_form);
+        }
+        if (const auto* water_state = registry.try_get<sim::PlantWaterComponent>(entity)) {
+            instance.stress = static_cast<float>(water_state->stress);
+        }
         if (biome_map != nullptr) {
             instance.visual_traits.biome = static_cast<std::uint8_t>(
                 biome_map->sample(position.x, position.z));
@@ -436,7 +450,6 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                 continue;
             }
             append_plant(entity,
-                         plant_table->stable_id[i],
                          sim::Vec3{plant_table->pos_x[i], plant_table->pos_y[i], plant_table->pos_z[i]},
                          *plant);
         }
@@ -449,14 +462,12 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                 break;
             }
             append_plant(entity,
-                         plant_view.get<sim::EntityStableIdComponent>(entity).id,
                          plant_view.get<sim::TransformComponent>(entity).position,
                          plant_view.get<sim::PlantComponent>(entity));
         }
     }
 
     const auto append_creature = [&](entt::entity entity,
-                                     sim::EntityStableId stable_id,
                                      const sim::Vec3& position,
                                      const sim::Vec3& velocity,
                                      const sim::Vec3& heading,
@@ -465,8 +476,12 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         if (snapshot.creatures.size() >= config.max_creatures) {
             return;
         }
+        const auto* stable = registry.try_get<sim::EntityStableIdComponent>(entity);
+        if (stable == nullptr || stable->id == 0) {
+            return;
+        }
         CreatureRenderInstance instance{};
-        instance.id = stable_id;
+        instance.id = stable->id;
         instance.position = position;
         instance.velocity = velocity;
         instance.heading = heading;
@@ -489,6 +504,12 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         if (const auto* lifecycle = registry.try_get<sim::LifecycleComponent>(entity)) {
             instance.visual_traits.size = static_cast<float>(std::max(0.15, lifecycle->size_scale));
         }
+        if (const auto* collider = registry.try_get<sim::ColliderComponent>(entity)) {
+            double half_height = collider->sphere.radius;
+            if (collider->type == sim::ShapeType::Aabb) half_height = collider->aabb.half_extents.y;
+            if (collider->type == sim::ShapeType::CapsuleY) half_height = collider->capsule.half_height + collider->capsule.radius;
+            instance.ground_clearance = static_cast<float>(half_height - collider->offset.y);
+        }
         instance.visual_traits.body_family = static_cast<std::uint8_t>(instance.genome_id % 5);
         instance.visual_traits.pattern_seed = static_cast<std::uint32_t>(instance.genome_id);
         instance.visual_traits.diet_visual_class = static_cast<std::uint8_t>(instance.diet);
@@ -502,7 +523,6 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         snapshot.creatures.reserve(std::min<std::size_t>(creature_table->size(), config.max_creatures));
         for (std::size_t i = 0; i < creature_table->size() && snapshot.creatures.size() < config.max_creatures; ++i) {
             append_creature(creature_table->entity[i],
-                            creature_table->stable_id[i],
                             sim::Vec3{creature_table->pos_x[i], creature_table->pos_y[i], creature_table->pos_z[i]},
                             sim::Vec3{creature_table->vel_x[i], creature_table->vel_y[i], creature_table->vel_z[i]},
                             sim::Vec3{creature_table->heading_x[i], 0.0, creature_table->heading_z[i]},
@@ -521,7 +541,6 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             const auto* heading = registry.try_get<sim::HeadingComponent>(entity);
             const auto& metabolism = creature_view.get<sim::MetabolismComponent>(entity);
             append_creature(entity,
-                            creature_view.get<sim::EntityStableIdComponent>(entity).id,
                             creature_view.get<sim::TransformComponent>(entity).position,
                             kinematics != nullptr ? kinematics->linear_velocity : sim::Vec3{},
                             heading != nullptr ? heading->forward : sim::Vec3{1.0, 0.0, 0.0},

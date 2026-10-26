@@ -148,9 +148,8 @@ void JitterColor(evolution::genome::BodyT& body, Pcg32& rng, double sigma) noexc
 
 evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
                                   const ReproConfig& config,
-                                  std::uint64_t seed) noexcept {
+    std::uint64_t seed) noexcept {
     genome.id = 0;
-    genome.parents.clear();
     Pcg32 rng(seed ^ 0xB5AD4ECEDA1CE2A9ULL);
 
     // Use mutator gene if present, otherwise fall back to config
@@ -163,6 +162,9 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
         mutate_rate_param = static_cast<double>(genome.mutator->mutate_rate_param);
         weight_sigma = static_cast<double>(genome.mutator->weight_sigma);
     }
+    mutate_rate_struct = std::clamp(mutate_rate_struct * config.mutation_rate_scale, 0.0, 1.0);
+    mutate_rate_param = std::clamp(mutate_rate_param * config.mutation_rate_scale, 0.0, 1.0);
+    weight_sigma = std::max(0.0, weight_sigma * config.mutation_sigma_scale);
 
     // Body mutations
     if (genome.body) {
@@ -456,6 +458,15 @@ namespace {
 
 }  // namespace
 
+CrossoverParentOrder crossover_parent_order(float fitness_a, float fitness_b) noexcept {
+    // When both fitness values are zero (unknown), fall back to random choice
+    // to avoid biasing toward older genomes.
+    if (!(fitness_a > 0.0f || fitness_b > 0.0f)) {
+        return CrossoverParentOrder::Random;
+    }
+    return fitness_a >= fitness_b ? CrossoverParentOrder::AFitter : CrossoverParentOrder::BFitter;
+}
+
 evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                                      const evolution::genome::GenomeT& b,
                                      const ReproConfig& config,
@@ -464,12 +475,10 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                                      float fitness_b) noexcept {
     Pcg32 rng(seed ^ 0xC6BC279692B5CC83ULL);
 
-    // Determine fitter parent using fitness proxy when available.
-    // When both fitness values are zero (unknown), fall back to random choice
-    // to avoid biasing toward older genomes.
-    const bool a_is_fitter = (fitness_a > 0.0f || fitness_b > 0.0f)
-                                 ? (fitness_a >= fitness_b)
-                                 : (rng.next_unit() < 0.5);
+    const CrossoverParentOrder order = crossover_parent_order(fitness_a, fitness_b);
+    const bool a_is_fitter = order == CrossoverParentOrder::Random
+                                 ? (rng.next_unit() < 0.5)
+                                 : order == CrossoverParentOrder::AFitter;
     const evolution::genome::GenomeT& fitter = a_is_fitter ? a : b;
     const evolution::genome::GenomeT& other = a_is_fitter ? b : a;
 

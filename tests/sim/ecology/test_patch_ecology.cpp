@@ -17,9 +17,6 @@ PatchEcologyConfig test_config() {
     config.width_cells = 2;
     config.height_cells = 2;
     config.carrying_capacity_per_patch = 10.0;
-    config.nutrient_regen_rate = 0.10;
-    config.moisture_regen_rate = 0.05;
-    config.biomass_regrowth_rate = 0.15;
     config.succession_interval_ticks = 1;
     config.telemetry_top_patch_count = 4;
     return config;
@@ -86,65 +83,147 @@ TEST(PatchEcologyGrid, ResolvesImpactsDeterministicallyIndependentOfQueueOrder) 
     }
 }
 
-TEST(PatchEcologyGrid, GrazingDepressesNearFutureGrowthAndMarksDegradedStage) {
+TEST(PatchEcologyGrid, DerivedForageCacheEqualsAuthoritativePlantEnergy) {
     EcoPatchGrid grid = make_grid();
-    const double before = grid.sample(0, 0).growth_multiplier;
+    entt::registry registry;
+    const auto grass = registry.create();
+    registry.emplace<TransformComponent>(grass, TransformComponent{.position = {1.0, 0.0, 1.0}});
+    registry.emplace<PlantComponent>(grass, PlantComponent{.species_id = 0, .energy = 3.0});
+    const auto shrub = registry.create();
+    registry.emplace<TransformComponent>(shrub, TransformComponent{.position = {1.5, 0.0, 1.5}});
+    registry.emplace<PlantComponent>(shrub, PlantComponent{.species_id = 1, .energy = 4.0});
+    const auto elsewhere = registry.create();
+    registry.emplace<TransformComponent>(elsewhere, TransformComponent{.position = {5.0, 0.0, 1.0}});
+    registry.emplace<PlantComponent>(elsewhere, PlantComponent{.species_id = 0, .energy = 6.0});
 
-    for (int i = 0; i < 80; ++i) {
-        grid.queue_impact(PatchImpact{.tick = 1, .patch_id = 0, .kind = PatchImpactKind::Graze, .plant_species_id = 0, .amount_milli = 5000, .energy_milli = 1000});
-    }
-    grid.apply_queued_impacts();
-    grid.update_resources(1.0 / 60.0, 1);
+    grid.refresh_plant_aggregates(registry);
+    EXPECT_DOUBLE_EQ(grid.sample(0, 0).total_biomass, 7.0);
+    EXPECT_DOUBLE_EQ(grid.sample(0, 0).guild_biomass, 3.0);
+    EXPECT_DOUBLE_EQ(grid.sample(0, 1).guild_biomass, 4.0);
+    EXPECT_DOUBLE_EQ(grid.sample(1, 0).total_biomass, 6.0);
+    EXPECT_DOUBLE_EQ(grid.sample(2, 0).total_biomass, 0.0);
+    EXPECT_EQ(row_for_patch(snapshot(grid), 0).plant_count, 2U);
 
-    const auto sample = grid.sample(0, 0);
-    EXPECT_LT(sample.growth_multiplier, before);
-    EXPECT_GT(sample.grazing_short, 1.0);
-    EXPECT_EQ(sample.stage, EcoPatchStage::DegradedOvergrazed);
+    registry.get<PlantComponent>(grass).energy = 1.25;
+    grid.refresh_plant_aggregates(registry);
+    EXPECT_DOUBLE_EQ(grid.sample(0, 0).total_biomass, 5.25);
+    EXPECT_DOUBLE_EQ(grid.sample(0, 0).guild_biomass, 1.25);
 }
 
-TEST(PatchEcologyGrid, FoodGradientPointsTowardLocalOpportunityImprovement) {
+TEST(PatchEcologyGrid, LocalFoodCoverageUsesDemandActiveAuthoritativePlantStock) {
     EcoPatchGrid grid = make_grid();
-    const Vec3 position{1.0, 0.0, 1.0};
+    entt::registry registry;
+    const auto local = registry.create();
+    registry.emplace<TransformComponent>(
+        local, TransformComponent{.position = {1.0, 0.0, 1.0}});
+    registry.emplace<PlantComponent>(
+        local, PlantComponent{.species_id = 0, .energy = 6.0});
+    const auto remote = registry.create();
+    registry.emplace<TransformComponent>(
+        remote, TransformComponent{.position = {5.0, 0.0, 1.0}});
+    registry.emplace<PlantComponent>(
+        remote, PlantComponent{.species_id = 0, .energy = 10.0});
+    const auto dead = registry.create();
+    registry.emplace<TransformComponent>(
+        dead, TransformComponent{.position = {1.5, 0.0, 1.5}});
+    registry.emplace<PlantComponent>(
+        dead, PlantComponent{.species_id = 0, .energy = 20.0});
+    registry.get<PlantComponent>(dead).alive = false;
 
-    const auto flat = grid.food_gradient_near(position, 8.0, 0);
-    EXPECT_EQ(flat.target_patch_id, grid.patch_at(position));
-    EXPECT_DOUBLE_EQ(flat.strength, 0.0);
-    EXPECT_DOUBLE_EQ(flat.improvement, 0.0);
+    grid.refresh_plant_aggregates(registry);
+    registry.get<PlantComponent>(local).energy = 5.0;
+    grid.record_consumer_demand({1.0, 0.0, 1.0}, 2.0);
+    EXPECT_DOUBLE_EQ(grid.edible_biomass_local_demand_ratio(registry), 2.5);
 
-    for (int i = 0; i < 80; ++i) {
-        grid.queue_impact(PatchImpact{
-            .tick = 1,
-            .patch_id = 0,
-            .kind = PatchImpactKind::Graze,
-            .plant_species_id = 0,
-            .amount_milli = 5000,
-            .energy_milli = 1000});
-    }
-    grid.apply_queued_impacts();
-    grid.update_resources(1.0 / 60.0, 1);
+    grid.record_consumer_demand({5.0, 0.0, 1.0}, 1.0);
+    EXPECT_DOUBLE_EQ(grid.edible_biomass_local_demand_ratio(registry), 5.0);
 
-    const auto gradient = grid.food_gradient_near(position, 8.0, 0);
-    EXPECT_EQ(gradient.target_patch_id, 1U);
-    EXPECT_GT(gradient.strength, 0.0);
-    EXPECT_GT(gradient.improvement, 0.0);
-    EXPECT_GT(gradient.target_opportunity, gradient.local_opportunity);
-    EXPECT_GT(gradient.direction.x, 0.0);
-    EXPECT_NEAR(gradient.direction.y, 0.0, 1e-9);
+    grid.begin_consumer_demand_window();
+    EXPECT_DOUBLE_EQ(grid.edible_biomass_local_demand_ratio(registry), 0.0);
 }
 
-TEST(PatchEcologyGrid, CorpsePulseRaisesNutrientsAndCorpseBloomStage) {
-    EcoPatchGrid grid = make_grid();
-    const double before = row_for_patch(snapshot(grid), 0).nutrient_fast;
+TEST(PatchEcologyGrid, BiomassFieldGradientIsDerivedAndOrderIndependent) {
+    PatchEcologyConfig config = test_config();
+    config.width_cells = 12;
+    config.height_cells = 5;
+    EcoPatchGrid a(config);
+    EcoPatchGrid b(config);
+    a.resize_for_world(48.0, 20.0);
+    b.resize_for_world(48.0, 20.0);
+    entt::registry first;
+    entt::registry reversed;
+    const auto add_plant = [](entt::registry& registry,
+                              const Vec3& position,
+                              double energy) {
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(
+            entity, TransformComponent{.position = position});
+        registry.emplace<PlantComponent>(
+            entity, PlantComponent{.species_id = 0, .energy = energy});
+    };
+    add_plant(first, {38.0, 0.0, 10.0}, 10.0);
+    add_plant(first, {42.0, 0.0, 10.0}, 8.0);
+    add_plant(reversed, {42.0, 0.0, 10.0}, 8.0);
+    add_plant(reversed, {38.0, 0.0, 10.0}, 10.0);
 
-    grid.queue_impact(PatchImpact{.tick = 7, .patch_id = 0, .kind = PatchImpactKind::CorpseNutrientPulse, .energy_milli = 30000});
+    a.refresh_plant_aggregates(first, 32.0);
+    b.refresh_plant_aggregates(reversed, 32.0);
+    const auto signal_a = a.food_field_gradient({10.0, 0.0, 10.0});
+    const auto signal_b = b.food_field_gradient({10.0, 0.0, 10.0});
+
+    EXPECT_GT(signal_a.strength, 0.0);
+    EXPECT_GT(signal_a.direction.x, 0.0);
+    EXPECT_NEAR(signal_a.direction.z, 0.0, 1e-12);
+    EXPECT_DOUBLE_EQ(signal_a.strength, signal_b.strength);
+    EXPECT_DOUBLE_EQ(signal_a.direction.x, signal_b.direction.x);
+    EXPECT_DOUBLE_EQ(signal_a.direction.z, signal_b.direction.z);
+
+    first.get<PlantComponent>(first.view<PlantComponent>().front()).energy = 0.0;
+    a.refresh_plant_aggregates(first, 32.0);
+    const auto reduced = a.food_field_gradient({10.0, 0.0, 10.0});
+    EXPECT_LT(reduced.strength, signal_a.strength);
+}
+
+TEST(PatchEcologyGrid, CorpseActivityDoesNotMintMineralNutrientsOrFood) {
+    EcoPatchGrid grid = make_grid();
+
+    grid.queue_impact(PatchImpact{.tick = 7, .patch_id = 0, .kind = PatchImpactKind::CorpseNutrientPulse, .amount_milli = 3000});
     grid.apply_queued_impacts();
     grid.update_resources(2.0, 8);
     const auto rows = snapshot(grid, 8);
     const auto& row = row_for_patch(rows, 0);
 
     EXPECT_GT(row.corpse_nutrients, 2.5);
-    EXPECT_GT(row.nutrient_fast, before);
+    EXPECT_DOUBLE_EQ(row.nutrient_fast, 0.0);
+    EXPECT_DOUBLE_EQ(row.total_biomass, 0.0);
     EXPECT_EQ(row.stage, EcoPatchStage::CorpseBloom);
+}
+
+TEST(PatchEcologyGrid, HistoryDecayUsesElapsedCadenceForEveryPatch) {
+    PatchEcologyConfig config = test_config();
+    config.update_interval_ticks = 4;
+    config.grazing_short_half_life_s = 4.0;
+    EcoPatchGrid grid(config);
+    grid.resize_for_world(8.0, 8.0);
+    for (EcoPatchId patch = 0; patch < grid.patch_count(); ++patch) {
+        grid.queue_impact(PatchImpact{
+            .tick = 0,
+            .patch_id = patch,
+            .kind = PatchImpactKind::Graze,
+            .amount_milli = 1000,
+        });
+    }
+    grid.apply_queued_impacts();
+
+    const auto before = snapshot(grid, 0);
+    grid.update_resources(1.0, 4);
+    const auto after = snapshot(grid, 4);
+    ASSERT_EQ(before.size(), after.size());
+    for (EcoPatchId patch = 0; patch < grid.patch_count(); ++patch) {
+        EXPECT_NEAR(row_for_patch(after, patch).grazing_short,
+                    row_for_patch(before, patch).grazing_short * 0.5,
+                    1e-6);
+    }
 }
 
 TEST(PatchEcologyGrid, TelemetryRowsStayFiniteAndCountersCanBeCleared) {

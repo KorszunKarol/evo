@@ -882,7 +882,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.0,
                                      .handling_time = 0.6,
                                      .thorn_damage = 0.0,
-                                     .regrowth_efficiency = 1.35}
+                                     .regrowth_efficiency = 1.35,
+                                     .minimum_water = 0.1},
+        .growth_form = PlantGrowthForm::Grass,
+        .crown_radius = 0.85
     };
 
     // Species 1: Reed (wetland/shoreline)
@@ -909,7 +912,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.55,
                                      .handling_time = 1.1,
                                      .thorn_damage = 0.0,
-                                     .regrowth_efficiency = 1.05}
+                                     .regrowth_efficiency = 1.05,
+                                     .minimum_water = 0.45},
+        .growth_form = PlantGrowthForm::Reed,
+        .crown_radius = 0.7
     };
 
     // Species 2: Lily (aquatic)
@@ -936,7 +942,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.95,
                                      .handling_time = 0.8,
                                      .thorn_damage = 0.0,
-                                     .regrowth_efficiency = 0.85}
+                                     .regrowth_efficiency = 0.85,
+                                     .minimum_water = 0.65},
+        .growth_form = PlantGrowthForm::Aquatic,
+        .crown_radius = 0.65
     };
 
     // Species 3: Fruiting shrub/tree (forest/plains terrestrial)
@@ -963,7 +972,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.05,
                                      .handling_time = 1.4,
                                      .thorn_damage = 0.0,
-                                     .regrowth_efficiency = 0.65}
+                                     .regrowth_efficiency = 0.65,
+                                     .minimum_water = 0.15},
+        .growth_form = PlantGrowthForm::Shrub,
+        .crown_radius = 1.35
     };
 
     // Species 4: Alpine Moss (alpine terrestrial)
@@ -990,7 +1002,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.05,
                                      .handling_time = 0.5,
                                      .thorn_damage = 0.0,
-                                     .regrowth_efficiency = 0.75}
+                                     .regrowth_efficiency = 0.75,
+                                     .minimum_water = 0.08},
+        .growth_form = PlantGrowthForm::Moss,
+        .crown_radius = 0.45
     };
 
     // Species 5: Hard shrub (forest/alpine terrestrial)
@@ -1017,7 +1032,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.0,
                                      .handling_time = 1.65,
                                      .thorn_damage = 0.0,
-                                     .regrowth_efficiency = 0.95}
+                                     .regrowth_efficiency = 0.95,
+                                     .minimum_water = 0.1},
+        .growth_form = PlantGrowthForm::Shrub,
+        .crown_radius = 1.15
     };
 
     // Species 6: Toxic fern (forest/wetland terrestrial and shoreline)
@@ -1044,7 +1062,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.18,
                                      .handling_time = 1.0,
                                      .thorn_damage = 0.0,
-                                     .regrowth_efficiency = 1.05}
+                                     .regrowth_efficiency = 1.05,
+                                     .minimum_water = 0.2},
+        .growth_form = PlantGrowthForm::Fern,
+        .crown_radius = 0.9
     };
 
     // Species 7: Thorn bush (plains/forest terrestrial)
@@ -1071,7 +1092,10 @@ PlantSpeciesRegistry::PlantSpeciesRegistry() {
                                      .water_affinity = 0.0,
                                      .handling_time = 1.35,
                                      .thorn_damage = 1.15,
-                                     .regrowth_efficiency = 0.9}
+                                     .regrowth_efficiency = 0.9,
+                                     .minimum_water = 0.1},
+        .growth_form = PlantGrowthForm::Shrub,
+        .crown_radius = 1.05
     };
 }
 

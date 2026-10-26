@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -137,6 +138,34 @@ public:
      */
     void save_all() const noexcept;
 
+    /**
+     * @brief Persist selected genomes into a deterministic binary cohort file.
+     * @param path Destination file path.
+     * @param ids Ordered genome identifiers to write.
+     * @return Number of genomes written.
+     * @throws std::runtime_error on missing genomes or I/O failure.
+     * @complexity O(total serialized bytes).
+     * @note File format is intentionally simple and versioned for cold-transfer harnesses.
+     * @warning Telemetry must not read this path during simulation; it is an external artifact.
+     * @threadsafe @notthreadsafe.
+     */
+    std::size_t export_genomes(const std::filesystem::path& path,
+                               std::span<const GenomeId> ids) const;
+
+    /**
+     * @brief Import genomes from a binary cohort file.
+     * @param path Source cohort file.
+     * @param max_count Optional cap; 0 imports every genome in the file.
+     * @return Ordered genome ids inserted into storage.
+     * @throws std::runtime_error on invalid cohort data or I/O failure.
+     * @complexity O(total serialized bytes).
+     * @note Imported genomes are unpacked and reinserted so ids/cached traits are canonical.
+     * @warning Mutates storage; existing pointers/spans may be invalidated.
+     * @threadsafe @notthreadsafe.
+     */
+    std::vector<GenomeId> import_genomes(const std::filesystem::path& path,
+                                         std::size_t max_count = 0);
+
 private:
     using Buffer = flatbuffers::DetachedBuffer;
 
@@ -147,4 +176,3 @@ private:
 };
 
 }  // namespace evolution::genetics
-

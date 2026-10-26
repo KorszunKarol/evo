@@ -52,6 +52,7 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
     mix(hash, creature.genome_id);
     mix(hash, creature.species_id);
     mix(hash, static_cast<std::uint64_t>(creature.diet));
+    mix_float(hash, creature.ground_clearance);
     mix(hash, creature.visual_traits.body_family);
     mix_float(hash, creature.visual_traits.size);
     mix(hash, creature.visual_traits.limb_count_hint);
@@ -71,6 +72,11 @@ void mix_plant(std::uint64_t& hash, const PlantRenderInstance& plant) noexcept {
     mix_float(hash, plant.visual_traits.scale);
     mix(hash, plant.visual_traits.biome);
     mix(hash, plant.visual_traits.water_zone);
+    mix_float(hash, plant.height);
+    mix_float(hash, plant.crown_radius);
+    mix_float(hash, plant.foliage_fraction);
+    mix_float(hash, plant.development);
+    mix_float(hash, plant.stress);
 }
 
 template <typename T>

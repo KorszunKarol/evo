@@ -59,6 +59,32 @@ TEST(LocomotionSystem, ThrottleAppliesForwardForceAndCost) {
     EXPECT_LT(metabolism.energy, metabolism.max_energy);
 }
 
+TEST(LocomotionSystem, PhysicsSpeedCeilingDoesNotCreateUnreachableDriveCost) {
+    entt::registry registry;
+    RuntimeAiState ai;
+    const entt::entity entity = make_creature(registry);
+    auto& traits = registry.get<LocomotionTraitsComponent>(entity);
+    traits.max_speed = kMaximumPlanarSpeed * 2.0;
+    registry.get<KinematicsComponent>(entity).linear_velocity =
+        Vec3{kMaximumPlanarSpeed, 0.0, 0.0};
+
+    auto& decision = ai.decisions.get_or_create(entity);
+    decision.valid = true;
+    decision.throttle = 1.0;
+    decision.desired_speed = 1.0;
+
+    const double energy_before = registry.get<MetabolismComponent>(entity).energy;
+    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    SimulationContext context(registry, 0.1, 0.0, 0,
+                              FramePhase::ResolveEcology, nullptr, nullptr, &ai);
+    motor.tick(context);
+
+    const auto& kinematics = registry.get<KinematicsComponent>(entity);
+    const auto& metabolism = registry.get<MetabolismComponent>(entity);
+    EXPECT_NEAR(kinematics.accumulated_force.x, 0.0, 1e-9);
+    EXPECT_DOUBLE_EQ(metabolism.energy, energy_before);
+}
+
 TEST(LocomotionSystem, TurnRotatesHeadingDeterministically) {
     entt::registry registry;
     RuntimeAiState ai;
@@ -89,9 +115,32 @@ TEST(LocomotionSystem, BrakingOpposesExistingVelocity) {
 
     MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
     SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
+    const double energy_before = registry.get<MetabolismComponent>(entity).energy;
     motor.tick(context);
 
     EXPECT_LT(registry.get<KinematicsComponent>(entity).accumulated_force.x, 0.0);
+    EXPECT_LT(registry.get<MetabolismComponent>(entity).energy, energy_before);
+}
+
+TEST(LocomotionSystem, BrakingAtRestDoesNotChargeForNonexistentForce) {
+    entt::registry registry;
+    RuntimeAiState ai;
+    const entt::entity entity = make_creature(registry);
+    auto& decision = ai.decisions.get_or_create(entity);
+    decision.valid = true;
+    decision.brake = 1.0;
+
+    const double energy_before = registry.get<MetabolismComponent>(entity).energy;
+    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    SimulationContext context(registry, 0.1, 0.0, 0,
+                              FramePhase::ResolveEcology, nullptr, nullptr, &ai);
+    motor.tick(context);
+
+    const auto& force = registry.get<KinematicsComponent>(entity).accumulated_force;
+    EXPECT_NEAR(force.x, 0.0, 1e-9);
+    EXPECT_NEAR(force.z, 0.0, 1e-9);
+    EXPECT_DOUBLE_EQ(registry.get<MetabolismComponent>(entity).energy,
+                     energy_before);
 }
 
 TEST(LocomotionSystem, InputOnlyDoesNotApplyHiddenPlantSteeringInLocomotionV1) {
@@ -179,6 +228,53 @@ TEST(LocomotionSystem, LocomotionV1PursuitAssistSteersCarnivoreTowardPrey) {
     EXPECT_TRUE(out->attack);
     EXPECT_GT(registry.get<KinematicsComponent>(predator).accumulated_force.z, 0.0);
     EXPECT_GT(registry.get<LocomotionIntentComponent>(predator).throttle, 0.0);
+}
+
+TEST(LocomotionSystem, FullBrainControlDisablesLegacyPredatorAssist) {
+    entt::registry registry;
+    RuntimeAiState ai;
+    const entt::entity predator = make_creature(registry);
+    registry.emplace<DietComponent>(predator,
+                                    DietComponent{.type = DietType::Carnivore});
+    registry.emplace<FeedingIntent>(predator);
+    registry.get<MetabolismComponent>(predator).energy = 40.0;
+    registry.emplace<CombatComponent>(predator,
+                                      CombatComponent{.attack_reach = 1.5});
+
+    const entt::entity prey = registry.create();
+    registry.emplace<TransformComponent>(
+        prey, TransformComponent{.position = Vec3{0.0, 0.0, 8.0}});
+    registry.emplace<MetabolismComponent>(prey);
+    registry.emplace<HealthComponent>(prey);
+    registry.emplace<DietComponent>(
+        prey, DietComponent{.type = DietType::Herbivore});
+    registry.emplace<PursuitComponent>(
+        predator,
+        PursuitComponent{.target_entity = prey, .engage_distance = 16.0});
+
+    auto& decision = ai.decisions.get_or_create(predator);
+    decision.valid = true;
+    decision.attack = false;
+    decision.impulse_x = 0.0;
+    decision.impulse_z = 0.0;
+
+    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LegacyImpulse);
+    SimulationContext context(registry,
+                              0.1,
+                              0.0,
+                              0,
+                              FramePhase::ResolveEcology,
+                              nullptr,
+                              nullptr,
+                              &ai);
+    motor.tick(context);
+
+    const auto* out = context.decisions().try_get(predator);
+    ASSERT_NE(out, nullptr);
+    EXPECT_FALSE(out->attack);
+    const auto& force = registry.get<KinematicsComponent>(predator).accumulated_force;
+    EXPECT_NEAR(force.x, 0.0, 1e-9);
+    EXPECT_NEAR(force.z, 0.0, 1e-9);
 }
 
 TEST(LocomotionSystem, SpeedFractionPreservesHistoricalRounding) {

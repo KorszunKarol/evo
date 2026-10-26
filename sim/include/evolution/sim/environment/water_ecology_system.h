@@ -1,11 +1,15 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {
+
+class WaterMap;
 
 class SoilWaterSystem final : public ISystem {
 public:
@@ -24,6 +28,12 @@ private:
     static constexpr std::string_view name_ = "soil_water";
     PlantWaterEcologyConfig config_{};
     std::uint64_t tick_index_{0};
+    const WaterMap* cached_water_map_{nullptr};
+    std::uint64_t cached_water_map_revision_{0};
+    int cached_width_{0};
+    int cached_depth_{0};
+    double cached_voxel_size_{0.0};
+    std::vector<double> water_access_cache_{};
 };
 
 class HydrationSystem final : public ISystem {

@@ -127,19 +127,18 @@ void SimulationApp::maybe_log_performance_summary() {
 
     const auto current_stats = jobs_.stats();
     const auto delta_busy_ns = current_stats.worker_busy_ns - last_summary_job_stats_.worker_busy_ns;
-    const auto delta_idle_ns = current_stats.worker_idle_ns - last_summary_job_stats_.worker_idle_ns;
     const auto delta_wait_ns = current_stats.main_thread_wait_ns - last_summary_job_stats_.main_thread_wait_ns;
+    const auto delta_caller_ns = current_stats.caller_busy_ns - last_summary_job_stats_.caller_busy_ns;
     const auto delta_jobs = current_stats.parallel_for_jobs - last_summary_job_stats_.parallel_for_jobs;
     const auto delta_chunks = current_stats.parallel_for_chunks - last_summary_job_stats_.parallel_for_chunks;
     const auto delta_items = current_stats.parallel_for_items - last_summary_job_stats_.parallel_for_items;
     const double busy_ms = static_cast<double>(delta_busy_ns) / 1'000'000.0;
-    const double idle_ms = static_cast<double>(delta_idle_ns) / 1'000'000.0;
     const double wait_ms = static_cast<double>(delta_wait_ns) / 1'000'000.0;
-    const double busy_ratio = (busy_ms + idle_ms) > 0.0 ? busy_ms / (busy_ms + idle_ms) : 0.0;
+    const double caller_ms = static_cast<double>(delta_caller_ns) / 1'000'000.0;
 
     spdlog::info(
         "[PERF] ticks={}..{} frame_ms p50={:.3f} p95={:.3f} p99={:.3f} max={:.3f} "
-        "workers={} busy={:.1f}% main_wait_ms={:.3f} parallel_for={} chunks={} items={} queue_depth_max={}",
+        "workers={} worker_busy_ms={:.3f} caller_busy_ms={:.3f} main_wait_ms={:.3f} parallel_for={} chunks={} items={} queue_depth_max={}",
         performance_window_.front().tick,
         performance_window_.back().tick,
         percentile(frame_times, 0.50),
@@ -147,7 +146,8 @@ void SimulationApp::maybe_log_performance_summary() {
         percentile(frame_times, 0.99),
         *std::max_element(frame_times.begin(), frame_times.end()),
         current_stats.worker_count,
-        busy_ratio * 100.0,
+        busy_ms,
+        caller_ms,
         wait_ms,
         delta_jobs,
         delta_chunks,

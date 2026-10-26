@@ -4,6 +4,7 @@
 
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
+#include "evolution/sim/environment/soil_volume.h"
 
 using namespace evolution::sim;
 using namespace evolution::sim::test;
@@ -24,6 +25,49 @@ TEST(EnvironmentBootstrapRegression, TerrainNormalsPointUpward) {
             EXPECT_GT(normal.y, 0.0) << "Normal should have positive Y at (" << x << ", " << z << ")";
         }
     }
+}
+
+TEST(EnvironmentBootstrapRegression, BiomeSeedIsIndependentFromTerrainSeed) {
+    EnvironmentConfig first = create_test_env_config(2025);
+    EnvironmentConfig second = first;
+    first.biome.seed = 111;
+    second.biome.seed = 222;
+
+    SimulationFixture first_fixture;
+    SimulationFixture second_fixture;
+    initialize_environment(first_fixture.app().registry(), first_fixture.app().world(), first);
+    initialize_environment(second_fixture.app().registry(), second_fixture.app().world(), second);
+
+    const auto* first_map = first_fixture.app().world().biome_map();
+    const auto* second_map = second_fixture.app().world().biome_map();
+    ASSERT_NE(first_map, nullptr);
+    ASSERT_NE(second_map, nullptr);
+
+    std::size_t differences = 0;
+    for (double x = 0.0; x < 200.0; x += 10.0) {
+        for (double z = 0.0; z < 200.0; z += 10.0) {
+            differences += first_map->sample(x, z) != second_map->sample(x, z);
+        }
+    }
+    EXPECT_GT(differences, 0U);
+}
+
+TEST(EnvironmentBootstrapRegression, VolumeSoilUsesScenarioNutrientContract) {
+    EnvironmentConfig config = create_test_env_config(2025);
+    config.soil_mode = SoilMode::Volume3D;
+    config.soil.baseline_nutrient = 7.0F;
+    config.soil.max_nutrient = 9.0F;
+    config.soil.regeneration_rate = 0.25F;
+    config.soil.diffusion_rate = 0.15F;
+
+    SimulationFixture fixture;
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
+
+    const auto* soil = fixture.app().world().soil_volume();
+    ASSERT_NE(soil, nullptr);
+    EXPECT_FLOAT_EQ(soil->at(0, 0, 0).nitrogen, 7.0F);
+    EXPECT_FLOAT_EQ(soil->max_nutrient(), 9.0F);
+    EXPECT_DOUBLE_EQ(soil->mean_nitrogen(), 7.0);
 }
 
 TEST(EnvironmentBootstrapRegression, MainScenarioConfigSeedsPlants) {
