@@ -353,8 +353,8 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
         double primary = 0.5;
         double secondary = 0.5;
         if (const auto* size = body->size()) {
-            const double x = static_cast<double>(size->x());
-            const double y = static_cast<double>(size->y());
+            const double x = static_cast<double>(size->x()) / kBodyLengthScale;
+            const double y = static_cast<double>(size->y()) / kBodyLengthScale;
             switch (body->shape()) {
                 case evolution::genome::ShapeType::Sphere:
                     primary = std::max(0.1, x);
@@ -398,8 +398,8 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
         double primary = 0.5;
         double secondary = 0.5;
         if (const auto* size = body->size.get()) {
-            const double x = static_cast<double>(size->x);
-            const double y = static_cast<double>(size->y);
+            const double x = static_cast<double>(size->x) / kBodyLengthScale;
+            const double y = static_cast<double>(size->y) / kBodyLengthScale;
             switch (body->shape) {
                 case evolution::genome::ShapeType::Sphere:
                     primary = std::max(0.1, x);

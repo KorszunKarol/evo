@@ -1,5 +1,7 @@
 #include "evolution/genetics/trait_extraction.h"
 
+#include "evolution/genetics/genome_types.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -65,9 +67,9 @@ std::array<double, 8> ExtractTraitVector(const evolution::genome::Genome& genome
 
     if (const auto* body = genome.body()) {
         if (const auto* size = body->size()) {
-            traits[0] = Normalize(static_cast<double>(size->x()), kMinSize, kMaxSize);
-            traits[1] = Normalize(static_cast<double>(size->y()), kMinSize, kMaxSize);
-            traits[2] = Normalize(static_cast<double>(size->z()), kMinSize, kMaxSize);
+            traits[0] = Normalize(static_cast<double>(size->x()) / kBodyLengthScale, kMinSize, kMaxSize);
+            traits[1] = Normalize(static_cast<double>(size->y()) / kBodyLengthScale, kMinSize, kMaxSize);
+            traits[2] = Normalize(static_cast<double>(size->z()) / kBodyLengthScale, kMinSize, kMaxSize);
         }
         traits[3] = Normalize(static_cast<double>(body->mass_density()), kMinDensity, kMaxDensity);
         if (const auto* color = body->color()) {
@@ -86,9 +88,9 @@ std::array<double, 8> ExtractTraitVector(const evolution::genome::GenomeT& genom
 
     if (const auto* body = genome.body.get()) {
         if (const auto* size = body->size.get()) {
-            traits[0] = Normalize(static_cast<double>(size->x), kMinSize, kMaxSize);
-            traits[1] = Normalize(static_cast<double>(size->y), kMinSize, kMaxSize);
-            traits[2] = Normalize(static_cast<double>(size->z), kMinSize, kMaxSize);
+            traits[0] = Normalize(static_cast<double>(size->x) / kBodyLengthScale, kMinSize, kMaxSize);
+            traits[1] = Normalize(static_cast<double>(size->y) / kBodyLengthScale, kMinSize, kMaxSize);
+            traits[2] = Normalize(static_cast<double>(size->z) / kBodyLengthScale, kMinSize, kMaxSize);
         }
         traits[3] = Normalize(static_cast<double>(body->mass_density), kMinDensity, kMaxDensity);
         if (const auto* color = body->color.get()) {
