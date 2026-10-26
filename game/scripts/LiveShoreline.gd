@@ -2,16 +2,15 @@ extends "res://scripts/ShorelineStudy.gd"
 
 const PlantRendererScript := preload("res://scripts/PlantRenderer.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
-const CREATURE_STRIDE := 16
 var controller: Node
 var living_plants: Node3D
-var living_creatures: MultiMeshInstance3D
+var living_creatures: CreatureRendererScript
 var ecology_label: Label
 var diagnostic_elapsed := 0.0
 var sim_time := 0.0
-var creature_buffer := PackedFloat32Array()
-var focus_index := -1
 var capture_sim_seconds := 22.0
+var followed_id := -1
+var follow_look := Vector3.ZERO
 
 func _ready() -> void:
 	controller = EvolutionSimNode.new()
@@ -26,10 +25,10 @@ func _ready() -> void:
 	living_plants.setup(null)
 	add_child(living_plants)
 	living_creatures = CreatureRendererScript.new()
-	# Species colour and vitality arrive per instance from the snapshot bridge.
+	# Coat, gait and body proportions arrive per instance from snapshot motion state.
 	var creature_material := ShaderMaterial.new()
 	creature_material.shader = load("res://assets/shaders/creature_coat.gdshader")
-	living_creatures.setup(creature_material)
+	living_creatures.setup(creature_material, true)
 	add_child(living_creatures)
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -44,7 +43,7 @@ func _ready() -> void:
 		if child is CanvasLayer and child != layer:
 			for label in child.get_children():
 				if label is Label:
-					label.text = "LIVING SHORELINE • live simulation\nWASD move   Q/E height   Right drag look   Wheel zoom   Tab next creature   Home reset   Space pause"
+					label.text = "LIVING SHORELINE • live simulation\nWASD move   Q/E height   Right drag look   Wheel zoom   Tab follow next creature   Home reset   Space pause"
 
 func _load_world_maps() -> Dictionary:
 	return {"terrain": controller.call("get_static_terrain"), "water": controller.call("get_static_water")}
@@ -60,6 +59,8 @@ func _build_collection() -> void:
 	_scatter("rock_moss_set_01_c_lod0", 45, 0.7, 1.8, Vector2(17, 40), Vector2(34, 51))
 
 func _process(delta: float) -> void:
+	if followed_id >= 0 and _manual_camera_input():
+		followed_id = -1
 	super._process(delta)
 	if controller == null:
 		return
@@ -67,8 +68,7 @@ func _process(delta: float) -> void:
 	if bool(controller.call("poll_render_snapshot")):
 		var diff: Dictionary = controller.call("get_current_snapshot_diff")
 		living_plants.apply_buffer(controller.call("build_plant_multimesh_buffer", 30000), bool(diff.get("plants_changed", true)))
-		creature_buffer = controller.call("build_creature_multimesh_buffer", 12000)
-		living_creatures.apply_buffer(creature_buffer, bool(diff.get("creatures_changed", true)))
+		living_creatures.apply_motion_state(controller.call("get_creature_motion_state", 12000))
 		var hud: Dictionary = controller.call("get_current_render_hud")
 		sim_time = float(hud.get("sim_time", 0.0))
 		var creature_count := int(hud.get("creature_count", 0))
@@ -77,10 +77,14 @@ func _process(delta: float) -> void:
 		var species: PackedInt32Array = hud.get("plant_species_counts", PackedInt32Array())
 		if species.size() == 8:
 			ecology_label.text += "\nGrass %d  •  reeds %d  •  lilies %d  •  ferns %d  •  shrubs %d" % [species[0], species[1], species[2], species[6], species[3] + species[5] + species[7]]
-		ecology_label.text += "\nSimulated: low plants and creatures (coat colour = species, brightness = vitality).\nScenery only: tall trees, rocks and fallen wood."
+		ecology_label.text += "\nSimulated: low plants and creatures (coat = species, body shape = genome, thin dull coat = low energy).\nScenery only: tall trees, rocks and fallen wood."
+		if followed_id >= 0:
+			ecology_label.text += "\nFollowing creature #%d  (move the camera to release)" % followed_id
 		if elapsed - diagnostic_elapsed >= 5.0:
 			diagnostic_elapsed = elapsed
 			print("[LIVE_ECOLOGY] ", hud, " creatures_in_pond=", in_pond)
+	living_creatures.advance(delta)
+	_update_follow_camera(delta)
 	var duration := OS.get_environment("EVOL_VIEWER_PERF_SECONDS")
 	if duration.is_valid_float() and duration.to_float() > 0.0 and elapsed >= duration.to_float():
 		get_tree().quit()
@@ -89,34 +93,75 @@ func _capture_due() -> bool:
 	# Product pacing runs slower than wall-clock, so compare captures by sim time.
 	return elapsed > 6.0 and sim_time >= capture_sim_seconds
 
+func _capture() -> void:
+	await super._capture()
+	# Optional close-up burst (path pattern with %d) so gait poses can be reviewed.
+	var closeup := OS.get_environment("EVOL_SHORELINE_CLOSEUP")
+	if closeup.is_empty():
+		return
+	_follow_next_creature(true)
+	await get_tree().create_timer(2.5).timeout
+	for frame in 3:
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(closeup % frame)
+		await get_tree().create_timer(0.15).timeout
+	print("[SHORELINE_CLOSEUP] creature=", followed_id, " frames=3")
+
 func _creatures_over_water() -> int:
 	var count := 0
-	for base in range(0, creature_buffer.size(), CREATURE_STRIDE):
-		if _height(creature_buffer[base + 3], creature_buffer[base + 11]) < level:
+	for track in living_creatures.tracks.values():
+		if _height(track.pos.x, track.pos.z) < level:
 			count += 1
 	return count
 
-func _focus_next_creature() -> void:
-	var count := creature_buffer.size() / CREATURE_STRIDE
-	if count == 0:
+func _manual_camera_input() -> bool:
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E]:
+		if Input.is_key_pressed(key):
+			return true
+	return Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+
+func _follow_next_creature(prefer_moving_on_land: bool = false) -> void:
+	var ids: Array = living_creatures.tracks.keys()
+	if ids.is_empty():
 		return
-	focus_index = (focus_index + 1) % count
-	var base := focus_index * CREATURE_STRIDE
-	var target := Vector3(creature_buffer[base + 3], creature_buffer[base + 7], creature_buffer[base + 11])
-	var heading := Vector3(creature_buffer[base + 0], 0.0, creature_buffer[base + 2]).normalized()
-	if heading.is_zero_approx():
-		heading = Vector3.FORWARD
-	# Frame from the creature's flank so its silhouette and ground contact read clearly.
-	var side := Vector3(-heading.z, 0.0, heading.x)
-	var eye := target + side * 4.5 - heading * 1.5
-	eye.y = maxf(_height(eye.x, eye.z), level) + 2.2
-	camera.position = eye
-	camera.look_at(target, Vector3.UP)
+	ids.sort()
+	if prefer_moving_on_land:
+		var best := -1.0
+		for id in ids:
+			var track = living_creatures.tracks[id]
+			if _height(track.pos.x, track.pos.z) >= level and track.speed > best:
+				best = track.speed
+				followed_id = id
+	else:
+		var next := ids.bsearch(followed_id + 1)
+		followed_id = ids[next % ids.size()]
+	follow_look = living_creatures.track_position(followed_id)
+
+func _update_follow_camera(delta: float) -> void:
+	if followed_id < 0:
+		return
+	var target := living_creatures.track_position(followed_id)
+	if target == Vector3.INF:
+		followed_id = -1
+		return
+	var forward := living_creatures.track_forward(followed_id)
+	var dims := living_creatures.track_dims(followed_id)
+	var side := Vector3(-forward.z, 0.0, forward.x)
+	# Three-quarter flank view scaled to the body so silhouette, gait and ground
+	# contact read clearly for small and large genomes alike.
+	var eye := target + side * (2.4 * dims.x + 1.5) - forward * (0.9 * dims.x)
+	eye.y = maxf(_height(eye.x, eye.z), level) + 0.7 * dims.y + 0.6
+	var blend := 1.0 - exp(-delta * 2.5)
+	camera.position = camera.position.lerp(eye, blend)
+	follow_look = follow_look.lerp(target + Vector3.UP * 0.5 * dims.y, 1.0 - exp(-delta * 6.0))
+	camera.look_at(follow_look, Vector3.UP)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
 		controller.set("paused", not bool(controller.get("paused")))
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB:
-		_focus_next_creature()
+		_follow_next_creature()
 	else:
+		if event is InputEventKey and event.pressed and event.keycode == KEY_HOME:
+			followed_id = -1
 		super._unhandled_input(event)

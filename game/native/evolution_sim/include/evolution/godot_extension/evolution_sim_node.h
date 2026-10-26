@@ -8,6 +8,7 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
 #include "evolution/sim_api/evolution_sim.h"
@@ -35,6 +36,9 @@ public:
     [[nodiscard]] bool poll_render_snapshot();
     [[nodiscard]] godot::PackedFloat32Array build_plant_multimesh_buffer(int max_instances = 50000);
     [[nodiscard]] godot::PackedFloat32Array build_creature_multimesh_buffer(int max_instances = 50000);
+    /// Per-creature motion state keyed by stable ID, for frame-rate interpolation
+    /// and procedural animation in the viewer. See kCreatureMotionStride.
+    [[nodiscard]] godot::Dictionary get_creature_motion_state(int max_instances = 50000) const;
     [[nodiscard]] godot::Dictionary get_current_snapshot_diff() const;
     [[nodiscard]] godot::Dictionary get_current_render_hud() const;
     [[nodiscard]] godot::Dictionary get_static_terrain();
