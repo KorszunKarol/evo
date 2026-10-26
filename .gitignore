@@ -209,3 +209,4 @@ tools/godot/Godot_*
 
 # Local research corpus
 /papers/
+/game/output/
