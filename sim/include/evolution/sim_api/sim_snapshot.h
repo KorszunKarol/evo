@@ -63,7 +63,7 @@ struct CreatureVisualTraits {
     float density{0.5F};
     /// Normalised brain complexity in [0, 1] from genome brain parameters.
     float brain_complexity{0.0F};
-    /// Genome generation (lineage depth from founders).
+    /// Genome generation metadata; runtime lineage depth may differ for asexual offspring.
     std::uint32_t generation{0};
 };
 

@@ -407,6 +407,9 @@ target_link_libraries(sim_app PRIVATE
 add_executable(plant_community_probe tools/ecology/plant_community_probe.cpp)
 target_link_libraries(plant_community_probe PRIVATE sim_core)
 
+add_executable(genome_census tools/ecology/genome_census.cpp)
+target_link_libraries(genome_census PRIVATE sim_core)
+
 # Compiler warnings
 target_compile_options(sim_runtime PRIVATE
     ${PROJECT_WARNING_FLAGS}
