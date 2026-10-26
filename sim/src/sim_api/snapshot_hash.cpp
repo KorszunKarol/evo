@@ -59,6 +59,9 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
     mix(hash, creature.visual_traits.pattern_seed);
     mix(hash, creature.visual_traits.diet_visual_class);
     mix(hash, creature.visual_traits.species_visual_class);
+    mix_float(hash, creature.visual_traits.body_length);
+    mix_float(hash, creature.visual_traits.body_height);
+    mix_float(hash, creature.visual_traits.body_width);
 }
 
 void mix_plant(std::uint64_t& hash, const PlantRenderInstance& plant) noexcept {

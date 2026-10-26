@@ -509,6 +509,19 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             if (collider->type == sim::ShapeType::Aabb) half_height = collider->aabb.half_extents.y;
             if (collider->type == sim::ShapeType::CapsuleY) half_height = collider->capsule.half_height + collider->capsule.radius;
             instance.ground_clearance = static_cast<float>(half_height - collider->offset.y);
+            double half_x = collider->sphere.radius;
+            double half_z = collider->sphere.radius;
+            if (collider->type == sim::ShapeType::Aabb) {
+                half_x = collider->aabb.half_extents.x;
+                half_z = collider->aabb.half_extents.z;
+            }
+            if (collider->type == sim::ShapeType::CapsuleY) {
+                half_x = collider->capsule.radius;
+                half_z = collider->capsule.radius;
+            }
+            instance.visual_traits.body_length = static_cast<float>(2.0 * std::max(half_x, half_z));
+            instance.visual_traits.body_width = static_cast<float>(2.0 * std::min(half_x, half_z));
+            instance.visual_traits.body_height = static_cast<float>(2.0 * half_height);
         }
         instance.visual_traits.body_family = static_cast<std::uint8_t>(instance.genome_id % 5);
         instance.visual_traits.pattern_seed = static_cast<std::uint32_t>(instance.genome_id);

@@ -49,6 +49,11 @@ struct CreatureVisualTraits {
     std::uint32_t pattern_seed{0};
     std::uint8_t diet_visual_class{0};
     std::uint8_t species_visual_class{0};
+    /// Full body extents in metres from the genome-built collider; length is the
+    /// longer horizontal axis. Lifecycle growth is carried separately by `size`.
+    float body_length{1.0F};
+    float body_height{1.0F};
+    float body_width{1.0F};
 };
 
 struct PlantVisualTraits {
