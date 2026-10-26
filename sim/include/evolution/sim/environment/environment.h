@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <random>
 #include <vector>
+#include <unordered_map>
 
 #include <entt/entt.hpp>
 
@@ -15,8 +16,11 @@
 
 namespace evolution::sim {
 
+class StateDigestBuilder;
+
 class SimulationWorld;
 class JobSystem;
+struct PlantFrameTable;
 
 /**
  * @brief Configuration parameters used when generating the terrain heightfield.
@@ -45,6 +49,9 @@ struct TerrainConfig {
  */
 class Terrain {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs the heightfield using the supplied configuration.
      *
@@ -131,9 +138,14 @@ struct SoilConfig {
     double cell_size{2.0};         ///< World size per cell (meters).
     float max_nutrient{10.0F};     ///< Upper bound for stored nutrients per cell.
     float diffusion_rate{0.5F};    ///< Diffusion coefficient (units per second).
-    float regeneration_rate{0.05F};///< Baseline nutrient regeneration per second.
+    float regeneration_rate{0.05F};///< Fractional restoration toward baseline (1/s).
     float baseline_nutrient{4.0F}; ///< Floor value maintained by regeneration.
 };
+
+inline constexpr std::array<float, 4> kSoilBiomeRegenerationMultipliers{
+    1.20F, 1.60F, 2.00F, 0.80F};
+inline constexpr std::array<float, 4> kSoilBiomeBaselineMultipliers{
+    1.00F, 1.25F, 1.50F, 0.75F};
 
 // Forward declaration
 class BiomeMap;
@@ -147,6 +159,9 @@ class BiomeMap;
  */
 class SoilGrid {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs a soil grid with the supplied configuration.
      *
@@ -289,11 +304,23 @@ public:
 
     void rebuild(entt::registry& registry);
 
+    // Publish the existing cell order as immutable dense row indices.
+    void copy_grid_to_frame(PlantFrameTable& table) const;
+
     template <typename Func>
     void for_each_in_radius(entt::registry& registry,
                             const Vec3& position,
                             double radius,
                             Func&& func) const;
+
+    // Snapshot-friendly query: validates only transform/geometry and leaves
+    // component filtering to the caller's compact record table.
+    template <typename Func>
+    void for_each_entity_in_radius(entt::registry& registry,
+                                   const Vec3& position,
+                                   double radius,
+                                   Func&& func) const;
+
 
     struct CellKey {
         int ix{0};
@@ -313,6 +340,9 @@ private:
     int grid_dim_x_{256};
     int grid_dim_z_{256};
     std::vector<std::vector<entt::entity>> grid_;
+    std::unordered_map<entt::entity, Vec3> positions_;
+    std::vector<Vec3> positions_by_index_;
+    std::vector<std::uint8_t> position_valid_;
     std::size_t grid_size_{0};
 };
 
@@ -331,6 +361,11 @@ struct FeedingStatistics {
     std::array<double, 8> resource_toxin_damage_last_tick{};
     std::array<double, 8> resource_competition_pressure_sum_last_tick{};
     std::array<std::uint32_t, 8> resource_feeding_events_last_tick{};
+    std::uint64_t proposals_last_tick{0};
+    std::uint64_t contacts_last_tick{0};
+    std::uint64_t outcomes_last_tick{0};
+    double proposal_energy_last_tick{0.0};
+    double outcome_energy_last_tick{0.0};
 };
 
 /**
@@ -355,13 +390,17 @@ struct PlantSpeciesTraits {
     double handling_time{1.0};
     double thorn_damage{0.0};
     double regrowth_efficiency{1.0};
+    double minimum_water{0.10}; ///< Physiological deficit threshold; affinity is a preference.
 };
 
 /**
  * @brief Plant species definition with biome, water zone, and ecological resource traits.
  */
+enum class PlantGrowthForm : std::uint8_t { Grass, Reed, Aquatic, Shrub, Moss, Fern };
+
 struct PlantSpecies {
     std::uint8_t id{0};                    ///< Unique species ID.
+    EcologyResourceBucket resource_bucket{EcologyResourceBucket::Grass};
     double growth_rate{2.0};               ///< Energy/sec from soil.
     double max_energy{20.0};                ///< Maximum energy capacity.
     double radius{0.6};                     ///< Edible/contact radius (m).
@@ -375,6 +414,8 @@ struct PlantSpecies {
     double shoreline_distance_min{0.0};     ///< Minimum shore distance for shoreline zone (m).
     double shoreline_distance_max{8.0};     ///< Maximum shore distance for shoreline zone (m).
     PlantSpeciesTraits traits{};
+    PlantGrowthForm growth_form{PlantGrowthForm::Grass};
+    double crown_radius{0.75}; ///< Mature structural footprint, distinct from feeding reach.
 };
 
 /**
@@ -384,6 +425,9 @@ struct PlantSpecies {
  */
 class PlantSpeciesRegistry {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs registry with default MVP species.
      */
@@ -392,7 +436,7 @@ public:
     /**
      * @brief Returns species definition by ID.
      *
-     * @param id std::uint8_t Species ID (0-4).
+     * @param id std::uint8_t Species ID (0-7).
      * @return const PlantSpecies& Species definition.
      * @warning Returns default species if ID is invalid.
      */
@@ -404,7 +448,7 @@ public:
     [[nodiscard]] std::size_t count() const noexcept { return species_.size(); }
 
 private:
-    std::array<PlantSpecies, 8> species_{};
+    std::array<PlantSpecies, kMaxPlantSpecies> species_{};
 };
 
 /**
@@ -442,6 +486,9 @@ struct BiomeConfig {
  */
 class BiomeMap {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs the biome map from configuration and terrain reference.
      *
@@ -509,6 +556,9 @@ struct WaterConfig {
  */
 class WaterMap {
 public:
+    // Read-only completed-tick verification; excludes observation counters and scratch.
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     /**
      * @brief Constructs the water map from configuration and terrain reference.
      *
@@ -660,6 +710,27 @@ void evolution::sim::PlantSpatialIndex::for_each_in_radius(entt::registry& regis
                     func(entity, dist_sq);
                 }
             }
+        }
+    }
+}
+
+template <typename Func>
+void evolution::sim::PlantSpatialIndex::for_each_entity_in_radius(
+    entt::registry& registry, const Vec3& position, double radius, Func&& func) const {
+    if (grid_size_ == 0 || !std::isfinite(position.x) || !std::isfinite(position.z) ||
+        !std::isfinite(radius) || radius < 0.0) return;
+    const double radius_sq = radius * radius;
+    const int min_ix = std::max(0, static_cast<int>(std::floor(position.x * inv_cell_size_ - radius * inv_cell_size_)));
+    const int max_ix = std::min(grid_dim_x_ - 1, static_cast<int>(std::floor(position.x * inv_cell_size_ + radius * inv_cell_size_)));
+    const int min_iz = std::max(0, static_cast<int>(std::floor(position.z * inv_cell_size_ - radius * inv_cell_size_)));
+    const int max_iz = std::min(grid_dim_z_ - 1, static_cast<int>(std::floor(position.z * inv_cell_size_ + radius * inv_cell_size_)));
+    for (int iz = min_iz; iz <= max_iz; ++iz) for (int ix = min_ix; ix <= max_ix; ++ix) {
+        for (const entt::entity entity : grid_[flat_index(ix, iz)]) {
+            const auto entity_index = static_cast<std::size_t>(entt::to_entity(entity));
+            if (entity_index >= positions_by_index_.size() || !position_valid_[entity_index]) continue;
+            const Vec3 delta = positions_by_index_[entity_index] - position;
+            const double dist_sq = delta.x * delta.x + delta.z * delta.z;
+            if (dist_sq <= radius_sq) func(entity, dist_sq);
         }
     }
 }

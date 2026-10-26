@@ -1,9 +1,15 @@
+#include <algorithm>
+#include <memory>
+
 #include <gtest/gtest.h>
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/feeding_system.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/motor_system.h"
@@ -80,6 +86,72 @@ TEST(AdvancedPredation, DealsDamageAndAppliesCooldown) {
     EXPECT_EQ(combat.target, prey);
 }
 
+TEST(AdvancedPredation, BrainCarnivoreRequiresCurrentIntentAndDisengagesOnWithdrawal) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+    const entt::entity predator =
+        spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+    registry.emplace<BrainComponent>(predator);
+    const entt::entity prey =
+        spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 60.0);
+    refresh_spatial_state(registry, &world);
+
+    FeedingSystem system;
+    FrameCommandBuffer engage_commands;
+    SimulationContext engage_context(
+        registry,
+        0.1,
+        0.0,
+        0,
+        FramePhase::ResolveEcology,
+        &engage_commands,
+        &world);
+    auto& decision = engage_context.decisions().get_or_create(predator);
+    decision.attack = true;
+    decision.valid = true;
+    decision.fresh_this_tick = true;
+    decision.age_s = 0.0;
+    const double health_before = registry.get<HealthComponent>(prey).health;
+
+    system.tick(engage_context);
+    engage_commands.apply(registry);
+
+    EXPECT_LT(registry.get<HealthComponent>(prey).health, health_before);
+    EXPECT_EQ(registry.get<PursuitComponent>(predator).target_entity, prey);
+    ASSERT_TRUE(registry.all_of<ThreatComponent>(prey));
+    EXPECT_EQ(registry.get<ThreatComponent>(prey).attacker_entity, predator);
+
+    decision.attack = true;
+    decision.eat = true;
+    decision.fresh_this_tick = false;
+    decision.meta.fresh_this_tick = false;
+    decision.age_s = 1.0;
+    decision.meta.age_s = 1.0;
+    const double health_after_engage = registry.get<HealthComponent>(prey).health;
+    FrameCommandBuffer withdraw_commands;
+    SimulationContext withdraw_context(
+        registry,
+        0.1,
+        0.1,
+        1,
+        FramePhase::ResolveEcology,
+        &withdraw_commands,
+        &world);
+
+    system.tick(withdraw_context);
+    withdraw_commands.apply(registry);
+
+    EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(prey).health,
+                     health_after_engage);
+    EXPECT_EQ(registry.get<PursuitComponent>(predator).target_entity,
+              entt::entity{entt::null});
+    EXPECT_EQ(registry.get<CombatComponent>(predator).target,
+              entt::entity{entt::null});
+    EXPECT_FALSE(registry.all_of<ThreatComponent>(prey));
+}
+
 TEST(AdvancedPredation, KillTransfersEnergyAndDestroysPrey) {
     entt::registry registry;
     SimulationWorld world{registry};
@@ -105,6 +177,186 @@ TEST(AdvancedPredation, KillTransfersEnergyAndDestroysPrey) {
     EXPECT_GT(registry.get<MetabolismComponent>(predator).energy, predator_energy_before);
 }
 
+TEST(AdvancedPredation, ConversionScaleCannotCreditMoreThanPreyLoses) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+    const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+    const entt::entity prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 1.0);
+    registry.get<MetabolismComponent>(predator).energy = 0.0;
+    registry.get<FeedingIntent>(predator).rate = 1000.0;
+    const double stored_before = registry.get<MetabolismComponent>(predator).energy +
+                                 registry.get<MetabolismComponent>(prey).energy;
+
+    refresh_spatial_state(registry, &world);
+    FeedingSystem system{FeedingSystem::Tuning{
+        .enable_debug = false,
+        .predation_damage_scale = 5.0,
+        .predation_conversion_efficiency_scale = 5.0,
+    }};
+    FrameCommandBuffer commands;
+    SimulationContext context(
+        registry, 0.2, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    context.decisions().get_or_create(predator).attack = true;
+    system.tick(context);
+
+    const double stored_after_transfer =
+        registry.get<MetabolismComponent>(predator).energy +
+        registry.get<MetabolismComponent>(prey).energy;
+    EXPECT_LE(registry.get<MetabolismComponent>(predator).energy, stored_before);
+    EXPECT_LE(stored_after_transfer, stored_before);
+}
+
+TEST(AdvancedPredation, CorpseSignalsUseResidualEnergyAfterHarvest) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+    EcologicalMemoryConfig memory_config{};
+    memory_config.enabled = true;
+    memory_config.width_cells = 8;
+    memory_config.height_cells = 8;
+    memory_config.cell_size = 2.0;
+    world.set_ecological_memory(
+        std::make_unique<EcologicalMemoryField>(memory_config));
+
+    PatchEcologyConfig patch_config{};
+    patch_config.enabled = true;
+    patch_config.cell_size = 2.0;
+    auto patch_grid = std::make_unique<EcoPatchGrid>(patch_config);
+    patch_grid->resize_for_world(16.0, 16.0);
+    world.set_eco_patch_grid(std::move(patch_grid));
+
+    const entt::entity predator =
+        spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+    const entt::entity prey =
+        spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 1.0);
+    const double prey_energy_before =
+        registry.get<MetabolismComponent>(prey).energy;
+
+    refresh_spatial_state(registry, &world);
+
+    FeedingSystem system;
+    FrameCommandBuffer commands;
+    SimulationContext context(
+        registry, 0.2, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    context.decisions().get_or_create(predator).attack = true;
+    system.tick(context);
+
+    const double residual_energy =
+        registry.get<MetabolismComponent>(prey).energy;
+    ASSERT_LT(residual_energy, prey_energy_before);
+    EXPECT_DOUBLE_EQ(
+        world.ecological_memory()->sample(
+            EcologicalMemoryTrace::CorpseNutrients, Vec3{1.0, 0.0, 0.0}),
+        0.0);
+
+    commands.apply(registry);
+    world.eco_patch_grid()->apply_queued_impacts();
+
+    EXPECT_NEAR(
+        world.ecological_memory()->sample(
+            EcologicalMemoryTrace::CorpseNutrients, Vec3{1.0, 0.0, 0.0}),
+        residual_energy * 0.15,
+        1e-5);
+    const auto impacts = world.eco_patch_grid()->last_resolved_impacts();
+    const auto corpse = std::find_if(
+        impacts.begin(), impacts.end(), [](const PatchImpact& impact) {
+            return impact.kind == PatchImpactKind::CorpseNutrientPulse;
+        });
+    ASSERT_NE(corpse, impacts.end());
+    EXPECT_EQ(corpse->energy_milli,
+              static_cast<std::int32_t>(residual_energy * 1000.0));
+}
+
+TEST(AdvancedPredation, LethalPlantHazardQueuesBiologicalDeath) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    world.set_plant_species_registry(
+        std::make_unique<PlantSpeciesRegistry>());
+
+    const entt::entity herbivore = registry.create();
+    registry.emplace<TransformComponent>(
+        herbivore, TransformComponent{.position = Vec3{0.0, 0.0, 0.0}});
+    registry.emplace<MetabolismComponent>(
+        herbivore,
+        MetabolismComponent{.energy = 10.0, .max_energy = 100.0});
+    registry.emplace<FeedingIntent>(
+        herbivore,
+        FeedingIntent{.request_eat = true, .reach = 2.0, .rate = 20.0});
+    registry.emplace<DietComponent>(
+        herbivore, DietComponent{.type = DietType::Herbivore});
+    registry.emplace<HerbivoreTag>(herbivore);
+    registry.emplace<EcologicalTraitComponent>(
+        herbivore,
+        EcologicalTraitComponent{.detox_capacity = 0.0, .armor = 0.0});
+    registry.emplace<HealthComponent>(
+        herbivore,
+        HealthComponent{.health = 0.01, .max_health = 1.0});
+
+    const entt::entity toxic_plant = registry.create();
+    registry.emplace<TransformComponent>(
+        toxic_plant, TransformComponent{.position = Vec3{0.5, 0.0, 0.0}});
+    registry.emplace<PlantComponent>(
+        toxic_plant,
+        PlantComponent{.species_id = 6,
+                       .energy = 10.0,
+                       .max_energy = 10.0,
+                       .radius = 0.6,
+                       .alive = true});
+
+    refresh_spatial_state(registry, &world);
+
+    FeedingSystem system;
+    FrameCommandBuffer commands;
+    SimulationContext context(
+        registry, 1.0, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    system.tick(context);
+
+    ASSERT_TRUE(registry.valid(herbivore));
+    EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(herbivore).health, 0.0);
+
+    commands.apply(registry);
+
+    EXPECT_FALSE(registry.valid(herbivore));
+}
+
+TEST(AdvancedPredation, CalibratedPredationKillsHealthyPreyAcrossRepeatedHits) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+    const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+    const entt::entity prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 60.0);
+    registry.get<MetabolismComponent>(prey).energy = 45.0;
+
+    const double predator_energy_before = registry.get<MetabolismComponent>(predator).energy;
+
+    FeedingSystem system{FeedingSystem::Tuning{
+        .enable_debug = false,
+        .predation_damage_scale = 1.20,
+        .predation_conversion_efficiency_scale = 1.0,
+        .attack_cooldown_scale = 0.90,
+    }};
+
+    for (int tick = 0; tick < 24 && registry.valid(prey); ++tick) {
+        refresh_spatial_state(registry, &world);
+        FrameCommandBuffer commands;
+        SimulationContext context(
+            registry, 0.20, static_cast<double>(tick) * 0.20, static_cast<std::uint64_t>(tick),
+            FramePhase::ResolveEcology, &commands, &world);
+        context.decisions().get_or_create(predator).attack = true;
+        system.tick(context);
+        commands.apply(registry);
+    }
+
+    EXPECT_FALSE(registry.valid(prey));
+    EXPECT_GT(registry.get<MetabolismComponent>(predator).energy, predator_energy_before);
+    EXPECT_GT(registry.get<CombatComponent>(predator).damage_dealt, 0.0);
+}
+
 TEST(AdvancedPredation, CarnivoreDoesNotAttackCarnivore) {
     entt::registry registry;
     SimulationWorld world{registry};
@@ -124,6 +376,26 @@ TEST(AdvancedPredation, CarnivoreDoesNotAttackCarnivore) {
 
     const auto& other_health = registry.try_get<HealthComponent>(other_carnivore);
     EXPECT_EQ(other_health, nullptr);
+}
+
+TEST(AdvancedPredation, CarnivoreIgnoresImmatureLifecyclePrey) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+    const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+    const entt::entity prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 20.0);
+    registry.emplace<LifecycleComponent>(prey, LifecycleComponent{.reproduction_allowed = false});
+
+    refresh_spatial_state(registry, &world);
+
+    FeedingSystem system;
+    SimulationContext context(registry, 0.2, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+    context.decisions().get_or_create(predator).attack = true;
+    system.tick(context);
+
+    EXPECT_EQ(registry.get<CombatComponent>(predator).target, entt::entity{entt::null});
+    EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(prey).health, 20.0);
 }
 
 TEST(AdvancedPredation, ScaffoldedPursuitPropagatesAttackIntent) {
@@ -150,4 +422,73 @@ TEST(AdvancedPredation, ScaffoldedPursuitPropagatesAttackIntent) {
     EXPECT_TRUE(context.decisions().try_get(predator)->attack);
     EXPECT_LT(prey_health.health, 20.0);
     EXPECT_GT(combat.attack_timer, 0.0);
+}
+
+TEST(AdvancedPredation, FeedingQueriesUseCurrentPositionsWithPublishedCellMembership) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    const auto predator = spawn_predator(registry, Vec3{});
+    const auto reachable = spawn_prey(registry, Vec3{3.0, 0.0, 0.0}, 20.0);
+    const auto outside_cells = spawn_prey(registry, Vec3{30.0, 0.0, 0.0}, 20.0);
+    refresh_spatial_state(registry, &world);
+    registry.get<TransformComponent>(reachable).position = Vec3{1.0, 0.0, 0.0};
+    registry.get<TransformComponent>(outside_cells).position = Vec3{0.5, 0.0, 0.0};
+
+    FeedingSystem system;
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+    context.decisions().get_or_create(predator).attack = true;
+    system.tick(context);
+
+    EXPECT_EQ(registry.get<CombatComponent>(predator).target, reachable);
+    EXPECT_LT(registry.get<HealthComponent>(reachable).health, 20.0);
+    EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(outside_cells).health, 20.0);
+}
+
+TEST(AdvancedPredation, LaterPredatorSkipsPreyKilledEarlierInSameActorScan) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    const auto first = spawn_predator(registry, Vec3{});
+    const auto second = spawn_predator(registry, Vec3{});
+    const auto nearer = spawn_prey(registry, Vec3{0.5, 0.0, 0.0}, 1.0);
+    const auto farther = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 1.0);
+    refresh_spatial_state(registry, &world);
+
+    FeedingSystem system;
+    FrameCommandBuffer commands;
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    context.decisions().get_or_create(first).attack = true;
+    context.decisions().get_or_create(second).attack = true;
+    system.tick(context);
+
+    ASSERT_TRUE(registry.valid(nearer));
+    ASSERT_TRUE(registry.valid(farther));
+    EXPECT_LE(registry.get<HealthComponent>(nearer).health, 0.0);
+    EXPECT_LE(registry.get<HealthComponent>(farther).health, 0.0);
+    EXPECT_GT(registry.get<MetabolismComponent>(first).energy, 40.0);
+    EXPECT_GT(registry.get<MetabolismComponent>(second).energy, 40.0);
+    commands.apply(registry);
+    EXPECT_FALSE(registry.valid(nearer));
+    EXPECT_FALSE(registry.valid(farther));
+}
+
+TEST(AdvancedPredation, NewPreySearchRejectsEnergyDepletedAfterGridPublication) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    const auto predator = spawn_predator(registry, Vec3{});
+    const auto depleted = spawn_prey(registry, Vec3{0.5, 0.0, 0.0}, 20.0);
+    const auto available = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 20.0);
+    refresh_spatial_state(registry, &world);
+    registry.get<MetabolismComponent>(depleted).energy = 0.0;
+
+    FeedingSystem system;
+    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+    context.decisions().get_or_create(predator).attack = true;
+    system.tick(context);
+
+    EXPECT_EQ(registry.get<CombatComponent>(predator).target, available);
+    EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(depleted).health, 20.0);
+    EXPECT_LT(registry.get<HealthComponent>(available).health, 20.0);
 }

@@ -93,7 +93,7 @@ evolution::genetics::GenomeId SimulationFixture::create_test_genome(std::uint64_
 entt::entity SimulationFixture::spawn_herbivore(const Vec3& position,
                                                  evolution::genetics::GenomeId genome_id) {
     auto& registry = app_.registry();
-    const entt::entity entity = registry.create();
+    const entt::entity entity = app_.world().create_entity();
 
     registry.emplace<TransformComponent>(entity, TransformComponent{.position = position});
 
@@ -149,7 +149,7 @@ entt::entity SimulationFixture::spawn_plant(const Vec3& position,
                                             std::uint8_t species_id,
                                             double energy) {
     auto& registry = app_.registry();
-    const entt::entity entity = registry.create();
+    const entt::entity entity = app_.world().create_entity();
 
     registry.emplace<TransformComponent>(entity, TransformComponent{.position = position});
 
@@ -304,6 +304,7 @@ std::string hash_entity_state(entt::registry& registry) {
         const auto& lc = lifecycle_view.get<LifecycleComponent>(entity);
         lifecycles.emplace_back(entity,
                                 lc.age * 0.1 + lc.base_max_energy * 0.01 +
+                                lc.base_basal_rate * 0.1 +
                                 lc.energy_scale * 10.0 + lc.size_scale * 100.0 +
                                 static_cast<double>(lc.stage_index) * 1000.0 +
                                 static_cast<double>(lc.reproduction_allowed) * 10000.0);
@@ -321,7 +322,8 @@ std::string hash_entity_state(entt::registry& registry) {
         const auto& repro = repro_view.get<ReproductionComponent>(entity);
         repros.emplace_back(entity,
                                repro.cooldown * 10.0 + repro.timer * 5.0 +
-                               repro.mate_radius * 1.0 + repro.energy_threshold * 0.01);
+                               repro.mate_radius * 1.0 + repro.energy_threshold * 0.01 +
+                               static_cast<double>(repro.successful_birth_sequence) * 0.005);
     }
     std::sort(repros.begin(), repros.end());
     oss << "REPRODUCTION:";

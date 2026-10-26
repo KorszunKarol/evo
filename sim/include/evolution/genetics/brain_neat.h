@@ -11,6 +11,8 @@
 #include "evolution/genetics/genome_types.h"
 #include "genome_generated.h"
 
+namespace evolution::sim { class StateDigestBuilder; }
+
 namespace evolution::genetics {
 
 /**
@@ -25,6 +27,7 @@ namespace evolution::genetics {
  */
 class BrainNeat {
 public:
+    void append_state_digest(sim::StateDigestBuilder& digest) const;
     /**
      * @brief Compile a NEAT genome into an executable runtime graph.
      * @param neat FlatBuffers NEAT table describing nodes and connections.

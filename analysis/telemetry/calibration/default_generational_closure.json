@@ -1,0 +1,48 @@
+{
+  "experiment": "default_generational_closure_v3",
+  "preset": "default",
+  "parameters": [
+    {
+      "name": "feeding_rate_scale",
+      "environment": "EVOL_FEEDING_RATE_SCALE",
+      "lower": 0.9,
+      "upper": 1.3,
+      "kind": "float",
+      "scale": "linear"
+    },
+    {
+      "name": "basal_rate_scale",
+      "environment": "EVOL_BASAL_SCALE",
+      "lower": 0.6,
+      "upper": 0.9,
+      "kind": "float",
+      "scale": "linear"
+    },
+    {
+      "name": "plant_growth_scale",
+      "environment": "EVOL_PLANT_GROWTH_SCALE",
+      "lower": 0.14,
+      "upper": 0.24,
+      "kind": "float",
+      "scale": "linear"
+    }
+  ],
+  "training_seeds": [2025, 424242, 3735928559, 8675309, 104729, 999983],
+  "validation_seeds": [314159, 271828, 1618033, 1414213, 1732051],
+  "stages": {
+    "screen": {"steps": 3600, "seed_count": 2},
+    "optimize": {"steps": 7200, "seed_count": 4},
+    "validate": {"steps": 14400, "seed_count": 5}
+  },
+  "base_environment": {},
+  "stage_environment": {
+    "screen": {"EVOL_FREEZE_EVOLUTION": "1"},
+    "optimize": {"EVOL_FREEZE_EVOLUTION": "1"},
+    "validate": {"EVOL_FREEZE_EVOLUTION": "0"}
+  },
+  "validation_conditions": [
+    {"name": "founders_120", "environment": {"SIM_INITIAL_POPULATION": "120"}},
+    {"name": "default_300", "environment": {}},
+    {"name": "founders_450", "environment": {"SIM_INITIAL_POPULATION": "450"}}
+  ]
+}

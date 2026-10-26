@@ -69,6 +69,7 @@ struct CreatureRenderInstance {
     std::uint32_t species_id{0};
     sim::DietType diet{sim::DietType::Herbivore};
     CreatureVisualTraits visual_traits{};
+    float ground_clearance{0.0F}; ///< Physics origin to lower support point, in metres.
 };
 
 struct PlantRenderInstance {
@@ -79,6 +80,11 @@ struct PlantRenderInstance {
     std::uint8_t species_id{0};
     sim::WaterZone zone{sim::WaterZone::Terrestrial};
     PlantVisualTraits visual_traits{};
+    float height{0.25F};
+    float crown_radius{0.75F};
+    float foliage_fraction{1.0F};
+    float development{1.0F};
+    float stress{0.0F};
 };
 
 struct OverlayMetric {

@@ -21,6 +21,11 @@ public:
     explicit EvolutionPressureSystem(EcologicalSelectionConfig config = {});
 
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [config] = *this;
+        digest.add(config);
+        return StateDigestCoverage::Covered;
+    }
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
     [[nodiscard]] const EcologicalSelectionConfig& config() const noexcept { return config_; }
 

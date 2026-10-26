@@ -1,10 +1,14 @@
 #include "test_fixtures.h"
 
 #include <unordered_set>
+#include <vector>
 
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/phenotype_builder.h"
+#include "evolution/sim/brain_inference_system.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/reproduction_system.h"
+#include "genome_generated.h"
 
 using namespace evolution::sim::test;
 using namespace evolution::sim;
@@ -14,6 +18,142 @@ namespace {
 
 void mark_reproductively_mature(entt::registry& registry, entt::entity entity) {
     registry.get_or_emplace<LifecycleComponent>(entity).reproduction_allowed = true;
+}
+
+[[nodiscard]] std::unordered_set<std::uint32_t> genome_entity_ids(entt::registry& registry) {
+    std::unordered_set<std::uint32_t> ids;
+    for (const entt::entity entity : registry.view<GenomeHandleComponent>()) {
+        ids.insert(static_cast<std::uint32_t>(entt::to_integral(entity)));
+    }
+    return ids;
+}
+
+void append_new_genome_ids(entt::registry& registry,
+                           const std::unordered_set<std::uint32_t>& previous_entities,
+                           std::vector<GenomeId>& genome_ids) {
+    auto view = registry.view<GenomeHandleComponent>();
+    for (const entt::entity entity : view) {
+        const auto entity_id = static_cast<std::uint32_t>(entt::to_integral(entity));
+        if (!previous_entities.contains(entity_id)) {
+            genome_ids.push_back(view.get<GenomeHandleComponent>(entity).id);
+        }
+    }
+}
+
+[[nodiscard]] ReproConfig sequence_test_config() {
+    ReproConfig config{};
+    config.mutation_rate_scale = 100.0;
+    config.mutation_sigma_scale = 2.0;
+    return config;
+}
+
+[[nodiscard]] GenomeId create_reproduction_readiness_brain(GenomeStorage& storage) {
+    evolution::genome::GenomeT genome{};
+    genome.version = 1;
+    genome.rng_seed = 0xB4EAD1U;
+    genome.body = std::make_unique<evolution::genome::BodyT>();
+    genome.body->shape = evolution::genome::ShapeType::CapsuleY;
+    genome.body->size = std::make_unique<evolution::genome::Vec3FT>();
+    genome.body->size->x = 0.45f;
+    genome.body->size->y = 0.60f;
+    genome.body->mass_density = 500.0f;
+    genome.body->color = std::make_unique<evolution::genome::Vec3FT>();
+    genome.body->color->x = 0.35f;
+    genome.body->color->y = 0.65f;
+    genome.body->color->z = 0.25f;
+
+    auto mlp = std::make_unique<evolution::genome::MLPT>();
+    mlp->input_count = 150;
+    mlp->output_count = 16;
+    mlp->update_rate_hz = 60.0f;
+    mlp->weights.assign(static_cast<std::size_t>(mlp->input_count) * mlp->output_count, 0.0f);
+    mlp->biases.assign(mlp->output_count, 0.0f);
+    constexpr std::size_t kEatOutput = 3;
+    constexpr std::size_t kReproductionReadinessInput = 130;
+    mlp->biases[kEatOutput] = -1.0f;
+    mlp->weights[kEatOutput * static_cast<std::size_t>(mlp->input_count) +
+                 kReproductionReadinessInput] = 2.0f;
+    genome.brain_kind = evolution::genome::BrainKind::MLP;
+    genome.mlp = std::move(mlp);
+    return storage.insert(std::move(genome));
+}
+
+[[nodiscard]] std::vector<GenomeId> run_asexual_sequence(std::size_t entity_padding) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+    for (std::size_t i = 0; i < entity_padding; ++i) {
+        (void)registry.create();
+    }
+
+    const GenomeId parent_genome = fixture.create_test_genome(11111);
+    const entt::entity parent = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_genome);
+    registry.emplace_or_replace<EntityStableIdComponent>(
+        parent, EntityStableIdComponent{.id = 101});
+    mark_reproductively_mature(registry, parent);
+
+    ReproductionSystem system(fixture.storage(), sequence_test_config(), 12345);
+    system.set_asexual_fallback(true);
+
+    std::vector<GenomeId> offspring;
+    for (std::uint64_t birth = 0; birth < 2; ++birth) {
+        auto& reproduction = registry.get<ReproductionComponent>(parent);
+        reproduction.timer = 0.0;
+        registry.get<MetabolismComponent>(parent).energy = 10000.0;
+
+        const auto previous_entities = genome_entity_ids(registry);
+        SimulationContext context(registry, 0.016, static_cast<double>(birth));
+        system.tick(context);
+        append_new_genome_ids(registry, previous_entities, offspring);
+
+        EXPECT_EQ(offspring.size(), birth + 1);
+        EXPECT_EQ(registry.get<ReproductionComponent>(parent).successful_birth_sequence,
+                  birth + 1);
+    }
+    return offspring;
+}
+
+[[nodiscard]] std::vector<GenomeId> run_sexual_sequence(std::size_t entity_padding) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+    for (std::size_t i = 0; i < entity_padding; ++i) {
+        (void)registry.create();
+    }
+
+    const GenomeId parent_a_genome = fixture.create_test_genome(11111);
+    const GenomeId parent_b_genome = fixture.create_test_genome(22222);
+    const entt::entity parent_a =
+        fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_a_genome);
+    const entt::entity parent_b =
+        fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_b_genome);
+    registry.emplace_or_replace<EntityStableIdComponent>(
+        parent_a, EntityStableIdComponent{.id = 201});
+    registry.emplace_or_replace<EntityStableIdComponent>(
+        parent_b, EntityStableIdComponent{.id = 202});
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
+
+    ReproductionSystem system(fixture.storage(), sequence_test_config(), 12345);
+
+    std::vector<GenomeId> offspring;
+    for (std::uint64_t birth = 0; birth < 2; ++birth) {
+        for (const entt::entity parent : {parent_a, parent_b}) {
+            auto& reproduction = registry.get<ReproductionComponent>(parent);
+            reproduction.timer = 0.0;
+            registry.get<MetabolismComponent>(parent).energy = 10000.0;
+        }
+
+        const auto previous_entities = genome_entity_ids(registry);
+        SimulationContext context(registry, 0.016, static_cast<double>(birth));
+        system.tick(context);
+        append_new_genome_ids(registry, previous_entities, offspring);
+
+        EXPECT_EQ(offspring.size(), birth + 1);
+        EXPECT_EQ(registry.get<ReproductionComponent>(parent_a).successful_birth_sequence,
+                  birth + 1);
+        EXPECT_EQ(registry.get<ReproductionComponent>(parent_b).successful_birth_sequence,
+                  birth + 1);
+    }
+    return offspring;
 }
 
 }  // namespace
@@ -97,6 +237,26 @@ TEST(ReproductionDeterminism, SameSeedSameOffspring) {
         << "Same seed should produce same number of offspring";
 }
 
+TEST(ReproductionDeterminism, AsexualOffspringAdvanceDeterministicParentSequence) {
+    const std::vector<GenomeId> first_run = run_asexual_sequence(0);
+    const std::vector<GenomeId> second_run = run_asexual_sequence(3);
+
+    ASSERT_EQ(first_run.size(), 2U);
+    ASSERT_EQ(second_run.size(), 2U);
+    EXPECT_NE(first_run[0], first_run[1]);
+    EXPECT_EQ(first_run, second_run);
+}
+
+TEST(ReproductionDeterminism, SexualOffspringAdvanceDeterministicPairSequence) {
+    const std::vector<GenomeId> first_run = run_sexual_sequence(0);
+    const std::vector<GenomeId> second_run = run_sexual_sequence(3);
+
+    ASSERT_EQ(first_run.size(), 2U);
+    ASSERT_EQ(second_run.size(), 2U);
+    EXPECT_NE(first_run[0], first_run[1]);
+    EXPECT_EQ(first_run, second_run);
+}
+
 TEST(ReproductionDeterminism, EnergyCostDeducted) {
     SimulationFixture fixture;
     auto& registry = fixture.app().registry();
@@ -121,8 +281,8 @@ TEST(ReproductionDeterminism, EnergyCostDeducted) {
 
     auto& metab_a = registry.get<MetabolismComponent>(parent_a);
     auto& metab_b = registry.get<MetabolismComponent>(parent_b);
-    const double initial_energy_a = 100.0;
-    const double initial_energy_b = 100.0;
+    const double initial_energy_a = 1000.0;
+    const double initial_energy_b = 1000.0;
     metab_a.energy = initial_energy_a;
     metab_b.energy = initial_energy_b;
 
@@ -139,6 +299,20 @@ TEST(ReproductionDeterminism, EnergyCostDeducted) {
 
     // Offspring should be created
     EXPECT_GT(registry.storage<entt::entity>().in_use(), initial_entities);
+
+    bool found_child = false;
+    auto child_view = registry.view<GenomeHandleComponent, MetabolismComponent>();
+    for (auto entity : child_view) {
+        if (entity == parent_a || entity == parent_b) {
+            continue;
+        }
+        found_child = true;
+        const auto& child_metabolism = child_view.get<MetabolismComponent>(entity);
+        EXPECT_NEAR(child_metabolism.energy, child_metabolism.max_energy * 0.45, 1e-5)
+            << "Offspring starting energy should come from child-centric parent investment";
+        EXPECT_LE(child_metabolism.energy, child_metabolism.max_energy);
+    }
+    EXPECT_TRUE(found_child);
 }
 
 TEST(ReproductionDeterminism, CooldownRespected) {
@@ -165,8 +339,8 @@ TEST(ReproductionDeterminism, CooldownRespected) {
 
     auto& metab_a = registry.get<MetabolismComponent>(parent_a);
     auto& metab_b = registry.get<MetabolismComponent>(parent_b);
-    metab_a.energy = 100.0;
-    metab_b.energy = 100.0;
+    metab_a.energy = 1000.0;
+    metab_b.energy = 1000.0;
 
     ReproductionSystem repro_system(fixture.storage(), config, global_seed);
 
@@ -223,6 +397,8 @@ TEST(ReproductionDeterminism, InsufficientEnergyBlocks) {
 
     EXPECT_EQ(registry.storage<entt::entity>().in_use(), initial_count)
         << "Insufficient energy should block reproduction";
+    EXPECT_EQ(repro_a.successful_birth_sequence, 0U);
+    EXPECT_EQ(repro_b.successful_birth_sequence, 0U);
 }
 
 TEST(ReproductionDeterminism, OffspringHasGenomeHandle) {
@@ -249,8 +425,8 @@ TEST(ReproductionDeterminism, OffspringHasGenomeHandle) {
 
     auto& metab_a = registry.get<MetabolismComponent>(parent_a);
     auto& metab_b = registry.get<MetabolismComponent>(parent_b);
-    metab_a.energy = 100.0;
-    metab_b.energy = 100.0;
+    metab_a.energy = 1000.0;
+    metab_b.energy = 1000.0;
 
     ReproductionSystem repro_system(fixture.storage(), config, global_seed);
     SimulationContext context(registry, 0.016, 0.0);
@@ -267,6 +443,180 @@ TEST(ReproductionDeterminism, OffspringHasGenomeHandle) {
             EXPECT_NE(handle.id, parent_b_id);
         }
     }
+}
+
+TEST(ReproductionDeterminism, FreezeEvolutionClonesOneParentGenome) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const std::uint64_t global_seed = 12345;
+    ReproConfig config{};
+
+    const GenomeId parent_a_id = fixture.create_test_genome(11111);
+    const GenomeId parent_b_id = fixture.create_test_genome(22222);
+
+    const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_a_id);
+    const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_b_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
+
+    auto& repro_a = registry.get<ReproductionComponent>(parent_a);
+    auto& repro_b = registry.get<ReproductionComponent>(parent_b);
+    repro_a.timer = 0.0;
+    repro_b.timer = 0.0;
+    repro_a.energy_threshold = 50.0;
+    repro_b.energy_threshold = 50.0;
+
+    registry.get<MetabolismComponent>(parent_a).energy = 1000.0;
+    registry.get<MetabolismComponent>(parent_b).energy = 1000.0;
+    registry.get<FitnessComponent>(parent_a).last_fitness = 10.0;
+    registry.get<FitnessComponent>(parent_b).last_fitness = 1.0;
+
+    ReproductionSystem repro_system(fixture.storage(), config, global_seed);
+    repro_system.set_freeze_evolution(true);
+    SimulationContext context(registry, 0.016, 0.0);
+    repro_system.tick(context);
+
+    bool found_child = false;
+    auto view = registry.view<GenomeHandleComponent>();
+    for (auto entity : view) {
+        if (entity == parent_a || entity == parent_b) {
+            continue;
+        }
+        found_child = true;
+        const auto& handle = view.get<GenomeHandleComponent>(entity);
+        EXPECT_EQ(handle.id, parent_a_id);
+    }
+    EXPECT_TRUE(found_child);
+}
+
+TEST(ReproductionDeterminism, FreezeEvolutionPrefersEcologicallyCompetentParent) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const GenomeId high_generic_id = fixture.create_test_genome(11111);
+    const GenomeId brain_fed_id = fixture.create_test_genome(22222);
+
+    const entt::entity high_generic = fixture.spawn_herbivore(Vec3{0, 0, 0}, high_generic_id);
+    const entt::entity brain_fed = fixture.spawn_herbivore(Vec3{1, 0, 0}, brain_fed_id);
+    mark_reproductively_mature(registry, high_generic);
+    mark_reproductively_mature(registry, brain_fed);
+
+    for (entt::entity parent : {high_generic, brain_fed}) {
+        auto& repro = registry.get<ReproductionComponent>(parent);
+        repro.timer = 0.0;
+        repro.energy_threshold = 50.0;
+        registry.get<MetabolismComponent>(parent).energy = 1000.0;
+    }
+
+    registry.get<FitnessComponent>(high_generic).last_fitness = 100.0;
+    registry.get<FitnessComponent>(brain_fed).last_fitness = 1.0;
+
+    auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(brain_fed);
+    for (std::uint64_t tick = 1; tick <= 64; ++tick) {
+        experience.record_successful_feed(tick, ActionSource::Brain);
+    }
+    auto& ledger = registry.get_or_emplace<EcologicalFitnessLedgerComponent>(brain_fed);
+    ledger.net_resource_energy[0] = 80.0;
+    ledger.movement_cost = 4.0;
+    ledger.ecological_score = 1.5;
+
+    ReproductionSystem repro_system(fixture.storage(), ReproConfig{}, 12345);
+    repro_system.set_freeze_evolution(true);
+
+    SimulationContext context(registry, 0.016, 0.0);
+    repro_system.tick(context);
+
+    bool found_child = false;
+    auto view = registry.view<GenomeHandleComponent>();
+    for (auto entity : view) {
+        if (entity == high_generic || entity == brain_fed) {
+            continue;
+        }
+        found_child = true;
+        EXPECT_EQ(view.get<GenomeHandleComponent>(entity).id, brain_fed_id);
+    }
+    EXPECT_TRUE(found_child);
+}
+
+TEST(ReproductionDeterminism, RealizedChildIsFundedAtomicallyFromUsableParentalEnergy) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const GenomeId genome_a = fixture.create_test_genome(11111);
+    const GenomeId genome_b = fixture.create_test_genome(22222);
+    entt::entity smaller = fixture.spawn_herbivore(Vec3{0, 0, 0}, genome_a);
+    entt::entity larger = fixture.spawn_herbivore(Vec3{1, 0, 0}, genome_b);
+    if (registry.get<MetabolismComponent>(smaller).max_energy >
+        registry.get<MetabolismComponent>(larger).max_energy) {
+        std::swap(smaller, larger);
+    }
+    mark_reproductively_mature(registry, smaller);
+    mark_reproductively_mature(registry, larger);
+
+    auto tuning = std::make_unique<EvolutionTuning>();
+    tuning->sexual_offspring_start_energy_fraction = 0.40;
+    fixture.app().world().set_evolution_tuning(std::move(tuning));
+
+    const double smaller_max = registry.get<MetabolismComponent>(smaller).max_energy;
+    const double larger_max = registry.get<MetabolismComponent>(larger).max_energy;
+    ASSERT_LT(smaller_max, larger_max);
+
+    for (const entt::entity parent : {smaller, larger}) {
+        auto& reproduction = registry.get<ReproductionComponent>(parent);
+        reproduction.timer = 0.0;
+        reproduction.mate_radius = 10.0;
+        const double max_energy = registry.get<MetabolismComponent>(parent).max_energy;
+        registry.get<MetabolismComponent>(parent).energy = 0.31 * max_energy;
+    }
+    registry.get<FitnessComponent>(smaller).last_fitness = 1.0;
+    registry.get<FitnessComponent>(larger).last_fitness = 100.0;
+
+    const double opening_parent_storage = 0.31 * (smaller_max + larger_max);
+    const double realized_target = 0.40 * larger_max;
+
+    ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+    system.set_freeze_evolution(true);
+    SimulationContext context(registry,
+                              0.016,
+                              0.0,
+                              0,
+                              FramePhase::ResolveEcology,
+                              nullptr,
+                              &fixture.app().world());
+    system.tick(context);
+
+    entt::entity child = entt::null;
+    for (const entt::entity entity : registry.view<GenomeHandleComponent>()) {
+        if (entity != smaller && entity != larger) {
+            ASSERT_TRUE(child == entt::null);
+            child = entity;
+        }
+    }
+    ASSERT_FALSE(child == entt::null);
+    EXPECT_EQ(registry.get<GenomeHandleComponent>(child).id,
+              registry.get<GenomeHandleComponent>(larger).id);
+    const double actual_parent_debit =
+        opening_parent_storage -
+        registry.get<MetabolismComponent>(smaller).energy -
+        registry.get<MetabolismComponent>(larger).energy;
+    EXPECT_GT(actual_parent_debit, 0.0);
+    EXPECT_LT(actual_parent_debit, realized_target);
+    EXPECT_LE(0.31 * smaller_max - registry.get<MetabolismComponent>(smaller).energy,
+              0.5 * realized_target + 1e-8);
+    EXPECT_LE(0.31 * larger_max - registry.get<MetabolismComponent>(larger).energy,
+              0.5 * realized_target + 1e-8);
+    EXPECT_NEAR(registry.get<MetabolismComponent>(child).energy,
+                actual_parent_debit,
+                1e-8);
+
+    double closing_storage = registry.get<MetabolismComponent>(child).energy;
+    for (const entt::entity parent : {smaller, larger}) {
+        closing_storage += registry.get<MetabolismComponent>(parent).energy;
+        EXPECT_GT(registry.get<ReproductionComponent>(parent).timer, 0.0);
+        EXPECT_EQ(registry.get<ReproductionComponent>(parent).successful_birth_sequence, 1U);
+    }
+    EXPECT_NEAR(closing_storage, opening_parent_storage, 1e-8);
 }
 
 TEST(ReproductionDeterminism, OffspringCountIncremented) {
@@ -298,8 +648,8 @@ TEST(ReproductionDeterminism, OffspringCountIncremented) {
 
     auto& metab_a = registry.get<MetabolismComponent>(parent_a);
     auto& metab_b = registry.get<MetabolismComponent>(parent_b);
-    metab_a.energy = 100.0;
-    metab_b.energy = 100.0;
+    metab_a.energy = 1000.0;
+    metab_b.energy = 1000.0;
 
     ReproductionSystem repro_system(fixture.storage(), config, global_seed);
     SimulationContext context(registry, 0.016, 0.0);
@@ -308,4 +658,259 @@ TEST(ReproductionDeterminism, OffspringCountIncremented) {
 
     EXPECT_GT(fitness_a.offspring_count, initial_offspring_a);
     EXPECT_GT(fitness_b.offspring_count, initial_offspring_b);
+}
+
+TEST(ReproductionDeterminism, BrainAttributedFeedGateBlocksReflexOnlyParents) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const GenomeId parent_id = fixture.create_test_genome(11111);
+    const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_id);
+    const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
+
+    for (entt::entity parent : {parent_a, parent_b}) {
+        auto& repro = registry.get<ReproductionComponent>(parent);
+        repro.timer = 0.0;
+        repro.energy_threshold = 50.0;
+        registry.get<MetabolismComponent>(parent).energy = 1000.0;
+        auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(parent);
+        experience.record_successful_feed(1, ActionSource::ForagingReflex);
+        experience.record_successful_feed(2, ActionSource::ForagingReflex);
+    }
+
+    ReproductionSystem repro_system(fixture.storage(), ReproConfig{}, 12345);
+    repro_system.set_min_successful_feeds(2);
+    repro_system.set_require_brain_attributed_feeds(true);
+
+    const std::size_t initial_count = registry.storage<entt::entity>().in_use();
+    SimulationContext context(registry, 0.016, 0.0);
+    repro_system.tick(context);
+
+    EXPECT_EQ(registry.storage<entt::entity>().in_use(), initial_count);
+}
+
+TEST(ReproductionDeterminism, BrainAttributedRecentFeedGateAllowsBrainFedParents) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const GenomeId parent_id = fixture.create_test_genome(22222);
+    const entt::entity parent_a = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_id);
+    const entt::entity parent_b = fixture.spawn_herbivore(Vec3{1, 0, 0}, parent_id);
+    mark_reproductively_mature(registry, parent_a);
+    mark_reproductively_mature(registry, parent_b);
+
+    for (entt::entity parent : {parent_a, parent_b}) {
+        auto& repro = registry.get<ReproductionComponent>(parent);
+        repro.timer = 0.0;
+        repro.energy_threshold = 50.0;
+        registry.get<MetabolismComponent>(parent).energy = 1000.0;
+        auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(parent);
+        experience.record_successful_feed(1, ActionSource::ForagingReflex);
+        experience.record_successful_feed(8, ActionSource::Brain);
+    }
+
+    ReproductionSystem repro_system(fixture.storage(), ReproConfig{}, 12345);
+    repro_system.set_min_successful_feeds(1);
+    repro_system.set_recent_successful_feed_gate(1, 4);
+    repro_system.set_require_brain_attributed_feeds(true);
+
+    const std::size_t initial_count = registry.storage<entt::entity>().in_use();
+    SimulationContext context(registry, 0.016, 0.0, 10, FramePhase::ResolveEcology, nullptr);
+    repro_system.tick(context);
+
+    EXPECT_GT(registry.storage<entt::entity>().in_use(), initial_count);
+}
+
+TEST(ReproductionDeterminism, PublishesActualReadinessWhenLegacyThresholdDisagrees) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const GenomeId parent_id = fixture.create_test_genome(33333);
+    const entt::entity parent = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_id);
+    mark_reproductively_mature(registry, parent);
+    auto& reproduction = registry.get<ReproductionComponent>(parent);
+    reproduction.timer = 0.0;
+    reproduction.energy_threshold = 1.0e12;
+    registry.get<MetabolismComponent>(parent).energy = 1000.0;
+
+    ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+    system.set_asexual_fallback(false);
+    SimulationContext context(
+        registry, 0.016, 0.0, 17, FramePhase::ResolveEcology, nullptr);
+    system.tick(context);
+
+    const auto& readiness = registry.get<ReproductionReadinessComponent>(parent);
+    EXPECT_EQ(readiness.evaluation_tick, 17U);
+    EXPECT_TRUE(readiness.lifecycle_allowed);
+    EXPECT_TRUE(readiness.density_allowed);
+    EXPECT_TRUE(readiness.timer_ready);
+    EXPECT_TRUE(readiness.energy_ready);
+    EXPECT_TRUE(readiness.feeding_ready);
+    EXPECT_TRUE(readiness.ready);
+    EXPECT_GT(readiness.required_energy, 0.0);
+    EXPECT_DOUBLE_EQ(readiness.available_energy, 1000.0);
+    EXPECT_GT(readiness.available_energy, readiness.required_energy);
+}
+
+TEST(ReproductionDeterminism, SurvivalReserveTracksExpenditureHorizonNotCapacityFraction) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const GenomeId genome_id = fixture.create_test_genome(515151);
+    const entt::entity low_capacity =
+        fixture.spawn_herbivore(Vec3{0, 0, 0}, genome_id);
+    const entt::entity high_capacity =
+        fixture.spawn_herbivore(Vec3{100, 0, 0}, genome_id);
+    mark_reproductively_mature(registry, low_capacity);
+    mark_reproductively_mature(registry, high_capacity);
+
+    auto& low_metabolism = registry.get<MetabolismComponent>(low_capacity);
+    auto& high_metabolism = registry.get<MetabolismComponent>(high_capacity);
+    low_metabolism.max_energy = 200.0;
+    high_metabolism.max_energy = 2000.0;
+    low_metabolism.energy = 1000.0;
+    high_metabolism.energy = 1000.0;
+    low_metabolism.basal_rate = 0.10;
+    high_metabolism.basal_rate = 0.20;
+    registry.get<ReproductionComponent>(low_capacity).timer = 0.0;
+    registry.get<ReproductionComponent>(high_capacity).timer = 0.0;
+
+    ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+    system.set_asexual_fallback(false);
+    system.set_recent_successful_feed_gate(0, 1200);
+    SimulationContext context(registry,
+                              1.0 / 60.0,
+                              0.0,
+                              17,
+                              FramePhase::ResolveEcology,
+                              nullptr,
+                              &fixture.app().world());
+    system.tick(context);
+
+    const auto& low =
+        registry.get<ReproductionReadinessComponent>(low_capacity);
+    const auto& high =
+        registry.get<ReproductionReadinessComponent>(high_capacity);
+    ASSERT_TRUE(low.ready);
+    ASSERT_TRUE(high.ready);
+    EXPECT_NEAR(high.required_energy - low.required_energy, 2.0, 1e-9);
+    EXPECT_LT(std::abs(high.required_energy - low.required_energy),
+              0.01 * (high_metabolism.max_energy - low_metabolism.max_energy));
+}
+
+TEST(ReproductionDeterminism, NoMateLeavesMetabolicEnergyUsable) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+
+    const GenomeId parent_id = fixture.create_test_genome(44444);
+    const entt::entity parent =
+        fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_id);
+    mark_reproductively_mature(registry, parent);
+    auto& reproduction = registry.get<ReproductionComponent>(parent);
+    reproduction.timer = 0.0;
+    reproduction.mate_radius = 3.0;
+    auto& metabolism = registry.get<MetabolismComponent>(parent);
+    metabolism.energy = 1000.0;
+
+    ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+    const std::size_t initial_count = registry.storage<entt::entity>().in_use();
+    SimulationContext context(
+        registry, 0.016, 0.0, 17, FramePhase::ResolveEcology, nullptr);
+    system.tick(context);
+
+    EXPECT_DOUBLE_EQ(metabolism.energy, 1000.0);
+    EXPECT_EQ(registry.storage<entt::entity>().in_use(), initial_count);
+    EXPECT_EQ(reproduction.successful_birth_sequence, 0U);
+    EXPECT_DOUBLE_EQ(reproduction.timer, 0.0);
+    EXPECT_TRUE(registry.get<ReproductionReadinessComponent>(parent).ready);
+}
+
+TEST(ReproductionDeterminism, BrainReadsPublishedReadinessInsteadOfLegacyThreshold) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+
+    const GenomeId genome_id = create_reproduction_readiness_brain(fixture.storage());
+    const entt::entity creature = fixture.spawn_herbivore(Vec3{0, 0, 0}, genome_id);
+    auto& reproduction = registry.get<ReproductionComponent>(creature);
+    reproduction.energy_threshold = 1.0e12;
+    registry.get<MetabolismComponent>(creature).energy = 1.0;
+    registry.emplace_or_replace<ReproductionReadinessComponent>(
+        creature,
+        ReproductionReadinessComponent{
+            .evaluation_tick = 16,
+            .required_energy = 80.0,
+            .available_energy = 80.0,
+            .lifecycle_allowed = true,
+            .density_allowed = true,
+            .timer_ready = true,
+            .energy_ready = true,
+            .feeding_ready = true,
+            .ready = true,
+        });
+
+    RuntimeAiState ai_state;
+    SimulationContext context(
+        registry, 1.0 / 60.0, 17.0 / 60.0, 17, FramePhase::Decide,
+        nullptr, &world, &ai_state);
+    context.prepare_caches();
+    context.begin_ai_tick();
+    BrainInferenceSystem brain(
+        fixture.storage(),
+        BrainInferenceSystem::ForagingScaffoldMode::Off,
+        BrainInferenceSystem::Timing{
+            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
+    brain.tick(context);
+
+    const auto* decision = ai_state.decisions.try_get(creature);
+    ASSERT_NE(decision, nullptr);
+    EXPECT_TRUE(decision->valid);
+    EXPECT_TRUE(decision->eat);
+    EXPECT_EQ(decision->eat_source, ActionSource::Brain);
+}
+
+TEST(ReproductionDeterminism, EnergyBlockedRetriesProduceTheSameChildAsAFirstFundedAttempt) {
+    // Blocked attempts cache the child's energy need instead of rebuilding the
+    // child each tick; once funded, the pair must still produce the same child.
+    const auto run = [](int blocked_ticks) {
+        SimulationFixture fixture;
+        auto& registry = fixture.app().registry();
+        const entt::entity parent_a =
+            fixture.spawn_herbivore(Vec3{0, 0, 0}, fixture.create_test_genome(11111));
+        const entt::entity parent_b =
+            fixture.spawn_herbivore(Vec3{1, 0, 0}, fixture.create_test_genome(22222));
+        registry.emplace_or_replace<EntityStableIdComponent>(parent_a, EntityStableIdComponent{.id = 301});
+        registry.emplace_or_replace<EntityStableIdComponent>(parent_b, EntityStableIdComponent{.id = 302});
+        mark_reproductively_mature(registry, parent_a);
+        mark_reproductively_mature(registry, parent_b);
+        ReproductionSystem system(fixture.storage(), sequence_test_config(), 12345);
+
+        std::vector<GenomeId> offspring;
+        for (int tick = 0; tick <= blocked_ticks; ++tick) {
+            for (const entt::entity parent : {parent_a, parent_b}) {
+                registry.get<ReproductionComponent>(parent).timer = 0.0;
+                // Half the published requirement still attracts the mate but
+                // cannot fund the child, so the pair retries while blocked.
+                const auto* readiness = registry.try_get<ReproductionReadinessComponent>(parent);
+                registry.get<MetabolismComponent>(parent).energy =
+                    tick == blocked_ticks ? 10000.0
+                    : readiness != nullptr ? 0.5 * readiness->required_energy
+                                           : 1.0;
+            }
+            const auto previous_entities = genome_entity_ids(registry);
+            SimulationContext context(registry, 0.016, static_cast<double>(tick));
+            system.tick(context);
+            append_new_genome_ids(registry, previous_entities, offspring);
+            EXPECT_EQ(offspring.size(), tick < blocked_ticks ? 0U : 1U);
+        }
+        return offspring;
+    };
+
+    const auto funded_first = run(0);
+    const auto funded_after_retries = run(4);
+    ASSERT_EQ(funded_first.size(), 1U);
+    ASSERT_EQ(funded_after_retries.size(), 1U);
+    EXPECT_EQ(funded_first.front(), funded_after_retries.front());
 }

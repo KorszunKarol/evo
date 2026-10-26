@@ -3,9 +3,11 @@
 #include "evolution/sim_api/snapshot_hash.h"
 #include "evolution/sim_api/snapshot_ring_buffer.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -66,6 +68,31 @@ namespace {
 
 }  // namespace
 
+TEST(SimApi, InitialEntitiesHaveStableIdsBeforeFirstTick) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    EvolutionSim sim(config);
+    const WorldSnapshot snapshot = sim.build_world_snapshot(SnapshotConfig{
+        .include_terrain = false,
+        .include_water = false,
+        .include_biomes = false,
+    });
+
+    ASSERT_FALSE(snapshot.plants.empty());
+    ASSERT_FALSE(snapshot.creatures.empty());
+    std::unordered_set<sim::EntityStableId> ids;
+    for (const auto& plant : snapshot.plants) {
+        EXPECT_NE(plant.id, 0U);
+        EXPECT_TRUE(ids.insert(plant.id).second);
+    }
+    for (const auto& creature : snapshot.creatures) {
+        EXPECT_NE(creature.id, 0U);
+        EXPECT_TRUE(ids.insert(creature.id).second);
+    }
+}
+
 TEST(SimApi, BuildsProductSnapshotWithStableIds) {
     SimConfig config{};
     config.scenario_name = "profile";
@@ -103,13 +130,18 @@ TEST(SimApi, QueuesCommandsAtTickBoundary) {
 
     EvolutionSim sim(config);
     const WorldSnapshot before = sim.build_world_snapshot(SnapshotConfig{
-        .max_plants = 16,
-        .max_creatures = 16,
         .include_terrain = false,
         .include_water = false,
         .include_biomes = false,
     });
     ASSERT_FALSE(before.plants.empty());
+    sim::EntityStableId initial_max_id = 0;
+    for (const auto& plant : before.plants) {
+        initial_max_id = std::max(initial_max_id, plant.id);
+    }
+    for (const auto& creature : before.creatures) {
+        initial_max_id = std::max(initial_max_id, creature.id);
+    }
 
     SimCommand add{};
     add.type = SimCommandType::AddEnergy;
@@ -132,6 +164,11 @@ TEST(SimApi, QueuesCommandsAtTickBoundary) {
         .include_biomes = false,
     });
     EXPECT_GT(after.plants.size(), before.plants.size());
+    const auto spawned = std::find_if(after.plants.begin(), after.plants.end(), [](const auto& plant) {
+        return plant.position.x == 4.0 && plant.position.z == 4.0;
+    });
+    ASSERT_NE(spawned, after.plants.end());
+    EXPECT_GT(spawned->id, initial_max_id);
 }
 
 TEST(SimApi, ResolvesSharedRegistryScenarioNames) {
@@ -267,6 +304,47 @@ TEST(ProductRuntime, QueuesCommandsThroughRuntimeBoundary) {
     ASSERT_TRUE(after);
     EXPECT_GT(after.current->world.plants.size(), plant_count_before);
     EXPECT_EQ(runtime.stats().submitted_commands, 1U);
+}
+
+TEST(ProductRuntime, RetainsCommandsUntilTheirTargetTick) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    ProductTimePolicy policy{};
+    policy.mode = RuntimeMode::ProductPaused;
+    policy.snapshot_every_n_ticks = 1;
+
+    ProductRuntime runtime;
+    ASSERT_TRUE(runtime.start(config, policy).ok());
+
+    RenderFrameView frame;
+    ASSERT_TRUE(wait_for_frame(runtime, frame));
+    const std::uint64_t initial_tick = frame.current->header.tick;
+    const std::size_t initial_plant_count = frame.current->world.plants.size();
+    const std::uint64_t target_tick = initial_tick + 4;
+
+    ProductCommand command{};
+    command.kind = ProductCommandKind::SpawnPlant;
+    command.target_tick = target_tick;
+    command.sim_command.type = SimCommandType::SpawnPlant;
+    command.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
+    command.sim_command.species_id = 1U;
+    command.sim_command.amount = 5.0;
+    EXPECT_NE(runtime.submit_command(command), 0U);
+
+    for (std::uint64_t tick = initial_tick + 1; tick < target_tick; ++tick) {
+        runtime.step_one_tick();
+        ASSERT_TRUE(wait_for_frame(runtime, frame, tick));
+        EXPECT_EQ(runtime.stats().submitted_commands, 0U) << "tick " << tick;
+    }
+
+    runtime.step_one_tick();
+    ASSERT_TRUE(wait_for_frame(runtime, frame, target_tick));
+    EXPECT_EQ(runtime.stats().submitted_commands, 1U);
+    EXPECT_GT(frame.current->world.plants.size(), initial_plant_count);
+
+    runtime.stop();
 }
 
 TEST(SnapshotRingBuffer, HeldSnapshotsRemainImmutableAfterLaterPublishes) {

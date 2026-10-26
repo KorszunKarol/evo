@@ -19,20 +19,40 @@ constexpr std::size_t kCoreProprioFeatureCount = 8;
 constexpr std::size_t kContactFeatureCount = 4;
 constexpr std::size_t kThreatFeatureCount = 1;
 constexpr std::size_t kPursuitFeatureCount = 2;
-constexpr std::size_t kAggregateFeatureCount = 16;
+constexpr std::size_t kAggregateFeatureCount = 24;
 constexpr std::size_t kMemoryFeatureCount = 18;
 constexpr std::size_t kPatchMemoryFeatureCount = 8;
-constexpr std::size_t kEcoInformationalFeatureCount = 8;
+constexpr std::size_t kPatchEcologyFeatureCount = 10;
+constexpr std::size_t kEcoInformationalFeatureCount = 10;
 constexpr std::size_t kWaterEcologyFeatureCount = 15;
-constexpr std::size_t kFixedSensorFeatureCount = kCoreProprioFeatureCount +
-                                                 kContactFeatureCount +
-                                                 kThreatFeatureCount +
-                                                 kPursuitFeatureCount +
-                                                 kAggregateFeatureCount +
-                                                 kMemoryFeatureCount +
-                                                 kPatchMemoryFeatureCount +
-                                                 kEcoInformationalFeatureCount +
-                                                 kWaterEcologyFeatureCount;
+constexpr std::size_t kPatchFoodGradientFeatureCount = 2;
+constexpr std::size_t kBaseFixedSensorFeatureCount = kCoreProprioFeatureCount +
+                                                     kContactFeatureCount +
+                                                     kThreatFeatureCount +
+                                                     kPursuitFeatureCount +
+                                                     kAggregateFeatureCount +
+                                                     kMemoryFeatureCount +
+                                                     kPatchMemoryFeatureCount +
+                                                     kPatchEcologyFeatureCount +
+                                                     kEcoInformationalFeatureCount +
+                                                     kWaterEcologyFeatureCount +
+                                                     kPatchFoodGradientFeatureCount;
+constexpr std::size_t kLegacyNavigationFeatureCount = 4;
+constexpr std::size_t kNavigationCueFeatureCount = 2;
+constexpr std::size_t kLegacyFixedSensorFeatureCount =
+    kBaseFixedSensorFeatureCount + kLegacyNavigationFeatureCount;
+constexpr std::size_t kCurrentFixedSensorFeatureCount =
+    kLegacyFixedSensorFeatureCount + kNavigationCueFeatureCount;
+constexpr std::size_t kCurrentFounderInputCount = 156U;
+
+[[nodiscard]] constexpr std::size_t FixedSensorFeatureCount(
+    std::uint32_t brain_input_count) noexcept {
+    if (brain_input_count >= kCurrentFounderInputCount) {
+        return kCurrentFixedSensorFeatureCount;
+    }
+    return brain_input_count >= 154U ? kLegacyFixedSensorFeatureCount
+                                     : kBaseFixedSensorFeatureCount;
+}
 
 [[nodiscard]] DerivedTraits TraitsFromCache(const evolution::genome::TraitsCache* cache) noexcept {
     if (cache == nullptr) {
@@ -119,18 +139,20 @@ void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome
             break;
         }
     }
-    brain.accumulator = 0.0;
+    brain.accumulator = brain.update_interval;
     brain.storage_index = 0;
 }
 
 void ConfigureMetabolism(sim::MetabolismComponent& metabolism, const DerivedTraits& traits) {
     metabolism.max_energy = std::max(50.0, traits.mass * 140.0);
     metabolism.energy = metabolism.max_energy;
-    metabolism.basal_rate = std::max(0.05, traits.basal_rate + traits.brain_cost);
+    metabolism.basal_rate = std::max(0.05, traits.basal_rate);
 }
 
 void ConfigureFeedingIntent(sim::FeedingIntent& feeding, const DerivedTraits& traits) {
-    feeding.request_eat = true;
+    // This is current actuation state, not persistent appetite. MotorSystem refreshes it
+    // from the brain decision each tick; a true default grants carnivores hidden intent.
+    feeding.request_eat = false;
     feeding.reach = std::clamp(1.2 + traits.mass * 0.15 + traits.trait_latent[0] * 0.2, 1.0, 3.0);
     feeding.rate = std::clamp(4.0 + traits.mass * 0.6 + traits.trait_latent[1], 2.0, 14.0);
 }
@@ -172,6 +194,13 @@ void ConfigureEcologicalTraits(sim::EcologicalTraitComponent& ecology, const Der
                                          std::max({ecology.detox_capacity, ecology.water_mobility, ecology.armor}) * 0.08,
                                      0.45,
                                      1.55);
+    const double defended_resource_drive =
+        0.34 * (ecology.bite_force - 1.0) +
+        0.34 * (ecology.detox_capacity - 0.8) +
+        0.22 * (ecology.armor - 0.45) -
+        0.28 * (ecology.gut_efficiency - 1.0) -
+        0.18 * (ecology.niche_width - 1.0);
+    ecology.resource_specialization = std::clamp(defended_resource_drive, -1.0, 1.0);
     ecology.danger_memory_sensitivity =
         std::clamp(1.0 + color_r * 0.42 + brain_complexity * 0.22 - density * 0.18 +
                        (ecology.detox_capacity - 0.8) * 0.10 - mass_norm * 0.08,
@@ -205,6 +234,41 @@ void ConfigureEcologicalTraits(sim::EcologicalTraitComponent& ecology, const Der
                    1.85);
 }
 
+void ConfigurePatchStrategyTraits(sim::PatchStrategyTraitsComponent& patch,
+                                  const sim::EcologicalTraitComponent& ecology,
+                                  const DerivedTraits& traits) {
+    const double primary = traits.trait_latent[0];
+    const double elongation = traits.trait_latent[1];
+    const double density = traits.trait_latent[2];
+    const double color_g = traits.trait_latent[4];
+    const double color_b = traits.trait_latent[5];
+    const double brain_complexity = traits.trait_latent[6];
+    const double module_complexity = traits.trait_latent[7];
+
+    patch.patch_memory_sensitivity = std::clamp(ecology.memory_gradient_following, 0.20, 2.25);
+    patch.grazing_avoidance_bias = std::clamp(ecology.grazing_memory_avoidance, 0.20, 2.25);
+    patch.corpse_bloom_attraction = std::clamp(ecology.corpse_nutrient_attraction, 0.15, 2.25);
+    patch.danger_avoidance_bias = std::clamp(ecology.danger_memory_sensitivity, 0.20, 2.25);
+    patch.traffic_following_bias = std::clamp(ecology.traffic_following_bias, 0.15, 2.25);
+    patch.recovery_gradient_sensitivity =
+        std::clamp(1.0 + brain_complexity * 0.28 + color_g * 0.20 + module_complexity * 0.12,
+                   0.20,
+                   2.25);
+    patch.resource_selectivity =
+        std::clamp(1.0 + (1.0 - ecology.niche_width) * 0.45 + primary * 0.16 - color_g * 0.08,
+                   0.25,
+                   2.0);
+    patch.juvenile_resource_need =
+        std::clamp(1.0 + std::max(0.0, density) * 0.18 - ecology.movement_efficiency * 0.08 +
+                       elongation * 0.10,
+                   0.50,
+                   1.75);
+    patch.offspring_investment_bias =
+        std::clamp(1.0 + color_b * 0.18 + module_complexity * 0.14 - std::max(0.0, -primary) * 0.12,
+                   0.50,
+                   1.75);
+}
+
 void ConfigureLocomotionTraits(sim::LocomotionTraitsComponent& locomotion,
                                const sim::EcologicalTraitComponent& ecology,
                                const DerivedTraits& traits) {
@@ -213,7 +277,10 @@ void ConfigureLocomotionTraits(sim::LocomotionTraitsComponent& locomotion,
     const double efficiency = std::clamp(ecology.movement_efficiency, 0.45, 1.55);
     const double aquatic = std::clamp(ecology.water_mobility, 0.0, 1.55);
 
-    locomotion.max_speed = std::clamp(8.5 + efficiency * 2.8 - mass_norm * 2.5, 4.0, 14.0);
+    locomotion.max_speed = std::clamp(
+        8.5 + efficiency * 2.8 - mass_norm * 2.5,
+        4.0,
+        sim::kMaximumPlanarSpeed);
     locomotion.acceleration = std::clamp(24.0 + efficiency * 8.0 - mass_norm * 9.0, 10.0, 42.0);
     locomotion.turn_rate = std::clamp(2.4 + efficiency * 0.9 - mass_norm * 0.75, 1.2, 4.8);
     locomotion.braking = std::clamp(28.0 + efficiency * 10.0 - mass_norm * 8.0, 12.0, 52.0);
@@ -321,16 +388,35 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
     auto& feeding = registry.emplace_or_replace<sim::FeedingIntent>(entity);
     ConfigureFeedingIntent(feeding, result.traits);
+    if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
+        feeding.rate *= std::clamp(tuning->feeding_rate_scale, 0.10, 8.0);
+    }
     registry.emplace_or_replace<sim::HydrationComponent>(entity);
     registry.emplace_or_replace<sim::DrinkIntent>(entity);
     auto& ecology = registry.emplace_or_replace<sim::EcologicalTraitComponent>(entity);
     ConfigureEcologicalTraits(ecology, result.traits);
+    if (world != nullptr &&
+        world->energy_economy().mode() == sim::EnergyEconomyMode::V2Active) {
+        auto& digestion =
+            registry.emplace_or_replace<sim::DigestionComponent>(entity);
+        digestion.capacity = std::max(8.0, metabolism.max_energy * 0.35);
+        const double normalized_gut_efficiency =
+            std::clamp((ecology.gut_efficiency - 0.45) / 1.0, 0.0, 1.0);
+        digestion.digestion_rate = std::max(
+            1.0, feeding.rate * (0.38 + 0.22 * normalized_gut_efficiency));
+    } else {
+        registry.remove<sim::DigestionComponent>(entity);
+    }
+    auto& patch_strategy = registry.emplace_or_replace<sim::PatchStrategyTraitsComponent>(entity);
+    ConfigurePatchStrategyTraits(patch_strategy, ecology, result.traits);
+    registry.emplace_or_replace<sim::PatchLifeHistoryComponent>(entity);
     auto& locomotion_traits = registry.emplace_or_replace<sim::LocomotionTraitsComponent>(entity);
     ConfigureLocomotionTraits(locomotion_traits, ecology, result.traits);
     registry.emplace_or_replace<sim::LocomotionIntentComponent>(entity);
     registry.emplace_or_replace<sim::LocomotionStateComponent>(entity);
     registry.emplace_or_replace<sim::EcologySignatureComponent>(entity);
     registry.emplace_or_replace<sim::EcologicalFitnessLedgerComponent>(entity);
+    registry.emplace_or_replace<sim::FeedingExperienceComponent>(entity);
     metabolism.basal_rate *= std::clamp(1.04 + ecology.armor * 0.05 + ecology.detox_capacity * 0.035 +
                                             ecology.water_mobility * 0.035 + ecology.sensory_acuity * 0.03 -
                                             (ecology.movement_efficiency - 1.0) * 0.04,
@@ -346,9 +432,10 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     ConfigureVision(vision, result.traits);
     // Clamp rays so total sensors fit within the genome's actual input budget.
     // Total sensors = fixed proprio/contact/threat/pursuit/aggregate/memory features + rays*3.
+    const std::size_t fixed_sensor_features = FixedSensorFeatureCount(brain.input_count);
     const std::size_t max_rays =
-        (static_cast<std::size_t>(brain.input_count) > kFixedSensorFeatureCount)
-            ? (static_cast<std::size_t>(brain.input_count) - kFixedSensorFeatureCount) / 3
+        (static_cast<std::size_t>(brain.input_count) > fixed_sensor_features)
+            ? (static_cast<std::size_t>(brain.input_count) - fixed_sensor_features) / 3
             : 8;
     vision.num_rays = std::min(vision.num_rays, static_cast<std::uint32_t>(max_rays));
     registry.emplace_or_replace<sim::VisionResult>(entity);
@@ -357,12 +444,16 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
 
     auto& reproduction = registry.emplace_or_replace<sim::ReproductionComponent>(entity);
     ConfigureReproduction(reproduction, result.traits);
+    if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
+        reproduction.energy_threshold *= std::clamp(tuning->reproduction_energy_threshold_scale, 0.10, 4.0);
+    }
     auto& health = registry.emplace_or_replace<sim::HealthComponent>(entity);
     ConfigureHealth(health, result.traits);
 
     auto& lifecycle = registry.emplace_or_replace<sim::LifecycleComponent>(entity);
     lifecycle.age = 0.0;
     lifecycle.base_max_energy = metabolism.max_energy;
+    lifecycle.base_basal_rate = metabolism.basal_rate;
     lifecycle.energy_scale = 1.0;
     lifecycle.size_scale = 1.0;
     lifecycle.max_stage_age = 60.0;
@@ -393,6 +484,10 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         lifecycle.gate_multipliers.assign(1, 1.0);
     }
     metabolism.max_energy = lifecycle.base_max_energy * lifecycle.energy_scale;
+    metabolism.basal_rate = std::max(
+        0.01,
+        lifecycle.base_basal_rate *
+            std::clamp(lifecycle.energy_scale * lifecycle.size_scale, 0.35, 1.25));
     // Preserve starting_energy_fraction after lifecycle scaling
     double start_frac = 1.0;
     if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
@@ -428,7 +523,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
             tuning && tuning->heritable_diet) {
             const auto* body = genome->body();
-            return body != nullptr && body->mass_density() > 575.0f;
+            return body != nullptr && body->mass_density() > 780.0f;
         }
         return (id & 0x3ULL) == 0ULL;
     }();
@@ -449,7 +544,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.remove<sim::PursuitComponent>(entity);
     }
 
-    const std::size_t required_inputs = kFixedSensorFeatureCount + (vision.num_rays * 3);
+    const std::size_t required_inputs = fixed_sensor_features + (vision.num_rays * 3);
     brain.input_count = static_cast<std::uint32_t>(
         std::max<std::size_t>(static_cast<std::size_t>(brain.input_count), required_inputs));
 

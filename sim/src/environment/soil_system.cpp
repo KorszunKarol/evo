@@ -13,6 +13,13 @@
 
 namespace evolution::sim {
 
+StateDigestCoverage SoilSystem::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [diffusion, regeneration, day_length, interval, accumulated] = *this;
+    digest.fields(diffusion, regeneration, day_length, interval, accumulated);
+    return StateDigestCoverage::Covered;
+}
+
+
 SoilSystem::SoilSystem(double diffusion_scale, double regeneration_scale, double day_length) noexcept
     : diffusion_scale_(diffusion_scale),
       regeneration_scale_(regeneration_scale),
@@ -71,15 +78,22 @@ void SoilSystem::tick(SimulationContext& context) {
                     const double effective_mult = climate_mult * regeneration_scale_;
 
                     std::array<float, 4> scaled_regen_rates;
+                    std::array<float, 4> biome_baselines;
                     for (std::size_t i = 0; i < 4; ++i) {
-                        scaled_regen_rates[i] = biome_regen_rates_[i] * static_cast<float>(effective_mult);
+                        scaled_regen_rates[i] = soil.config().regeneration_rate *
+                                                  kSoilBiomeRegenerationMultipliers[i] *
+                                                  static_cast<float>(effective_mult);
+                        biome_baselines[i] = std::min(
+                            soil.config().max_nutrient,
+                            soil.config().baseline_nutrient * kSoilBiomeBaselineMultipliers[i]);
                     }
 
                     if (jobs != nullptr) {
                         soil.regenerate_by_biome(
-                            soil_dt, *biome_map, scaled_regen_rates, biome_baselines_, 1.0, *jobs);
+                            soil_dt, *biome_map, scaled_regen_rates, biome_baselines, 1.0, *jobs);
                     } else {
-                        soil.regenerate_by_biome(soil_dt, *biome_map, scaled_regen_rates, biome_baselines_, 1.0);
+                        soil.regenerate_by_biome(
+                            soil_dt, *biome_map, scaled_regen_rates, biome_baselines, 1.0);
                     }
                 } else {
 #ifdef TRACY_ENABLE
@@ -110,11 +124,14 @@ void SoilSystem::tick(SimulationContext& context) {
             const auto* biome_map = world.biome_map();
             const double climate_mult = compute_climate_multiplier(context.simulation_time());
             const double effective_mult = climate_mult * regeneration_scale_;
+            const double nitrogen_before = volume.total_nitrogen();
             if (jobs != nullptr) {
                 volume.regenerate(soil_dt, biome_map, effective_mult, *jobs);
             } else {
                 volume.regenerate(soil_dt, biome_map, effective_mult);
             }
+            world.energy_economy().record_external_nitrogen_input(
+                std::max(0.0, volume.total_nitrogen() - nitrogen_before));
         }
     }
 }

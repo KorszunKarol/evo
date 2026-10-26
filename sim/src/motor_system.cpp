@@ -68,6 +68,15 @@ EstimateOnGround(const TransformComponent &transform) noexcept {
   return std::clamp(dot_xz(target, move_dir), -1.0, 1.0);
 }
 
+[[nodiscard]] double signed_turn_to_direction(const Vec3 &forward,
+                                              const Vec3 &target_dir) noexcept {
+  const Vec3 f = normalize_xz(forward);
+  const Vec3 t = normalize_xz(target_dir, f);
+  const double cross = f.x * t.z - f.z * t.x;
+  const double dot = std::clamp(dot_xz(f, t), -1.0, 1.0);
+  return std::clamp(std::atan2(cross, dot) / kPi, -1.0, 1.0);
+}
+
 struct MotorWorkItem {
   entt::entity entity{entt::null};
   TransformComponent transform{};
@@ -138,7 +147,8 @@ void warm_motor_component_pools(entt::registry &registry) {
 compute_motor_item(entt::registry &registry, const SimulationWorld &world,
                    const MotorWorkItem &item, double fixed_dt,
                    double impulse_scale, double jump_impulse,
-                   double brain_blend, MovementModel movement_model) {
+                   double brain_blend, MovementModel movement_model,
+                   double predation_pursuit_blend) {
   MotorWorkResult result{
       .entity = item.entity,
       .force_delta = Vec3{0.0, 0.0, 0.0},
@@ -168,15 +178,28 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
           entt::entity nearest_plant = entt::null;
           double nearest_dist_sq = std::numeric_limits<double>::max();
           constexpr double kForageRadius = 96.0;
+          if (item.feeding.target_hint != 0) {
+            plant_index->for_each_in_radius(
+                registry, item.transform.position, kForageRadius,
+                [&](entt::entity plant_entity, double dist_sq) {
+                  const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
+                  const auto* plant = registry.try_get<PlantComponent>(plant_entity);
+                  if (stable != nullptr && plant != nullptr && plant->alive &&
+                      plant->energy > 1e-9 && stable->id == item.feeding.target_hint) {
+                    nearest_plant = plant_entity;
+                    nearest_dist_sq = dist_sq;
+                  }
+                });
+          }
           plant_index->for_each_in_radius(
               registry, item.transform.position, kForageRadius,
               [&](entt::entity plant_entity, double dist_sq) {
                 const auto *plant =
                     registry.try_get<PlantComponent>(plant_entity);
-                if (plant == nullptr || !plant->alive) {
+                if (plant == nullptr || !plant->alive || plant->energy <= 1e-9) {
                   return;
                 }
-                if (dist_sq < nearest_dist_sq) {
+                if (nearest_plant == entt::null || dist_sq < nearest_dist_sq) {
                   nearest_dist_sq = dist_sq;
                   nearest_plant = plant_entity;
                 }
@@ -213,6 +236,7 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
         }
       }
     } else if (item.diet.type == DietType::Carnivore &&
+               brain_blend < 1.0 - 1e-9 &&
                item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
                item.has_pursuit && item.has_combat &&
                item.pursuit.target_entity != entt::null &&
@@ -262,6 +286,54 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     const LocomotionTraitsComponent locomotion =
         item.has_locomotion_traits ? item.locomotion_traits
                                    : LocomotionTraitsComponent{};
+
+    const double pursuit_blend = std::clamp(predation_pursuit_blend, 0.0, 1.0);
+    if (pursuit_blend > 0.0 && item.has_diet && item.diet.type == DietType::Carnivore &&
+        item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
+        item.has_pursuit && item.has_combat &&
+        item.pursuit.target_entity != entt::null &&
+        registry.valid(item.pursuit.target_entity)) {
+      if (const auto *target_transform =
+              registry.try_get<TransformComponent>(item.pursuit.target_entity)) {
+        const Vec3 delta = target_transform->position - item.transform.position;
+        const double len_sq = planar_length_sq(delta);
+        const double len = std::sqrt(std::max(0.0, len_sq));
+        const double attack_dist = std::max(0.1, item.combat.attack_reach);
+        want_attack = true;
+        if (len <= attack_dist) {
+          throttle *= (1.0 - pursuit_blend);
+          desired_speed *= (1.0 - pursuit_blend);
+          brake = std::clamp(brake + pursuit_blend, 0.0, 1.0);
+        } else if (len_sq > 1e-9) {
+          const Vec3 toward_prey = normalize_xz(delta);
+          const double prey_turn = signed_turn_to_direction(heading.forward, toward_prey);
+          turn = std::clamp(turn * (1.0 - pursuit_blend) + prey_turn * pursuit_blend,
+                            -1.0,
+                            1.0);
+          throttle = std::clamp(throttle * (1.0 - pursuit_blend) + pursuit_blend,
+                                0.0,
+                                1.0);
+          desired_speed = std::clamp(desired_speed * (1.0 - pursuit_blend) + pursuit_blend,
+                                     0.0,
+                                     1.0);
+          brake *= (1.0 - pursuit_blend);
+          strafe = std::clamp(strafe * (1.0 - pursuit_blend) + prey_turn * pursuit_blend * 0.35,
+                              -1.0,
+                              1.0);
+        }
+      }
+    }
+
+    if (want_eat && item.has_diet && item.diet.type == DietType::Herbivore &&
+        item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
+        item.has_perception && item.perception.reachable_food_confidence > 0.05) {
+      const double graze_brace =
+          std::clamp(0.25 + 0.70 * item.perception.reachable_food_confidence, 0.0, 0.92);
+      throttle *= (1.0 - 0.80 * graze_brace);
+      strafe *= (1.0 - 0.45 * graze_brace);
+      desired_speed *= (1.0 - 0.86 * graze_brace);
+      brake = std::clamp(std::max(brake, 0.20 + 0.65 * graze_brace), 0.0, 1.0);
+    }
 
     turn = std::clamp(turn, -1.0, 1.0);
     throttle = clamp01(throttle);
@@ -329,8 +401,10 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
 
     const double traction = std::clamp(
         locomotion.traction * (swimming ? water_factor : 1.0), 0.05, 1.6);
-    const double max_speed =
-        std::max(0.1, locomotion.max_speed * water_factor * slope_factor);
+    const double max_speed = std::clamp(
+        locomotion.max_speed * water_factor * slope_factor,
+        0.1,
+        kMaximumPlanarSpeed);
     const double target_speed = max_speed * desired_speed;
     const Vec3 planar_velocity{result.linear_velocity.x, 0.0,
                                result.linear_velocity.z};
@@ -347,21 +421,22 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
                                          locomotion.braking * mass);
     }
 
+    const double speed = std::sqrt(planar_velocity.x * planar_velocity.x +
+                                   planar_velocity.z * planar_velocity.z);
+    state.speed_fraction = std::clamp(speed / max_speed, 0.0, 1.0);
     const double effort =
         std::abs(drive) * (throttle + 0.45 * std::abs(strafe)) +
-        brake * locomotion.braking;
+        brake * locomotion.braking * state.speed_fraction;
     const double efficiency =
         std::clamp(locomotion.movement_efficiency, 0.25, 2.0);
     const double water_cost =
         swimming
             ? 1.35 - 0.35 * std::clamp(locomotion.aquatic_mobility, 0.0, 1.55)
             : 1.0;
-    const double move_cost = effort * 0.012 * water_cost / efficiency;
+    const double move_cost =
+        effort * kLocomotionEnergyPerEffortSecond * water_cost / efficiency;
     total_cost = move_cost * fixed_dt;
 
-    const double speed = std::sqrt(planar_velocity.x * planar_velocity.x +
-                                   planar_velocity.z * planar_velocity.z);
-    state.speed_fraction = std::clamp(speed / max_speed, 0.0, 1.0);
     speed_fraction = static_cast<float>(state.speed_fraction);
     if ((throttle + std::abs(strafe)) > 0.25 && speed < 0.08) {
       state.stuck_time_s += fixed_dt;
@@ -371,8 +446,11 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     const double displacement = std::sqrt(
         planar_length_sq(item.transform.position - state.last_position));
     if (target_speed > 1e-6) {
-      state.path_efficiency_accum += std::clamp(
+      const double sample = std::clamp(
           displacement / std::max(1e-6, target_speed * fixed_dt), 0.0, 1.0);
+      // Exponential moving average: this is recent efficiency, not a lifetime sum.
+      state.path_efficiency_accum =
+          0.9 * state.path_efficiency_accum + 0.1 * sample;
     }
     if (item.has_perception &&
         item.perception.nearest_drinkable_water_confidence > 0.0) {
@@ -450,10 +528,12 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
 
 MotorSystem::MotorSystem(double impulse_scale, double jump_impulse,
                          double brain_blend,
-                         MovementModel movement_model) noexcept
+                         MovementModel movement_model,
+                         double predation_pursuit_blend) noexcept
     : impulse_scale_(impulse_scale), jump_impulse_(jump_impulse),
       brain_blend_(std::clamp(brain_blend, 0.0, 1.0)),
-      movement_model_(movement_model) {}
+      movement_model_(movement_model),
+      predation_pursuit_blend_(std::clamp(predation_pursuit_blend, 0.0, 1.0)) {}
 
 void MotorSystem::tick(SimulationContext &context) {
   auto &registry = context.registry();
@@ -545,7 +625,7 @@ void MotorSystem::tick(SimulationContext &context) {
   auto compute = [&](std::size_t i) {
     results[i] = compute_motor_item(
         registry, world, items[i], context.fixed_dt(), impulse_scale_,
-        jump_impulse_, brain_blend_, movement_model_);
+        jump_impulse_, brain_blend_, movement_model_, predation_pursuit_blend_);
   };
 
   JobSystem *jobs = context.jobs();
@@ -560,6 +640,7 @@ void MotorSystem::tick(SimulationContext &context) {
     }
   }
 
+  double locomotion_energy_delta = 0.0;
   for (const auto &result : results) {
     if (!registry.valid(result.entity)) {
       continue;
@@ -571,7 +652,13 @@ void MotorSystem::tick(SimulationContext &context) {
     }
     kinematics->linear_velocity = result.linear_velocity;
     kinematics->accumulated_force += result.force_delta;
+    locomotion_energy_delta += result.energy - metabolism->energy;
     metabolism->energy = result.energy;
+    if (auto *ledger =
+            registry.try_get<EcologicalFitnessLedgerComponent>(result.entity)) {
+      ledger->movement_cost += std::max(0.0, static_cast<double>(
+                                                 result.actuation.movement_cost));
+    }
 
     if (result.apply_heading) {
       registry.emplace_or_replace<HeadingComponent>(result.entity,
@@ -600,10 +687,8 @@ void MotorSystem::tick(SimulationContext &context) {
       telemetry->emit_actuation(context.simulation_time(), result.actuation);
     }
 
-    if (result.request_eat) {
-      if (auto *feeding = registry.try_get<FeedingIntent>(result.entity)) {
-        feeding->request_eat = true;
-      }
+    if (auto *feeding = registry.try_get<FeedingIntent>(result.entity)) {
+      feeding->request_eat = result.request_eat;
     }
 
     if (result.request_attack) {
@@ -622,7 +707,7 @@ void MotorSystem::tick(SimulationContext &context) {
     if (result.reset_debug_actuation) {
       if (auto *debug_actuation =
               registry.try_get<ActuationComponent>(result.entity)) {
-        debug_actuation->impulse_x = 0.0;
+      debug_actuation->impulse_x = 0.0;
         debug_actuation->impulse_z = 0.0;
         debug_actuation->turn = 0.0;
         debug_actuation->throttle = 0.0;
@@ -636,6 +721,8 @@ void MotorSystem::tick(SimulationContext &context) {
       }
     }
   }
+  world.energy_economy().record_storage_effect(
+      EnergyFlowKind::LocomotionDissipation, locomotion_energy_delta);
 }
 
 } // namespace evolution::sim

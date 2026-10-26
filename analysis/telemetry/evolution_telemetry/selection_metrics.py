@@ -119,6 +119,10 @@ def analyze_selection_run(db_path: Path) -> dict[str, Any]:
     latest_tick = int(latest_tick or 0)
     latest_founders: Counter[int] = Counter()
     latest_clusters: Counter[str] = Counter()
+    latest_resource_buckets: Counter[int] = Counter()
+    recent_resource_buckets: Counter[int] = Counter()
+    mature_lineages: set[int] = set()
+    mature_founders: Counter[int] = Counter()
     multipliers: list[float] = []
     scores: list[float] = []
     alignment_traits: list[float] = []
@@ -131,6 +135,7 @@ def analyze_selection_run(db_path: Path) -> dict[str, Any]:
         selection = payload.get("selection") if isinstance(payload.get("selection"), dict) else {}
         lineage = payload.get("lineage") if isinstance(payload.get("lineage"), dict) else {}
         traits = payload.get("ecology_traits") if isinstance(payload.get("ecology_traits"), dict) else {}
+        has_dominant_bucket = "dominant_resource_bucket" in selection
         bucket = int(selection.get("dominant_resource_bucket", 0) or 0)
         net_return = float(selection.get("energy_return", 0.0) or 0.0)
         score = float(selection.get("ecological_score", 0.0) or 0.0)
@@ -138,6 +143,7 @@ def analyze_selection_run(db_path: Path) -> dict[str, Any]:
         founder = int(lineage.get("founder_lineage", lineage.get("lineage_id", 0)) or 0)
         lineage_id = int(lineage.get("lineage_id", 0) or 0)
         tick = int(row["tick"])
+        age = float(row["age"] or 0.0)
 
         scores.append(score)
         multipliers.append(multiplier)
@@ -147,11 +153,21 @@ def analyze_selection_run(db_path: Path) -> dict[str, Any]:
             active_lineage_ids.add(lineage_id)
             first, last = lineage_first_last.get(lineage_id, (tick, tick))
             lineage_first_last[lineage_id] = (min(first, tick), max(last, tick))
+        successful_feeds = int(selection.get("successful_feeds", 0) or 0)
+        latest_selection_experienced = age >= 8.0 and successful_feeds >= 2
         if tick == latest_tick:
             if founder:
                 latest_founders[founder] += 1
+            if has_dominant_bucket and latest_selection_experienced:
+                latest_resource_buckets[bucket] += 1
             if isinstance(traits, dict):
                 latest_clusters[trait_cluster(traits)] += 1
+        if tick >= latest_tick - 1000 and has_dominant_bucket and latest_selection_experienced:
+            recent_resource_buckets[bucket] += 1
+        if lineage_id and age >= 8.0:
+            mature_lineages.add(lineage_id)
+            if founder:
+                mature_founders[founder] += 1
 
     resource_energy: Counter[int] = Counter()
     for row in feeding_rows:
@@ -171,6 +187,18 @@ def analyze_selection_run(db_path: Path) -> dict[str, Any]:
         list(latest_clusters.values()),
         available_count=max(len(latest_clusters), 1),
     )
+    _, latest_resource_niche_entropy_norm, latest_resource_niche_count = entropy(
+        list(latest_resource_buckets.values()),
+        available_count=max(8, len(latest_resource_buckets), 1),
+    )
+    _, recent_resource_niche_entropy_norm, recent_resource_niche_count = entropy(
+        list(recent_resource_buckets.values()),
+        available_count=max(8, len(recent_resource_buckets), 1),
+    )
+    _, mature_founder_entropy_norm, mature_founder_count = entropy(
+        list(mature_founders.values()),
+        available_count=max(len(mature_founders), 1),
+    )
 
     latest_population = sum(latest_founders.values())
     dominant_founder_share = (
@@ -189,12 +217,19 @@ def analyze_selection_run(db_path: Path) -> dict[str, Any]:
         "births_total": births_total,
         "deaths_total": deaths_total,
         "active_lineages": len(active_lineage_ids),
+        "mature_lineages": len(mature_lineages),
+        "mature_founder_count": mature_founder_count,
+        "mature_founder_entropy_normalized": mature_founder_entropy_norm,
         "lineage_persistence_mean_ticks": mean(lineage_lifetimes) if lineage_lifetimes else 0.0,
         "dominant_founder_share": dominant_founder_share,
         "active_resource_buckets": active_resource_buckets,
         "resource_entropy_normalized": resource_entropy_norm,
         "active_trait_clusters": active_trait_clusters,
         "trait_cluster_entropy_normalized": trait_entropy_norm,
+        "latest_resource_niche_count": latest_resource_niche_count,
+        "latest_resource_niche_entropy_normalized": latest_resource_niche_entropy_norm,
+        "recent_resource_niche_count": recent_resource_niche_count,
+        "recent_resource_niche_entropy_normalized": recent_resource_niche_entropy_norm,
         "trait_environment_covariance": covariance(alignment_traits, returns),
         "mean_alignment_trait": mean(alignment_traits) if alignment_traits else 0.0,
         "mean_ecological_score": mean(scores) if scores else 0.0,
@@ -223,6 +258,8 @@ def compare_selection_runs(
     min_lineage_persistence_ratio: float = 0.0,
     max_resource_entropy_loss: float | None = None,
     max_trait_cluster_loss: int | None = None,
+    min_mature_lineage_lift: int = 0,
+    min_resource_niche_entropy_lift: float = -1.0,
     allow_no_covariance_lift: bool = False,
 ) -> dict[str, Any]:
     covariance_lift = (
@@ -240,6 +277,15 @@ def compare_selection_runs(
     lineage_persistence_ratio = (
         float(active["lineage_persistence_mean_ticks"]) /
         max(1.0, float(shadow["lineage_persistence_mean_ticks"]))
+    )
+    mature_lineage_delta = int(active["mature_lineages"]) - int(shadow["mature_lineages"])
+    mature_founder_entropy_delta = (
+        float(active["mature_founder_entropy_normalized"]) -
+        float(shadow["mature_founder_entropy_normalized"])
+    )
+    resource_niche_entropy_delta = (
+        float(active["recent_resource_niche_entropy_normalized"]) -
+        float(shadow["recent_resource_niche_entropy_normalized"])
     )
     checks = [
         {
@@ -292,6 +338,16 @@ def compare_selection_runs(
             "passed": lineage_persistence_ratio >= min_lineage_persistence_ratio,
             "details": f"ratio={lineage_persistence_ratio:.6g} expected>={min_lineage_persistence_ratio}",
         },
+        {
+            "name": "mature_lineage_lift_floor",
+            "passed": mature_lineage_delta >= min_mature_lineage_lift,
+            "details": f"delta={mature_lineage_delta} expected>={min_mature_lineage_lift}",
+        },
+        {
+            "name": "resource_niche_entropy_lift_floor",
+            "passed": resource_niche_entropy_delta >= min_resource_niche_entropy_lift,
+            "details": f"delta={resource_niche_entropy_delta:.6g} expected>={min_resource_niche_entropy_lift}",
+        },
     ]
     if max_resource_entropy_loss is not None:
         checks.append({
@@ -317,6 +373,9 @@ def compare_selection_runs(
         "trait_cluster_delta": trait_cluster_delta,
         "population_ratio": population_ratio,
         "lineage_persistence_ratio": lineage_persistence_ratio,
+        "mature_lineage_delta": mature_lineage_delta,
+        "mature_founder_entropy_delta": mature_founder_entropy_delta,
+        "resource_niche_entropy_delta": resource_niche_entropy_delta,
         "shadow": shadow,
         "active": active,
     }

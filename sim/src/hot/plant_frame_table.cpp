@@ -1,18 +1,25 @@
 #include "evolution/sim/hot/plant_frame_table.h"
 
 #include <algorithm>
+#include <limits>
+
+#include "evolution/sim/environment/environment.h"
 
 namespace evolution::sim {
 
 void PlantFrameTable::clear_keep_capacity() {
     entity.clear();
     stable_id.clear();
+    query_position.clear(); query_state.clear();
     pos_x.clear(); pos_y.clear(); pos_z.clear();
     radius.clear(); energy.clear(); max_energy.clear();
     species_id.clear(); patch_id.clear();
+    spatial_dim_x = 0; spatial_dim_z = 0; spatial_inverse_cell_size = 0.0;
+    spatial_offsets.clear(); spatial_rows.clear(); row_by_entity_index.clear();
 }
 
-void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table) {
+void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table,
+                               const PlantSpatialIndex* index) {
     table.clear_keep_capacity();
     auto view = registry.view<TransformComponent, PlantComponent>();
     table.entity.reserve(view.size_hint());
@@ -29,14 +36,26 @@ void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table)
 
     const auto reserve = table.entity.size();
     table.stable_id.reserve(reserve);
+    table.query_position.reserve(reserve); table.query_state.reserve(reserve);
     table.pos_x.reserve(reserve); table.pos_y.reserve(reserve); table.pos_z.reserve(reserve);
     table.radius.reserve(reserve); table.energy.reserve(reserve); table.max_energy.reserve(reserve);
     table.species_id.reserve(reserve); table.patch_id.reserve(reserve);
+    table.row_by_entity_index.assign(registry.storage<entt::entity>().size(),
+                                     std::numeric_limits<std::uint32_t>::max());
     for (auto entity : table.entity) {
+        const auto entity_index = static_cast<std::size_t>(entt::to_entity(entity));
+        if (entity_index >= table.row_by_entity_index.size()) {
+            table.row_by_entity_index.resize(entity_index + 1,
+                                             std::numeric_limits<std::uint32_t>::max());
+        }
+        table.row_by_entity_index[entity_index] = static_cast<std::uint32_t>(table.query_state.size());
         const auto& transform = registry.get<TransformComponent>(entity);
         const auto& plant = registry.get<PlantComponent>(entity);
         const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
         table.stable_id.push_back(stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity)));
+        table.query_position.push_back(transform.position);
+        table.query_state.push_back(PlantQueryState{
+            plant.radius, plant.energy, plant.max_energy, plant.species_id, plant.alive});
         table.pos_x.push_back(static_cast<float>(transform.position.x));
         table.pos_y.push_back(static_cast<float>(transform.position.y));
         table.pos_z.push_back(static_cast<float>(transform.position.z));
@@ -45,6 +64,29 @@ void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table)
         table.max_energy.push_back(static_cast<float>(plant.max_energy));
         table.species_id.push_back(plant.species_id);
         table.patch_id.push_back(plant.patch_id);
+    }
+    if (index != nullptr) index->copy_grid_to_frame(table);
+}
+
+void PlantSpatialIndex::copy_grid_to_frame(PlantFrameTable& table) const {
+    table.spatial_dim_x = grid_dim_x_;
+    table.spatial_dim_z = grid_dim_z_;
+    table.spatial_inverse_cell_size = inv_cell_size_;
+    table.spatial_offsets.clear();
+    table.spatial_rows.clear();
+    table.spatial_offsets.reserve(grid_.size() + 1);
+    table.spatial_rows.reserve(table.size());
+    table.spatial_offsets.push_back(0);
+    for (const auto& cell : grid_) {
+        for (const auto entity : cell) {
+            const auto id = static_cast<std::size_t>(entt::to_entity(entity));
+            if (id >= table.row_by_entity_index.size()) continue;
+            const auto row = table.row_by_entity_index[id];
+            if (row < table.size() && table.entity[row] == entity && table.query_state[row].alive) {
+                table.spatial_rows.push_back(row);
+            }
+        }
+        table.spatial_offsets.push_back(static_cast<std::uint32_t>(table.spatial_rows.size()));
     }
 }
 

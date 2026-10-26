@@ -51,6 +51,13 @@ public:
      * metabolism.tick(ctx);
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        const auto& [destroy, pending_deaths] = *this;
+        digest.add(destroy);
+        // Pending deaths are cleared at tick entry; only the kill policy persists.
+        (void)pending_deaths;
+        return StateDigestCoverage::Covered;
+    }
 
     /**
      * @brief Human-readable identifier for diagnostics.
@@ -75,11 +82,9 @@ public:
 private:
     static constexpr std::string_view name_ = "metabolism";
     bool destroy_on_zero_{true};
-    std::vector<entt::entity> recycle_bin_{};
     struct PendingDeath { entt::entity entity; DeathCause cause; };
     std::vector<PendingDeath> recycle_deaths_{};
 };
 
 }  // namespace evolution::sim
-
 

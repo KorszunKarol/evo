@@ -44,7 +44,8 @@ private:
 
     std::jthread thread_{};
     std::unique_ptr<EvolutionSim> sim_{};
-    std::vector<ProductCommand> command_staging_{};
+    // Owned exclusively by the simulation thread while the runner is active.
+    std::vector<ProductCommand> pending_commands_{};
     std::unordered_map<StableId, std::uint64_t> last_creature_state_{};
     std::unordered_map<StableId, std::uint64_t> last_plant_state_{};
 

@@ -122,6 +122,7 @@ RuntimeStats SimulationRunner::stats() const {
 }
 
 void SimulationRunner::thread_main(SimConfig config) {
+    pending_commands_.clear();
     {
         std::lock_guard lock(policy_mutex_);
         config.fixed_dt = policy_.fixed_dt_s;
@@ -176,6 +177,7 @@ void SimulationRunner::thread_main(SimConfig config) {
     }
 
     sim_.reset();
+    pending_commands_.clear();
 }
 
 void SimulationRunner::run_one_tick() {
@@ -187,32 +189,32 @@ void SimulationRunner::run_one_tick() {
 }
 
 void SimulationRunner::drain_commands_for_tick(std::uint64_t tick) {
-    command_staging_.clear();
-    commands_.drain_into(command_staging_);
+    commands_.drain_into(pending_commands_);
 
-    for (auto& command : command_staging_) {
+    for (auto& command : pending_commands_) {
         if (command.target_tick == 0) {
             command.target_tick = tick;
         }
     }
-    std::stable_sort(command_staging_.begin(), command_staging_.end(), [](const ProductCommand& a, const ProductCommand& b) {
+    std::stable_sort(pending_commands_.begin(), pending_commands_.end(), [](const ProductCommand& a, const ProductCommand& b) {
         if (a.target_tick != b.target_tick) {
             return a.target_tick < b.target_tick;
         }
         return a.sequence < b.sequence;
     });
 
-    for (const auto& command : command_staging_) {
-        if (command.target_tick > tick) {
+    const auto first_future = std::find_if(
+        pending_commands_.begin(), pending_commands_.end(),
+        [tick](const ProductCommand& command) { return command.target_tick > tick; });
+    for (auto command = pending_commands_.begin(); command != first_future; ++command) {
+        if (command->kind == ProductCommandKind::SetRuntimePolicy) {
+            set_policy(command->policy);
             continue;
         }
-        if (command.kind == ProductCommandKind::SetRuntimePolicy) {
-            set_policy(command.policy);
-            continue;
-        }
-        (void)sim_->submit_command(command.sim_command);
+        (void)sim_->submit_command(command->sim_command);
         submitted_commands_.fetch_add(1, std::memory_order_acq_rel);
     }
+    pending_commands_.erase(pending_commands_.begin(), first_future);
 }
 
 void SimulationRunner::maybe_publish_snapshot(bool force) {
@@ -334,6 +336,7 @@ std::uint64_t SimulationRunner::hash_creature_render_state(const CreatureRenderI
     mix(hash, creature.genome_id);
     mix(hash, creature.species_id);
     mix(hash, static_cast<std::uint64_t>(creature.diet));
+    mix_float(hash, creature.ground_clearance);
     mix(hash, creature.visual_traits.body_family);
     mix_float(hash, creature.visual_traits.size);
     mix(hash, creature.visual_traits.limb_count_hint);
@@ -356,6 +359,11 @@ std::uint64_t SimulationRunner::hash_plant_render_state(const PlantRenderInstanc
     mix_float(hash, plant.visual_traits.scale);
     mix(hash, plant.visual_traits.biome);
     mix(hash, plant.visual_traits.water_zone);
+    mix_float(hash, plant.height);
+    mix_float(hash, plant.crown_radius);
+    mix_float(hash, plant.foliage_fraction);
+    mix_float(hash, plant.development);
+    mix_float(hash, plant.stress);
     return hash;
 }
 

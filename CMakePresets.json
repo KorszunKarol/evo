@@ -35,6 +35,24 @@
       }
     },
     {
+      "name": "linux-dev-fast",
+      "displayName": "Linux Fast Iteration",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-dev-fast",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "EVOLUTION_USE_CCACHE": "ON",
+        "EVOLUTION_UNITY_BUILD": "OFF",
+        "EVOLUTION_PRECOMPILE_HEADERS": "ON"
+        ,"EVOLUTION_BUILD_GODOT_EXTENSION": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
       "name": "windows-msvc-debug",
       "displayName": "Windows MSVC Debug",
       "generator": "Visual Studio 17 2022",

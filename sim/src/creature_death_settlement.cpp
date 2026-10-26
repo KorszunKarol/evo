@@ -1,0 +1,236 @@
+#include "evolution/sim/creature_death_settlement.h"
+
+#include <algorithm>
+#include <numeric>
+
+#include "evolution/sim/components.h"
+#include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/lineage_registry.h"
+#include "evolution/sim/population_monitor.h"
+#include "evolution/sim/simulation_context.h"
+#include "evolution/sim/simulation_world.h"
+#include "evolution/sim/species_index_system.h"
+#include "evolution/sim/telemetry_system.h"
+
+namespace evolution::sim {
+
+namespace {
+
+[[nodiscard]] double residual_stored_energy(const entt::registry& registry,
+                                            entt::entity entity) noexcept {
+    const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
+    const auto* digestion = registry.try_get<DigestionComponent>(entity);
+    return std::max(0.0, metabolism != nullptr ? metabolism->energy : 0.0) +
+           std::max(0.0,
+                    digestion != nullptr ? digestion->total_substrate() : 0.0);
+}
+
+void emit_death_telemetry(entt::registry& registry,
+                          entt::entity entity,
+                          DeathCause cause,
+                          double sim_time,
+                          TelemetrySystem& telemetry,
+                          const SpeciesIndexSystem* species_index) {
+    DeathEventData death;
+    death.entity_id = static_cast<std::uint32_t>(entt::to_integral(entity));
+    death.cause = cause;
+    if (const auto* metabolism = registry.try_get<MetabolismComponent>(entity)) {
+        death.energy = metabolism->energy;
+        death.max_energy = metabolism->max_energy;
+        death.age = metabolism->age;
+    }
+    if (const auto* genome = registry.try_get<GenomeHandleComponent>(entity)) {
+        death.genome_id = genome->id;
+        if (species_index != nullptr) {
+            death.species_id = species_index->get_species(genome->id);
+        }
+    }
+    if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+        death.x = static_cast<float>(transform->position.x);
+        death.z = static_cast<float>(transform->position.z);
+    }
+    if (const auto* fitness = registry.try_get<FitnessComponent>(entity)) {
+        death.offspring_count = fitness->offspring_count;
+        death.fitness = fitness->last_fitness;
+    }
+    if (const auto* lineage = registry.try_get<LineageComponent>(entity)) {
+        death.lineage_id = lineage->lineage_id;
+        death.founder_lineage = lineage->founder_lineage;
+        death.generation = lineage->generation;
+    }
+    if (const auto* diet = registry.try_get<DietComponent>(entity)) {
+        death.diet = static_cast<std::uint8_t>(diet->type);
+    }
+    if (const auto* lifecycle = registry.try_get<LifecycleComponent>(entity)) {
+        death.life_stage = lifecycle->stage_index;
+        death.reproduction_allowed = lifecycle->reproduction_allowed;
+    }
+    if (const auto* experience =
+            registry.try_get<FeedingExperienceComponent>(entity)) {
+        death.successful_feeds = experience->successful_feeds;
+        death.brain_attributed_successful_feeds =
+            experience->brain_attributed_successful_feeds;
+    }
+    if (const auto* ledger =
+            registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+        death.net_resource_energy = std::accumulate(
+            ledger->net_resource_energy.begin(),
+            ledger->net_resource_energy.end(),
+            ledger->prey_energy_gained);
+        death.movement_cost = ledger->movement_cost;
+    }
+    telemetry.emit_death(sim_time, death);
+
+    auto* life_history = registry.try_get<PatchLifeHistoryComponent>(entity);
+    const auto* lineage = registry.try_get<LineageComponent>(entity);
+    if (life_history == nullptr || lineage == nullptr || lineage->generation == 0 ||
+        life_history->first_feed_recorded ||
+        life_history->death_before_feed_recorded) {
+        return;
+    }
+
+    life_history->death_before_feed_recorded = true;
+    OffspringFirstFeedEventData first_feed;
+    first_feed.entity_id = death.entity_id;
+    first_feed.genome_id = death.genome_id;
+    first_feed.species_id = death.species_id;
+    first_feed.lineage_id = lineage->lineage_id;
+    first_feed.founder_lineage = lineage->founder_lineage;
+    first_feed.generation = lineage->generation;
+    first_feed.ticks_to_first_feed =
+        sim_time >= lineage->birth_time
+            ? (sim_time - lineage->birth_time) / (1.0 / 60.0)
+            : 0.0;
+    first_feed.birth_patch_id = life_history->birth_patch_id;
+    first_feed.eat_source = static_cast<std::uint8_t>(ActionSource::None);
+    first_feed.death_before_feed = true;
+    first_feed.death_cause = cause;
+    telemetry.emit_offspring_first_feed(sim_time, first_feed);
+}
+
+void settle_creature_death(entt::registry& registry,
+                           entt::entity entity,
+                           DeathCause cause,
+                           CreatureDeathDisposition disposition,
+                           std::uint64_t tick,
+                           double sim_time,
+                           SimulationWorld& world) {
+    const double residual_energy = residual_stored_energy(registry, entity);
+    world.energy_economy().record_storage_effect(EnergyFlowKind::DeathExport,
+                                                  -residual_energy);
+
+    const bool biological =
+        disposition == CreatureDeathDisposition::BiologicalCorpse;
+    const auto* transform = registry.try_get<TransformComponent>(entity);
+    double returned_nitrogen = 0.0;
+    double exported_nitrogen = 0.0;
+    if (auto* digestion = registry.try_get<DigestionComponent>(entity)) {
+        const double remaining = std::max(0.0, digestion->total_nitrogen());
+        if (biological && transform != nullptr && world.soil_volume() != nullptr) {
+            returned_nitrogen = world.soil_volume()->add_nitrogen_at(
+                transform->position, remaining);
+        }
+        exported_nitrogen = std::max(0.0, remaining - returned_nitrogen);
+        for (double& amount : digestion->nitrogen_by_plant_species) {
+            amount = 0.0;
+        }
+    }
+    world.energy_economy().record_nutrient_return(returned_nitrogen);
+    world.energy_economy().record_nitrogen_export(exported_nitrogen);
+    if (biological && transform != nullptr) {
+        if (auto* patch_grid = world.eco_patch_grid();
+            patch_grid != nullptr && patch_grid->enabled()) {
+            const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+            const auto* lineage = registry.try_get<LineageComponent>(entity);
+            patch_grid->queue_impact(PatchImpact{
+                .tick = tick,
+                .patch_id = patch_grid->patch_at(transform->position),
+                .kind = PatchImpactKind::CorpseNutrientPulse,
+                .source_entity_id =
+                    static_cast<std::uint64_t>(entt::to_integral(entity)),
+                .source_stable_id =
+                    stable != nullptr
+                        ? stable->id
+                        : static_cast<std::uint64_t>(entt::to_integral(entity)),
+                .lineage_id = lineage != nullptr ? lineage->lineage_id : 0,
+                .founder_lineage =
+                    lineage != nullptr ? lineage->founder_lineage : 0,
+                .generation = lineage != nullptr ? lineage->generation : 0,
+                .amount_milli =
+                    static_cast<std::int32_t>(returned_nitrogen * 1000.0),
+                .energy_milli =
+                    static_cast<std::int32_t>(residual_energy * 1000.0),
+                .damage_milli = cause == DeathCause::PREDATION ? 1000 : 0,
+            });
+        }
+        if (auto* ecological_memory = world.ecological_memory();
+            ecological_memory != nullptr && ecological_memory->enabled()) {
+            ecological_memory->deposit(EcologicalMemoryTrace::CorpseNutrients,
+                                       transform->position,
+                                       std::max(0.2, residual_energy * 0.15));
+        }
+        if (auto* soil = world.soil_volume()) {
+            soil->mark_soil_water_active_region(transform->position, 2);
+        }
+    }
+    if (biological && cause == DeathCause::PREDATION && transform != nullptr) {
+        if (auto* ecological_memory = world.ecological_memory();
+            ecological_memory != nullptr && ecological_memory->enabled()) {
+            ecological_memory->deposit(EcologicalMemoryTrace::Danger,
+                                       transform->position,
+                                       1.5);
+        }
+    }
+
+    if (auto* lineage_registry = world.lineage_registry()) {
+        const auto* lineage = registry.try_get<LineageComponent>(entity);
+        const auto* ledger =
+            registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+        if (lineage != nullptr && ledger != nullptr) {
+            lineage_registry->record_death(lineage->lineage_id, *ledger);
+        }
+    }
+
+    if (auto* telemetry = world.telemetry_system()) {
+        emit_death_telemetry(registry,
+                             entity,
+                             cause,
+                             sim_time,
+                             *telemetry,
+                             world.species_index_system());
+    }
+    if (auto* counters = world.population_event_counters()) {
+        ++counters->deaths_total;
+    }
+}
+
+}  // namespace
+
+void defer_creature_death_settlement(SimulationContext& context,
+                                     entt::entity entity,
+                                     DeathCause cause,
+                                     CreatureDeathDisposition disposition) {
+    if (entity == entt::null) {
+        return;
+    }
+
+    context.commands().queue_destroy(
+        entity,
+        [cause,
+         disposition,
+         tick = context.tick_count(),
+         sim_time = context.simulation_time(),
+         world = &context.world()](entt::registry& registry, entt::entity doomed) {
+            settle_creature_death(registry,
+                                  doomed,
+                                  cause,
+                                  disposition,
+                                  tick,
+                                  sim_time,
+                                  *world);
+        });
+}
+
+}  // namespace evolution::sim

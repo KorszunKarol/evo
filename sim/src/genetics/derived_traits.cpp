@@ -8,6 +8,20 @@ namespace evolution::genetics {
 
 namespace {
 
+[[nodiscard]] double ComputeBasalMaintenance(double mass,
+                                             double raw_brain_cost) noexcept {
+    const double body_maintenance =
+        std::max(0.1, 0.025 * std::pow(std::max(0.05, mass), 0.75));
+    // Brain parameters have no corresponding tissue-mass stock in the current
+    // phenotype. Keep their maintenance selectable, but bound the proxy to one
+    // half of represented body maintenance so representation size alone cannot
+    // make feeding energetically impossible.
+    const double neural_maintenance =
+        std::min(std::max(0.0, raw_brain_cost) * 0.5,
+                 body_maintenance * 0.5);
+    return body_maintenance + neural_maintenance;
+}
+
 constexpr double kPi = 3.141592653589793238462643383279502884;
 
 [[nodiscard]] double ExtractVolume(const evolution::genome::Body& body) noexcept {
@@ -494,8 +508,7 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::Genome& genome) noex
     traits.module_count = std::max<std::size_t>(1, module_count);
     traits.brain_params = module_params + gating_params + preference_params;
     traits.brain_cost = module_cost + gating_cost + preference_cost;
-    traits.basal_rate =
-        std::max(0.1, 0.025 * std::pow(traits.mass, 0.75) + traits.brain_cost * 0.5);
+    traits.basal_rate = ComputeBasalMaintenance(traits.mass, traits.brain_cost);
     traits.trait_latent = BuildTraitLatent(genome.body(), traits.brain_params, traits.module_count);
     return traits;
 }
@@ -561,8 +574,7 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::GenomeT& genome) noe
     traits.module_count = std::max<std::size_t>(1, module_count);
     traits.brain_params = module_params + gating_params + preference_params;
     traits.brain_cost = module_cost + gating_cost + preference_cost;
-    traits.basal_rate =
-        std::max(0.1, 0.025 * std::pow(traits.mass, 0.75) + traits.brain_cost * 0.5);
+    traits.basal_rate = ComputeBasalMaintenance(traits.mass, traits.brain_cost);
     traits.trait_latent =
         BuildTraitLatent(genome.body.get(), traits.brain_params, traits.module_count);
     return traits;

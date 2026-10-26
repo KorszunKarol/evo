@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -9,6 +10,7 @@
 
 #include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
+#include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_context.h"
@@ -125,16 +127,60 @@ TEST(PopulationSafety, AdaptiveTargetRaisesRescueEligibilityAboveBareMinimum) {
     EXPECT_GE(counters.births_total, config.rescue_batch_size);
 }
 
+TEST(PopulationSafety, ZeroBatchRescueIsNoOp) {
+    PopulationSafetyFixture fixture;
+    fixture.Initialize();
+
+    auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+
+    PopulationConfig config{};
+    config.min_viable_population = 5;
+    config.extinction_grace_ticks = 1;
+    config.rescue_batch_size = 0;
+    config.hard_cap = 200;
+    config.target_cap = 150;
+
+    PopulationSystem system(fixture.storage(), config, 1357);
+    FrameCommandBuffer commands;
+
+    SimulationContext ctx(registry,
+                          1.0 / 60.0,
+                          0.0,
+                          0,
+                          FramePhase::ResolvePopulationControl,
+                          &commands,
+                          &world);
+    system.tick(ctx);
+    commands.apply(registry);
+
+    const auto& counters = *world.population_event_counters();
+    EXPECT_EQ(counters.rescues_total, 0u);
+    EXPECT_EQ(counters.births_total, 0u);
+}
+
 TEST(PopulationSafety, OverpopulationCullRemovesLowestFitnessFirst) {
     PopulationSafetyFixture fixture;
     fixture.Initialize();
 
     auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+
+    EcologicalMemoryConfig memory_config{};
+    memory_config.enabled = true;
+    memory_config.width_cells = 8;
+    memory_config.height_cells = 8;
+    memory_config.cell_size = 2.0;
+    world.set_ecological_memory(
+        std::make_unique<EcologicalMemoryField>(memory_config));
 
     std::vector<entt::entity> entities;
     for (int i = 0; i < 6; ++i) {
         const entt::entity e = registry.create();
-        registry.emplace<MetabolismComponent>(e, MetabolismComponent{});
+        registry.emplace<MetabolismComponent>(
+            e, MetabolismComponent{.energy = 20.0});
+        registry.emplace<TransformComponent>(
+            e, TransformComponent{.position = Vec3{2.0, 0.0, 2.0}});
         registry.emplace<FitnessComponent>(e, FitnessComponent{.last_fitness = static_cast<double>(i)});
         entities.push_back(e);
     }
@@ -146,12 +192,24 @@ TEST(PopulationSafety, OverpopulationCullRemovesLowestFitnessFirst) {
     config.extinction_grace_ticks = 100;
 
     PopulationSystem system(fixture.storage(), config, 5678);
-    auto& world = fixture.app().world();
-    SimulationContext ctx(registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolvePopulationControl, nullptr, &world);
+    FrameCommandBuffer commands;
+    SimulationContext ctx(registry,
+                          1.0 / 60.0,
+                          0.0,
+                          0,
+                          FramePhase::ResolvePopulationControl,
+                          &commands,
+                          &world);
     system.tick(ctx);
 
     auto creatures = registry.view<MetabolismComponent>();
+    EXPECT_EQ(creatures.size(), 6u);
+    commands.apply(registry);
     EXPECT_EQ(creatures.size(), 3u);
+    EXPECT_DOUBLE_EQ(
+        world.ecological_memory()->sample(
+            EcologicalMemoryTrace::CorpseNutrients, Vec3{2.0, 0.0, 2.0}),
+        0.0);
 
     // Should keep highest fitness entities: 3,4,5
     int kept_high = 0;

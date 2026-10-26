@@ -2,182 +2,103 @@
 
 ## Overview
 
-The scenario module provides the primary entry point for configuring and initializing evolution simulations. It bundles all simulation parameters into a single `SimulationScenario` struct and orchestrates complete system initialization via staged registration (`Scheduler::SystemStage` / `FramePhase`). This module sets up terrain, soil, plants, physics, biological systems, population control, adaptive control, and optional analytics in a deterministic, reproducible manner.
+The scenario module resolves experiment configuration and registers the deterministic simulation pipeline. `SimulationScenario` is the run-level source of truth for environment seeds, population conditions, ecology modes, behavior controls, reproduction policy, telemetry, and optional interventions. Scenario values are fixed after setup; environment variables are applied by `scenario_resolution.cpp` before systems are constructed.
 
 ## Files
 
-- `sim/include/evolution/sim/scenario.h` — `SimulationScenario` struct, public API declarations
-- `sim/src/scenario.cpp` — `setup_scenario()`, `seed_initial_population()`, preset functions
+- `sim/include/evolution/sim/scenario.h` — scenario configuration and preset declarations
+- `sim/src/scenario.cpp` — environment/population bootstrap and system registration
+- `sim/src/scenario_resolution.cpp` — environment override parsing and resolved provenance JSON
 
-## SimulationScenario Struct
+## Default Product Scenario
 
-POD-like configuration struct. Default initialization provides sensible defaults for all fields. Immutable after construction (typical usage).
+`make_default_scenario()` is the closure target. Important defaults are:
 
-### Fields
+| Area | Default | Meaning |
+|---|---:|---|
+| Terrain | `512 x 512`, `2 m` cells | Large deterministic product world |
+| Initial plants | `1500` | Discrete authoritative plant entities |
+| Initial creatures | `300` | Founder-load experimental condition |
+| Energy economy | `v2_active` | Light-driven plant production, staged digestion, and audited energy/nitrogen flows |
+| Ecological selection | `shadow` | Observation only; no selection multiplier affects reproduction |
+| Foraging scaffold | `input_only` | Food signals are exposed to the brain without forced steering or eating |
+| Motor blend | `1.0` | Brain-controlled locomotion |
+| Population monitoring | enabled | Observational snapshots remain available |
+| Population control | disabled | No rescue or culling system is registered |
+| Adaptive control | disabled | No closed-loop seeding, reproduction, rescue, or cull adjustment |
+| Asexual fallback | disabled | Default reproduction requires a mate |
+| Reproduction density gate | disabled | No hidden local/global density suppression in the closure path |
+| Telemetry | `Lean` | Per-tick closure and lifecycle evidence without profiling/snapshot volume |
+| Plant-water ecology | enabled | Finite water forcing constrains primary production |
+| Patch ecology | enabled | Derived plant aggregates and spatial history are available to growth and perception |
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `environment` | `EnvironmentConfig` | `{}` | Terrain, soil, biome, water, and plant configuration |
-| `reproduction` | `genetics::ReproConfig` | `{}` | Crossover rates, mutation rates, gene weights, mate selection |
-| `initial_population` | `std::size_t` | `24` | Number of randomly generated creatures at simulation start |
-| `genome_seed` | `std::uint64_t` | `2025` | Seed for initial random genome generation |
-| `reproduction_seed` | `std::uint64_t` | `0xBEEFu` | Global seed for reproduction system RNG |
-| `enable_species_index` | `bool` | `true` | Enable species clustering system |
-| `enable_population_system` | `bool` | `true` | Enable population management system |
-| `population` | `PopulationConfig` | `{}` | Population system configuration |
-| `telemetry` | `TelemetryConfig` | `{}` | SQLite telemetry profile, output path, run id, sampling, snapshot, and flush configuration |
-| `species_index_interval_s` | `double` | `5.0` | Seconds between species index recomputation |
-| `stats_interval_s` | `double` | `2.0` | Seconds between stats system logs |
-| `enable_feeding_debug` | `bool` | `false` | Enable feeding system debug logging |
-| `feeding_debug_interval_s` | `double` | `5.0` | Seconds between feeding debug reports |
-| `enable_species_info_logs` | `bool` | `false` | Enable species info log output |
-| `adaptive_control` | `AdaptiveControlConfig` | `{}` | Adaptive control system configuration |
-| `predation_damage_scale` | `double` | `1.0` | Multiplier for predation damage |
-| `predation_conversion_efficiency_scale` | `double` | `1.0` | Multiplier for energy gained from predation |
-| `pursuit_timeout_scale` | `double` | `1.0` | Multiplier for pursuit timeout duration |
-| `attack_cooldown_scale` | `double` | `1.0` | Multiplier for attack cooldown duration |
-| `basal_rate_scale` | `double` | `8.0` | Multiplier for basal metabolic energy cost |
-| `plant_growth_scale` | `double` | `0.18` | Multiplier for plant growth rate |
-| `max_age_seconds` | `double` | `160.0` | Maximum creature lifespan in seconds |
-| `starting_energy_fraction` | `double` | `0.40` | Fraction of max energy given at spawn |
-| `heritable_diet` | `bool` | `true` | Whether diet preference is genetically inherited |
-| `forage_radius` | `double` | `128.0` | Radius for foraging behavior |
-| `motor_blend` | `double` | `0.0` | Blend factor for motor output (0.0 = default, 1.0 = full blend) |
-| `brain_foraging` | `bool` | `true` | Whether brain inference drives foraging decisions |
-| `asexual_fallback` | `bool` | `true` | Allow asexual reproduction when no mates available |
+Population caps and adaptive-control tuning values remain in the configuration for explicit diagnostic scenarios and provenance, but disabled control paths do not act on the default run.
 
-## Public API
+## Bootstrap And Authority
 
-### setup_scenario()
+`setup_scenario()` performs the following deterministic setup:
 
-```cpp
-void setup_scenario(SimulationApp& app,
-                    genetics::GenomeStorage& storage,
-                    const SimulationScenario& scenario);
-```
+1. Select the energy-economy mode before any ecological state is created.
+2. Initialize terrain, the independently seeded biome map, terrain-derived water, soil, plant species, and spatial indexes.
+3. Seed discrete plant entities and founder creatures. Founders receive explicit bootstrap stocks; bootstrap is not renewable ecology.
+4. Create optional patch and ecological-memory services.
+5. Register systems in fixed phase and insertion order.
+6. Publish scheduler-owned telemetry/species-system pointers through `SimulationWorld`.
 
-Initializes the simulation app according to the supplied scenario. Called once at program startup.
-
-**Workflow**:
-1. Initialize environment (`initialize_environment`)
-2. Seed initial plants (`seed_initial_plants`)
-3. Seed initial population (`seed_initial_population`)
-4. Register all systems in staged order (see System Registration below)
-5. Post-registration world setup:
-   - `app.world().ensure_population_state(population)`
-   - `app.world().ensure_adaptive_control_state(adaptive_control)`
-   - `app.world().set_telemetry_system(telemetry_ptr)`
-   - `app.world().set_species_index_system(species_index_ptr)`
-   - `app.world().set_forage_radius(forage_radius)`
-
-### seed_initial_population() — Two overloads
-
-```cpp
-void seed_initial_population(entt::registry& registry,
-                             genetics::GenomeStorage& storage,
-                             const SimulationScenario& scenario);
-
-void seed_initial_population(entt::registry& registry,
-                             SimulationWorld& world,
-                             genetics::GenomeStorage& storage,
-                             const SimulationScenario& scenario);
-```
-
-Spawns `scenario.initial_population` creatures with random genomes. The second overload passes `SimulationWorld&` to `PhenotypeBuilder::build()` and spawns creatures near existing plants via `random_position_near_plants()` rather than random terrain positions. Logs diagnostics: avg/max nearest plant distance.
-
-### Preset Functions
-
-```cpp
-SimulationScenario make_default_scenario();
-SimulationScenario make_benchmark_scenario();
-SimulationScenario make_profile_scenario();
-```
-
-| Preset | Terrain | Plants | Creatures | Telemetry | Species | Adaptive | Notable Tuning |
-|---|---|---|---|---|---|---|---|
-| **default** | 512×512 | 800 | 24 | on | on | on | `brain_foraging=true`, `motor_blend=0.0` |
-| **benchmark** | 144×144 | 300 | 150 | off | off | off | Caller must set `motor_blend`/`brain_foraging` |
-| **profile** | 144×144 | 250 | 120 | off | off | off | `basal=2.0`, `start=0.70`, `plant_growth=0.12`, `max_age=80s`, `motor_blend=1.0`, `brain_foraging=false` |
+`seed_initial_population()` either creates `initial_population` deterministic random genomes or imports an explicit founder cohort. Founder positions are sampled near actual plants. Every founder receives stable identity and lineage state. `mature_initial_founders` is an initial-condition choice, not a continuing population correction.
 
 ## System Registration
 
-Systems are registered using `Scheduler::SystemStage` (=`FramePhase`) for staged, deterministic execution order:
+The registered systems depend on scenario toggles. The default V2 path is:
 
-| FramePhase | System | Constructor Args | Notes |
-|---|---|---|---|
-| **WorldUpdate** | `SoilSystem` | `tick_interval=0.1s` | Soil moisture and nutrient simulation |
-| **WorldUpdate** | `PlantGrowthSystem` | `plant_growth_scale` | Plant energy accumulation and growth |
-| **ResolveWorld** | `PlantSeedingSystem` | tuning params | New plant spawning |
-| **ResolveWorld** | `PlantCleanupSystem` | — | Remove depleted/dead plants |
-| **RefreshDerivedState** | `DerivedStateRefreshSystem` | — | Derived component refresh |
-| **RefreshDerivedState** | `VisionSystem` | — | Visual perception updates |
-| **Decide** | `LifecycleUpdateSystem` | `storage` | Lifecycle state transitions |
-| **Decide** | `BrainInferenceSystem` | `storage, brain_foraging` | Neural network evaluation |
-| **ResolveEcology** | `MotorSystem` | `35.0, 90.0, motor_blend` | Actuation to force conversion |
-| **ResolveEcology** | `FeedingSystem` | tuning params | Herbivore/carnivore energy intake |
-| **ResolveEcology** | `MetabolismSystem` | — | Basal energy consumption, death |
-| **ResolveEcology** | `ReproductionSystem` | `storage, reproduction, reproduction_seed` | Mating, crossover, mutation, spawning |
-| **Physics** | `PhysicsSystem` | `SimplePhysicsBackend` | Physics integration |
-| **RefreshPopulationState** | `PopulationSystem` | `storage, population, genome_seed, SnapshotOnly` | Only if `enable_population_system` |
-| **ResolvePopulationControl** | `PopulationSystem` | `storage, population, genome_seed, ControlOnly` | Only if `enable_population_system` |
-| **Accounting** | `DerivedStateRefreshSystem` | `SpatialAndPopulation, population` | Population-aware derived state |
-| **Accounting** | `SpeciesIndexSystem` | — | Only if `enable_species_index` |
-| **Accounting** | `FitnessUpdateSystem` | — | Age and energy integral tracking |
-| **Accounting** | `StatsSystem` | `stats_interval_s` | Periodic statistics logging |
-| **Accounting** | `AdaptiveControlSystem` | `adaptive_control` | Adaptive parameter tuning |
-| **Accounting** | `TelemetrySystem` | `telemetry` | Only if `telemetry.enabled` |
+| Frame phase | System order | Contract |
+|---|---|---|
+| `Bootstrap` | `EnergyAccountingSystem(BeginTick)` | Capture opening energy and nitrogen stocks before mutation |
+| `WorldUpdate` | `SoilSystem`, `SoilWaterSystem`, `PlantGrowthSystem`, `PatchResourceSystem` | Apply external soil/water forcing, capture light energy into plants, then rebuild patch aggregates from plants |
+| `ResolveWorld` | `PlantSeedingSystem`, `PlantCleanupSystem` | Fund plant offspring and settle depleted plants before deferred mutation |
+| `RefreshDerivedState` | spatial `DerivedStateRefreshSystem`, `VisionSystem` | Refresh deterministic spatial/perception caches |
+| `Decide` | `LifecycleUpdateSystem`, `BrainInferenceSystem` | Update life stages, then produce brain decisions |
+| `ResolveEcology` | `MotorSystem`, `FeedingSystem`, `DigestionSystem`, optional `HydrationSystem`, `MetabolismSystem`, `ReproductionSystem` | Spend energy, harvest into gut, assimilate, apply physiology, and fund reproduction |
+| `CommitEcology` | `PatchImpactResolveSystem` | Sort and apply patch-history observations |
+| `Physics` | `PhysicsSystem` | Integrate deterministic physical state |
+| `RefreshPopulationState` | `PopulationSystem(SnapshotOnly)` | Refresh observational population state |
+| `ResolvePopulationControl` | `PopulationSystem(ControlOnly)` only when explicitly enabled | Rescue/cull diagnostics; absent from the default |
+| `Accounting` | population derived refresh, species, fitness, ecological pressure, stats, adaptive control, `EnergyAccountingSystem(FinalizeTick)`, telemetry | Close ledgers before telemetry persists the frame |
 
-## Data Contracts
+Deferred entity mutation is applied at the explicit commit phases and once after accounting. Systems within one resolve phase therefore see a stable registry.
 
-### Scenario → EnvironmentBootstrap
+## Energy And Matter Configuration
 
-- `setup_scenario()` calls `initialize_environment(registry, scenario.environment)` and `seed_initial_plants(registry, scenario.environment)`
-- Provides: `TerrainConfig`, `SoilConfig`, `BiomeConfig`, `WaterConfig`, `PlantBootstrapConfig`
+`PrimaryProductionConfig` defines net primary production:
 
-### Scenario → GenomeStorage
+- `solar_day_length_s` and `minimum_light_fraction` define external light availability;
+- `nitrogen_per_energy` is the mineral-N quota required per unit of captured chemical energy;
+- `nitrogen_half_saturation` controls mineral limitation.
 
-- `seed_initial_population()` inserts `initial_population` genomes via `storage.create_random()`
-- Reproduction system reads parent genomes and inserts offspring genomes
-- Guarantees: all genomes have unique IDs, storage outlives all systems
+`plant_growth_scale` scales potential solar capture. It is not a conversion from soil nitrogen into calories. Nitrogen, water, light/space, species traits, and remaining plant capacity constrain capture.
 
-### Scenario → ReproductionSystem
+Plant-water `rain_regen_rate` and `evaporation_rate` are fractional rates in `1/s`. Recharge relaxes water toward a finite field capacity determined by shoreline access; evaporation is proportional to stored water.
 
-- `setup_scenario()` passes `scenario.reproduction` (ReproConfig) and `scenario.reproduction_seed` to ReproductionSystem
-- Same seeds → identical mating/mutation patterns across runs
+## Reproduction Configuration
 
-### Scenario → PopulationSystem
+Offspring energy fractions specify the funded child-reserve target. Parent survival reserve is derived from the feeding-recency/cooldown horizon and bounded phenotype expenditure; it is not a tunable capacity fraction. `reproduction_energy_threshold_scale` is retained for compatibility but does not price offspring on the funded V2 path.
 
-- Controlled by `enable_population_system` and `population` (PopulationConfig)
-- Registered twice in separate stages: `SnapshotOnly` for state refresh, `ControlOnly` for population control actions
+Feeding-experience gates can require lifetime, recent, or brain-attributed successful ingestion. The default requires real feeding experience but does not require the telemetry attribution flag, because `input_only` already prevents forced feeding behavior.
 
-### Scenario → AdaptiveControlSystem
+## Population And Intervention Boundary
 
-- Controlled by `adaptive_control` (AdaptiveControlConfig)
-- Post-registration: `app.world().ensure_adaptive_control_state(adaptive_control)`
+`enable_population_system` controls population observation. `enable_population_control` separately controls rescue/cull commands. This separation permits telemetry and viability-floor analysis without allowing the monitor to alter ecology.
 
-### Scenario → TelemetrySystem
+`AdaptiveControlSystem` may still be registered with a disabled configuration. A disabled adaptive state has no effect. Closure evidence must additionally verify zero rescue/cull events and zero population-control energy adjustment.
 
-- Controlled by `telemetry.enabled` and `telemetry.profile`
-- Provides: SQLite output directory, run ID, capture modes, snapshot cadence, trace sample rates, and flush limits
-- Post-registration: `app.world().set_telemetry_system(telemetry_ptr)`
+## Telemetry And Provenance
 
-### Scenario → SpeciesIndexSystem
-
-- Controlled by `enable_species_index` and `species_index_interval_s`
-- Post-registration: `app.world().set_species_index_system(species_index_ptr)`
-
-### Scenario → Physics
-
-- `PhysicsSystem` constructed with `SimplePhysicsBackend`
-- Physics matches terrain geometry; deterministic
+Resolved scenario JSON records the effective seeds, default/override values, energy mode, scaffold mode, selection mode, control toggles, patch settings, water settings, and telemetry profile. Long-run closure evidence uses Lean telemetry so every tick retains energy/nitrogen accounting and lifecycle events while avoiding high-volume snapshots.
 
 ## Related Documentation
 
-- [Core Simulation Module](./core_simulation.md) — SimulationApp, Scheduler, System infrastructure
-- [Environment Module](./environment.md) — Terrain, soil, plant systems
-- [Genome Module](./genome.md) — Genome storage and operations
-- [Phenotype Module](./phenotype.md) — Entity building from genomes
-- [Reproduction Module](./reproduction.md) — Mating, crossover, mutation system
-- [Species Index Module](./species_index.md) — Species clustering system
-- [Telemetry Module](./telemetry.md) — Event analytics pipeline
-- [Data Contracts](../data-contracts/inter_module_contracts.md) — Inter-module communication
+- [Environment Systems](environment.md)
+- [Reproduction System](reproduction.md)
+- [Telemetry](telemetry.md)
+- [Ecosystem Calibration](../architecture/ecosystem_calibration.md)
+- [Inter-Module Contracts](../data-contracts/inter_module_contracts.md)

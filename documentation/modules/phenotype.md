@@ -2,7 +2,7 @@
 
 ## Overview
 
-The phenotype builder transforms serialized genomes into runnable ECS entities. It materializes 22+ components (Transform, Kinematics, Collider, Rigidbody, Metabolism, ecological traits/signature, Brain, Vision, Heading, Health, Lifecycle, Reproduction, ContactSense, Memory, Fitness, Diet, Combat, etc.) from genome data and computes derived traits via the `DerivedTraits` system.
+The phenotype builder transforms serialized genomes into runnable ECS entities. It materializes the physical, metabolic, behavioral, ecological, feeding-experience, lifecycle, reproduction, and lineage-facing components required by the runtime, then computes derived traits via the `DerivedTraits` system.
 
 ## Files
 
@@ -89,18 +89,22 @@ The builder creates the following components:
 5. **MetabolismComponent**:
    - `max_energy`: `max(50.0, mass * 140.0)`, then scaled by lifecycle `energy_scale`
    - `energy`: `max_energy * starting_energy_fraction` (1.0 if no world)
-   - `basal_rate`: `max(0.05, traits.basal_rate + brain_cost)`, then multiplied by `basal_rate_scale`
+   - `basal_rate`: `max(0.05, traits.basal_rate)`, then multiplied by `basal_rate_scale`.
+     The derived basal rate already includes bounded neural maintenance; `brain_cost`
+     remains an exposed component of that rate and is not charged a second time.
    - `max_age`: Set from `tuning->max_age_seconds` when > 0
 
 6. **FeedingIntent**:
-   - `request_eat`: `true`
+   - `request_eat`: `false`; `MotorSystem` refreshes current brain intent every tick
    - `reach`: Clamped `[1.0, 3.0]`, derived from mass and trait_latent
    - `rate`: Clamped `[2.0, 14.0]`, derived from mass and trait_latent
 
-7. **EcologicalTraitComponent** + **EcologySignatureComponent**:
+7. **EcologicalTraitComponent** + **EcologySignatureComponent** + **EcologicalFitnessLedgerComponent** + **FeedingExperienceComponent**:
    - `EcologicalTraitComponent`: Derived from mass, latent morphology/color traits, density, and brain/module complexity.
    - Useful traits carry costs through basal metabolism or movement efficiency tradeoffs.
    - `EcologySignatureComponent`: Default-constructed passive observation buffer for resource use, damage, biome time, access, and competition.
+   - `EcologicalFitnessLedgerComponent`: Default-constructed observational evidence for ecological selection.
+   - `FeedingExperienceComponent`: Default-constructed authoritative successful-feed history for reproduction, brain inputs, export, and telemetry.
 
 8. **BrainComponent**:
    - `kind`: MLP or NEAT (from genome)
@@ -128,8 +132,9 @@ The builder creates the following components:
 15. **ReproductionComponent**:
     - `cooldown`: `max(3.0, mass * 1.0)`
     - `timer`: Set to cooldown (or infinity if reproduction not allowed by lifecycle)
+    - No stored offspring-energy field: a successful reproduction event atomically debits the parents' usable metabolic energy while preserving their survival reserves
     - `mate_radius`: Clamped `[2.0, 8.0]`, derived from mass and trait_latent
-    - `energy_threshold`: `max(60.0, mass * 40.0)`
+    - `energy_threshold`: Legacy compatibility value `max(60.0, mass * 40.0)`; it does not price offspring
     - `density_sensitivity`: Clamped `[0.1, 2.0]`, from trait_latent
     - `ideal_local_density`: Clamped `[2.0, 20.0]`, from trait_latent and mass
     - `density_query_radius`: Clamped `[2.0, 8.0]`, from trait_latent and mass
@@ -208,7 +213,9 @@ struct DerivedTraits {
   - CapsuleY: `pi * radius^2 * (2*half_height) + (4/3)*pi*radius^3`
   - Box: `8 * half_extents.x * half_extents.y * half_extents.z`
 
-- **Basal Rate**: `max(0.1, 0.025 * mass^0.75 + brain_cost * 0.5)`
+- **Body Maintenance**: `max(0.1, 0.025 * mass^0.75)`
+- **Neural Maintenance**: `min(brain_cost * 0.5, body_maintenance * 0.5)`
+- **Basal Rate**: `body_maintenance + neural_maintenance`
 
 - **Brain Cost**: Sum of module costs + gating cost (x0.25) + preference cost (x0.1)
   - MLP: `weight_count * 0.0006 + bias_count * 0.0003`, scaled by `update_rate_hz / 5.0`

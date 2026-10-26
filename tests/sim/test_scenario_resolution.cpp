@@ -49,6 +49,16 @@ TEST(ScenarioRegistry, ListsKnownScenariosAndRejectsUnknown) {
     EXPECT_TRUE(names.contains("benchmark"));
     EXPECT_TRUE(names.contains("water_food_tradeoff"));
     EXPECT_TRUE(names.contains("stability_high_density"));
+    EXPECT_TRUE(names.contains("patch_no_depletion"));
+    EXPECT_TRUE(names.contains("patch_no_recovery_lag"));
+    EXPECT_TRUE(names.contains("patch_no_succession_stage"));
+    EXPECT_TRUE(names.contains("patch_no_corpse_nutrients"));
+    EXPECT_TRUE(names.contains("patch_no_patch_sensors"));
+    EXPECT_TRUE(names.contains("patch_no_personal_patch_memory"));
+    EXPECT_TRUE(names.contains("patch_no_plant_defense_costs"));
+    EXPECT_TRUE(names.contains("patch_no_reproduction_density_gate"));
+    EXPECT_TRUE(names.contains("patch_autonomous_strategy_validation"));
+    EXPECT_TRUE(names.contains("patch_autonomous_strategy_no_scaffold"));
     EXPECT_EQ(find_scenario_definition("not_a_scenario"), nullptr);
     EXPECT_THROW((void)make_registered_scenario("not_a_scenario"), std::invalid_argument);
 }
@@ -110,8 +120,116 @@ TEST(ScenarioResolution, ProvenanceJsonContainsScenarioSeedsAndTelemetry) {
     EXPECT_EQ(json.at("scenario_name"), "benchmark");
     EXPECT_EQ(json.at("scenario").at("population").at("initial_population"), 12U);
     EXPECT_EQ(json.at("scenario").at("seeds").at("genome_seed"), 99U);
+    EXPECT_FALSE(json.at("scenario").at("evolution").at("freeze_evolution").get<bool>());
     EXPECT_TRUE(json.at("scenario").at("telemetry").contains("profile"));
     EXPECT_FALSE(resolved.scenario.telemetry.resolved_scenario_json.empty());
+}
+
+TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
+    ScopedEnv preset("SIM_PRESET", "patch_mosaic_validation");
+    ScopedEnv ablation("EVOL_PATCH_ABLATION", "no_depletion,no_patch_sensors,no_patch_food_gradient_sensors,no_food_payoff_sensors,no_plant_defense_costs");
+    ScopedEnv density("EVOL_REPRODUCTION_DENSITY_GATE", "0");
+    ScopedEnv min_feeds("EVOL_REPRODUCTION_MIN_SUCCESSFUL_FEEDS", "7");
+    ScopedEnv min_recent_feeds("EVOL_REPRODUCTION_MIN_RECENT_SUCCESSFUL_FEEDS", "3");
+    ScopedEnv feed_window("EVOL_REPRODUCTION_SUCCESSFUL_FEED_WINDOW_TICKS", "400");
+    ScopedEnv asexual_start("EVOL_ASEXUAL_OFFSPRING_START_ENERGY_FRAC", "0.33");
+    ScopedEnv sexual_start("EVOL_SEXUAL_OFFSPRING_START_ENERGY_FRAC", "0.44");
+    ScopedEnv freeze("EVOL_FREEZE_EVOLUTION", "1");
+    ScopedEnv pursuit_blend("EVOL_PREDATION_LOCOMOTION_PURSUIT_BLEND", "0.42");
+
+    const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
+    const auto json = nlohmann::json::parse(resolved.provenance.json);
+    const auto& patch = json.at("scenario").at("patch_ecology");
+    const auto& brain = json.at("scenario").at("brain_and_movement");
+    const auto& reproduction = json.at("scenario").at("reproduction");
+
+    EXPECT_FALSE(resolved.scenario.patch_ecology.enable_depletion);
+    EXPECT_FALSE(resolved.scenario.enable_patch_sensors);
+    EXPECT_FALSE(resolved.scenario.enable_patch_food_gradient_sensors);
+    EXPECT_FALSE(resolved.scenario.enable_food_payoff_sensors);
+    EXPECT_FALSE(resolved.scenario.enable_plant_defense_costs);
+    EXPECT_FALSE(resolved.scenario.enable_reproduction_density_gate);
+    EXPECT_EQ(resolved.scenario.min_successful_feeds_for_reproduction, 7U);
+    EXPECT_EQ(resolved.scenario.min_recent_successful_feeds_for_reproduction, 3U);
+    EXPECT_EQ(resolved.scenario.successful_feed_window_ticks, 400U);
+    EXPECT_DOUBLE_EQ(resolved.scenario.asexual_offspring_start_energy_fraction, 0.33);
+    EXPECT_DOUBLE_EQ(resolved.scenario.sexual_offspring_start_energy_fraction, 0.44);
+    EXPECT_TRUE(resolved.scenario.freeze_evolution);
+    EXPECT_DOUBLE_EQ(resolved.scenario.predation_locomotion_pursuit_blend, 0.42);
+    EXPECT_FALSE(patch.at("enable_depletion").get<bool>());
+    EXPECT_FALSE(patch.at("enable_plant_defense_costs").get<bool>());
+    EXPECT_FALSE(patch.at("enable_reproduction_density_gate").get<bool>());
+    EXPECT_FALSE(brain.at("enable_patch_sensors").get<bool>());
+    EXPECT_FALSE(brain.at("enable_patch_food_gradient_sensors").get<bool>());
+    EXPECT_FALSE(brain.at("enable_food_payoff_sensors").get<bool>());
+    EXPECT_EQ(reproduction.at("min_successful_feeds_for_reproduction").get<std::uint32_t>(), 7U);
+    EXPECT_EQ(reproduction.at("min_recent_successful_feeds_for_reproduction").get<std::uint32_t>(), 3U);
+    EXPECT_EQ(reproduction.at("successful_feed_window_ticks").get<std::uint32_t>(), 400U);
+    EXPECT_DOUBLE_EQ(json.at("scenario").at("tuning").at("asexual_offspring_start_energy_fraction").get<double>(),
+                     0.33);
+    EXPECT_DOUBLE_EQ(json.at("scenario").at("tuning").at("sexual_offspring_start_energy_fraction").get<double>(),
+                     0.44);
+    EXPECT_TRUE(json.at("scenario").at("evolution").at("freeze_evolution").get<bool>());
+    EXPECT_DOUBLE_EQ(json.at("scenario").at("tuning").at("predation_locomotion_pursuit_blend").get<double>(),
+                     0.42);
+}
+
+TEST(ScenarioResolution, PatchFoodGradientSensorEnvOverrideReachesProvenance) {
+    ScopedEnv preset("SIM_PRESET", "patch_autonomous_strategy_validation");
+    ScopedEnv gradient_sensors("EVOL_PATCH_FOOD_GRADIENT_SENSORS", "0");
+
+    const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
+    const auto json = nlohmann::json::parse(resolved.provenance.json);
+    const auto& brain = json.at("scenario").at("brain_and_movement");
+
+    bool found_override = false;
+    for (const ScenarioOverrideRecord& override_record : resolved.provenance.applied_overrides) {
+        if (override_record.name == "EVOL_PATCH_FOOD_GRADIENT_SENSORS") {
+            found_override = true;
+            EXPECT_EQ(override_record.value, "0");
+            EXPECT_EQ(override_record.source, "environment");
+        }
+    }
+
+    EXPECT_TRUE(found_override);
+    EXPECT_FALSE(resolved.scenario.enable_patch_food_gradient_sensors);
+    EXPECT_FALSE(brain.at("enable_patch_food_gradient_sensors").get<bool>());
+}
+
+TEST(ScenarioResolution, ImportedGenomeCohortEnvOverrideReachesProvenance) {
+    ScopedEnv preset("SIM_PRESET", "patch_autonomous_strategy_no_scaffold");
+    ScopedEnv import_path("EVOL_IMPORT_GENOME_COHORT", "output/cohorts/gen0.evgcohort");
+
+    const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
+    const auto json = nlohmann::json::parse(resolved.provenance.json);
+
+    EXPECT_EQ(resolved.scenario.imported_genome_cohort.string(), "output/cohorts/gen0.evgcohort");
+    EXPECT_EQ(json.at("scenario").at("evolution").at("imported_genome_cohort").get<std::string>(),
+              "output/cohorts/gen0.evgcohort");
+}
+
+TEST(ScenarioResolution, MutationEnvOverridesReachProvenance) {
+    ScopedEnv preset("SIM_PRESET", "patch_autonomous_strategy_validation");
+    ScopedEnv struct_rate("EVOL_MUTATE_RATE_STRUCT", "0.03");
+    ScopedEnv param_rate("EVOL_MUTATE_RATE_PARAM", "0.11");
+    ScopedEnv sigma("EVOL_MUTATE_WEIGHT_SIGMA", "0.07");
+    ScopedEnv rate_scale("EVOL_MUTATION_RATE_SCALE", "0.25");
+    ScopedEnv sigma_scale("EVOL_MUTATION_SIGMA_SCALE", "0.4");
+
+    const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
+    const auto json = nlohmann::json::parse(resolved.provenance.json);
+    const auto& reproduction = json.at("scenario").at("reproduction");
+
+    EXPECT_DOUBLE_EQ(resolved.scenario.reproduction.mutate_rate_struct, 0.03);
+    EXPECT_DOUBLE_EQ(resolved.scenario.reproduction.mutate_rate_param, 0.11);
+    EXPECT_DOUBLE_EQ(resolved.scenario.reproduction.weight_sigma, 0.07);
+    EXPECT_DOUBLE_EQ(resolved.scenario.reproduction.mutation_rate_scale, 0.25);
+    EXPECT_DOUBLE_EQ(resolved.scenario.reproduction.mutation_sigma_scale, 0.4);
+    EXPECT_DOUBLE_EQ(reproduction.at("mutate_rate_struct").get<double>(), 0.03);
+    EXPECT_DOUBLE_EQ(reproduction.at("mutate_rate_param").get<double>(), 0.11);
+    EXPECT_DOUBLE_EQ(reproduction.at("weight_sigma").get<double>(), 0.07);
+    EXPECT_DOUBLE_EQ(reproduction.at("mutation_rate_scale").get<double>(), 0.25);
+    EXPECT_DOUBLE_EQ(reproduction.at("mutation_sigma_scale").get<double>(), 0.4);
 }
 
 }  // namespace evolution::sim

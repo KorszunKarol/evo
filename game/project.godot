@@ -11,4 +11,6 @@ config/features=PackedStringArray("4.2")
 
 [rendering]
 
-renderer/rendering_method="gl_compatibility"
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.mobile="forward_plus"
+environment/defaults/default_clear_color=Color(0.34, 0.48, 0.53, 1)

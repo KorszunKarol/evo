@@ -1,3 +1,4 @@
+#include "evolution/sim/state_digest.h"
 #include "evolution/genetics/brain_neat.h"
 
 #include <algorithm>
@@ -5,6 +6,23 @@
 #include <unordered_map>
 
 namespace evolution::genetics {
+
+void BrainNeat::append_state_digest(sim::StateDigestBuilder& digest) const {
+    const auto& [nodes, output_indices, previous_values, scratch, inputs, outputs] = *this;
+    digest.fields(output_indices, previous_values, inputs, outputs);
+    // Values are overwritten at evaluate entry; its size controls initialization.
+    digest.add(scratch.size());
+    digest.add(nodes.size());
+    for (const auto& node : nodes) {
+        const auto& [type, activation, bias, incoming] = node;
+        digest.fields(type, activation, bias, incoming.size());
+        for (const auto& edge : incoming) {
+            const auto& [source, weight, recurrent] = edge;
+            digest.fields(source, weight, recurrent);
+        }
+    }
+}
+
 
 namespace {
 

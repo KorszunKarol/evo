@@ -1,0 +1,439 @@
+#include "evolution/sim/state_digest.h"
+
+#include <algorithm>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_set>
+
+#include "evolution/sim/components.h"
+#include "evolution/sim/frame_ai_state.h"
+#include "evolution/sim/simulation_world.h"
+#include "evolution/sim/population_monitor.h"
+#include "evolution/sim/adaptive_control_system.h"
+#include "evolution/sim/evolution_tuning.h"
+
+namespace evolution::sim {
+
+std::string StateDigest::hex() const {
+    std::ostringstream stream;
+    stream << std::hex << std::setfill('0') << std::setw(16) << first
+           << std::setw(16) << second;
+    return stream.str();
+}
+
+// Structured binding makes adding/removing a field a compile error until the
+// schema is updated. All fields are serialized individually, never as raw bytes.
+#define DIGEST_FIELDS(Type, ...) \
+    void append_state_digest(StateDigestBuilder& writer, const Type& record) { \
+        const auto& [__VA_ARGS__] = record; \
+        writer.fields(__VA_ARGS__); \
+    }
+
+DIGEST_FIELDS(EnergyStockSnapshot,
+    creature_metabolic, creature_gut_substrate, plant_stored, creature_count, plant_count)
+DIGEST_FIELDS(NitrogenStockSnapshot,
+    soil_mineral, plant_stored, creature_gut)
+DIGEST_FIELDS(EnergyAccountingFrame,
+    tick, mode, opening, closing, tracked_storage_effects, opening_discontinuity,
+    observed_storage_delta, tracked_storage_delta, closure_error, primary_production,
+    consumer_demand, edible_biomass_local_demand_ratio, assimilated_energy,
+    metabolic_movement_expenditure, reproductive_investment, nutrient_uptake, nutrient_return,
+    opening_nitrogen, closing_nitrogen, nitrogen_opening_discontinuity, external_nitrogen_input,
+    nitrogen_export, observed_nitrogen_delta, nitrogen_closure_error, cumulative_assimilated_energy,
+    cumulative_reproductive_investment, resource_recovery_ticks, resource_recovery_active, started,
+    finalized)
+
+DIGEST_FIELDS(PopulationConfig,
+    min_viable_population, max_carry_capacity, hard_cap, target_cap, max_culls_per_tick,
+    rescue_batch_size, extinction_grace_ticks, monitor_ema_window, soil_depletion_threshold,
+    min_seeding_multiplier, plant_soft_capacity, plant_high_pressure_capacity,
+    plant_pressure_gain, min_plant_seeding_multiplier, max_plant_seeding_multiplier,
+    density_feedback_gain, herbivore_pressure_gain, seeding_update_interval_s, world_area_override)
+DIGEST_FIELDS(PopulationSnapshot,
+    creature_count, herbivore_count, carnivore_count, plant_count, creature_density,
+    herbivore_to_plant_ratio, carnivore_to_herbivore_ratio, ema_creature_count,
+    population_stability_index, below_min_viable, above_soft_capacity, above_hard_cap)
+DIGEST_FIELDS(PopulationMonitor,
+    config, latest, below_min_streak_ticks, rescue_eligible_streak_ticks,
+    ema_count, ema_count_sq, ema_initialized, update_tick, rescue_events, cull_events)
+DIGEST_FIELDS(PopulationEventCounters,
+    births_total, deaths_total, rescues_total, culls_total, reproduction_energy_ok_total,
+    reproduction_timer_ok_total, reproduction_ready_total, reproduction_attempts_total,
+    reproduction_successes_total, reproduction_blocked_density_total,
+    reproduction_blocked_mate_total, reproduction_blocked_energy_total,
+    reproduction_blocked_feeding_total)
+DIGEST_FIELDS(AdaptiveControlConfig,
+    enabled, target_population_min, target_population_max, target_herbivore_plant_ratio_min,
+    target_herbivore_plant_ratio_max, max_control_step_per_sec, integral_clamp,
+    cooldown_after_rescue_s)
+DIGEST_FIELDS(AdaptiveControlState,
+    config, plant_seeding_multiplier_override, reproduction_density_bias, rescue_bias,
+    cull_bias, population_error_integral, ratio_error_integral, rescue_cooldown_remaining,
+    last_rescues_seen)
+DIGEST_FIELDS(EvolutionTuning,
+    basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
+    reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
+    sexual_offspring_start_energy_fraction, heritable_diet, forage_radius,
+    niche_competition_alpha, enable_personal_patch_memory, enable_option_persistence,
+    enable_patch_sensors, enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
+    enable_plant_defense_costs)
+
+DIGEST_FIELDS(Vec3, x, y, z)
+DIGEST_FIELDS(EntityStableIdComponent,
+    id)
+DIGEST_FIELDS(EcologicalSelectionConfig,
+    mode, alpha, offspring_credit_gamma, founder_diversity_gamma, founder_dominance_target,
+    rarity_beta, common_niche_penalty, alignment_gamma, damage_to_energy_weight, min_selection_age_s,
+    min_feeding_events_for_score, min_net_return_for_rarity, max_rarity_score, min_multiplier, max_multiplier,
+    offspring_survival_credit_value, max_offspring_survival_credit, offspring_credit_decay_per_second, offspring_credit_age_s)
+DIGEST_FIELDS(TransformComponent,
+    position)
+DIGEST_FIELDS(KinematicsComponent,
+    linear_velocity, accumulated_force, inverse_mass, linear_damping, restitution,
+    friction)
+DIGEST_FIELDS(PhysicsMaterial,
+    friction, restitution)
+DIGEST_FIELDS(CollisionFilter,
+    category, mask, is_trigger)
+DIGEST_FIELDS(SphereCollider,
+    radius)
+DIGEST_FIELDS(AabbCollider,
+    half_extents)
+DIGEST_FIELDS(CapsuleYCollider,
+    radius, half_height)
+DIGEST_FIELDS(ColliderComponent,
+    type, offset, material, filter, sphere,
+    aabb, capsule)
+DIGEST_FIELDS(RigidbodyComponent,
+    is_static, is_kinematic)
+DIGEST_FIELDS(PlantComponent,
+    species_id, patch_id, energy, max_energy, nitrogen,
+    resprout_reserve_energy, max_resprout_reserve_energy, resprout_reserve_nitrogen, growth_rate, radius,
+    seed_interval, seed_timer, time_since_depleted, cleanup_delay, alive, establishment_cluster, development, age_seconds, death_cause)
+DIGEST_FIELDS(PlantWaterComponent,
+    availability, stress, growth_multiplier, drought_time, water_zone)
+DIGEST_FIELDS(PlantSeedParams,
+    seed_min_energy, seed_cost, seed_radius, establish_probability, minimum_development)
+DIGEST_FIELDS(FeedingIntent,
+    request_eat, reach, rate, food_drive, risk_tolerance,
+    exploration, bite_effort, target_hint, interaction_rate)
+DIGEST_FIELDS(ForagingState,
+    target, target_age_ticks, failed_attempts, expected_gain, expected_risk,
+    time_since_success)
+DIGEST_FIELDS(HydrationComponent,
+    water, max_water, basal_thirst_rate, movement_thirst_scale, dry_time,
+    time_since_drink, last_drink_amount, dehydrated, last_water_zone)
+DIGEST_FIELDS(DrinkIntent,
+    request_drink, reach, rate, drink_threshold, critical_reflex_threshold)
+DIGEST_FIELDS(EcologicalTraitComponent,
+    reach, bite_force, gut_efficiency, detox_capacity, armor,
+    water_mobility, movement_efficiency, sensory_acuity, niche_width, resource_specialization,
+    danger_memory_sensitivity, grazing_memory_avoidance, corpse_nutrient_attraction, traffic_following_bias, memory_gradient_following,
+    exploration_when_memory_flat)
+DIGEST_FIELDS(PatchStrategyTraitsComponent,
+    patch_memory_sensitivity, grazing_avoidance_bias, corpse_bloom_attraction, danger_avoidance_bias, traffic_following_bias,
+    recovery_gradient_sensitivity, resource_selectivity, juvenile_resource_need, offspring_investment_bias)
+DIGEST_FIELDS(EcologySignatureComponent,
+    grass_energy, toxic_energy, hard_plant_energy, shoreline_energy, aquatic_energy,
+    toxin_damage_taken, thorn_damage_taken, time_near_water, time_drinking, time_dehydrated,
+    time_in_drinkable_water, time_by_biome, local_competition_accum, feeding_access_accum, feeding_events)
+DIGEST_FIELDS(FeedingExperienceComponent,
+    successful_feeds, brain_attributed_successful_feeds, recent_successful_feed_ticks, recent_brain_successful_feed_ticks, recent_successful_feed_count,
+    recent_successful_feed_cursor, recent_brain_successful_feed_count, recent_brain_successful_feed_cursor, successful_feed_energy_progress, brain_successful_feed_energy_progress)
+DIGEST_FIELDS(EcologicalFitnessLedgerComponent,
+    gross_resource_energy, net_resource_energy, resource_attempts, prey_energy_gained, toxin_damage,
+    thorn_damage, predation_damage_taken, movement_cost, starvation_time, dehydration_time,
+    water_intake, competition_integral, access_integral, offspring_survival_credit, ecological_score,
+    selection_multiplier, feeding_events, drink_events)
+DIGEST_FIELDS(DietComponent,
+    type)
+DIGEST_FIELDS(CombatComponent,
+    attack_cooldown, attack_timer, target, damage_dealt, attack_power,
+    attack_reach, conversion_efficiency)
+DIGEST_FIELDS(MetabolismComponent,
+    energy, max_energy, basal_rate, max_age, age)
+DIGEST_FIELDS(DigestionComponent,
+    substrate_by_plant_species, nitrogen_by_plant_species, capacity, digestion_rate, digestion_cursor)
+DIGEST_FIELDS(HeadingComponent,
+    forward)
+DIGEST_FIELDS(LocomotionIntentComponent,
+    turn, throttle, brake, strafe, desired_speed,
+    jump)
+DIGEST_FIELDS(LocomotionTraitsComponent,
+    max_speed, acceleration, turn_rate, braking, traction,
+    movement_efficiency, aquatic_mobility, slope_penalty, lateral_power)
+DIGEST_FIELDS(LocomotionStateComponent,
+    mode, speed_fraction, movement_cost_last, stuck_time_s, path_efficiency_accum,
+    water_alignment_accum, water_alignment_samples, last_position)
+DIGEST_FIELDS(VisionRaySample,
+    distance_normalized, hit_type, hit_energy_fraction)
+DIGEST_FIELDS(VisionComponent,
+    fov_degrees, num_rays, max_range, eye_height_offset)
+DIGEST_FIELDS(VisionResult,
+    rays, buffer, active_rays)
+DIGEST_FIELDS(ContactSenseComponent,
+    contact_count, contact_normal_sum, contact_force_magnitude)
+DIGEST_FIELDS(PursuitComponent,
+    target_entity, pursuit_time, max_pursuit_time, engage_distance)
+DIGEST_FIELDS(HealthComponent,
+    health, max_health, regen_rate)
+DIGEST_FIELDS(ThreatComponent,
+    attacker_entity, threat_direction)
+DIGEST_FIELDS(MemoryComponent,
+    last_feed_bearing, ticks_since_feed, last_threat_bearing)
+DIGEST_FIELDS(FitnessComponent,
+    age_seconds, energy_int_accum, offspring_count, last_fitness)
+DIGEST_FIELDS(GenomeHandleComponent,
+    id)
+DIGEST_FIELDS(LineageComponent,
+    lineage_id, founder_lineage, parent_lineage_a, parent_lineage_b, genome_id,
+    parent_genome_a, parent_genome_b, founder_genome, generation, birth_time,
+    asexual)
+DIGEST_FIELDS(ParentageComponent,
+    parent_a, parent_b, parent_lineage_a, parent_lineage_b, birth_time,
+    survival_credit_applied)
+DIGEST_FIELDS(PatchLifeHistoryComponent,
+    birth_patch_id, birth_patch_stage, birth_patch_food_density, birth_patch_grazing, birth_patch_danger,
+    offspring_investment_energy, spawn_energy_fraction, spawn_hunger, child_max_energy, child_start_energy_fraction,
+    parent_energy_before, parent_energy_after, parent_successful_feeds, effective_reproduction_threshold, birth_nearest_plant_distance,
+    parent_lifetime_feed_count, parent_brain_attributed_feed_fraction, first_feed_recorded, ticks_to_first_feed, first_feed_eat_source,
+    first_feed_energy_gain, death_before_feed_recorded, survived_to_maturity, age_at_maturity, energy_at_maturity)
+DIGEST_FIELDS(NameComponent,
+    value)
+DIGEST_FIELDS(ActuationComponent,
+    impulse_x, impulse_z, turn, throttle, brake,
+    strafe, desired_speed, jump, eat, attack,
+    eat_source, move_source, update_skip)
+DIGEST_FIELDS(BrainRuntimeMemoryComponent,
+    hidden)
+DIGEST_FIELDS(BrainPredictionMemoryComponent,
+    has_pending, predicted_tick, due_tick, predicted_energy, predicted_food_gain,
+    predicted_hazard, predicted_patch_value, predicted_local_plant_density, predicted_alive, baseline_energy,
+    baseline_damage, baseline_patch_value, baseline_local_plant_density)
+DIGEST_FIELDS(BrainOptionStateComponent,
+    current, age_s, strength, forage_here, leave_patch,
+    travel_to_memory, avoid_danger, explore)
+DIGEST_FIELDS(PatchMemorySlot,
+    patch_id, last_position, last_visit_tick, last_feed_rate, last_hazard_damage,
+    last_grazing_level, last_energy_gain, entry_grazing_level, entry_plant_density, visit_count)
+DIGEST_FIELDS(PatchMemoryComponent,
+    slots, current_patch_id, previous_patch_id, current_patch_entry_tick, last_patch_switch_tick)
+DIGEST_FIELDS(BrainComponent,
+    kind, input_count, output_count, update_interval, accumulator,
+    storage_index)
+DIGEST_FIELDS(LifecycleComponent,
+    age, base_max_energy, base_basal_rate, energy_scale, size_scale,
+    max_stage_age, stage_index, reproduction_allowed, gate_multipliers)
+DIGEST_FIELDS(ReproductionComponent,
+    cooldown, timer, successful_birth_sequence, mate_radius, energy_threshold,
+    density_sensitivity, ideal_local_density, density_query_radius, critical_density_pressure, min_successful_feeds,
+    min_recent_successful_feeds, successful_feed_window_ticks)
+DIGEST_FIELDS(ReproductionReadinessComponent,
+    evaluation_tick, required_energy, available_energy, lifecycle_allowed, density_allowed,
+    timer_ready, energy_ready, feeding_ready, mate_signal_ready, ready)
+
+DIGEST_FIELDS(SnapshotMetadata,
+    valid, fresh_this_tick, last_update_tick, age_s)
+DIGEST_FIELDS(PerceptionSnapshot,
+    meta, heading_forward, vision_rays, vision_buffer,
+    active_ray_count, contact_count_norm, contact_normal_sum, contact_force_norm,
+    threat_present, threat_direction, pursuit_target, pursuit_distance_norm,
+    pursuit_bearing, nearest_plant_bearing_rel, nearest_plant_dist_norm, plant_ray_fraction,
+    nearest_prey_bearing_rel, nearest_prey_dist_norm, prey_ray_fraction, nearest_ready_mate_bearing_rel,
+    nearest_ready_mate_dist_norm, distant_food_bearing_rel, distant_food_dist_norm, nearest_easy_food_dist_norm,
+    nearest_easy_food_bearing_rel, nearest_high_energy_food_dist_norm, nearest_high_energy_food_bearing_rel, nearest_toxic_food_dist_norm,
+    nearest_toxic_food_bearing_rel, local_food_toxicity_mean, local_food_hardness_mean, local_food_energy_mean,
+    local_competition_pressure, food_payoff_bearing_rel, food_payoff_strength, nearest_positive_food_dist_norm,
+    positive_food_confidence, reachable_food_bearing_rel, reachable_food_strength, reachable_food_dist_norm,
+    reachable_food_confidence, memory_local_traffic, memory_local_grazing, memory_local_danger,
+    memory_local_corpse_nutrients, memory_grazing_contrast, memory_danger_contrast, memory_corpse_nutrients_contrast,
+    memory_danger_gradient_magnitude, memory_corpse_nutrients_gradient_magnitude, memory_nearest_grazing_bearing_rel, memory_nearest_grazing_dist_norm,
+    memory_nearest_danger_bearing_rel, memory_nearest_danger_dist_norm, memory_nearest_corpse_bearing_rel, memory_nearest_corpse_dist_norm,
+    local_water_zone_norm, local_water_depth_norm, shore_distance_norm, water_availability_norm,
+    nearest_drinkable_water_bearing_rel, nearest_drinkable_water_dist_norm, nearest_drinkable_water_confidence, nearest_shoreline_bearing_rel,
+    nearest_shoreline_dist_norm, water_gradient_bearing_rel, water_gradient_magnitude, terrain_slope_bearing_rel,
+    terrain_slope_magnitude)
+DIGEST_FIELDS(DecisionSnapshot,
+    meta, impulse_x, impulse_z, turn,
+    throttle, brake, strafe, desired_speed,
+    jump, eat, attack, eat_source,
+    move_source, fresh_this_tick, valid, last_update_tick,
+    age_s)
+
+#undef DIGEST_FIELDS
+
+namespace {
+
+template <typename T>
+void digest_pool(const entt::registry& registry, const std::vector<entt::entity>& entities,
+                 std::string_view name, std::vector<NamedStateDigest>& result,
+                 std::unordered_set<entt::id_type>& covered) {
+    covered.insert(entt::type_hash<T>::value());
+    StateDigestBuilder writer;
+    writer.add(name);
+    writer.add(static_cast<std::uint64_t>(entities.size()));
+    for (const auto entity : entities) {
+        const bool present = registry.all_of<T>(entity);
+        writer.add(present);
+        if constexpr (!std::is_empty_v<T>) {
+            if (present) writer.add(registry.get<T>(entity));
+        }
+    }
+    // ECS pool order can affect tie breaks and floating-point reductions. It is
+    // persistent simulation state, unlike the bucket order of a derived index.
+    const auto* pool = registry.storage<T>();
+    writer.add(static_cast<std::uint64_t>(pool != nullptr ? pool->size() : 0));
+    if (pool != nullptr) {
+        for (const auto entry : pool->each()) writer.add(std::get<0>(entry));
+    }
+    result.push_back({std::string(name), writer.finish()});
+}
+
+}  // namespace
+
+std::vector<NamedStateDigest> digest_registry_state(const entt::registry& registry) {
+    std::vector<entt::entity> entities;
+    const auto* entity_storage = registry.storage<entt::entity>();
+    if (entity_storage != nullptr) {
+        for (const auto [entity] : entity_storage->each()) entities.push_back(entity);
+    }
+    std::sort(entities.begin(), entities.end(), [&](entt::entity a, entt::entity b) {
+        const auto* left = registry.try_get<EntityStableIdComponent>(a);
+        const auto* right = registry.try_get<EntityStableIdComponent>(b);
+        const auto key_a = left ? left->id : static_cast<EntityStableId>(entt::to_integral(a));
+        const auto key_b = right ? right->id : static_cast<EntityStableId>(entt::to_integral(b));
+        return key_a != key_b ? key_a < key_b : entt::to_integral(a) < entt::to_integral(b);
+    });
+    std::vector<NamedStateDigest> result;
+    StateDigestBuilder entity_digest;
+    entity_digest.add(entities);
+    // Recycled handles and their generations determine future entity creation.
+    entity_digest.add(static_cast<std::uint64_t>(entity_storage ? entity_storage->in_use() : 0));
+    if (entity_storage != nullptr) {
+        entity_digest.add(std::span(entity_storage->data(), entity_storage->size()));
+    } else {
+        entity_digest.add(std::span<const entt::entity>{});
+    }
+    result.push_back({"entities", entity_digest.finish()});
+    std::unordered_set<entt::id_type> covered;
+#define DIGEST_POOL(Type) digest_pool<Type>(registry, entities, #Type, result, covered)
+    DIGEST_POOL(EntityStableIdComponent);
+    DIGEST_POOL(EcologicalSelectionConfig);
+    DIGEST_POOL(TransformComponent);
+    DIGEST_POOL(KinematicsComponent);
+    DIGEST_POOL(PhysicsMaterial);
+    DIGEST_POOL(CollisionFilter);
+    DIGEST_POOL(SphereCollider);
+    DIGEST_POOL(AabbCollider);
+    DIGEST_POOL(CapsuleYCollider);
+    DIGEST_POOL(ColliderComponent);
+    DIGEST_POOL(RigidbodyComponent);
+    DIGEST_POOL(PlantComponent);
+    DIGEST_POOL(PlantWaterComponent);
+    DIGEST_POOL(PlantSeedParams);
+    DIGEST_POOL(FeedingIntent);
+    DIGEST_POOL(ForagingState);
+    DIGEST_POOL(HydrationComponent);
+    DIGEST_POOL(DrinkIntent);
+    DIGEST_POOL(EcologicalTraitComponent);
+    DIGEST_POOL(PatchStrategyTraitsComponent);
+    DIGEST_POOL(EcologySignatureComponent);
+    DIGEST_POOL(FeedingExperienceComponent);
+    DIGEST_POOL(EcologicalFitnessLedgerComponent);
+    DIGEST_POOL(HerbivoreTag);
+    DIGEST_POOL(CarnivoreTag);
+    DIGEST_POOL(DietComponent);
+    DIGEST_POOL(CombatComponent);
+    DIGEST_POOL(MetabolismComponent);
+    DIGEST_POOL(DigestionComponent);
+    DIGEST_POOL(HeadingComponent);
+    DIGEST_POOL(LocomotionIntentComponent);
+    DIGEST_POOL(LocomotionTraitsComponent);
+    DIGEST_POOL(LocomotionStateComponent);
+    DIGEST_POOL(VisionRaySample);
+    DIGEST_POOL(VisionComponent);
+    DIGEST_POOL(VisionResult);
+    DIGEST_POOL(ContactSenseComponent);
+    DIGEST_POOL(PursuitComponent);
+    DIGEST_POOL(HealthComponent);
+    DIGEST_POOL(ThreatComponent);
+    DIGEST_POOL(MemoryComponent);
+    DIGEST_POOL(FitnessComponent);
+    DIGEST_POOL(GenomeHandleComponent);
+    DIGEST_POOL(LineageComponent);
+    DIGEST_POOL(ParentageComponent);
+    DIGEST_POOL(PatchLifeHistoryComponent);
+    DIGEST_POOL(NameComponent);
+    DIGEST_POOL(ActuationComponent);
+    DIGEST_POOL(BrainRuntimeMemoryComponent);
+    DIGEST_POOL(BrainPredictionMemoryComponent);
+    DIGEST_POOL(BrainOptionStateComponent);
+    DIGEST_POOL(PatchMemorySlot);
+    DIGEST_POOL(PatchMemoryComponent);
+    DIGEST_POOL(BrainComponent);
+    DIGEST_POOL(LifecycleComponent);
+    DIGEST_POOL(ReproductionComponent);
+    DIGEST_POOL(ReproductionReadinessComponent);
+#undef DIGEST_POOL
+    for (const auto [id, storage] : registry.storage()) {
+        if (!storage.empty() && !covered.contains(id)) {
+            throw std::runtime_error("State digest has no schema for populated pool: " +
+                                     std::string(storage.type().name()));
+        }
+    }
+    return result;
+}
+
+
+std::vector<NamedStateDigest> digest_live_ai_state(
+    const entt::registry& registry, const RuntimeAiState& ai) {
+    std::vector<entt::entity> entities;
+    if (const auto* storage = registry.storage<entt::entity>()) {
+        for (const auto [entity] : storage->each()) entities.push_back(entity);
+    }
+    std::sort(entities.begin(), entities.end());
+    StateDigestBuilder perceptions, decisions;
+    for (const auto entity : entities) {
+        const auto* perception = ai.perception.try_get(entity);
+        perceptions.fields(entity, perception != nullptr);
+        if (perception != nullptr) perceptions.add(*perception);
+        const auto* decision = ai.decisions.try_get(entity);
+        decisions.fields(entity, decision != nullptr);
+        if (decision != nullptr) decisions.add(*decision);
+    }
+    return {{"live_perceptions", perceptions.finish()}, {"live_decisions", decisions.finish()}};
+}
+
+void EnergyEconomyState::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [mode, frame, previous_energy, has_energy, previous_nitrogen,
+                 has_nitrogen, assimilation, reproduction, recovering, reference_biomass,
+                 recovery_start, sustained, last_recovery] = *this;
+    digest.fields(mode, frame, previous_energy, has_energy, previous_nitrogen,
+                  has_nitrogen, assimilation, reproduction, recovering, reference_biomass,
+                  recovery_start, sustained, last_recovery);
+}
+
+std::vector<NamedStateDigest> digest_world_control_state(const SimulationWorld& world) {
+    std::vector<NamedStateDigest> result;
+    const auto append = [&result](const char* name, const auto* state) {
+        StateDigestBuilder digest;
+        digest.add(state != nullptr);
+        if (state) digest.add(*state);
+        result.push_back({name, digest.finish()});
+    };
+    append("population_monitor", world.population_monitor());
+    append("population_events", world.population_event_counters());
+    append("adaptive_control", world.adaptive_control_state());
+    append("evolution_tuning", world.evolution_tuning());
+    append("ecological_selection", &world.ecological_selection_config());
+    StateDigestBuilder energy;
+    world.energy_economy().append_state_digest(energy);
+    result.push_back({"energy_economy", energy.finish()});
+    StateDigestBuilder control;
+    world.append_control_state_digest(control);
+    result.push_back({"world_control", control.finish()});
+    return result;
+}
+
+}  // namespace evolution::sim

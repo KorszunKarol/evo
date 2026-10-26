@@ -39,9 +39,9 @@ struct DerivedTraits {
     double mass{1.0};
     /// @brief Basal metabolic consumption per second.
     double basal_rate{1.0};
-    /// @brief Brain-specific energetic cost applied during inference.
+    /// @brief Raw controller-complexity cost retained for telemetry and selection proxies.
     double brain_cost{0.0};
-    /// @brief Total parameter count proxy used for telemetry and brain energy scaling.
+    /// @brief Total parameter count proxy used for telemetry.
     double brain_params{0.0};
     /// @brief Number of behavioural modules encoded in the genome.
     std::size_t module_count{1};
@@ -69,5 +69,4 @@ struct PhenotypeBuildResult {
 };
 
 }  // namespace evolution::genetics
-
 

@@ -1,5 +1,9 @@
+#include <algorithm>
+#include <cmath>
+
 #include <gtest/gtest.h>
 
+#include "evolution/genetics/derived_traits.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_ops.h"
 
@@ -19,6 +23,33 @@ GenomeId create_evornn_genome(GenomeStorage& storage, std::uint64_t base_seed) {
 }
 
 }  // namespace
+
+TEST(DerivedTraits, NativeAndPackedRepresentationsAgreeWithinCachePrecision) {
+    GenomeStorage storage;
+    const GenomeId id = storage.create_random(0xD3A1B3DULL);
+    const auto* packed = storage.get(id);
+    ASSERT_NE(packed, nullptr);
+
+    const auto native = packed->UnPack();
+    ASSERT_NE(native, nullptr);
+    const DerivedTraits packed_traits = ComputeDerivedTraits(*packed);
+    const DerivedTraits native_traits = ComputeDerivedTraits(*native);
+
+    EXPECT_NEAR(native_traits.mass, packed_traits.mass, 1e-6);
+    EXPECT_NEAR(native_traits.basal_rate, packed_traits.basal_rate, 1e-6);
+    EXPECT_NEAR(native_traits.brain_cost, packed_traits.brain_cost, 1e-6);
+    EXPECT_NEAR(native_traits.brain_params, packed_traits.brain_params, 1e-6);
+    EXPECT_EQ(native_traits.module_count, packed_traits.module_count);
+    for (std::size_t i = 0; i < native_traits.trait_latent.size(); ++i) {
+        EXPECT_NEAR(native_traits.trait_latent[i], packed_traits.trait_latent[i], 1e-6);
+    }
+
+    const double body_maintenance =
+        std::max(0.1, 0.025 * std::pow(std::max(0.05, packed_traits.mass), 0.75));
+    EXPECT_GE(packed_traits.basal_rate, body_maintenance);
+    EXPECT_LE(packed_traits.basal_rate, body_maintenance * 1.5 + 1e-6);
+    EXPECT_GT(packed_traits.brain_cost, 0.0);
+}
 
 TEST(Mutation, Determinism) {
     GenomeStorage storage;
@@ -92,6 +123,24 @@ TEST(Crossover, ParentIds) {
     EXPECT_GT(child.generation, std::max(obj_a->generation, obj_b->generation));
 }
 
+TEST(Mutation, PreservesPedigreeMetadata) {
+    evolution::genome::GenomeT genome;
+    genome.id = 999;
+    genome.generation = 7;
+    genome.parents = {101, 202};
+
+    ReproConfig config{};
+    config.mutation_rate_scale = 0.0;
+    config.mutation_sigma_scale = 0.0;
+    const auto mutated = mutate(std::move(genome), config, 303);
+
+    EXPECT_EQ(mutated.id, 0U);
+    EXPECT_EQ(mutated.generation, 7U);
+    ASSERT_EQ(mutated.parents.size(), 2U);
+    EXPECT_EQ(mutated.parents[0], 101U);
+    EXPECT_EQ(mutated.parents[1], 202U);
+}
+
 TEST(Mutation, MutatorGene) {
     GenomeStorage storage;
     const GenomeId id = storage.create_random(777777);
@@ -113,6 +162,35 @@ TEST(Mutation, MutatorGene) {
     // Mutator gene should be preserved
     ASSERT_NE(mutated.mutator, nullptr);
     EXPECT_FLOAT_EQ(mutated.mutator->mutate_rate_struct, 0.1f);
+}
+
+TEST(Mutation, ScenarioScalesMutatorGeneEffects) {
+    evolution::genome::GenomeT genome;
+    genome.body = std::make_unique<evolution::genome::BodyT>();
+    genome.body->shape = evolution::genome::ShapeType::Sphere;
+    genome.body->mass_density = 700.0f;
+    genome.body->color = std::make_unique<evolution::genome::Vec3FT>();
+    genome.body->color->x = 0.2f;
+    genome.body->color->y = 0.4f;
+    genome.body->color->z = 0.6f;
+    genome.mutator = std::make_unique<evolution::genome::MutatorT>();
+    genome.mutator->mutate_rate_struct = 1.0f;
+    genome.mutator->mutate_rate_param = 1.0f;
+    genome.mutator->weight_sigma = 1.0f;
+
+    ReproConfig disabled{};
+    disabled.mutation_rate_scale = 0.0;
+    disabled.mutation_sigma_scale = 0.0;
+
+    auto mutated = mutate(genome, disabled, 123456789);
+    ASSERT_NE(mutated.body, nullptr);
+    ASSERT_NE(mutated.body->color, nullptr);
+    ASSERT_NE(mutated.mutator, nullptr);
+    EXPECT_FLOAT_EQ(mutated.body->mass_density, 700.0f);
+    EXPECT_FLOAT_EQ(mutated.body->color->x, 0.2f);
+    EXPECT_FLOAT_EQ(mutated.body->color->y, 0.4f);
+    EXPECT_FLOAT_EQ(mutated.body->color->z, 0.6f);
+    EXPECT_FLOAT_EQ(mutated.mutator->mutate_rate_param, 1.0f);
 }
 
 TEST(EvoRnnGenome, GeneratedMutatedAndCrossedAsFirstClassBrainKind) {
@@ -145,4 +223,23 @@ TEST(EvoRnnGenome, GeneratedMutatedAndCrossedAsFirstClassBrainKind) {
     ASSERT_NE(child.evornn, nullptr);
     EXPECT_EQ(child.evornn->hidden_count, obj_a->evornn->hidden_count);
     EXPECT_EQ(child.evornn->output_weights.size(), obj_a->evornn->output_weights.size());
+}
+
+TEST(Crossover, ParentalFitnessActsOnlyThroughParentOrder) {
+    EXPECT_EQ(crossover_parent_order(0.0f, 0.0f), CrossoverParentOrder::Random);
+    EXPECT_EQ(crossover_parent_order(0.3f, 0.1f), CrossoverParentOrder::AFitter);
+    EXPECT_EQ(crossover_parent_order(0.2f, 0.2f), CrossoverParentOrder::AFitter);
+    EXPECT_EQ(crossover_parent_order(0.0f, 4.0f), CrossoverParentOrder::BFitter);
+
+    // Reproduction reuses child estimates keyed on parent order, so different
+    // fitness values with the same order must yield the same child.
+    GenomeStorage storage;
+    auto obj_a = storage.get(storage.create_random(0xA11CE))->UnPack();
+    auto obj_b = storage.get(storage.create_random(0xB0B))->UnPack();
+    const auto child_id = [&](float fitness_a, float fitness_b) {
+        return storage.insert(crossover(*obj_a, *obj_b, ReproConfig{}, 424242, fitness_a, fitness_b));
+    };
+    EXPECT_EQ(child_id(0.3f, 0.1f), child_id(9.0f, 2.0f));
+    EXPECT_EQ(child_id(0.1f, 0.3f), child_id(2.0f, 9.0f));
+    EXPECT_EQ(child_id(0.0f, 0.0f), child_id(-1.0f, 0.0f));
 }

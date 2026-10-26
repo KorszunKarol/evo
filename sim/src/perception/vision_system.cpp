@@ -3,13 +3,21 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <vector>
+#include <unordered_map>
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/hot/creature_frame_query.h"
+#include "evolution/sim/hot/plant_frame_query.h"
+#include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/temporal_bucketer.h"
 
 namespace evolution::sim {
@@ -128,6 +136,13 @@ struct VisionWorkItem {
   bool has_kinematics{false};
   Vec3 linear_velocity{0.0, 0.0, 0.0};
   bool has_debug_result{false};
+  std::optional<EcologicalTraitComponent> ecology{};
+  std::optional<DietComponent> diet{};
+  std::optional<ContactSenseComponent> contact{};
+  std::optional<ThreatComponent> threat{};
+  double feeding_reach{1.5};
+  std::optional<PursuitComponent> pursuit{};
+  std::optional<TransformComponent> pursuit_transform{};
 };
 
 struct VisionWorkResult {
@@ -140,10 +155,13 @@ struct VisionWorkResult {
 
 [[nodiscard]] VisionWorkResult compute_vision_item(
     entt::registry &registry, const VisionWorkItem &item,
-    const PlantSpatialIndex *plant_index,
+    const PlantSpatialIndex *plant_index, const PlantFrameTable *plant_table,
     const CreatureSpatialIndex *creature_index, const Terrain *terrain,
     const WaterMap *water_map, const PlantSpeciesRegistry *species_registry,
-    const EcologicalMemoryField *ecological_memory, std::size_t tick_count) {
+    const EcologicalMemoryField *ecological_memory,
+    const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
+    std::size_t frame_row, bool enable_food_payoff_sensors,
+    std::size_t tick_count) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -193,6 +211,16 @@ struct VisionWorkResult {
   snap.local_food_hardness_mean = 0.0;
   snap.local_food_energy_mean = 0.0;
   snap.local_competition_pressure = 0.0;
+  snap.food_payoff_bearing_rel = 0.0;
+  snap.food_payoff_strength = 0.0;
+  snap.nearest_positive_food_dist_norm = 1.0;
+  snap.positive_food_confidence = 0.0;
+  snap.reachable_food_bearing_rel = 0.0;
+  snap.reachable_food_strength = 0.0;
+  snap.reachable_food_dist_norm = 1.0;
+  snap.reachable_food_confidence = 0.0;
+  snap.distant_food_bearing_rel = 0.0;
+  snap.distant_food_dist_norm = 1.0;
   snap.memory_local_traffic = 0.0;
   snap.memory_local_grazing = 0.0;
   snap.memory_local_danger = 0.0;
@@ -328,21 +356,25 @@ struct VisionWorkResult {
   }
 
   if (plant_index != nullptr) {
-    const auto *ecology = registry.try_get<EcologicalTraitComponent>(entity);
+    const auto *ecology = item.ecology ? &*item.ecology : nullptr;
     double toxicity_sum = 0.0;
     double hardness_sum = 0.0;
     double energy_sum = 0.0;
     double weight_sum = 0.0;
-    plant_index->for_each_in_radius(
-        registry, transform.position, max_range,
-        [&](entt::entity plant_entity, double distance_sq) {
-          const auto *plant = registry.try_get<PlantComponent>(plant_entity);
-          const auto *plant_transform =
-              registry.try_get<TransformComponent>(plant_entity);
-          if (plant == nullptr || plant_transform == nullptr || !plant->alive) {
-            return;
-          }
-          const Vec3 to_target = plant_transform->position - transform.position;
+    double payoff_x = 0.0;
+    double payoff_z = 0.0;
+    double reachable_x = 0.0;
+    double reachable_z = 0.0;
+    double best_positive_payoff = 0.0;
+    double best_reachable_payoff = 0.0;
+    const double feeding_reach = item.feeding_reach;
+    // Keep payoff contributions separately rounded before accumulation. The
+    // volatile products below prevent contraction from changing with inlining.
+    auto process_plant = [&](const PlantQueryState& plant_state,
+                             const Vec3& plant_position, double distance_sq) {
+          const auto *plant = &plant_state;
+          if (!plant->alive || plant->energy <= 1e-9) return;
+          const Vec3 to_target = plant_position - transform.position;
           const double distance = std::sqrt(std::max(0.0, distance_sq));
           const double energy_fraction =
               plant->energy / std::max(1.0, plant->max_energy);
@@ -398,6 +430,61 @@ struct VisionWorkResult {
               snap.nearest_toxic_food_bearing_rel =
                   std::clamp(get_relative_angle() / kPi, -1.0, 1.0);
             }
+            if (enable_food_payoff_sensors && plant->energy > 1e-6) {
+              // Explicitly retain the established defense-cost contraction order.
+              const double defense_penalty =
+                  std::fma(0.20, traits.thorn_damage,
+                           std::fma(0.45, traits.toxicity, 0.30 * traits.hardness));
+              const double net_food_value =
+                  std::fma(energy_fraction * traits.energy_density * access,
+                           traits.digestibility, -defense_penalty);
+              if (net_food_value > 0.0) {
+                const double distance_weight = 1.0 / (1.0 + distance);
+                const double payoff = net_food_value * distance_weight;
+                const volatile double payoff_x_product = dir_x * payoff;
+                payoff_x += payoff_x_product;
+                const volatile double payoff_z_product = dir_z * payoff;
+                payoff_z += payoff_z_product;
+                if (payoff > best_positive_payoff) {
+                  best_positive_payoff = payoff;
+                }
+                if (distance_norm < snap.nearest_positive_food_dist_norm) {
+                  snap.nearest_positive_food_dist_norm = distance_norm;
+                }
+                if (distance <= feeding_reach + plant->radius) {
+                  const volatile double reachable_x_product = dir_x * payoff;
+                  reachable_x += reachable_x_product;
+                  const volatile double reachable_z_product = dir_z * payoff;
+                  reachable_z += reachable_z_product;
+                  best_reachable_payoff = std::max(best_reachable_payoff, payoff);
+                  if (distance_norm < snap.reachable_food_dist_norm) {
+                    snap.reachable_food_dist_norm = distance_norm;
+                  }
+                }
+              }
+            }
+          } else if (enable_food_payoff_sensors && plant->energy > 1e-6) {
+            const double distance_norm = clamp01(distance / max_range);
+            const double payoff =
+                energy_fraction / (1.0 + std::max(0.0, distance - plant->radius));
+            const volatile double payoff_x_product = dir_x * payoff;
+            payoff_x += payoff_x_product;
+            const volatile double payoff_z_product = dir_z * payoff;
+            payoff_z += payoff_z_product;
+            best_positive_payoff = std::max(best_positive_payoff, payoff);
+            if (distance_norm < snap.nearest_positive_food_dist_norm) {
+              snap.nearest_positive_food_dist_norm = distance_norm;
+            }
+            if (distance <= feeding_reach + plant->radius) {
+              const volatile double reachable_x_product = dir_x * payoff;
+              reachable_x += reachable_x_product;
+              const volatile double reachable_z_product = dir_z * payoff;
+              reachable_z += reachable_z_product;
+              best_reachable_payoff = std::max(best_reachable_payoff, payoff);
+              if (distance_norm < snap.reachable_food_dist_norm) {
+                snap.reachable_food_dist_norm = distance_norm;
+              }
+            }
           }
           if (hit_coverage_angle >= kPi || heading_dot >= hit_coverage_cos) {
             apply_directional_hit_relative(
@@ -408,7 +495,24 @@ struct VisionWorkResult {
                               max_range, energy_fraction);
                 });
           }
-        });
+        };
+    if (plant_table != nullptr && !plant_table->spatial_offsets.empty()) {
+      for_each_frame_plant_in_radius(*plant_table, transform.position, max_range,
+          [&](std::size_t row, double distance_sq) {
+            process_plant(plant_table->query_state[row],
+                          plant_table->query_position[row], distance_sq);
+          });
+    } else {
+      plant_index->for_each_in_radius(registry, transform.position, max_range,
+          [&](entt::entity plant_entity, double distance_sq) {
+            const auto *plant = registry.try_get<PlantComponent>(plant_entity);
+            const auto *position = registry.try_get<TransformComponent>(plant_entity);
+            if (plant == nullptr || position == nullptr) return;
+            process_plant(PlantQueryState{plant->radius, plant->energy, plant->max_energy,
+                                         plant->species_id, plant->alive},
+                          position->position, distance_sq);
+          });
+    }
     if (weight_sum > 1e-9) {
       snap.local_food_toxicity_mean =
           std::clamp(toxicity_sum / weight_sum / 1.5, 0.0, 1.0);
@@ -417,10 +521,53 @@ struct VisionWorkResult {
       snap.local_food_energy_mean =
           std::clamp(energy_sum / weight_sum / 1.6, 0.0, 1.0);
     }
+    if (enable_food_payoff_sensors) {
+      const double payoff_len_sq = payoff_x * payoff_x + payoff_z * payoff_z;
+      if (payoff_len_sq > 1e-12) {
+        snap.food_payoff_bearing_rel =
+            relative_bearing(Vec3{payoff_x, 0.0, payoff_z}, heading_angle);
+        snap.food_payoff_strength =
+            clamp01(std::sqrt(payoff_len_sq) * std::max(1.0, max_range) * 0.35);
+        snap.positive_food_confidence = clamp01(
+            0.65 * snap.food_payoff_strength +
+            0.35 * (1.0 - snap.nearest_positive_food_dist_norm));
+      } else {
+        snap.nearest_positive_food_dist_norm = 1.0;
+      }
+      const double reachable_len_sq =
+          reachable_x * reachable_x + reachable_z * reachable_z;
+      if (reachable_len_sq > 1e-12) {
+        snap.reachable_food_bearing_rel =
+            relative_bearing(Vec3{reachable_x, 0.0, reachable_z}, heading_angle);
+        snap.reachable_food_strength = clamp01(
+            std::sqrt(reachable_len_sq) * std::max(1.0, max_range) * 0.55);
+        snap.reachable_food_confidence = clamp01(
+            0.70 * snap.reachable_food_strength +
+            0.30 * (1.0 - snap.reachable_food_dist_norm));
+      } else {
+        snap.reachable_food_dist_norm = 1.0;
+      }
+    }
+  }
+
+  const auto *observer_diet = item.diet ? &*item.diet : nullptr;
+  if (observer_diet != nullptr && observer_diet->type == DietType::Herbivore) {
+    if (snap.positive_food_confidence > 0.0) {
+      snap.distant_food_bearing_rel = snap.food_payoff_bearing_rel;
+      snap.distant_food_dist_norm = 1.0 - snap.positive_food_confidence;
+    } else if (patch_grid != nullptr && patch_grid->enabled()) {
+      const PatchFoodGradientSignal field =
+          patch_grid->food_field_gradient(transform.position);
+      if (field.strength > 0.0) {
+        snap.distant_food_bearing_rel =
+            relative_bearing(field.direction, heading_angle);
+        snap.distant_food_dist_norm = 1.0 - field.strength;
+      }
+    }
   }
 
   if (creature_index != nullptr) {
-    const auto *ecology = registry.try_get<EcologicalTraitComponent>(entity);
+    const auto *ecology = item.ecology ? &*item.ecology : nullptr;
     constexpr double sigma_trait = 0.75;
     constexpr double sigma_space = 8.0;
     constexpr double inv_two_trait_sq = 1.0 / (2.0 * sigma_trait * sigma_trait);
@@ -430,48 +577,57 @@ struct VisionWorkResult {
         competition_radius * competition_radius;
     const bool compute_competition = ecology != nullptr;
     const double max_range_sq = max_range * max_range;
+    // Courtship signaling is independent of the coarse vegetation field. Keep
+    // the established social range while food perception uses its own owner.
+    constexpr double kMateSignalRange = 128.0;
+    const double mate_signal_range =
+        std::max(std::clamp(max_range * 4.0, 24.0, 64.0), kMateSignalRange);
     const double creature_query_radius =
-        compute_competition ? std::max(max_range, competition_radius)
-                            : max_range;
+        std::max(mate_signal_range,
+                 compute_competition ? std::max(max_range, competition_radius)
+                                     : max_range);
     double pressure = 0.0;
-    creature_index->for_each_in_radius(
-        registry, transform.position, creature_query_radius,
-        [&](entt::entity other, double distance_sq) {
+    entt::entity nearest_ready_mate = entt::null;
+    const auto process_candidate = [&](entt::entity other, double distance_sq,
+                                       const Vec3& other_position,
+                                       const CreatureQueryState& other_state) {
+
           if (other == entity) {
             return;
           }
           if (compute_competition && distance_sq <= competition_radius_sq) {
-            const auto *other_ecology =
-                registry.try_get<EcologicalTraitComponent>(other);
-            if (other_ecology != nullptr) {
+            if (other_state.has_ecology) {
               pressure += std::exp(-ecological_trait_distance_sq(
-                                       *ecology, *other_ecology) *
+                                       *ecology, other_state.ecology) *
                                    inv_two_trait_sq) *
                           std::exp(-distance_sq * inv_two_space_sq);
             }
           }
-          if (distance_sq > max_range_sq) {
+          if (other_state.energy <= 0.0) {
             return;
           }
-          const auto *other_transform =
-              registry.try_get<TransformComponent>(other);
-          const auto *other_metabolism =
-              registry.try_get<MetabolismComponent>(other);
-          if (other_transform == nullptr || other_metabolism == nullptr ||
-              other_metabolism->energy <= 0.0) {
+          const bool can_signal_mate = other_state.mate_signal_ready &&
+              other_state.readiness_tick < tick_count &&
+              tick_count - other_state.readiness_tick == 1U;
+          // Competition above uses squared distance only. A distant creature
+          // without a current mate signal contributes no bearing or ray hit.
+          if (distance_sq > max_range_sq && !can_signal_mate) {
             return;
           }
-
-          VisionHitType hit_type = VisionHitType::Herbivore;
-          if (registry.all_of<CarnivoreTag>(other)) {
-            hit_type = VisionHitType::Carnivore;
-          } else if (const auto *diet = registry.try_get<DietComponent>(other);
-                     diet != nullptr && diet->type == DietType::Carnivore) {
-            hit_type = VisionHitType::Carnivore;
-          }
-
-          const Vec3 to_target = other_transform->position - transform.position;
+          const VisionHitType hit_type = other_state.carnivore
+              ? VisionHitType::Carnivore : VisionHitType::Herbivore;
           const double distance = std::sqrt(std::max(0.0, distance_sq));
+          double mate_distance_norm = 1.0;
+          bool improves_mate = false;
+          if (can_signal_mate && distance <= mate_signal_range) {
+            mate_distance_norm = clamp01(distance / mate_signal_range);
+            improves_mate = nearest_ready_mate == entt::null ||
+                mate_distance_norm < snap.nearest_ready_mate_dist_norm ||
+                (mate_distance_norm == snap.nearest_ready_mate_dist_norm &&
+                 entt::to_integral(other) < entt::to_integral(nearest_ready_mate));
+          }
+          if (distance_sq > max_range_sq && !improves_mate) return;
+          const Vec3 to_target = other_position - transform.position;
           double dir_x = heading.forward.x;
           double dir_z = heading.forward.z;
           double heading_dot = 1.0;
@@ -481,21 +637,62 @@ struct VisionWorkResult {
             dir_z = to_target.z * inv_distance;
             heading_dot = heading.forward.x * dir_x + heading.forward.z * dir_z;
           }
-          if (hit_coverage_angle < kPi && heading_dot < hit_coverage_cos) {
-            return;
-          }
+          const bool visible_direction =
+              !(hit_coverage_angle < kPi && heading_dot < hit_coverage_cos);
+          if (!improves_mate && !visible_direction) return;
           const double relative_angle =
               relative_angle_from_unit_direction(heading.forward, dir_x, dir_z);
+          if (improves_mate) {
+            nearest_ready_mate = other;
+            snap.nearest_ready_mate_dist_norm = mate_distance_norm;
+            snap.nearest_ready_mate_bearing_rel =
+                std::clamp(relative_angle / kPi, -1.0, 1.0);
+          }
+          if (distance_sq > max_range_sq) {
+            return;
+          }
+          if (!visible_direction) {
+            return;
+          }
           const double energy_fraction =
-              other_metabolism->energy /
-              std::max(1.0, other_metabolism->max_energy);
+              other_state.energy /
+              std::max(1.0, other_state.max_energy);
           apply_directional_hit_relative(
               relative_angle, fov_radians, start_angle, step_angle,
               ray_half_width, ray_count, [&](std::size_t i) {
                 try_set_hit(snap.vision_rays[i], hit_type, distance, max_range,
                             energy_fraction);
               });
-        });
+            };
+    if (frame_table != nullptr && frame_row < frame_table->size()) {
+      for_each_frame_creature_in_radius(*frame_table, frame_row, creature_query_radius,
+          [&](const CreatureFrameCandidate& candidate, double distance_sq) {
+            process_candidate(candidate.entity, distance_sq,
+                              frame_table->query_position[candidate.row],
+                              frame_table->query_state[candidate.row]);
+          });
+    } else if (creature_index != nullptr) {
+      creature_index->for_each_in_radius(registry, transform.position, creature_query_radius,
+          [&](entt::entity other, double distance_sq) {
+            const auto* position = registry.try_get<TransformComponent>(other);
+            const auto* metabolism = registry.try_get<MetabolismComponent>(other);
+            if (position == nullptr || metabolism == nullptr) return;
+            const auto* traits = registry.try_get<EcologicalTraitComponent>(other);
+            const auto* readiness = registry.try_get<ReproductionReadinessComponent>(other);
+            const auto* diet = registry.try_get<DietComponent>(other);
+            const CreatureQueryState state{
+                .energy = metabolism->energy,
+                .max_energy = metabolism->max_energy,
+                .readiness_tick = readiness != nullptr ? readiness->evaluation_tick : 0,
+                .carnivore = registry.all_of<CarnivoreTag>(other) ||
+                    (diet != nullptr && diet->type == DietType::Carnivore),
+                .mate_signal_ready = readiness != nullptr && readiness->mate_signal_ready,
+                .has_ecology = traits != nullptr,
+                .ecology = traits != nullptr ? *traits : EcologicalTraitComponent{},
+            };
+            process_candidate(other, distance_sq, position->position, state);
+          });
+    }
     if (compute_competition) {
       snap.local_competition_pressure = std::clamp(pressure / 8.0, 0.0, 1.0);
     }
@@ -551,7 +748,7 @@ struct VisionWorkResult {
     snap.nearest_prey_bearing_rel = rel_bearing(prey_bearing + heading_angle);
   }
 
-  if (const auto *contact = registry.try_get<ContactSenseComponent>(entity)) {
+  if (const auto &contact = item.contact) {
     snap.contact_count_norm =
         std::clamp(static_cast<double>(contact->contact_count) / 6.0, 0.0, 1.0);
     snap.contact_normal_sum = contact->contact_normal_sum;
@@ -593,7 +790,7 @@ struct VisionWorkResult {
     result.record_memory_sample = true;
   }
 
-  if (const auto *threat = registry.try_get<ThreatComponent>(entity)) {
+  if (const auto &threat = item.threat) {
     snap.threat_present = true;
     snap.threat_direction = threat->threat_direction;
   } else {
@@ -604,14 +801,16 @@ struct VisionWorkResult {
   snap.pursuit_target = entt::null;
   snap.pursuit_distance_norm = 0.0;
   snap.pursuit_bearing = 0.0;
-  if (const auto *pursuit = registry.try_get<PursuitComponent>(entity);
+  if (const auto *pursuit = (item.pursuit ? &*item.pursuit : nullptr);
       pursuit != nullptr && pursuit->target_entity != entt::null &&
-      registry.valid(pursuit->target_entity)) {
+      item.pursuit_transform.has_value()) {
     if (const auto *target_transform =
-            registry.try_get<TransformComponent>(pursuit->target_entity)) {
+            (item.pursuit_transform ? &*item.pursuit_transform : nullptr)) {
       const Vec3 delta = target_transform->position - transform.position;
+      // Preserve the established pursuit rounding: round X squared first,
+      // then fuse Z squared. Implicit contraction changes with kernel layout.
       const double planar_dist =
-          std::sqrt(delta.x * delta.x + delta.z * delta.z);
+          std::sqrt(std::fma(delta.z, delta.z, delta.x * delta.x));
       const double max_dist = std::max(0.1, pursuit->engage_distance);
       snap.pursuit_target = pursuit->target_entity;
       snap.pursuit_distance_norm = std::clamp(planar_dist / max_dist, 0.0, 1.0);
@@ -638,6 +837,7 @@ void warm_vision_component_pools(entt::registry &registry) {
   (void)registry.storage<MetabolismComponent>();
   (void)registry.storage<PlantComponent>();
   (void)registry.storage<PursuitComponent>();
+  (void)registry.storage<ReproductionReadinessComponent>();
   (void)registry.storage<ThreatComponent>();
   (void)registry.storage<TransformComponent>();
   (void)registry.storage<VisionComponent>();
@@ -650,13 +850,24 @@ void VisionSystem::tick(SimulationContext &context) {
   auto &registry = context.registry();
   const auto &world = context.world();
   const auto *plant_index = world.plant_spatial_index();
+  const auto *plant_table = world.plant_frame_table();
   const auto *creature_index = world.creature_spatial_index();
+  const auto *creature_table = world.creature_frame_table();
   const auto *terrain = world.terrain();
   const auto *water_map = world.water_map();
   const auto *species_registry = world.plant_species_registry();
   auto *ecological_memory = context.world().ecological_memory();
+  const auto *patch_grid = world.eco_patch_grid();
+  const auto *tuning = world.evolution_tuning();
+  const bool enable_food_payoff_sensors =
+      tuning != nullptr && tuning->enable_food_payoff_sensors;
   auto &perception = context.perception();
   warm_vision_component_pools(registry);
+  std::unordered_map<entt::entity, std::size_t> frame_rows;
+  if (creature_table != nullptr) {
+    frame_rows.reserve(creature_table->size());
+    for (std::size_t row = 0; row < creature_table->size(); ++row) frame_rows.emplace(creature_table->entity[row], row);
+  }
 
   auto view =
       registry.view<TransformComponent, VisionComponent, HeadingComponent>();
@@ -682,6 +893,30 @@ void VisionSystem::tick(SimulationContext &context) {
                                                  : Vec3{0.0, 0.0, 0.0},
         .has_debug_result = registry.all_of<VisionResult>(entity),
     });
+    // Own all observer inputs before dispatch; workers only read this snapshot.
+    auto &item = items.back();
+    if (const auto *value = registry.try_get<EcologicalTraitComponent>(entity)) {
+      item.ecology = *value;
+    }
+    if (const auto *value = registry.try_get<DietComponent>(entity)) {
+      item.diet = *value;
+    }
+    if (const auto *value = registry.try_get<ContactSenseComponent>(entity)) {
+      item.contact = *value;
+    }
+    if (const auto *value = registry.try_get<ThreatComponent>(entity)) {
+      item.threat = *value;
+    }
+    if (const auto *value = registry.try_get<FeedingIntent>(entity)) {
+      item.feeding_reach = std::max(0.0, value->reach);
+    }
+    if (const auto *pursuit = registry.try_get<PursuitComponent>(entity);
+        pursuit != nullptr && pursuit->target_entity != entt::null && registry.valid(pursuit->target_entity)) {
+      if (const auto *target = registry.try_get<TransformComponent>(pursuit->target_entity)) {
+        item.pursuit = *pursuit;
+        item.pursuit_transform = *target;
+      }
+    }
   }
 
   if (items.empty()) {
@@ -691,8 +926,12 @@ void VisionSystem::tick(SimulationContext &context) {
   std::vector<VisionWorkResult> results(items.size());
   auto compute = [&](std::size_t i) {
     results[i] = compute_vision_item(
-        registry, items[i], plant_index, creature_index, terrain, water_map,
-        species_registry, ecological_memory, context.tick_count());
+        registry, items[i], plant_index, plant_table, creature_index, terrain, water_map,
+        species_registry, ecological_memory, patch_grid,
+        creature_table,
+        frame_rows.contains(items[i].entity) ? frame_rows.at(items[i].entity) : std::numeric_limits<std::size_t>::max(),
+        enable_food_payoff_sensors,
+        context.tick_count());
   };
 
   JobSystem *jobs = context.jobs();

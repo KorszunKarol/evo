@@ -406,6 +406,8 @@ Outputs are written to both `DecisionSnapshot` and `ActuationComponent` (dual-wr
    - Evaluate module brain with full `input_buffer_`
    - Apply plasticity adjustment: `adjusted = (raw + bias_adjust) * scale`
    - Accumulate: `outputs[out] += gate_value * adjusted`
+   - Normalize each output by `max(1, contributing_gate_weight)` so module count is not
+     an implicit actuator gain; total gate weight below one retains attenuation
 2. If no `modules` array present, fall back to single-brain evaluation (legacy path)
 
 **Plasticity Per Module**:

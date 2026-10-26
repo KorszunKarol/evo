@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -28,7 +30,9 @@ struct EntityStableIdComponent {
     EntityStableId id{0};
 };
 
-constexpr std::size_t kMaxEcologyResourceBuckets = 8;
+constexpr std::size_t kMaxPlantSpecies = 8;
+constexpr std::size_t kMaxEcologyResourceBuckets = kMaxPlantSpecies;
+constexpr double kDefaultPlantNitrogenPerEnergy = 0.02;
 
 enum class EcologyResourceBucket : std::uint8_t {
     Grass = 0,
@@ -41,6 +45,22 @@ enum class EcologyResourceBucket : std::uint8_t {
     ThornBush = 7,
 };
 
+enum class ActionSource : std::uint8_t {
+    Brain = 0,
+    ForagingReflex = 1,
+    ScaffoldSteer = 2,
+    ScaffoldForcedEat = 3,
+    MotorBlend = 4,
+    WaterScaffold = 5,
+    None = 6,
+};
+
+enum class FeedingMode : std::uint8_t {
+    Legacy,
+    SnapshotParity,
+    ProbabilisticInteraction,
+};
+
 enum class EcologicalSelectionMode : std::uint8_t {
     Off,
     Shadow,
@@ -48,14 +68,16 @@ enum class EcologicalSelectionMode : std::uint8_t {
 };
 
 struct EcologicalSelectionConfig {
-    EcologicalSelectionMode mode{EcologicalSelectionMode::Active};
+    // Shadow is the scientific default: observe the proposed score without
+    // directly engineering mate choice or founder/niche diversity.
+    EcologicalSelectionMode mode{EcologicalSelectionMode::Shadow};
 
     double alpha{0.30};
     double offspring_credit_gamma{0.08};
     double founder_diversity_gamma{1.0};
     double founder_dominance_target{0.28};
     double rarity_beta{0.40};
-    double common_niche_penalty{0.0};
+    double common_niche_penalty{0.35};
     double alignment_gamma{0.25};
     double damage_to_energy_weight{0.25};
 
@@ -202,23 +224,34 @@ struct RigidbodyComponent {
 };
 
 ///
-/// @brief Represents an edible plant organism that accumulates energy over time.
+/// @brief Represents an established plant with edible shoot and protected
+///        resprouting stocks.
 ///
-/// @details Plants consume nutrients from the soil grid to increase their energy reserves. When
-///          depleted they are marked dead and eventually removed by cleanup systems.
+/// @details Plants consume external light energy, mineral nutrients, and water to increase
+///          edible above-ground biomass. A funded, full resprouting reserve can
+///          rebuild a depleted shoot once. A plant with no full reserve is
+///          terminally dead when its edible shoot reaches zero.
 /// @notthreadsafe Component writes require single-threaded access within the simulation pipeline.
 ///
 struct PlantComponent {
     static constexpr std::uint32_t kNoPatch = std::numeric_limits<std::uint32_t>::max();
     /// @brief Species identifier (0-4 for MVP).
     std::uint8_t species_id{0};
-    /// @brief Optional resource patch identifier for structured ecology experiments.
+    /// @brief Ecological grid cell, or kNoPatch when no grid is active.
     std::uint32_t patch_id{kNoPatch};
     /// @brief Current stored energy available for herbivores.
     double energy{10.0};
     /// @brief Upper bound for plant energy.
     double max_energy{20.0};
-    /// @brief Conversion rate from soil nutrients to plant energy (energy per second).
+    /// @brief Nitrogen held in living plant biomass, in mineral-N units (NU).
+    double nitrogen{0.20};
+    /// @brief Non-edible root/crown chemical energy available for one resprout (EU).
+    double resprout_reserve_energy{0.0};
+    /// @brief Finite capacity of the non-edible root/crown reserve (EU).
+    double max_resprout_reserve_energy{0.0};
+    /// @brief Nitrogen held with the non-edible root/crown reserve (NU).
+    double resprout_reserve_nitrogen{0.0};
+    /// @brief Potential light-driven chemical-energy production rate (EU/s), before limitations.
     double growth_rate{2.0};
     /// @brief Effective radius of the plant used for feeding reach tests (meters).
     double radius{0.6};
@@ -226,12 +259,19 @@ struct PlantComponent {
     double seed_interval{20.0};
     /// @brief Internal accumulator used to schedule seeding.
     double seed_timer{0.0};
-    /// @brief Tracks how long the energy has been non-positive (seconds).
+    /// @brief Tracks how long an explicitly dead plant has awaited cleanup (seconds).
     double time_since_depleted{0.0};
     /// @brief Optional delay before the plant is culled after depletion.
     double cleanup_delay{10.0};
-    /// @brief Flag indicating whether the plant is considered alive.
+    /// @brief Whether the established plant individual can still grow or resprout.
     bool alive{true};
+    /// @brief Bootstrap cluster provenance; never an ecological cell identifier.
+    std::uint32_t establishment_cluster{kNoPatch};
+    /// @brief Funded developmental progress, independent of edible foliage stock.
+    double development{1.0};
+    double age_seconds{0.0};
+    /// @brief 0 living, 1 terminal depletion, 2 sustained habitat-water stress.
+    std::uint8_t death_cause{0};
 };
 
 /**
@@ -259,13 +299,14 @@ struct PlantSeedParams {
     double seed_radius{6.0};
     /// @brief Probability that a sampled location establishes a new plant.
     double establish_probability{0.65};
+    double minimum_development{0.0}; ///< 0 retains immediate legacy reproductive eligibility.
 };
 
 ///
 /// @brief Declares that an entity attempts to feed from nearby plants each tick.
 ///
-/// @note Herbivores require decision.eat=true (via brain output) to feed when
-///        fresh brain decisions exist; otherwise falls back to intent.request_eat.
+/// @note Brain-controlled herbivores require a fresh or recent decision.eat=true
+///        command; non-brain fixtures can still use intent.request_eat directly.
 ///
 struct FeedingIntent {
     /// @brief When true the feeding system will attempt to consume nearby plants.
@@ -274,6 +315,23 @@ struct FeedingIntent {
     double reach{1.5};
     /// @brief Maximum energy transfer rate (units per second).
     double rate{6.0};
+    double food_drive{0.0};
+    double risk_tolerance{0.5};
+    double exploration{0.5};
+    double bite_effort{0.5};
+    EntityStableId target_hint{0};
+    double interaction_rate{1.0};
+};
+
+/// Persistent target and learning state for the next-generation foraging path.
+/// Legacy feeding ignores this component until the scenario opts in.
+struct ForagingState {
+    EntityStableId target{0};
+    std::uint32_t target_age_ticks{0};
+    std::uint32_t failed_attempts{0};
+    float expected_gain{0.0F};
+    float expected_risk{0.0F};
+    float time_since_success{0.0F};
 };
 
 /**
@@ -319,12 +377,31 @@ struct EcologicalTraitComponent {
     double movement_efficiency{1.0};
     double sensory_acuity{1.0};
     double niche_width{1.0};
+    double resource_specialization{0.0}; ///< -1 soft/grazer bias, +1 defended-resource bias.
     double danger_memory_sensitivity{1.0};
     double grazing_memory_avoidance{1.0};
     double corpse_nutrient_attraction{1.0};
     double traffic_following_bias{1.0};
     double memory_gradient_following{1.0};
     double exploration_when_memory_flat{1.0};
+};
+
+/**
+ * @brief Heritable coefficients for interpreting patch ecology signals.
+ *
+ * @note These coefficients bias sensory weighting and strategy tendencies only;
+ *       they do not directly grant fitness.
+ */
+struct PatchStrategyTraitsComponent {
+    double patch_memory_sensitivity{1.0};
+    double grazing_avoidance_bias{1.0};
+    double corpse_bloom_attraction{1.0};
+    double danger_avoidance_bias{1.0};
+    double traffic_following_bias{1.0};
+    double recovery_gradient_sensitivity{1.0};
+    double resource_selectivity{1.0};
+    double juvenile_resource_need{1.0};
+    double offspring_investment_bias{1.0};
 };
 
 /**
@@ -350,6 +427,144 @@ struct EcologySignatureComponent {
     std::uint32_t feeding_events{0};
 };
 
+struct FeedingExperienceComponent {
+    static constexpr std::size_t kRecentSuccessfulFeedCapacity = 16;
+    std::uint32_t successful_feeds{0};
+    std::uint32_t brain_attributed_successful_feeds{0};
+    std::array<std::uint64_t, kRecentSuccessfulFeedCapacity> recent_successful_feed_ticks{};
+    std::array<std::uint64_t, kRecentSuccessfulFeedCapacity> recent_brain_successful_feed_ticks{};
+    std::uint8_t recent_successful_feed_count{0};
+    std::uint8_t recent_successful_feed_cursor{0};
+    std::uint8_t recent_brain_successful_feed_count{0};
+    std::uint8_t recent_brain_successful_feed_cursor{0};
+    double successful_feed_energy_progress{0.0};
+    double brain_successful_feed_energy_progress{0.0};
+
+    void record_successful_feed(std::uint64_t tick, ActionSource eat_source = ActionSource::None) noexcept {
+        if (successful_feeds < std::numeric_limits<std::uint32_t>::max()) {
+            ++successful_feeds;
+        }
+        record_recent(recent_successful_feed_ticks,
+                      recent_successful_feed_count,
+                      recent_successful_feed_cursor,
+                      tick,
+                      1);
+        if (eat_source == ActionSource::Brain) {
+            if (brain_attributed_successful_feeds <
+                std::numeric_limits<std::uint32_t>::max()) {
+                ++brain_attributed_successful_feeds;
+            }
+            record_recent(recent_brain_successful_feed_ticks,
+                          recent_brain_successful_feed_count,
+                          recent_brain_successful_feed_cursor,
+                          tick,
+                          1);
+        }
+    }
+
+    [[nodiscard]] std::uint32_t record_ingested_energy(
+        double amount,
+        double success_energy_quantum,
+        std::uint64_t tick,
+        ActionSource eat_source = ActionSource::None) noexcept {
+        if (!std::isfinite(amount) || amount <= 0.0) {
+            return 0;
+        }
+        const double quantum = std::max(1e-12, success_energy_quantum);
+        successful_feed_energy_progress += amount;
+        const auto total_successes = static_cast<std::uint32_t>(std::min(
+            std::floor(successful_feed_energy_progress / quantum),
+            static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
+        successful_feed_energy_progress -=
+            static_cast<double>(total_successes) * quantum;
+        successful_feeds = saturating_add(successful_feeds, total_successes);
+        record_recent(recent_successful_feed_ticks,
+                      recent_successful_feed_count,
+                      recent_successful_feed_cursor,
+                      tick,
+                      total_successes);
+
+        if (eat_source == ActionSource::Brain) {
+            brain_successful_feed_energy_progress += amount;
+            const auto brain_successes = static_cast<std::uint32_t>(std::min(
+                std::floor(brain_successful_feed_energy_progress / quantum),
+                static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
+            brain_successful_feed_energy_progress -=
+                static_cast<double>(brain_successes) * quantum;
+            brain_attributed_successful_feeds =
+                saturating_add(brain_attributed_successful_feeds, brain_successes);
+            record_recent(recent_brain_successful_feed_ticks,
+                          recent_brain_successful_feed_count,
+                          recent_brain_successful_feed_cursor,
+                          tick,
+                          brain_successes);
+        }
+        return total_successes;
+    }
+
+    [[nodiscard]] std::uint32_t recent_successful_feeds(std::uint64_t current_tick,
+                                                        std::uint32_t window_ticks) const noexcept {
+        if (window_ticks == 0) {
+            return successful_feeds;
+        }
+        std::uint32_t count = 0;
+        for (std::uint8_t i = 0; i < recent_successful_feed_count; ++i) {
+            const std::uint64_t tick = recent_successful_feed_ticks[i];
+            if (current_tick >= tick && current_tick - tick <= window_ticks) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    [[nodiscard]] std::uint32_t recent_brain_attributed_successful_feeds(
+        std::uint64_t current_tick,
+        std::uint32_t window_ticks) const noexcept {
+        if (window_ticks == 0) {
+            return brain_attributed_successful_feeds;
+        }
+        std::uint32_t count = 0;
+        for (std::uint8_t i = 0; i < recent_brain_successful_feed_count; ++i) {
+            const std::uint64_t tick = recent_brain_successful_feed_ticks[i];
+            if (current_tick >= tick && current_tick - tick <= window_ticks) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+private:
+    [[nodiscard]] static std::uint32_t saturating_add(
+        std::uint32_t value, std::uint32_t increment) noexcept {
+        const auto remaining = std::numeric_limits<std::uint32_t>::max() - value;
+        return value + std::min(remaining, increment);
+    }
+
+    static void record_recent(
+        std::array<std::uint64_t, kRecentSuccessfulFeedCapacity>& ticks,
+        std::uint8_t& count,
+        std::uint8_t& cursor,
+        std::uint64_t tick,
+        std::uint32_t successes) noexcept {
+        if (successes == 0) {
+            return;
+        }
+        if (successes >= ticks.size()) {
+            ticks.fill(tick);
+            count = static_cast<std::uint8_t>(ticks.size());
+            cursor = static_cast<std::uint8_t>(
+                (cursor + successes % ticks.size()) % ticks.size());
+            return;
+        }
+        for (std::uint32_t i = 0; i < successes; ++i) {
+            ticks[cursor] = tick;
+            cursor = static_cast<std::uint8_t>((cursor + 1U) % ticks.size());
+        }
+        count = static_cast<std::uint8_t>(
+            std::min<std::size_t>(ticks.size(), count + successes));
+    }
+};
+
 struct EcologicalFitnessLedgerComponent {
     std::array<double, kMaxEcologyResourceBuckets> gross_resource_energy{};
     std::array<double, kMaxEcologyResourceBuckets> net_resource_energy{};
@@ -372,7 +587,6 @@ struct EcologicalFitnessLedgerComponent {
     double selection_multiplier{1.0};
 
     std::uint32_t feeding_events{0};
-    std::uint32_t successful_feeds{0};
     std::uint32_t drink_events{0};
 };
 
@@ -470,6 +684,33 @@ struct MetabolismComponent {
     double age{0.0};
 };
 
+/// Raw plant chemical energy awaiting conversion into metabolic reserve.
+/// Lane indices are authoritative plant species IDs and are digested in index order.
+struct DigestionComponent {
+    std::array<double, kMaxPlantSpecies> substrate_by_plant_species{};
+    std::array<double, kMaxPlantSpecies> nitrogen_by_plant_species{};
+    double capacity{40.0};
+    double digestion_rate{8.0};
+    // Rotates service priority so one species lane cannot monopolize capacity.
+    std::uint8_t digestion_cursor{0};
+
+    [[nodiscard]] double total_substrate() const noexcept {
+        double total = 0.0;
+        for (const double amount : substrate_by_plant_species) {
+            total += amount;
+        }
+        return total;
+    }
+
+    [[nodiscard]] double total_nitrogen() const noexcept {
+        double total = 0.0;
+        for (const double amount : nitrogen_by_plant_species) {
+            total += amount;
+        }
+        return total;
+    }
+};
+
 ///
 /// @brief Heading vector used by directional senses (vision, threat bearing).
 ///
@@ -493,6 +734,11 @@ struct LocomotionIntentComponent {
     double desired_speed{0.0};
     bool jump{false};
 };
+
+/// Authoritative planar speed ceiling shared by phenotype, control, and physics.
+inline constexpr double kMaximumPlanarSpeed = 12.0;
+/// EU charged per unit of realized locomotor effort per simulated second.
+inline constexpr double kLocomotionEnergyPerEffortSecond = 0.012;
 
 /**
  * @brief Phenotype-derived locomotion capacities and terrain/water tradeoffs.
@@ -676,6 +922,41 @@ struct ParentageComponent {
     bool survival_credit_applied{false};
 };
 
+/**
+ * @brief Patch context and mature-offspring outcome state for one creature.
+ *
+ * @note Written at birth and updated when the offspring survives to the
+ *       maturity-credit age. This is telemetry/validation state, not a direct
+ *       survival bonus.
+ */
+struct PatchLifeHistoryComponent {
+    std::uint32_t birth_patch_id{PlantComponent::kNoPatch};
+    std::uint8_t birth_patch_stage{0};
+    double birth_patch_food_density{0.0};
+    double birth_patch_grazing{0.0};
+    double birth_patch_danger{0.0};
+    double offspring_investment_energy{0.0};
+    double spawn_energy_fraction{0.0};
+    double spawn_hunger{0.0};
+    double child_max_energy{0.0};
+    double child_start_energy_fraction{0.0};
+    double parent_energy_before{0.0};
+    double parent_energy_after{0.0};
+    std::uint32_t parent_successful_feeds{0};
+    double effective_reproduction_threshold{0.0};
+    double birth_nearest_plant_distance{0.0};
+    std::uint32_t parent_lifetime_feed_count{0};
+    double parent_brain_attributed_feed_fraction{0.0};
+    bool first_feed_recorded{false};
+    double ticks_to_first_feed{0.0};
+    ActionSource first_feed_eat_source{ActionSource::None};
+    double first_feed_energy_gain{0.0};
+    bool death_before_feed_recorded{false};
+    bool survived_to_maturity{false};
+    double age_at_maturity{0.0};
+    double energy_at_maturity{0.0};
+};
+
 ///
 /// @brief Optional human-readable name for debug visualization.
 ///
@@ -716,6 +997,10 @@ struct ActuationComponent {
     bool eat{false};
     /// @brief Request to attack nearby prey (carnivores only).
     bool attack{false};
+    /// @brief Source that last decided the final eat command.
+    ActionSource eat_source{ActionSource::None};
+    /// @brief Source that last decided or modified movement commands.
+    ActionSource move_source{ActionSource::None};
     /// @brief Brain-controlled throttle for skipping updates (frames).
     int update_skip{0};
 };
@@ -829,6 +1114,8 @@ struct LifecycleComponent {
     double age{0.0};
     /// @brief Baseline maximum energy prior to stage scaling.
     double base_max_energy{0.0};
+    /// @brief Baseline metabolic drain prior to stage scaling.
+    double base_basal_rate{0.0};
     /// @brief Current energy scaling factor applied to metabolism capacities.
     double energy_scale{1.0};
     /// @brief Current size scaling factor (hint for future rendering/physics scaling).
@@ -858,6 +1145,8 @@ struct ReproductionComponent {
     double cooldown{5.0};
     /// @brief Time remaining before reproduction is allowed (seconds).
     double timer{0.0};
+    /// @brief Number of offspring births successfully committed for this parent.
+    std::uint64_t successful_birth_sequence{0};
     /// @brief Radius within which potential mates are considered (meters).
     double mate_radius{3.0};
     /// @brief Minimum energy required to initiate reproduction.
@@ -870,6 +1159,27 @@ struct ReproductionComponent {
     double density_query_radius{4.0};
     /// @brief Pressure threshold above which reproduction is fully blocked.
     double critical_density_pressure{3.0};
+    /// @brief Minimum successful lifetime feeds required before reproduction can proceed.
+    std::uint32_t min_successful_feeds{0};
+    /// @brief Minimum recent successful feeds required before reproduction can proceed.
+    std::uint32_t min_recent_successful_feeds{0};
+    /// @brief Recency window for the recent feeding gate, in ticks. Zero disables recency.
+    std::uint32_t successful_feed_window_ticks{0};
+};
+
+/// Latest reproduction gate evaluation published by ReproductionSystem.
+struct ReproductionReadinessComponent {
+    std::uint64_t evaluation_tick{0};
+    double required_energy{0.0};
+    double available_energy{0.0};
+    bool lifecycle_allowed{false};
+    bool density_allowed{false};
+    bool timer_ready{false};
+    bool energy_ready{false};
+    bool feeding_ready{false};
+    /// Eligible to advertise as a courtship target; funding may still be in progress.
+    bool mate_signal_ready{false};
+    bool ready{false};
 };
 
 }  // namespace evolution::sim

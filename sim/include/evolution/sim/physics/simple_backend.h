@@ -42,6 +42,7 @@ public:
   explicit SimplePhysicsBackend(const SimplePhysicsConfig &config);
 
   void configure(const Config &config) override;
+  bool append_state_digest(StateDigestBuilder& digest) const override;
   void set_job_system(JobSystem *jobs) noexcept override;
   void sync_from_registry(entt::registry &registry,
                           const SimulationWorld &world) override;

@@ -6,13 +6,19 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scenario_resolution.h"
+#include "evolution/sim/state_digest.h"
+#include "evolution/sim/lineage_registry.h"
+#include "evolution/sim/telemetry_system.h"
 
 namespace {
 
@@ -73,6 +79,18 @@ std::size_t steps_from_env() {
     return steps;
 }
 
+std::size_t max_exported_genomes_from_env() {
+    if (const char* env = std::getenv("EVOL_EXPORT_ALIVE_GENOME_COHORT_MAX");
+        env != nullptr && *env != '\0') {
+        try {
+            return static_cast<std::size_t>(std::stoull(env));
+        } catch (...) {
+            spdlog::warn("Invalid EVOL_EXPORT_ALIVE_GENOME_COHORT_MAX '{}'", env);
+        }
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -106,7 +124,74 @@ int main() {
     const std::size_t steps = steps_from_env();
     spdlog::info("Using scenario '{}'", resolved.provenance.scenario_name);
     spdlog::info("Executing scenario for {} steps", steps);
-    app.run_for_steps(steps);
+    auto* telemetry = app.world().telemetry_system();
+    for (std::size_t step = 0; step < steps; ++step) {
+        const auto tick = app.tick_count();
+        const auto start = std::chrono::steady_clock::now();
+        app.tick();
+        const double duration_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        if (telemetry != nullptr) {
+            telemetry->record_completed_frame(tick, duration_ms);
+        }
+    }
+    if (const char* checkpoint_path = std::getenv("EVOL_ENTITY_CHECKPOINT_PATH");
+        checkpoint_path != nullptr && *checkpoint_path != '\0') {
+        try {
+            // Diagnostic only, after completed ticks and outside their timings.
+            // This entity checkpoint is not yet a complete world-state digest.
+            std::ofstream checkpoint;
+            checkpoint.exceptions(std::ios::failbit | std::ios::badbit);
+            checkpoint.open(checkpoint_path);
+            checkpoint << "entity-checkpoint-v6\ncoverage ecs live_ai serialized_genomes environment_fields lineage world_control schedule brain_recurrence seeding_rng soil_timing population_cadence water_cache system_configuration\n";
+            StateDigestBuilder clock;
+            clock.fields(app.tick_count(), app.simulation_time(), app.fixed_dt());
+            checkpoint << "clock " << clock.finish().hex() << '\n';
+            for (const auto& section : digest_registry_state(app.registry())) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            for (const auto& section : digest_live_ai_state(app.registry(), app.ai_state())) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            for (const auto& section : digest_environment_state(app.world())) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            for (const auto& section : digest_world_control_state(app.world())) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            for (const auto& section : app.scheduler().state_digests()) {
+                checkpoint << section.name << ' ' << section.digest.hex() << '\n';
+            }
+            StateDigestBuilder lineage;
+            const auto* lineage_registry = app.world().lineage_registry();
+            lineage.add(lineage_registry != nullptr);
+            if (lineage_registry) lineage_registry->append_state_digest(lineage);
+            checkpoint << "lineage " << lineage.finish().hex() << '\n';
+            StateDigestBuilder genomes;
+            const auto ids = genome_storage.ids();
+            genomes.add(ids);
+            for (const auto id : ids) genomes.add(genome_storage.serialized(id));
+            checkpoint << "genomes " << genomes.finish().hex() << '\n';
+            checkpoint.close();
+        } catch (const std::exception& ex) {
+            spdlog::error("Failed to export entity checkpoint '{}': {}", checkpoint_path, ex.what());
+            return 2;
+        }
+    }
+    if (const char* export_path = std::getenv("EVOL_EXPORT_ALIVE_GENOME_COHORT");
+        export_path != nullptr && *export_path != '\0') {
+        try {
+            const std::size_t exported = export_alive_genome_cohort(
+                app.registry(),
+                genome_storage,
+                std::filesystem::path(export_path),
+                max_exported_genomes_from_env());
+            spdlog::info("Exported {} alive genomes to {}", exported, export_path);
+        } catch (const std::exception& ex) {
+            spdlog::error("Failed to export alive genome cohort '{}': {}", export_path, ex.what());
+            return 2;
+        }
+    }
     spdlog::info("Scenario complete at t={}s", app.simulation_time());
     return 0;
 }

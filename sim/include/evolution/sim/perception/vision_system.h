@@ -22,6 +22,7 @@ public:
   explicit VisionSystem(Timing timing) noexcept : timing_(timing) {}
 
   void tick(SimulationContext &context) override;
+  StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return name_;

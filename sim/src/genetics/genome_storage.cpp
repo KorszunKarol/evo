@@ -1,10 +1,14 @@
 #include "evolution/genetics/genome_storage.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -20,6 +24,8 @@ constexpr float kMinRadius = 0.25f;
 constexpr float kMaxRadius = 1.5f;
 constexpr float kMinDensity = 250.0f;
 constexpr float kMaxDensity = 900.0f;
+constexpr std::array<char, 8> kCohortMagic{'E', 'V', 'O', 'G', 'C', 'O', 'H', '1'};
+constexpr std::uint32_t kCohortVersion = 1;
 
 [[nodiscard]] float RandomBetween(Pcg32& rng, float min, float max) noexcept {
     return static_cast<float>(rng.uniform(min, max));
@@ -59,10 +65,321 @@ void PopulateBody(evolution::genome::BodyT& body, Pcg32& rng) {
 }
 
 // Genome input budget must cover the maximum phenotype sensor configuration.
-// 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 16 aggregates +
-// 18 memory features + 8 personal patch memory + 8 eco-informational signals
-// + 15 water/navigation ecology signals = 128.
-constexpr std::uint32_t kMinBrainInputs = 128;
+// 8 proprio + 4 contact + 1 threat + 2 pursuit + 16 rays*3 + 24 aggregates +
+// 18 memory features + 8 personal patch memory + 10 patch ecology features +
+// 8 eco-informational signals + 2 boundary-return signals +
+// 15 water/navigation ecology signals + 2 patch food-gradient vector signals +
+// 2 brain-gated ready-mate navigation signals + 2 hunger-gated distant-food
+// navigation and locomotion feedback signals = 156.
+constexpr std::uint32_t kMinBrainInputs = 156;
+constexpr std::size_t kFoodPayoffBearingInput = 79;
+constexpr std::size_t kFoodPayoffStrengthInput = 80;
+constexpr std::size_t kPositiveFoodConfidenceInput = 82;
+constexpr std::size_t kReachableFoodBearingInput = 83;
+constexpr std::size_t kReachableFoodStrengthInput = 84;
+constexpr std::size_t kReachableFoodDistInput = 85;
+constexpr std::size_t kReachableFoodConfidenceInput = 86;
+constexpr std::size_t kHungerInput = 1;
+constexpr std::size_t kPursuitDistanceInput = 13;
+constexpr std::size_t kPursuitBearingInput = 14;
+constexpr std::size_t kLocalPatchCapacityInput = 113;
+constexpr std::size_t kLocalPatchGrazingInput = 114;
+constexpr std::size_t kPatchRecoveryInput = 119;
+constexpr std::size_t kPatchBearingInput = 120;
+constexpr std::size_t kPatchDistanceInput = 121;
+constexpr std::size_t kPatchScoreInput = 122;
+constexpr std::size_t kInformationGainInput = 124;
+constexpr std::size_t kNoveltyInput = 125;
+constexpr std::size_t kEcologicalDepletionCostInput = 127;
+constexpr std::size_t kBoundaryReturnBearingInput = 131;
+constexpr std::size_t kBoundaryProximityInput = 132;
+constexpr std::size_t kReadyMateForwardInput = 150;
+constexpr std::size_t kReadyMateLateralInput = 151;
+constexpr std::size_t kDistantFoodForwardInput = 152;
+constexpr std::size_t kDistantFoodLateralInput = 153;
+
+// `layer` follows the weight-layer convention: it connects sizes[layer] -> sizes[layer+1].
+// Biases exist for every non-input layer (sizes[1..]). bias_offsets[layer] gives the
+// start index in mlp.biases for the nodes of sizes[layer + 1].
+struct MlpLayout {
+    std::vector<std::uint32_t> sizes{};
+    std::vector<std::size_t> weight_offsets{};
+    std::vector<std::size_t> bias_offsets{};
+};
+
+[[nodiscard]] MlpLayout BuildMlpLayout(const evolution::genome::MLPT& mlp) {
+    MlpLayout layout{};
+    layout.sizes.push_back(mlp.input_count);
+    layout.sizes.insert(layout.sizes.end(), mlp.hidden_layers.begin(), mlp.hidden_layers.end());
+    layout.sizes.push_back(mlp.output_count);
+    if (layout.sizes.size() < 2) {
+        return layout;
+    }
+
+    layout.weight_offsets.reserve(layout.sizes.size() - 1);
+    std::size_t offset = 0;
+    for (std::size_t layer = 0; layer + 1 < layout.sizes.size(); ++layer) {
+        layout.weight_offsets.push_back(offset);
+        offset += static_cast<std::size_t>(layout.sizes[layer]) *
+                  static_cast<std::size_t>(layout.sizes[layer + 1]);
+    }
+
+    // Biases are stored contiguously for layers sizes[1..]. bias_offsets mirrors the
+    // weight-layer indexing so bias_offsets[layer] is the base for sizes[layer + 1].
+    layout.bias_offsets.reserve(layout.sizes.size() - 1);
+    std::size_t bias_offset = 0;
+    for (std::size_t layer = 0; layer + 1 < layout.sizes.size(); ++layer) {
+        layout.bias_offsets.push_back(bias_offset);
+        bias_offset += static_cast<std::size_t>(layout.sizes[layer + 1]);
+    }
+    return layout;
+}
+
+void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp) {
+    const MlpLayout layout = BuildMlpLayout(mlp);
+    if (layout.sizes.size() < 2 || layout.weight_offsets.empty()) {
+        return;
+    }
+
+    auto add_weight = [&](std::size_t layer, std::size_t to, std::size_t from, float delta) {
+        if (layer >= layout.weight_offsets.size() ||
+            layer + 1 >= layout.sizes.size() ||
+            from >= layout.sizes[layer] ||
+            to >= layout.sizes[layer + 1]) {
+            return;
+        }
+        const std::size_t index = layout.weight_offsets[layer] +
+                                  to * static_cast<std::size_t>(layout.sizes[layer]) + from;
+        if (index < mlp.weights.size()) {
+            mlp.weights[index] += delta;
+        }
+    };
+
+    // Adjust the bias of a node in non-input layer (layer + 1). Used to give the hunger
+    // hidden channel a negative bias so it only activates for genuine hunger, turning the
+    // eat output into a hunger-gated reflex rather than a food-presence reflex.
+    auto adjust_bias = [&](std::size_t layer, std::size_t node, float delta) {
+        if (layer >= layout.bias_offsets.size() ||
+            layer + 1 >= layout.sizes.size() ||
+            node >= layout.sizes[layer + 1]) {
+            return;
+        }
+        const std::size_t index = layout.bias_offsets[layer] + node;
+        if (index < mlp.biases.size()) {
+            mlp.biases[index] += delta;
+        }
+    };
+
+    const std::size_t output_layer = layout.weight_offsets.size() - 1;
+    const bool has_hidden = layout.sizes.size() > 2;
+    if (!has_hidden) {
+        add_weight(output_layer, 0, kReadyMateForwardInput, 3.50f);
+        add_weight(output_layer, 1, kReadyMateLateralInput, 5.00f);
+        // Eat intent is hunger-driven: hunger is the dominant term, food presence is a
+        // secondary enabler. Satiated creatures do not default to eating.
+        add_weight(output_layer, 3, kHungerInput, 2.10f);
+        add_weight(output_layer, 3, kReachableFoodConfidenceInput, 0.90f);
+        add_weight(output_layer, 3, kPositiveFoodConfidenceInput, 0.50f);
+        add_weight(output_layer, 3, kReachableFoodStrengthInput, 0.30f);
+        add_weight(output_layer, 0, kDistantFoodForwardInput, 4.00f);
+        add_weight(output_layer, 1, kDistantFoodLateralInput, 6.00f);
+        adjust_bias(output_layer, 3, -0.50f);
+        add_weight(output_layer, 5, kPatchScoreInput, 0.55f);
+        add_weight(output_layer, 6, kEcologicalDepletionCostInput, 0.65f);
+        add_weight(output_layer, 7, kPatchScoreInput, 0.75f);
+        return;
+    }
+
+    constexpr std::size_t kGradientForwardChannel = 0;
+    constexpr std::size_t kGradientLateralChannel = 1;
+    constexpr std::size_t kFoodBearingChannel = 2;
+    constexpr std::size_t kFoodStrengthChannel = 3;
+    constexpr std::size_t kPatchBearingChannel = 4;
+    constexpr std::size_t kPatchScoreChannel = 5;
+    constexpr std::size_t kBoundaryBearingChannel = 6;
+    constexpr std::size_t kBoundaryProximityChannel = 7;
+    constexpr std::size_t kGrazingChannel = 8;
+    constexpr std::size_t kDepletionChannel = 9;
+    // Dedicated hidden channels that carry the hunger drive and the food-enabler signal
+    // through to the eat output. Channel 10 is given a negative bias so it acts as a
+    // high-hunger detector; channel 11 aggregates reachable-food presence.
+    constexpr std::size_t kHungerChannel = 10;
+    constexpr std::size_t kFoodEnablerChannel = 11;
+    constexpr std::size_t kMateBearingChannel = 12;
+    constexpr std::size_t kMateStrengthChannel = 13;
+    constexpr std::size_t kDistantFoodBearingChannel = 14;
+    constexpr std::size_t kDistantFoodStrengthChannel = 15;
+
+    add_weight(0, kFoodBearingChannel, kFoodPayoffBearingInput, 0.85f);
+    add_weight(0, kFoodStrengthChannel, kFoodPayoffStrengthInput, 1.20f);
+    add_weight(0, kFoodStrengthChannel, kReachableFoodConfidenceInput, 0.80f);
+    add_weight(0, kPatchBearingChannel, kPatchBearingInput, 0.80f);
+    add_weight(0, kPatchScoreChannel, kPatchScoreInput, 1.10f);
+    add_weight(0, kPatchScoreChannel, kPatchDistanceInput, -0.45f);
+    add_weight(0, kBoundaryBearingChannel, kBoundaryReturnBearingInput, 1.10f);
+    add_weight(0, kBoundaryProximityChannel, kBoundaryProximityInput, 1.00f);
+    add_weight(0, kGrazingChannel, kLocalPatchGrazingInput, 1.00f);
+    add_weight(0, kDepletionChannel, kEcologicalDepletionCostInput, 1.00f);
+
+    // Hunger drive channel: strongly driven by the hunger sensory input, with a negative
+    // bias so the channel stays negative until energy is genuinely low (crossover near
+    // hunger 0.5, well above the telemetry low-hunger bucket boundary). When satiated the
+    // channel is negative and actively suppresses the eat output, so a satiated creature
+    // does not eat even when standing on food -- robust to multiple summed modules.
+    add_weight(0, kHungerChannel, kHungerInput, 2.40f);
+    adjust_bias(0, kHungerChannel, -0.75f);
+    // Food-enabler channel: aggregates reachable/positive food presence.
+    add_weight(0, kFoodEnablerChannel, kReachableFoodConfidenceInput, 1.00f);
+    add_weight(0, kFoodEnablerChannel, kPositiveFoodConfidenceInput, 0.50f);
+    add_weight(0, kFoodEnablerChannel, kFoodPayoffStrengthInput, 0.30f);
+    add_weight(0, kMateBearingChannel, kReadyMateLateralInput, 2.50f);
+    add_weight(0, kMateStrengthChannel, kReadyMateForwardInput, 2.25f);
+    add_weight(0, kDistantFoodBearingChannel, kDistantFoodLateralInput, 3.50f);
+    add_weight(0, kDistantFoodStrengthChannel, kDistantFoodForwardInput, 3.00f);
+    add_weight(0, kGradientForwardChannel, kPursuitDistanceInput, 1.40f);
+    add_weight(0, kGradientLateralChannel, kPursuitBearingInput, 1.40f);
+
+    for (std::size_t layer = 1; layer < output_layer; ++layer) {
+        for (std::size_t channel = 0; channel <= kDepletionChannel; ++channel) {
+            add_weight(layer, channel, channel, 1.15f);
+        }
+        add_weight(layer, kHungerChannel, kHungerChannel, 1.15f);
+        add_weight(layer, kFoodEnablerChannel, kFoodEnablerChannel, 1.15f);
+        add_weight(layer, kMateBearingChannel, kMateBearingChannel, 1.15f);
+        add_weight(layer, kMateStrengthChannel, kMateStrengthChannel, 1.15f);
+        add_weight(layer, kDistantFoodBearingChannel, kDistantFoodBearingChannel, 1.15f);
+        add_weight(layer, kDistantFoodStrengthChannel, kDistantFoodStrengthChannel, 1.15f);
+    }
+
+    // Founder locomotion magnitude is driven only by homeostatically gated navigation
+    // vectors (food hunger and mate readiness). Proximal food, patch, and pursuit channels
+    // remain available to mutation, but are not an unconditional drive prior.
+    add_weight(output_layer, 0, kBoundaryProximityChannel, 0.50f);
+    add_weight(output_layer, 0, kMateStrengthChannel, 2.75f);
+    add_weight(output_layer, 0, kDistantFoodStrengthChannel, 3.50f);
+
+    add_weight(output_layer, 1, kBoundaryBearingChannel, 1.25f);
+    add_weight(output_layer, 1, kMateBearingChannel, 3.75f);
+    add_weight(output_layer, 1, kDistantFoodBearingChannel, 5.00f);
+
+    // Eat output (3) is hunger-dominant: the hunger channel is the primary driver, the
+    // food-enabler channel is a secondary co-signal. A satiated creature (hunger channel
+    // near zero) does not emit eat intent even when standing on food, so eat intent becomes
+    // a meaningful function of hunger rather than of food proximity alone.
+    add_weight(output_layer, 3, kHungerChannel, 5.00f);
+    add_weight(output_layer, 3, kFoodEnablerChannel, 1.50f);
+
+    add_weight(output_layer, 5, kFoodStrengthChannel, 0.65f);
+    add_weight(output_layer, 5, kPatchScoreChannel, 0.45f);
+
+    add_weight(output_layer, 6, kDepletionChannel, 0.70f);
+    add_weight(output_layer, 6, kGrazingChannel, 0.65f);
+
+    add_weight(output_layer, 7, kPatchScoreChannel, 0.90f);
+}
+
+void AddNeatFounderForagingPrior(evolution::genome::NEATT& neat) {
+    auto add_conn_weight = [&](std::size_t output, std::size_t input, float delta) {
+        if (input >= neat.input_count || output >= neat.output_count) {
+            return;
+        }
+        const std::uint32_t out_id = neat.input_count + static_cast<std::uint32_t>(output);
+        const std::uint32_t in_id = static_cast<std::uint32_t>(input);
+        for (auto& conn : neat.conns) {
+            if (conn && conn->in == in_id && conn->out == out_id) {
+                conn->weight += delta;
+                return;
+            }
+        }
+    };
+
+    add_conn_weight(0, kBoundaryProximityInput, 0.55f);
+    add_conn_weight(0, kReadyMateForwardInput, 3.50f);
+
+    add_conn_weight(1, kBoundaryReturnBearingInput, 1.35f);
+    add_conn_weight(1, kReadyMateLateralInput, 5.00f);
+
+    add_conn_weight(3, kHungerInput, 5.00f);
+    add_conn_weight(3, kReachableFoodConfidenceInput, 1.00f);
+    add_conn_weight(3, kPositiveFoodConfidenceInput, 0.30f);
+    add_conn_weight(3, kReachableFoodStrengthInput, 0.15f);
+    add_conn_weight(3, kFoodPayoffStrengthInput, 0.10f);
+    add_conn_weight(0, kDistantFoodForwardInput, 4.00f);
+    add_conn_weight(1, kDistantFoodLateralInput, 6.00f);
+
+    add_conn_weight(5, kPositiveFoodConfidenceInput, 0.75f);
+    add_conn_weight(5, kFoodPayoffStrengthInput, 0.65f);
+    add_conn_weight(5, kPatchScoreInput, 0.40f);
+
+    add_conn_weight(6, kHungerInput, 0.30f);
+    add_conn_weight(6, kLocalPatchGrazingInput, 0.75f);
+    add_conn_weight(6, kEcologicalDepletionCostInput, 0.65f);
+    add_conn_weight(6, kPositiveFoodConfidenceInput, -0.50f);
+
+    add_conn_weight(7, kPatchScoreInput, 0.95f);
+    add_conn_weight(7, kPatchRecoveryInput, 0.65f);
+    add_conn_weight(7, kPatchDistanceInput, -0.45f);
+    add_conn_weight(7, kHungerInput, 0.35f);
+}
+
+void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
+    const std::size_t input_count = rnn.input_count;
+    const std::size_t hidden_count = rnn.hidden_count;
+    const std::size_t stride = input_count + hidden_count;
+    auto add_output_weight = [&](std::size_t output, std::size_t input, float delta) {
+        const std::size_t index = output * stride + input;
+        if (input < input_count && index < rnn.output_weights.size()) {
+            rnn.output_weights[index] += delta;
+        }
+    };
+
+    // Outputs 0/1 are interpreted as egocentric forward/lateral commands for
+    // LocomotionV1. This is a weak, mutable founder prior, not a runtime steer.
+    add_output_weight(0, kBoundaryProximityInput, 0.75f);
+    add_output_weight(0, kReadyMateForwardInput, 3.50f);
+
+    add_output_weight(1, kBoundaryReturnBearingInput, 1.65f);
+    add_output_weight(1, kReadyMateLateralInput, 5.00f);
+
+    // Eat output (3) is hunger-dominant. Hunger is the primary driver of eat intent so
+    // that a creature emits eat intent when it is genuinely energy-depleted; reachable/
+    // positive food presence is a secondary enabler (and drives actual feeding conversion).
+    // The harmful negative distance weights are removed: in autonomous (off) mode those
+    // distance inputs are clamped to 1.0 and would suppress eat regardless of hunger,
+    // which previously produced an inverse hunger/eat correlation.
+    add_output_weight(3, kHungerInput, 6.00f);
+    add_output_weight(3, kReachableFoodConfidenceInput, 1.40f);
+    add_output_weight(3, kPositiveFoodConfidenceInput, 0.55f);
+    add_output_weight(3, kReachableFoodStrengthInput, 0.45f);
+    add_output_weight(3, kFoodPayoffStrengthInput, 0.30f);
+    add_output_weight(0, kDistantFoodForwardInput, 4.00f);
+    add_output_weight(1, kDistantFoodLateralInput, 6.00f);
+
+    add_output_weight(5, kPositiveFoodConfidenceInput, 0.90f);
+    add_output_weight(5, kFoodPayoffStrengthInput, 0.75f);
+    add_output_weight(5, kReachableFoodConfidenceInput, 0.35f);
+    add_output_weight(5, kPatchScoreInput, 0.45f);
+
+    add_output_weight(6, kHungerInput, 0.35f);
+    add_output_weight(6, kLocalPatchGrazingInput, 0.90f);
+    add_output_weight(6, kEcologicalDepletionCostInput, 0.75f);
+    add_output_weight(6, kLocalPatchCapacityInput, -0.35f);
+    add_output_weight(6, kPositiveFoodConfidenceInput, -0.65f);
+    add_output_weight(6, kReachableFoodConfidenceInput, -0.45f);
+
+    add_output_weight(7, kPatchScoreInput, 1.20f);
+    add_output_weight(7, kPatchRecoveryInput, 0.85f);
+    add_output_weight(7, kPatchDistanceInput, -0.55f);
+    add_output_weight(7, kHungerInput, 0.45f);
+    add_output_weight(7, kEcologicalDepletionCostInput, 0.40f);
+    add_output_weight(7, kInformationGainInput, 0.25f);
+    add_output_weight(7, kReachableFoodConfidenceInput, -0.60f);
+
+    add_output_weight(9, kNoveltyInput, 0.55f);
+    add_output_weight(9, kInformationGainInput, 0.35f);
+    add_output_weight(9, kHungerInput, 0.20f);
+    add_output_weight(9, kPositiveFoodConfidenceInput, -0.25f);
+}
 
 void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
     mlp.input_count = kMinBrainInputs;
@@ -92,11 +409,12 @@ void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
     mlp.biases.resize(total_biases);
 
     for (auto& weight : mlp.weights) {
-        weight = static_cast<float>(rng.normal(0.0, 0.35));
+        weight = static_cast<float>(rng.normal(0.0, 0.05));
     }
     for (auto& bias : mlp.biases) {
-        bias = static_cast<float>(rng.normal(0.0, 0.1));
+        bias = static_cast<float>(rng.normal(0.0, 0.03));
     }
+    AddMlpFounderForagingPrior(mlp);
 }
 
 void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
@@ -120,7 +438,7 @@ void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
         auto node = std::make_unique<evolution::genome::NeatNodeT>();
         node->id = next_id++;
         node->type = evolution::genome::NodeType::Output;
-        node->bias = static_cast<float>(rng.normal(0.0, 0.1));
+        node->bias = static_cast<float>(rng.normal(0.0, 0.03));
         node->act = evolution::genome::Activation::Tanh;
         neat.nodes.push_back(std::move(node));
     }
@@ -131,12 +449,24 @@ void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng) {
             auto conn = std::make_unique<evolution::genome::NeatConnT>();
             conn->in = in;
             conn->out = out;
-            conn->weight = static_cast<float>(rng.normal(0.0, 0.5));
+            conn->weight = static_cast<float>(rng.normal(0.0, 0.08));
             conn->enabled = true;
             conn->innovation = innovation++;
             conn->recurrent = false;
             neat.conns.push_back(std::move(conn));
         }
+    }
+    AddNeatFounderForagingPrior(neat);
+
+    // Eat output node bias: strongly negative so that, even when reachable_food_confidence
+    // saturates near 1.0 and several gated modules sum together, a satiated creature's
+    // per-module eat activation stays below the tanh threshold (so it does not eat just
+    // because food is present). The large positive hunger weight then raises eat intent as
+    // energy depletes. Deterministic offset (no extra RNG draw) so the genome RNG stream is
+    // unchanged.
+    const std::uint32_t kEatOutputNode = neat.input_count + 3U;
+    if (kEatOutputNode < neat.nodes.size() && neat.nodes[kEatOutputNode]) {
+        neat.nodes[kEatOutputNode]->bias -= 1.25f;
     }
 }
 
@@ -168,7 +498,7 @@ void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng) {
         weight = static_cast<float>(rng.normal(0.0, 0.16));
     }
     for (auto& weight : rnn.gate_hidden_weights) {
-        weight = static_cast<float>(rng.normal(0.0, 0.08));
+        weight = static_cast<float>(rng.normal(0.0, 0.03));
     }
     for (auto& bias : rnn.hidden_biases) {
         bias = static_cast<float>(rng.normal(0.0, 0.05));
@@ -177,20 +507,38 @@ void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng) {
         bias = static_cast<float>(rng.normal(-1.0, 0.15));
     }
     for (auto& weight : rnn.output_weights) {
-        weight = static_cast<float>(rng.normal(0.0, 0.20));
+        weight = static_cast<float>(rng.normal(0.0, 0.08));
     }
     for (auto& bias : rnn.output_biases) {
         bias = static_cast<float>(rng.normal(0.0, 0.08));
     }
     if (rnn.output_biases.size() > 3) {
-        rnn.output_biases[3] = static_cast<float>(rng.normal(0.62, 0.10));  // eat
+        // Eat bias is strongly negative so that, even when reachable_food_confidence
+        // saturates near 1.0 and several gated modules sum together, a satiated creature's
+        // per-module eat activation stays below the tanh threshold: it does not eat just
+        // because food is present. The large positive hunger weight then raises eat intent
+        // as energy depletes. In autonomous (off) mode the food inputs are neutralized, so
+        // this also ensures only genuinely hungry creatures emit eat intent (limiting
+        // eat-intent samples that cannot convert into feeding). Same RNG draw count as the
+        // original, preserving determinism.
+        rnn.output_biases[3] = static_cast<float>(rng.normal(-1.25, 0.12));  // eat
     }
     if (rnn.output_biases.size() > 5) {
         rnn.output_biases[5] = static_cast<float>(rng.normal(0.85, 0.12));  // forage_here
     }
+    if (rnn.output_biases.size() > 6) {
+        rnn.output_biases[6] = static_cast<float>(rng.normal(-0.15, 0.10));  // leave_patch
+    }
+    if (rnn.output_biases.size() > 7) {
+        rnn.output_biases[7] = static_cast<float>(rng.normal(0.55, 0.12));  // travel_to_memory
+    }
     if (rnn.output_biases.size() > 8) {
         rnn.output_biases[8] = static_cast<float>(rng.normal(0.25, 0.10));  // avoid_danger
     }
+    if (rnn.output_biases.size() > 9) {
+        rnn.output_biases[9] = static_cast<float>(rng.normal(0.35, 0.12));  // explore
+    }
+    AddEvoRnnFounderForagingPrior(rnn);
 }
 
 flatbuffers::DetachedBuffer PackGenome(const evolution::genome::GenomeT& genome) {
@@ -198,6 +546,32 @@ flatbuffers::DetachedBuffer PackGenome(const evolution::genome::GenomeT& genome)
     const auto offset = evolution::genome::Genome::Pack(builder, &genome);
     builder.Finish(offset);
     return builder.Release();
+}
+
+void WriteU32(std::ostream& out, std::uint32_t value) {
+    out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+void WriteU64(std::ostream& out, std::uint64_t value) {
+    out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+[[nodiscard]] std::uint32_t ReadU32(std::istream& in) {
+    std::uint32_t value = 0;
+    in.read(reinterpret_cast<char*>(&value), sizeof(value));
+    if (!in) {
+        throw std::runtime_error("truncated genome cohort header");
+    }
+    return value;
+}
+
+[[nodiscard]] std::uint64_t ReadU64(std::istream& in) {
+    std::uint64_t value = 0;
+    in.read(reinterpret_cast<char*>(&value), sizeof(value));
+    if (!in) {
+        throw std::runtime_error("truncated genome cohort entry");
+    }
+    return value;
 }
 
 evolution::genome::TraitsCacheT MakeTraitsCache(const DerivedTraits& traits) {
@@ -431,26 +805,23 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed) {
     adult->reproduction_allowed = true;
     genome.life_stages.push_back(std::move(adult));
 
-    const DerivedTraits traits = ComputeDerivedTraits(genome);
-    genome.cached = std::make_unique<evolution::genome::TraitsCacheT>(MakeTraitsCache(traits));
-
     return insert(std::move(genome));
 }
 
 GenomeId GenomeStorage::insert(evolution::genome::GenomeT genome_obj) {
+    // The genome is authoritative and TraitsCache is only a packed hot-path
+    // projection. Always rebuild it at the storage boundary so imported cohorts
+    // and descendants cannot retain values produced by an obsolete derivation.
+    genome_obj.cached.reset();
+    const auto traits = ComputeDerivedTraits(genome_obj);
+    genome_obj.cached =
+        std::make_unique<evolution::genome::TraitsCacheT>(MakeTraitsCache(traits));
+
     genome_obj.id = 0;
     auto zero_buffer = PackGenome(genome_obj);
     const GenomeId hash = HashGenomeBuffer(
         std::span{zero_buffer.data(), zero_buffer.size()});
     genome_obj.id = hash;
-    if (!genome_obj.cached) {
-        const auto traits = ComputeDerivedTraits(genome_obj);
-        genome_obj.cached = std::make_unique<evolution::genome::TraitsCacheT>(MakeTraitsCache(traits));
-    } else {
-        genome_obj.cached->mass = static_cast<float>(std::max(0.0, static_cast<double>(genome_obj.cached->mass)));
-        genome_obj.cached->basal_rate = static_cast<float>(std::max(0.0, static_cast<double>(genome_obj.cached->basal_rate)));
-        genome_obj.cached->brain_cost = static_cast<float>(std::max(0.0, static_cast<double>(genome_obj.cached->brain_cost)));
-    }
 
     auto final_buffer = PackGenome(genome_obj);
     return insert_buffer(std::move(final_buffer));
@@ -464,6 +835,14 @@ const evolution::genome::Genome* GenomeStorage::get(GenomeId id) const noexcept 
     return flatbuffers::GetRoot<evolution::genome::Genome>(it->second.data());
 }
 
+std::span<const std::uint8_t> GenomeStorage::serialized(GenomeId id) const noexcept {
+    const auto it = genomes_.find(id);
+    if (it == genomes_.end()) {
+        return {};
+    }
+    return std::span<const std::uint8_t>{it->second.data(), it->second.size()};
+}
+
 bool GenomeStorage::contains(GenomeId id) const noexcept {
     return genomes_.find(id) != genomes_.end();
 }
@@ -474,6 +853,85 @@ std::vector<GenomeId> GenomeStorage::ids() const {
 
 void GenomeStorage::save_all() const noexcept {
     spdlog::debug("GenomeStorage::save_all() stub invoked; persistence not yet implemented.");
+}
+
+std::size_t GenomeStorage::export_genomes(const std::filesystem::path& path,
+                                          std::span<const GenomeId> ids) const {
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path());
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        throw std::runtime_error("failed to open genome cohort for writing: " + path.string());
+    }
+
+    out.write(kCohortMagic.data(), static_cast<std::streamsize>(kCohortMagic.size()));
+    WriteU32(out, kCohortVersion);
+    WriteU64(out, static_cast<std::uint64_t>(ids.size()));
+    for (GenomeId id : ids) {
+        const auto buffer = serialized(id);
+        if (buffer.empty()) {
+            throw std::runtime_error("cannot export missing genome id " + std::to_string(id));
+        }
+        WriteU64(out, id);
+        WriteU64(out, static_cast<std::uint64_t>(buffer.size()));
+        out.write(reinterpret_cast<const char*>(buffer.data()),
+                  static_cast<std::streamsize>(buffer.size()));
+        if (!out) {
+            throw std::runtime_error("failed while writing genome cohort: " + path.string());
+        }
+    }
+    return ids.size();
+}
+
+std::vector<GenomeId> GenomeStorage::import_genomes(const std::filesystem::path& path,
+                                                    std::size_t max_count) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error("failed to open genome cohort for reading: " + path.string());
+    }
+
+    std::array<char, kCohortMagic.size()> magic{};
+    in.read(magic.data(), static_cast<std::streamsize>(magic.size()));
+    if (!in || magic != kCohortMagic) {
+        throw std::runtime_error("invalid genome cohort magic: " + path.string());
+    }
+    const std::uint32_t version = ReadU32(in);
+    if (version != kCohortVersion) {
+        throw std::runtime_error("unsupported genome cohort version " + std::to_string(version));
+    }
+
+    const std::uint64_t file_count = ReadU64(in);
+    const std::uint64_t import_count =
+        max_count == 0
+            ? file_count
+            : std::min<std::uint64_t>(file_count, static_cast<std::uint64_t>(max_count));
+    std::vector<GenomeId> imported;
+    imported.reserve(static_cast<std::size_t>(import_count));
+
+    for (std::uint64_t i = 0; i < file_count; ++i) {
+        [[maybe_unused]] const GenomeId stored_id = ReadU64(in);
+        const std::uint64_t size = ReadU64(in);
+        if (size == 0 || size > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
+            throw std::runtime_error("invalid genome buffer size in cohort: " + path.string());
+        }
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!in) {
+            throw std::runtime_error("truncated genome buffer in cohort: " + path.string());
+        }
+        if (i >= import_count) {
+            continue;
+        }
+        flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+        if (!evolution::genome::VerifyGenomeBuffer(verifier)) {
+            throw std::runtime_error("invalid serialized genome in cohort: " + path.string());
+        }
+        const auto* genome = flatbuffers::GetRoot<evolution::genome::Genome>(bytes.data());
+        std::unique_ptr<evolution::genome::GenomeT> genome_obj(genome->UnPack());
+        imported.push_back(insert(std::move(*genome_obj)));
+    }
+    return imported;
 }
 
 GenomeId GenomeStorage::insert_buffer(Buffer buffer) {

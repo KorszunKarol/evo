@@ -11,6 +11,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/environment/plant_structure.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/soil_volume.h"
 
@@ -64,14 +65,12 @@ void initialize_environment(entt::registry& registry,
     biome_config.width_cells = terrain->width();
     biome_config.height_cells = terrain->height_cells();
     biome_config.cell_size = terrain->cell_size();
-    biome_config.seed = config.terrain.seed;
     auto biome_map = std::make_unique<BiomeMap>(biome_config, *terrain);
 
     WaterConfig water_config = config.water;
     water_config.width_cells = terrain->width();
     water_config.height_cells = terrain->height_cells();
     water_config.cell_size = terrain->cell_size();
-    water_config.seed = config.terrain.seed;
     auto water_map = std::make_unique<WaterMap>(water_config, *terrain);
 
     std::unique_ptr<SoilGrid> soil_grid;
@@ -89,6 +88,9 @@ void initialize_environment(entt::registry& registry,
     vol_config.height = 1;
     vol_config.voxel_size = config.soil.cell_size;
     vol_config.diffusion_rate = config.soil.diffusion_rate;
+    vol_config.max_nutrient = config.soil.max_nutrient;
+    vol_config.regeneration_rate = config.soil.regeneration_rate;
+    vol_config.baseline_nutrient = config.soil.baseline_nutrient;
     auto soil_volume = std::make_unique<SoilVolume>(vol_config);
 
     world.set_terrain(std::move(terrain));
@@ -205,6 +207,9 @@ void seed_initial_plants(entt::registry& registry,
             if (patch_id != PlantComponent::kNoPatch &&
                 patch_id < config.plants.patch_species_ids.size()) {
                 selected_species = &species_registry->get(config.plants.patch_species_ids[patch_id]);
+                if (!species_allows_location(*selected_species, biome, zone, depth, shore_distance)) {
+                    continue;
+                }
             } else {
                 selected_species = &select_species_for_location(*species_registry,
                                                                 biome,
@@ -218,13 +223,13 @@ void seed_initial_plants(entt::registry& registry,
             }
         }
 
-        const entt::entity plant = registry.create();
+        const entt::entity plant = world.create_entity();
         TransformComponent transform{};
         transform.position = Vec3{x, y, z};
         registry.emplace<TransformComponent>(plant, transform);
 
         PlantComponent plant_component{};
-        plant_component.patch_id = patch_id;
+        plant_component.establishment_cluster = patch_id;
         if (selected_species != nullptr) {
             plant_component.species_id = selected_species->id;
             plant_component.max_energy = selected_species->max_energy;
@@ -240,15 +245,24 @@ void seed_initial_plants(entt::registry& registry,
             plant_component.growth_rate = 1.5;
             plant_component.seed_interval = 25.0;
         }
+        plant_component.nitrogen =
+            plant_component.energy * kDefaultPlantNitrogenPerEnergy;
+        // Bootstrap plants receive a fixed establishment allocation. The
+        // reserve is funded from the existing initial stock, never added to it.
+        const double initial_energy = plant_component.energy;
+        const double initial_nitrogen = plant_component.nitrogen;
+        plant_component.resprout_reserve_energy = 0.5 * initial_energy;
+        plant_component.max_resprout_reserve_energy =
+            plant_component.resprout_reserve_energy;
+        plant_component.resprout_reserve_nitrogen = 0.5 * initial_nitrogen;
+        plant_component.energy = initial_energy - plant_component.resprout_reserve_energy;
+        plant_component.nitrogen = initial_nitrogen - plant_component.resprout_reserve_nitrogen;
         plant_component.cleanup_delay = 8.0;
         registry.emplace<PlantComponent>(plant, plant_component);
 
         PlantSeedParams seed_params{};
         if (selected_species != nullptr) {
-            seed_params.seed_min_energy = std::max(1.0, selected_species->max_energy * 0.6);
-            seed_params.seed_cost = std::max(0.5, selected_species->max_energy * 0.25);
-            seed_params.seed_radius = selected_species->seed_radius;
-            seed_params.establish_probability = selected_species->establish_prob;
+            seed_params = plant_seed_params(*selected_species);
         } else {
             seed_params.seed_min_energy = plant_component.energy * 0.8;
             seed_params.seed_cost = plant_component.energy * 0.25;

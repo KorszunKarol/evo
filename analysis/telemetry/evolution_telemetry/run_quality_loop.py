@@ -89,6 +89,16 @@ def _write_report_md(path: Path, payload: dict[str, Any]) -> None:
         for run in payload["failed_runs"]:
             lines.append(f"- `{run}`")
         lines.append("")
+    if payload.get("adaptation_harness"):
+        harness = payload["adaptation_harness"]
+        lines.append("## Adaptation")
+        lines.append("")
+        lines.append(f"- Exit: `{harness.get('exit_code')}`")
+        lines.append(f"- Passed: `{'PASS' if harness.get('passed') else 'FAIL'}`")
+        if harness.get("summary_rel"):
+            lines.append(f"- Summary: `{harness['summary_rel']}`")
+        lines.append(f"- Adaptation score: `{harness.get('adaptation_score', 0.0):.6g}`")
+        lines.append("")
     lines.append("## Artifacts")
     lines.append("")
     lines.append("- `summary.json`")
@@ -155,6 +165,57 @@ def _make_perf_summary(run_name: str,
     }
 
 
+def _run_adaptation_harness(sim_app: Path,
+                            out_dir: Path,
+                            config: dict[str, Any],
+                            base_env: dict[str, str]) -> dict[str, Any]:
+    harness_dir = out_dir / "adaptation_harness"
+    summary_json = harness_dir / "adaptation_summary.json"
+    summary_md = harness_dir / "adaptation_summary.md"
+    cmd = [
+        *_module_cmd("adaptation-harness"),
+        "--sim-app",
+        str(sim_app),
+        "--out-root",
+        str(harness_dir),
+        "--preset",
+        str(config.get("preset", "patch_autonomous_strategy_no_scaffold")),
+        "--evolve-steps",
+        str(int(config.get("evolve_steps", 3600))),
+        "--cold-steps",
+        str(int(config.get("cold_steps", 1800))),
+        "--cohort-size",
+        str(int(config.get("cohort_size", 64))),
+        "--min-gen-lift",
+        str(float(config.get("min_gen_lift", 0.05))),
+        "--min-treatment-lift",
+        str(float(config.get("min_treatment_lift", 0.02))),
+        "--out-json",
+        str(summary_json),
+        "--out-md",
+        str(summary_md),
+    ]
+    seeds = [str(seed) for seed in config.get("seeds", [2025])]
+    if seeds:
+        cmd.append("--seeds")
+        cmd.extend(seeds)
+    for key, value in (config.get("env") or {}).items():
+        cmd.extend(["--env", f"{key}={value}"])
+
+    rc = _run(cmd, log_path=harness_dir / "adaptation_harness.log", env=base_env)
+    payload = _load_json(summary_json) if summary_json.exists() else {}
+    return {
+        "exit_code": rc,
+        "passed": rc == 0 and bool(payload.get("passed", False)),
+        "summary_rel": str(summary_json.relative_to(out_dir)) if summary_json.exists() else None,
+        "report_rel": str(summary_md.relative_to(out_dir)) if summary_md.exists() else None,
+        "log_rel": str((harness_dir / "adaptation_harness.log").relative_to(out_dir)),
+        "adaptation_score": float(payload.get("adaptation_score", 0.0) or 0.0),
+        "generation_lift": float(payload.get("generation_lift", 0.0) or 0.0),
+        "treatment_lift": float(payload.get("treatment_lift", 0.0) or 0.0),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run headless quality loop with telemetry gates.")
     parser.add_argument("--profile", type=str, required=True, help="Profile name from tools/qa/profiles/*.json")
@@ -205,6 +266,8 @@ def main() -> int:
     rolling_window = float(profile.get("rolling_window_sec", 20.0))
     proxy_thresholds = profile.get("proxy_thresholds", {})
     perf_thresholds = profile.get("perf_thresholds", {})
+    patch_ecology_report_enabled = bool(profile.get("patch_ecology_report", False))
+    adaptation_cfg = profile.get("adaptation_harness")
     runs = profile.get("runs", [])
     if not isinstance(runs, list) or not runs:
         raise ValueError("Profile must define non-empty runs[]")
@@ -301,6 +364,23 @@ def main() -> int:
             ]
             atlas_rc = _run(atlas_cmd, log_path=run_dir / "ecology_atlas.log")
 
+            patch_report_rc = 0
+            patch_report_json = run_dir / "patch_ecology_report.json"
+            patch_report_md = run_dir / "patch_ecology_report.md"
+            if patch_ecology_report_enabled:
+                patch_report_cmd = [
+                    *_module_cmd("patch-ecology-report"),
+                    "--telemetry-dir",
+                    str(run_dir),
+                    "--run-id",
+                    run_name,
+                    "--out-json",
+                    str(patch_report_json),
+                    "--out-md",
+                    str(patch_report_md),
+                ]
+                patch_report_rc = _run(patch_report_cmd, log_path=run_dir / "patch_ecology_report.log")
+
             perf_summary = _make_perf_summary(run_name, wall_time, sim_steps, perf_thresholds)
             _save_json(run_dir / "perf_summary.json", perf_summary)
 
@@ -321,7 +401,9 @@ def main() -> int:
             proxy_pass = bool(inv_payload.get("proxies", {}).get("passed", False))
             perf_pass = bool(perf_summary.get("passed", False))
             atlas_pass = atlas_rc == 0
-            run_pass = sim_rc == 0 and report_rc == 0 and inv_rc == 0 and atlas_pass and inv_pass and proxy_pass and perf_pass
+            patch_report_pass = patch_report_rc == 0
+            run_pass = (sim_rc == 0 and report_rc == 0 and inv_rc == 0 and atlas_pass and
+                        patch_report_pass and inv_pass and proxy_pass and perf_pass)
 
             run_result = {
                 "name": run_name,
@@ -331,11 +413,13 @@ def main() -> int:
                 "report_exit_code": report_rc,
                 "invariants_exit_code": inv_rc,
                 "ecology_atlas_exit_code": atlas_rc,
+                "patch_ecology_report_exit_code": patch_report_rc if patch_ecology_report_enabled else None,
                 "tracy_exit_code": tracy_rc if args.with_tracy else None,
                 "tracy_exported": tracy_done,
                 "invariants_passed": inv_pass,
                 "proxies_passed": proxy_pass,
                 "ecology_atlas_passed": atlas_pass,
+                "patch_ecology_report_passed": patch_report_pass if patch_ecology_report_enabled else None,
                 "perf_passed": perf_pass,
                 "passed": run_pass,
                 "wall_time_s": wall_time,
@@ -346,6 +430,9 @@ def main() -> int:
                     "invariants": str((run_dir / "invariants.json").relative_to(out_dir)),
                     "proxies": str((run_dir / "quality_proxies.json").relative_to(out_dir)),
                     "ecology_atlas": str((run_dir / "ecology_atlas.json").relative_to(out_dir)),
+                    "patch_ecology_report": str(patch_report_json.relative_to(out_dir))
+                    if patch_ecology_report_enabled
+                    else None,
                     "perf": str((run_dir / "perf_summary.json").relative_to(out_dir)),
                 },
             }
@@ -358,6 +445,12 @@ def main() -> int:
                 failed_runs.append(run_name)
                 if not args.keep_going:
                     break
+
+    adaptation_result = None
+    if isinstance(adaptation_cfg, dict) and bool(adaptation_cfg.get("enabled", False)):
+        adaptation_result = _run_adaptation_harness(sim_app, out_dir, adaptation_cfg, base_env)
+        if not adaptation_result["passed"]:
+            failed_runs.append("adaptation_harness")
 
     matrix_rc = _run(
         [
@@ -382,6 +475,7 @@ def main() -> int:
         "failed_runs": failed_runs,
         "runs": run_results,
         "matrix_exit_code": matrix_rc,
+        "adaptation_harness": adaptation_result,
     }
     _save_json(out_dir / "summary.json", summary_payload)
     _write_report_md(out_dir / "report.md", summary_payload)

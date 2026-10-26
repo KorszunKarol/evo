@@ -11,11 +11,19 @@
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
+#include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
+
+StateDigestCoverage PopulationSystem::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [storage, config, seed, mode, tick] = *this;
+    digest.fields(config, seed, mode, tick);
+    return StateDigestCoverage::Covered;
+}
+
 
 namespace {
 
@@ -212,6 +220,10 @@ void PopulationSystem::maybe_rescue(SimulationContext& context, PopulationMonito
     std::size_t spawned = 0;
     const std::size_t effective_batch = static_cast<std::size_t>(std::llround(
         static_cast<double>(monitor.config.rescue_batch_size) * std::clamp(1.0 + rescue_bias, 0.5, 2.0)));
+    if (effective_batch == 0) {
+        monitor.rescue_eligible_streak_ticks = 0;
+        return;
+    }
     for (; spawned < effective_batch; ++spawned) {
         const auto genome_seed = rng();
         const genetics::GenomeId genome_id = storage_.create_random(genome_seed);
@@ -309,11 +321,11 @@ void PopulationSystem::maybe_cull(SimulationContext& context, PopulationMonitor&
             break;
         }
         if (registry.valid(c.entity)) {
-            context.commands().queue_destroy(c.entity, [counters = world.population_event_counters()](entt::registry& apply_registry, entt::entity) {
-                if (counters != nullptr) {
-                    ++counters->deaths_total;
-                }
-            });
+            defer_creature_death_settlement(
+                context,
+                c.entity,
+                DeathCause::UNKNOWN,
+                CreatureDeathDisposition::PopulationCullExport);
             --current;
             ++culled;
         }

@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_ops.h"
@@ -11,6 +13,7 @@
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_app.h"
 #include "evolution/sim/telemetry_system.h"
@@ -47,13 +50,14 @@ struct PlantWaterEcologyConfig {
     bool enabled{false};
     double soil_water_max{10.0};
     double shore_recharge_radius{12.0};
-    double rain_regen_rate{0.02};
-    double evaporation_rate{0.005};
+    double rain_regen_rate{0.02}; ///< Fractional relaxation rate toward climate field capacity (1/s).
+    double evaporation_rate{0.005}; ///< Fractional water-loss rate (1/s).
     std::uint32_t soil_update_interval_ticks{1};
     double plant_uptake_per_growth{0.04};
     double min_growth_multiplier{0.25};
     double max_growth_multiplier{1.20};
     double drought_stress_threshold{0.55};
+    double lethal_stress_time_s{0.0}; ///< 0 preserves experiments without stress mortality.
 };
 
 struct WaterEcologyConfig {
@@ -63,6 +67,16 @@ struct WaterEcologyConfig {
     std::uint32_t telemetry_interval_ticks{120};
 };
 
+struct PrimaryProductionConfig {
+    // Net primary production (NPP) injects external light energy. Plant
+    // respiration is therefore already excluded and is not charged again.
+    double solar_day_length_s{600.0};
+    double minimum_light_fraction{0.15};
+    double nitrogen_per_energy{0.02};
+    double nitrogen_half_saturation{0.50};
+    bool plant_development_enabled{false};
+};
+
 /**
  * @brief High-level configuration for running an evolution experiment.
  */
@@ -70,13 +84,19 @@ struct SimulationScenario {
     EnvironmentConfig environment{};        ///< Terrain/soil/plants configuration.
     genetics::ReproConfig reproduction{};   ///< Reproduction and mutation parameters.
     std::size_t initial_population{24};     ///< Number of randomly generated creatures at start.
+    std::filesystem::path imported_genome_cohort{}; ///< Optional founder cohort file for cold-transfer runs.
+    bool mature_initial_founders{true};      ///< Spawn bootstrap founders at their first reproductive life stage.
     std::uint64_t genome_seed{2025};        ///< Seed for initial genome generation.
     std::uint64_t reproduction_seed{0xBEEFu}; ///< Global reproduction system seed.
+    bool freeze_evolution{false};             ///< Exact-clone offspring control: disables crossover and mutation.
     InitialBrainKind initial_brain_kind{InitialBrainKind::Any}; ///< Optional seed-population brain-family filter.
     bool enable_species_index{true};        ///< Run species clustering system.
     bool enable_population_system{true};    ///< Run population monitoring/control system.
+    bool enable_population_control{true};   ///< Allow rescue/cull commands in addition to observation.
     PopulationConfig population{};          ///< Population dynamics and safety-net configuration.
     TelemetryConfig telemetry{};           ///< SQLite telemetry capture configuration.
+    EnergyEconomyMode energy_economy_mode{EnergyEconomyMode::Legacy}; ///< Energy model and accounting rollout mode.
+    PrimaryProductionConfig primary_production{}; ///< NPP and stoichiometric mineral limitation.
     double species_index_interval_s{5.0};  ///< Cadence for expensive species clustering updates.
     std::size_t species_index_max_genomes_per_tick{16}; ///< Amortized clustering budget; 0 means full pass.
     double stats_interval_s{2.0};          ///< Stats emission interval in seconds.
@@ -90,14 +110,24 @@ struct SimulationScenario {
     double pursuit_timeout_scale{1.0}; ///< Scalar for pursuit timeout windows.
     double attack_cooldown_scale{1.0}; ///< Scalar for attack cooldown.
     double basal_rate_scale{2.0}; ///< Multiplier on basal metabolic drain (higher = faster starvation).
-    double plant_growth_scale{0.18}; ///< Multiplier on plant nutrient-to-energy conversion.
+    double plant_growth_scale{0.18}; ///< Multiplier on potential external-light capture by plants.
     double max_age_seconds{160.0}; ///< Maximum creature age before death (0 = disabled).
     double starting_energy_fraction{0.70}; ///< Fraction of max_energy at birth.
+    double feeding_rate_scale{1.0}; ///< Multiplier on phenotype feeding transfer rate.
+    FeedingMode feeding_mode{FeedingMode::Legacy}; ///< Feeding rollout mode; legacy remains default.
+    double reproduction_energy_threshold_scale{1.0}; ///< Legacy compatibility scale; funded V2 offspring use conserved escrow budgets.
+    double asexual_offspring_start_energy_fraction{0.40}; ///< Child max-energy fraction funded by asexual reproduction.
+    double sexual_offspring_start_energy_fraction{0.45}; ///< Child max-energy fraction funded by sexual reproduction.
     bool heritable_diet{true}; ///< Use mass_density threshold for diet instead of hash.
     double forage_radius{128.0}; ///< Search radius for herbivore plant foraging (meters).
     double niche_competition_alpha{0.08}; ///< Strength of same-niche feeding competition (0 disables ablation).
     bool enable_personal_patch_memory{true}; ///< Attach bounded per-creature patch memory to new phenotypes.
     bool enable_option_persistence{true}; ///< Attach persistent option state to new phenotypes.
+    bool enable_patch_sensors{true}; ///< Expose EcoPatchGrid signals to brain inputs.
+    bool enable_patch_food_gradient_sensors{true}; ///< Expose patch-grid food opportunity gradient to brain inputs.
+    bool enable_food_payoff_sensors{false}; ///< Expose reachable plant payoff gradients to brain inputs.
+    bool enable_plant_defense_costs{true}; ///< Apply plant hardness/toxin/thorn costs in feeding.
+    bool enable_reproduction_density_gate{true}; ///< Enforce local/global density reproduction gates.
     double motor_blend{0.0}; ///< 0.0 = full hardcoded foraging, 1.0 = full brain control.
     MovementModel movement_model{MovementModel::LegacyImpulse}; ///< Movement/action execution contract.
     bool brain_foraging{true}; ///< When true, BrainInferenceSystem overrides herbivore movement toward plants.
@@ -106,10 +136,16 @@ struct SimulationScenario {
     BrainInferenceSystem::ForagingScaffoldMode water_movement_scaffold{
         BrainInferenceSystem::ForagingScaffoldMode::Off}; ///< Diagnostic water-navigation scaffold.
     bool asexual_fallback{true}; ///< When true, creatures clone themselves if no mate is found.
+    std::uint32_t min_successful_feeds_for_reproduction{0}; ///< Lifetime successful feeds required before reproduction.
+    std::uint32_t min_recent_successful_feeds_for_reproduction{0}; ///< Recent successful feeds required before reproduction.
+    std::uint32_t successful_feed_window_ticks{0}; ///< Tick window for the recent feeding gate; 0 disables it.
+    bool require_brain_attributed_feeds_for_reproduction{false}; ///< Reproduction feeding gates count only brain-sourced successful feeds.
+    double predation_locomotion_pursuit_blend{0.0}; ///< LocomotionV1 predator steering assist, 0 keeps pure brain control.
     std::uint32_t vision_interval_ticks{1}; ///< Creature vision bucket interval; 1 updates every creature each tick.
     std::uint32_t brain_interval_ticks{1}; ///< Creature brain bucket interval; 1 preserves legacy brain accumulators.
     double max_perception_age_s{0.25}; ///< Maximum cached perception age accepted by brain consumers.
     EcologicalMemoryConfig ecological_memory{}; ///< Optional world-owned ecological trace field.
+    PatchEcologyConfig patch_ecology{}; ///< Successional patch ecology substrate.
     WaterEcologyConfig water_ecology{}; ///< Optional hydration and plant-water ecology loop.
 };
 
@@ -138,6 +174,21 @@ void seed_initial_population(entt::registry& registry,
                               SimulationWorld& world,
                               genetics::GenomeStorage& storage,
                               const SimulationScenario& scenario);
+
+/**
+ * @brief Export the currently alive creature genomes to a cohort file.
+ *
+ * @param registry Source registry after a run.
+ * @param storage Genome storage containing the referenced serialized genomes.
+ * @param path Destination binary cohort path.
+ * @param max_count Optional cap on exported alive genomes; 0 exports every distinct alive genome.
+ * @return Number of genomes written.
+ * @throws std::runtime_error on missing genomes or I/O failure.
+ */
+std::size_t export_alive_genome_cohort(const entt::registry& registry,
+                                       const genetics::GenomeStorage& storage,
+                                       const std::filesystem::path& path,
+                                       std::size_t max_count = 0);
 
 /**
  * @brief Preset: large-world default scenario (headless main entry).
@@ -181,5 +232,19 @@ void seed_initial_population(entt::registry& registry,
 [[nodiscard]] SimulationScenario make_brain_no_depletion_scenario();
 [[nodiscard]] SimulationScenario make_water_ecology_scenario();
 [[nodiscard]] SimulationScenario make_water_food_tradeoff_scenario();
+[[nodiscard]] SimulationScenario make_patch_succession_microcosm_scenario();
+[[nodiscard]] SimulationScenario make_patch_overgraze_recovery_scenario();
+[[nodiscard]] SimulationScenario make_patch_mosaic_validation_scenario();
+[[nodiscard]] SimulationScenario make_patch_autonomous_strategy_validation_scenario();
+[[nodiscard]] SimulationScenario make_patch_autonomous_strategy_no_scaffold_scenario();
+[[nodiscard]] SimulationScenario make_uniform_resource_negative_control_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_depletion_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_recovery_lag_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_succession_stage_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_corpse_nutrients_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_patch_sensors_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_personal_patch_memory_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_plant_defense_costs_scenario();
+[[nodiscard]] SimulationScenario make_patch_no_reproduction_density_gate_scenario();
 
 }  // namespace evolution::sim

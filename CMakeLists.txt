@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(evolution LANGUAGES CXX)
+project(evolution LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)
+    add_compile_definitions(_USE_MATH_DEFINES)
     set(PROJECT_WARNING_FLAGS /W4 /permissive-)
     set(PROJECT_COMMON_SUPPRESSIONS /wd4100) # unreferenced formal parameter
 else()
@@ -20,6 +21,25 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(EVOLUTION_PRODUCT_FAST_MATH "Enable non-strict product-only fast-math Release optimizations" OFF)
+option(EVOLUTION_USE_CCACHE "Use ccache as the compiler launcher when available" OFF)
+option(EVOLUTION_UNITY_BUILD "Build project targets as unity translation units" OFF)
+option(EVOLUTION_PRECOMPILE_HEADERS "Precompile common C++ and EnTT headers" OFF)
+option(EVOLUTION_BUILD_GODOT_EXTENSION "Build the Godot native extension" ON)
+
+if(EVOLUTION_USE_CCACHE)
+    find_program(EVOLUTION_CCACHE_PROGRAM ccache)
+    if(EVOLUTION_CCACHE_PROGRAM)
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${EVOLUTION_CCACHE_PROGRAM}" CACHE STRING "Compiler launcher" FORCE)
+        message(STATUS "Using ccache: ${EVOLUTION_CCACHE_PROGRAM}")
+    else()
+        message(WARNING "EVOLUTION_USE_CCACHE=ON but ccache was not found; continuing without a launcher")
+    endif()
+endif()
+
+if(EVOLUTION_UNITY_BUILD)
+    set(CMAKE_UNITY_BUILD ON CACHE BOOL "" FORCE)
+    set(CMAKE_UNITY_BUILD_BATCH_SIZE 8 CACHE STRING "Unity source files per batch" FORCE)
+endif()
 
 # Release optimization. Keep strict floating-point by default for deterministic replay gates.
 if(NOT MSVC)
@@ -82,13 +102,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-# Godot C++ bindings for the product frontend GDExtension.
-FetchContent_Declare(
-    godot_cpp
-    GIT_REPOSITORY https://github.com/godotengine/godot-cpp.git
-    GIT_TAG godot-4.2.2-stable
-)
-FetchContent_MakeAvailable(godot_cpp)
+if(EVOLUTION_BUILD_GODOT_EXTENSION)
+    # Godot C++ bindings for the product frontend GDExtension.
+    FetchContent_Declare(
+        godot_cpp
+        GIT_REPOSITORY https://github.com/godotengine/godot-cpp.git
+        GIT_TAG godot-4.2.2-stable
+    )
+    FetchContent_MakeAvailable(godot_cpp)
+endif()
 
 # FlatBuffers (for future genome serialization)
 FetchContent_Declare(
@@ -98,7 +120,29 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(flatbuffers)
 
-find_package(SQLite3 REQUIRED)
+# FlatBuffers' generator sources contain same-named internal symbols across
+# language backends; unity-compiling flatc merges those translation units and
+# causes redefinitions. Keep unity enabled for project targets only.
+if(TARGET flatc)
+    set_target_properties(flatc PROPERTIES UNITY_BUILD OFF)
+elseif(TARGET flatbuffers::flatc)
+    set_target_properties(flatbuffers::flatc PROPERTIES UNITY_BUILD OFF)
+endif()
+
+if(WIN32)
+    # Keep the Windows viewer build self-contained; SQLite is not part of the
+    # MSVC SDK and is otherwise unavailable to a clean developer machine.
+    FetchContent_Declare(
+        sqlite3
+        URL https://www.sqlite.org/2024/sqlite-amalgamation-3450300.zip
+    )
+    FetchContent_MakeAvailable(sqlite3)
+    add_library(sqlite3_static STATIC ${sqlite3_SOURCE_DIR}/sqlite3.c)
+    target_include_directories(sqlite3_static PUBLIC ${sqlite3_SOURCE_DIR})
+    add_library(SQLite::SQLite3 ALIAS sqlite3_static)
+else()
+    find_package(SQLite3 REQUIRED)
+endif()
 
 if(TARGET flatbuffers::flatc)
     set(FLATBUFFERS_FLATC_EXECUTABLE $<TARGET_FILE:flatbuffers::flatc>)
@@ -163,6 +207,8 @@ add_dependencies(sim_genetics genome_schema_codegen)
 
 # Modular simulation libraries
 add_library(sim_runtime
+    sim/src/state_digest.cpp
+    sim/src/energy_economy.cpp
     sim/src/job_system.cpp
     sim/src/scheduler.cpp
     sim/src/simulation_app.cpp
@@ -173,11 +219,13 @@ add_library(sim_runtime
 )
 
 add_library(sim_environment
+    sim/src/environment/state_digest.cpp
     sim/src/environment/environment.cpp
     sim/src/environment/environment_bootstrap.cpp
     sim/src/environment/soil_system.cpp
     sim/src/environment/soil_volume.cpp
     sim/src/environment/ecological_memory.cpp
+    sim/src/environment/patch_ecology.cpp
     sim/src/environment/plant_systems.cpp
     sim/src/environment/water_ecology_system.cpp
     sim/src/environment/creature_spatial_index.cpp
@@ -190,6 +238,7 @@ add_library(sim_physics
     sim/src/physics/narrow_phase.cpp
     sim/src/physics/solver.cpp
     sim/src/physics/simple_backend.cpp
+    sim/src/physics/state_digest.cpp
 )
 
 add_library(sim_telemetry
@@ -198,13 +247,19 @@ add_library(sim_telemetry
 )
 
 add_library(sim_ecology
+    sim/src/energy_accounting_system.cpp
+    sim/src/digestion_system.cpp
+    sim/src/creature_death_settlement.cpp
     sim/src/derived_state_refresh_system.cpp
     sim/src/lifecycle_update_system.cpp
     sim/src/metabolism_system.cpp
     sim/src/brain_inference_system.cpp
+    sim/src/brain_neural_kernel.cpp
+    sim/src/brain_inference_runtime.cpp
     sim/src/adaptive_control_system.cpp
     sim/src/perception/vision_system.cpp
     sim/src/motor_system.cpp
+    sim/src/system_state_digest.cpp
     sim/src/fitness_update_system.cpp
     sim/src/evolution_pressure_system.cpp
     sim/src/population_monitor.cpp
@@ -288,6 +343,27 @@ target_link_libraries(sim_api PUBLIC
     sim_core
 )
 
+if(EVOLUTION_PRECOMPILE_HEADERS)
+    foreach(_evolution_target IN ITEMS sim_genetics sim_runtime sim_environment sim_physics
+                                      sim_telemetry sim_ecology sim_api)
+        target_precompile_headers(${_evolution_target} PRIVATE
+            <algorithm>
+            <array>
+            <cmath>
+            <cstddef>
+            <cstdint>
+            <limits>
+            <memory>
+            <string>
+            <string_view>
+            <utility>
+            <vector>
+            <entt/entt.hpp>
+            <spdlog/spdlog.h>
+        )
+    endforeach()
+endif()
+
 if(WIN32)
     set(EVOLUTION_GDEXTENSION_PLATFORM windows)
 elseif(APPLE)
@@ -296,6 +372,7 @@ else()
     set(EVOLUTION_GDEXTENSION_PLATFORM linux)
 endif()
 
+if(EVOLUTION_BUILD_GODOT_EXTENSION)
 add_library(evolution_sim_gdextension SHARED
     game/native/evolution_sim/src/evolution_sim_node.cpp
     game/native/evolution_sim/src/register_types.cpp
@@ -307,6 +384,7 @@ target_include_directories(evolution_sim_gdextension PRIVATE
 
 target_link_libraries(evolution_sim_gdextension PRIVATE
     sim_api
+    sim_core
     godot-cpp
 )
 
@@ -315,6 +393,7 @@ set_target_properties(evolution_sim_gdextension PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/game/addons/evolution_sim
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/game/addons/evolution_sim
 )
+endif()
 
 # Main executable
 add_executable(sim_app
@@ -324,6 +403,9 @@ add_executable(sim_app
 target_link_libraries(sim_app PRIVATE
     sim_core
 )
+
+add_executable(plant_community_probe tools/ecology/plant_community_probe.cpp)
+target_link_libraries(plant_community_probe PRIVATE sim_core)
 
 # Compiler warnings
 target_compile_options(sim_runtime PRIVATE
@@ -350,10 +432,12 @@ target_compile_options(sim_api PRIVATE
     ${PROJECT_WARNING_FLAGS}
     ${PROJECT_COMMON_SUPPRESSIONS}
 )
-target_compile_options(evolution_sim_gdextension PRIVATE
-    ${PROJECT_WARNING_FLAGS}
-    ${PROJECT_COMMON_SUPPRESSIONS}
-)
+if(EVOLUTION_BUILD_GODOT_EXTENSION)
+    target_compile_options(evolution_sim_gdextension PRIVATE
+        ${PROJECT_WARNING_FLAGS}
+        ${PROJECT_COMMON_SUPPRESSIONS}
+    )
+endif()
 
 target_compile_options(sim_app PRIVATE
     ${PROJECT_WARNING_FLAGS}
@@ -364,10 +448,25 @@ set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -g")
 
 enable_testing()
 
+if(UNIX)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME ParallelSimulationRegression
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/check_parallel_regression.py
+                --binary $<TARGET_FILE:sim_app>)
+        set_tests_properties(ParallelSimulationRegression PROPERTIES
+            LABELS "integration;concurrency" TIMEOUT 2500 RUN_SERIAL TRUE
+            SKIP_RETURN_CODE 77)
+    endif()
+endif()
+
 add_executable(sim_tests
     tests/physics/test_narrow_phase.cpp
     tests/physics/test_simple_backend.cpp
     tests/genetics/test_brain_mlp.cpp
+    tests/genetics/test_founder_eat_modulation.cpp
+    tests/genetics/test_genome_storage.cpp
     tests/genetics/test_trait_extraction.cpp
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
@@ -385,13 +484,18 @@ add_executable(sim_tests
     tests/sim/test_locomotion_system.cpp
     tests/sim/test_plant_species_mapping.cpp
     tests/sim/test_reproduction_determinism.cpp
+    tests/sim/test_offspring_first_feed.cpp
     tests/sim/test_integration_system_ordering.cpp
     tests/sim/test_telemetry.cpp
+    tests/sim/test_state_digest.cpp
     tests/sim/test_performance_cadence.cpp
     tests/sim/test_ecological_memory.cpp
     tests/sim/test_scenarios.cpp
     tests/sim/test_scenario_resolution.cpp
     tests/sim/test_ecs_lifecycle.cpp
+    tests/sim/test_energy_economy.cpp
+    tests/sim/test_plant_community.cpp
+    tests/sim/test_consumer_energy_microcosms.cpp
     tests/sim/test_integration_invariants.cpp
     tests/sim/test_creature_spatial_index.cpp
     tests/sim/test_plant_spatial_index.cpp
@@ -408,6 +512,7 @@ add_executable(sim_tests
     tests/sim/test_scaling_controls.cpp
     tests/sim/test_adaptive_control.cpp
     tests/sim/test_sim_api.cpp
+    tests/sim/ecology/test_patch_ecology.cpp
     tests/sim/ecology/test_niche_ecology.cpp
 )
 

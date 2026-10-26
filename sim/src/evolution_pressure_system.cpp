@@ -224,6 +224,7 @@ void EvolutionPressureSystem::tick(SimulationContext& context) {
     }
 
     auto parentage_view = registry.view<ParentageComponent, MetabolismComponent>();
+    TelemetrySystem* telemetry = context.world().telemetry_system();
     for (auto entity : parentage_view) {
         auto& parentage = parentage_view.get<ParentageComponent>(entity);
         const auto& metabolism = parentage_view.get<MetabolismComponent>(entity);
@@ -232,6 +233,33 @@ void EvolutionPressureSystem::tick(SimulationContext& context) {
         }
         apply_parent_credit(registry, parentage.parent_a, parentage.parent_lineage_a, config_, lineage_registry);
         apply_parent_credit(registry, parentage.parent_b, parentage.parent_lineage_b, config_, lineage_registry);
+        if (auto* life_history = registry.try_get<PatchLifeHistoryComponent>(entity);
+            life_history != nullptr && !life_history->survived_to_maturity) {
+            life_history->survived_to_maturity = true;
+            life_history->age_at_maturity = metabolism.age;
+            life_history->energy_at_maturity = metabolism.energy;
+            if (telemetry != nullptr) {
+                const auto* genome = registry.try_get<GenomeHandleComponent>(entity);
+                const auto* lineage = registry.try_get<LineageComponent>(entity);
+                telemetry->emit_offspring_matured(
+                    context.simulation_time(),
+                    OffspringMaturedEventData{
+                        .entity_id = static_cast<std::uint32_t>(entt::to_integral(entity)),
+                        .genome_id = genome != nullptr ? genome->id : genetics::GenomeId{0},
+                        .lineage_id = lineage != nullptr ? lineage->lineage_id : 0,
+                        .founder_lineage = lineage != nullptr ? lineage->founder_lineage : 0,
+                        .generation = lineage != nullptr ? lineage->generation : 0,
+                        .birth_patch_id = life_history->birth_patch_id,
+                        .birth_patch_stage = life_history->birth_patch_stage,
+                        .birth_patch_food_density = life_history->birth_patch_food_density,
+                        .birth_patch_grazing = life_history->birth_patch_grazing,
+                        .birth_patch_danger = life_history->birth_patch_danger,
+                        .offspring_investment_energy = life_history->offspring_investment_energy,
+                        .age_at_maturity = life_history->age_at_maturity,
+                        .energy_at_maturity = life_history->energy_at_maturity,
+                    });
+            }
+        }
         parentage.survival_credit_applied = true;
     }
 

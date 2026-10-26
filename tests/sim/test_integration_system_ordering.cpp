@@ -38,6 +38,20 @@ void refresh_derived_state(entt::registry& registry, SimulationWorld* world = nu
     refresh.tick(context);
 }
 
+void set_brain_eat_decision(SimulationContext& context, entt::entity entity) {
+    auto& decision = context.decisions().get_or_create(entity);
+    decision.eat = true;
+    decision.eat_source = ActionSource::Brain;
+    decision.fresh_this_tick = true;
+    decision.valid = true;
+    decision.last_update_tick = context.tick_count();
+    decision.age_s = 0.0;
+    decision.meta.valid = true;
+    decision.meta.fresh_this_tick = true;
+    decision.meta.last_update_tick = context.tick_count();
+    decision.meta.age_s = 0.0;
+}
+
 void register_world_accounting(Scheduler& scheduler) {
     scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<SoilSystem>());
     scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<PlantGrowthSystem>());
@@ -143,16 +157,95 @@ TEST(IntegrationSystemOrdering, FeedingAfterPlantGrowth) {
     EXPECT_GT(plant_comp.energy, 0.0);
     // Ensure herbivore has capacity and wants to eat
     EXPECT_LT(metab.energy, metab.max_energy);
-    const auto& intent = registry.get<FeedingIntent>(herbivore);
+    auto& intent = registry.get<FeedingIntent>(herbivore);
+    // This test invokes FeedingSystem directly, bypassing MotorSystem's per-tick
+    // brain-to-actuation refresh.
+    intent.request_eat = true;
     EXPECT_TRUE(intent.request_eat);
 
     FeedingSystem feeding_system;
     SimulationContext context(
         registry, 0.016, 0.0, 0, FramePhase::ResolveEcology, nullptr, &fixture.app().world());
+    set_brain_eat_decision(context, herbivore);
     feeding_system.tick(context);
 
     EXPECT_LT(plant_comp.energy, initial_plant_energy) << "Plant should lose energy";
     EXPECT_GT(metab.energy, initial_herb_energy) << "Herbivore should gain energy";
+}
+
+TEST(IntegrationSystemOrdering, SuccessfulFeedsRequireMeaningfulNetGain) {
+    struct FeedResult {
+        EcologicalFitnessLedgerComponent ledger{};
+        FeedingExperienceComponent experience{};
+    };
+    auto run_feed = [](double plant_energy) {
+        SimulationFixture fixture;
+        auto config = create_test_env_config(2025);
+        initialize_environment(fixture.app().registry(), fixture.app().world(), config);
+
+        auto& registry = fixture.app().registry();
+        const GenomeId genome_id = fixture.create_test_genome(12345);
+        const entt::entity herbivore = fixture.spawn_herbivore(Vec3{10, 0, 10}, genome_id);
+        const entt::entity plant = fixture.spawn_plant(Vec3{10.5, 0, 10}, 0, plant_energy);
+        registry.get<PlantComponent>(plant).max_energy = std::max(plant_energy, 20.0);
+
+        auto& metabolism = registry.get<MetabolismComponent>(herbivore);
+        metabolism.energy = metabolism.max_energy * 0.5;
+        auto& intent = registry.get<FeedingIntent>(herbivore);
+        intent.request_eat = true;
+        intent.rate = 100.0;
+
+        DerivedStateRefreshSystem refresh;
+        SimulationContext refresh_context(
+            registry, 0.1, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &fixture.app().world());
+        refresh.tick(refresh_context);
+
+        FeedingSystem feeding_system;
+        SimulationContext context(
+            registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &fixture.app().world());
+        set_brain_eat_decision(context, herbivore);
+        feeding_system.tick(context);
+
+        return FeedResult{
+            .ledger = registry.get<EcologicalFitnessLedgerComponent>(herbivore),
+            .experience = registry.get<FeedingExperienceComponent>(herbivore),
+        };
+    };
+
+    const auto tiny_feed = run_feed(0.01);
+    EXPECT_GT(tiny_feed.ledger.feeding_events, 0U);
+    EXPECT_EQ(tiny_feed.experience.successful_feeds, 0U)
+        << "Tiny positive gains should not satisfy reproduction feeding experience";
+
+    const auto meaningful_feed = run_feed(20.0);
+    EXPECT_GT(meaningful_feed.experience.successful_feeds, 0U);
+}
+
+TEST(IntegrationSystemOrdering, BrainControlledHerbivoreRequiresEatDecisionToFeed) {
+    SimulationFixture fixture;
+    auto config = create_test_env_config(2025);
+    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
+
+    auto& registry = fixture.app().registry();
+    const GenomeId genome_id = fixture.create_test_genome(12345);
+    const entt::entity herbivore = fixture.spawn_herbivore(Vec3{10, 0, 10}, genome_id);
+    const entt::entity plant = fixture.spawn_plant(Vec3{10.5, 0, 10}, 0, 20.0);
+
+    auto& metabolism = registry.get<MetabolismComponent>(herbivore);
+    metabolism.energy = metabolism.max_energy * 0.5;
+    auto& intent = registry.get<FeedingIntent>(herbivore);
+    intent.request_eat = true;
+    intent.rate = 100.0;
+
+    refresh_derived_state(registry, &fixture.app().world());
+
+    FeedingSystem feeding_system;
+    SimulationContext context(
+        registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &fixture.app().world());
+    feeding_system.tick(context);
+
+    EXPECT_EQ(registry.get<EcologicalFitnessLedgerComponent>(herbivore).feeding_events, 0U);
+    EXPECT_DOUBLE_EQ(registry.get<PlantComponent>(plant).energy, 20.0);
 }
 
 TEST(IntegrationSystemOrdering, FitnessAfterFeeding) {
@@ -204,6 +297,24 @@ TEST(IntegrationSystemOrdering, MetabolismAfterFitness) {
     metabolism_system.tick(context);
 
     EXPECT_LT(metab.energy, 100.0) << "Metabolism should consume energy";
+}
+
+TEST(IntegrationSystemOrdering, MetabolismConsumesOnlyUsableReserve) {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<MetabolismComponent>(
+        entity,
+        MetabolismComponent{
+            .energy = 0.05,
+            .max_energy = 100.0,
+            .basal_rate = 6.0,
+        });
+    MetabolismSystem metabolism_system(false);
+    SimulationContext context(registry, 1.0 / 60.0, 0.0);
+    metabolism_system.tick(context);
+
+    const auto& metabolism = registry.get<MetabolismComponent>(entity);
+    EXPECT_DOUBLE_EQ(metabolism.energy, 0.0);
 }
 
 TEST(IntegrationSystemOrdering, PlantCleanupAfterDepletion) {

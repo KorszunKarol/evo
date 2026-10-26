@@ -1,0 +1,421 @@
+{
+  "schema": "entity-checkpoint-v6",
+  "tests_passed": 25,
+  "scope": "Vision and feeding owner configuration; six installed systems remain uncovered. Not a performance measurement or full-state equality proof.",
+  "runs": {
+    "frozen": {
+      "manifest": {
+        "binary_sha256": "13bceffc6ee802940583f2ce757b5fb4215f51a31f2d0f42ba18b4efc48734e8",
+        "steps": 150,
+        "population": 1000,
+        "patch_memory": 1,
+        "evolution": "frozen",
+        "workers": [
+          0,
+          1,
+          2,
+          4,
+          8
+        ],
+        "profiles": [
+          "off",
+          "sampled"
+        ],
+        "source_commit": "a178848fe74e440107c08758cbdb22c84468c647",
+        "source_dirty": true,
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence, water cache and covered system configuration; uncovered systems explicitly marked"
+      },
+      "reference_checkpoint": "/tmp/evolution-entity-parity-514jb566/off_w0.checkpoint",
+      "unchanged_section_comparisons": 1010,
+      "results": [
+        {
+          "run": "off_w0",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w1",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w2",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w4",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w8",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "sampled_w0",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": true,
+            "worker_count": 0
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w1",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 1
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w2",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 2
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w4",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 4
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w8",
+          "match": true,
+          "checkpoint_sha256": "700788080bdf1d1ad949ef3a8c9101c813477de59fcf7b844bc42b0950cccedd",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 8
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        }
+      ]
+    },
+    "enabled": {
+      "manifest": {
+        "binary_sha256": "13bceffc6ee802940583f2ce757b5fb4215f51a31f2d0f42ba18b4efc48734e8",
+        "steps": 150,
+        "population": 1000,
+        "patch_memory": 1,
+        "evolution": "enabled",
+        "workers": [
+          0,
+          1,
+          2,
+          4,
+          8
+        ],
+        "profiles": [
+          "off",
+          "sampled"
+        ],
+        "source_commit": "a178848fe74e440107c08758cbdb22c84468c647",
+        "source_dirty": true,
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence, water cache and covered system configuration; uncovered systems explicitly marked"
+      },
+      "reference_checkpoint": "/tmp/evolution-entity-parity-b_ur5ccy/off_w0.checkpoint",
+      "unchanged_section_comparisons": 1010,
+      "results": [
+        {
+          "run": "off_w0",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w1",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w2",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w4",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "off_w8",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": false,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ]
+        },
+        {
+          "run": "sampled_w0",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": true,
+            "worker_count": 0
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w1",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 1
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w2",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 2
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w4",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 4
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w8",
+          "match": true,
+          "checkpoint_sha256": "11ba0b1a81487021ca0736d97303620596b90feff37d5cb5377e9fca3c20ba8d",
+          "telemetry_database_present": true,
+          "uncovered_systems": [
+            "system_0_0_energy_accounting_begin_uncovered",
+            "system_6_12_digestion_uncovered",
+            "system_6_14_reproduction_uncovered",
+            "system_8_16_physics_uncovered",
+            "system_12_20_species_index_uncovered",
+            "system_12_24_energy_accounting_finalize_uncovered"
+          ],
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 8
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        }
+      ]
+    }
+  }
+}

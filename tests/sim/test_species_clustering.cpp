@@ -176,20 +176,24 @@ TEST(SpeciesClustering, SpeciesCountStability) {
         storage.create_random(static_cast<std::uint64_t>(i * 1000));
     }
 
-    SpeciesIndexSystem system(storage, config, 5, 3.0);
+    SpeciesIndexSystem first(storage, config, 5, 3.0);
+    SpeciesIndexSystem replay(storage, config, 5, 3.0);
 
-    SimulationFixture fixture;
-    SimulationContext context(fixture.app().registry(), 0.016, 0.0);
+    SimulationFixture first_fixture;
+    SimulationFixture replay_fixture;
+    SimulationContext first_context(first_fixture.app().registry(), 0.016, 0.0);
+    SimulationContext replay_context(replay_fixture.app().registry(), 0.016, 0.0);
 
-    system.tick(context);
-    const std::size_t count1 = system.species_count();
+    // Twenty genomes at a five-genome cadence require four ticks per pass.
+    // Compare matched adaptive passes: the threshold is intentionally allowed
+    // to change between passes, but identical inputs must replay exactly.
+    for (int tick = 0; tick < 8; ++tick) {
+        first.tick(first_context);
+        replay.tick(replay_context);
+        EXPECT_EQ(first.species_count(), replay.species_count());
+        EXPECT_DOUBLE_EQ(first.threshold(), replay.threshold());
+    }
 
-    // Run again - should be stable
-    system.tick(context);
-    const std::size_t count2 = system.species_count();
-
-    EXPECT_EQ(count1, count2) << "Species count should be stable across runs";
+    EXPECT_GT(first.species_count(), 0U);
 }
-
-
 

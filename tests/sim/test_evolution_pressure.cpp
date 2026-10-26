@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include "evolution/sim/evolution_pressure_system.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/simulation_context.h"
@@ -18,16 +20,17 @@ entt::entity make_creature(entt::registry& registry,
     ledger.net_resource_energy[static_cast<std::size_t>(EcologyResourceBucket::Grass)] = net_energy;
     ledger.gross_resource_energy[static_cast<std::size_t>(EcologyResourceBucket::Grass)] = std::max(0.0, net_energy);
     ledger.feeding_events = feeding_events;
-    ledger.successful_feeds = feeding_events;
+    registry.emplace<FeedingExperienceComponent>(
+        entity, FeedingExperienceComponent{.successful_feeds = feeding_events});
     return entity;
 }
 
 }  // namespace
 
-TEST(EvolutionPressureSystem, DefaultConfigIsActive) {
+TEST(EvolutionPressureSystem, DefaultConfigIsObservational) {
     const EcologicalSelectionConfig config;
 
-    EXPECT_EQ(config.mode, EcologicalSelectionMode::Active);
+    EXPECT_EQ(config.mode, EcologicalSelectionMode::Shadow);
 }
 
 TEST(EvolutionPressureSystem, OffModeKeepsSelectionNeutral) {
@@ -90,6 +93,57 @@ TEST(EvolutionPressureSystem, RarityRequiresPositiveNetReturnAndMultiplierClamps
     EXPECT_LE(high.selection_multiplier, config.max_multiplier);
     EXPECT_GE(high.selection_multiplier, config.min_multiplier);
     EXPECT_EQ(high.selection_multiplier, config.max_multiplier);
+}
+
+TEST(EvolutionPressureSystem, MovementCostReducesEcologicalReturn) {
+    entt::registry registry;
+    const entt::entity efficient = make_creature(registry, 40.0, 8, 80.0);
+    const entt::entity wasteful = make_creature(registry, 40.0, 8, 80.0);
+    registry.get<EcologicalFitnessLedgerComponent>(wasteful).movement_cost = 60.0;
+
+    EcologicalSelectionConfig config;
+    config.mode = EcologicalSelectionMode::Shadow;
+    config.alpha = 1.0;
+    EvolutionPressureSystem system(config);
+    SimulationWorld world{registry};
+    SimulationContext context(registry, 0.0, 0.0, 0, FramePhase::Accounting, nullptr, &world);
+
+    system.tick(context);
+
+    const auto& efficient_ledger = registry.get<EcologicalFitnessLedgerComponent>(efficient);
+    const auto& wasteful_ledger = registry.get<EcologicalFitnessLedgerComponent>(wasteful);
+    EXPECT_GT(efficient_ledger.ecological_score, wasteful_ledger.ecological_score);
+    EXPECT_GT(efficient_ledger.selection_multiplier, wasteful_ledger.selection_multiplier);
+}
+
+TEST(EvolutionPressureSystem, CommonNichePenaltyRewardsViableUnderusedResources) {
+    entt::registry registry;
+    const entt::entity rare = make_creature(registry, 40.0, 8, 60.0);
+    auto& rare_ledger = registry.get<EcologicalFitnessLedgerComponent>(rare);
+    rare_ledger.net_resource_energy.fill(0.0);
+    rare_ledger.net_resource_energy[static_cast<std::size_t>(EcologyResourceBucket::ToxicFern)] = 60.0;
+
+    std::vector<entt::entity> common_entities;
+    common_entities.reserve(8);
+    for (int i = 0; i < 8; ++i) {
+        common_entities.push_back(make_creature(registry, 40.0, 8, 60.0));
+    }
+
+    EcologicalSelectionConfig config;
+    config.mode = EcologicalSelectionMode::Shadow;
+    config.common_niche_penalty = 0.35;
+    config.rarity_beta = 0.0;
+    config.alpha = 1.0;
+    EvolutionPressureSystem system(config);
+    SimulationWorld world{registry};
+    SimulationContext context(registry, 0.0, 0.0, 0, FramePhase::Accounting, nullptr, &world);
+
+    system.tick(context);
+
+    const auto& rare_after = registry.get<EcologicalFitnessLedgerComponent>(rare);
+    const auto& common_after = registry.get<EcologicalFitnessLedgerComponent>(common_entities.front());
+    EXPECT_GT(rare_after.ecological_score, common_after.ecological_score);
+    EXPECT_GT(rare_after.selection_multiplier, common_after.selection_multiplier);
 }
 
 TEST(EvolutionPressureSystem, LogitBiasIsMonotonicAndRatioClamped) {

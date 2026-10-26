@@ -205,7 +205,9 @@ godot::Dictionary EvolutionSimNode::start_product_runtime() {
 
     sim_api::ProductTimePolicy policy{};
     policy.mode = paused_ ? sim_api::RuntimeMode::ProductPaused : sim_api::RuntimeMode::ProductRealtime;
-    policy.target_sim_ticks_per_second = 60.0;
+    // Product presentation is intentionally slower than wall-clock so organisms
+    // remain readable while the fixed simulation timestep stays deterministic.
+    policy.target_sim_ticks_per_second = 20.0;
     policy.max_catchup_ticks_per_loop = 2;
     policy.snapshot_every_n_ticks = 1;
     policy.publish_snapshots = true;
@@ -242,7 +244,7 @@ godot::PackedFloat32Array EvolutionSimNode::build_plant_multimesh_buffer(int max
                                     static_cast<int>(snapshot.world.plants.size()));
     if (packed_plant_snapshot_seq_ == snapshot.header.snapshot_seq &&
         packed_plant_limit_ == max_instances &&
-        plant_multimesh_buffer_.size() == count * 12) {
+        plant_multimesh_buffer_.size() == count * 16) {
         return plant_multimesh_buffer_;
     }
 
@@ -250,25 +252,32 @@ godot::PackedFloat32Array EvolutionSimNode::build_plant_multimesh_buffer(int max
         !snapshot.diff.full_refresh &&
         packed_plant_snapshot_seq_ != 0 &&
         packed_plant_limit_ == max_instances &&
-        plant_multimesh_buffer_.size() == count * 12;
+        plant_multimesh_buffer_.size() == count * 16;
     if (!can_patch) {
-        plant_multimesh_buffer_.resize(count * 12);
+        plant_multimesh_buffer_.resize(count * 16);
     }
     auto writer = plant_multimesh_buffer_.ptrw();
     auto write_plant = [&](int i) {
         const auto& plant = snapshot.world.plants[static_cast<std::size_t>(i)];
-        const float radius = std::max(0.18F, plant.radius);
-        const float vigor = std::clamp(plant.energy_fraction, 0.25F, 1.4F);
-        const float sx = radius * 0.55F;
-        const float sy = radius * (1.4F + vigor);
-        const float sz = radius * 0.55F;
+        const float sx = std::max(0.02F, plant.crown_radius * 2.0F);
+        const float sy = std::max(0.02F, plant.height);
+        const float sz = sx;
+        // Stable cosmetic rotation/variant; it never changes simulation state.
+        const auto pattern = static_cast<std::uint32_t>((plant.id * 2654435761ULL) & 0xffffU);
+        const float yaw = static_cast<float>(pattern) * (6.28318530718F / 65536.0F);
+        const float c = std::cos(yaw);
+        const float sn = std::sin(yaw);
         const float x = static_cast<float>(plant.position.x);
-        const float y = static_cast<float>(plant.position.y) + radius * 0.45F;
+        const float y = static_cast<float>(plant.position.y);
         const float z = static_cast<float>(plant.position.z);
-        const int base = i * 12;
-        writer[base + 0] = sx;   writer[base + 1] = 0.0F; writer[base + 2] = 0.0F; writer[base + 3] = x;
+        const int base = i * 16;
+        writer[base + 0] = c * sx;   writer[base + 1] = 0.0F; writer[base + 2] = sn * sz; writer[base + 3] = x;
         writer[base + 4] = 0.0F; writer[base + 5] = sy;   writer[base + 6] = 0.0F; writer[base + 7] = y;
-        writer[base + 8] = 0.0F; writer[base + 9] = 0.0F; writer[base + 10] = sz;  writer[base + 11] = z;
+        writer[base + 8] = -sn * sx; writer[base + 9] = 0.0F; writer[base + 10] = c * sz;  writer[base + 11] = z;
+        writer[base + 12] = static_cast<float>(plant.species_id);
+        writer[base + 13] = plant.foliage_fraction;
+        writer[base + 14] = plant.stress;
+        writer[base + 15] = static_cast<float>(pattern) / 65536.0F;
     };
     if (can_patch) {
         for (const auto& range : snapshot.diff.dirty_plant_ranges) {
@@ -339,7 +348,7 @@ godot::PackedFloat32Array EvolutionSimNode::build_creature_multimesh_buffer(int 
         const float sy = size * 0.38F;
         const float sz = size * 0.55F;
         const float x = static_cast<float>(creature.position.x);
-        const float y = static_cast<float>(creature.position.y) + size * 0.45F;
+        const float y = static_cast<float>(creature.position.y) - creature.ground_clearance + size * 0.49F;
         const float z = static_cast<float>(creature.position.z);
         const int base = i * 16;
         writer[base + 0] = fx * sx; writer[base + 1] = 0.0F; writer[base + 2] = fz * sx; writer[base + 3] = x;
@@ -430,6 +439,12 @@ godot::Dictionary EvolutionSimNode::get_current_render_hud() const {
     out["total_creature_energy"] = hud.total_creature_energy;
     out["latest_frame_ms"] = hud.latest_frame_ms;
     out["p50_frame_ms"] = hud.p50_frame_ms;
+    godot::PackedInt32Array species_counts;
+    species_counts.resize(8);
+    for (const auto& plant : snapshot.world.plants) {
+        if (plant.species_id < 8) species_counts.set(plant.species_id, species_counts[plant.species_id] + 1);
+    }
+    out["plant_species_counts"] = species_counts;
     out["snapshot_seq"] = static_cast<std::int64_t>(snapshot.header.snapshot_seq);
     return out;
 }

@@ -1,0 +1,313 @@
+{
+  "schema": "entity-checkpoint-v5",
+  "tests_passed": 23,
+  "remaining_scope": "22 installed system entries explicitly uncovered; energy accounting/world service history and command invariants remain incomplete",
+  "build_repair": {
+    "cause": "StatsSystem object retained pre-interface-change vtable; Ninja recorded zero header dependencies. simple_backend object also had zero dependencies.",
+    "action": "Removed only the two generated object files and rebuilt with -j4. Rebuilt dependency counts: StatsSystem 536, simple_backend 512.",
+    "failed_run_log": "/tmp/system-parity-frozen.log",
+    "gdb_log": "/tmp/system-digest-gdb-vtable.log"
+  },
+  "runs": {
+    "frozen": {
+      "manifest": {
+        "binary_sha256": "352eb5e984c7829db90b664939524cb82e451cfb37baceec5fde8ccb43cba1ce",
+        "steps": 150,
+        "population": 1000,
+        "patch_memory": 1,
+        "evolution": "frozen",
+        "workers": [
+          0,
+          1,
+          2,
+          4,
+          8
+        ],
+        "profiles": [
+          "off",
+          "sampled"
+        ],
+        "source_commit": "648a36c84bedd89edc7f29b8da1c75e392333d62",
+        "source_dirty": true,
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence; uncovered systems explicitly marked"
+      },
+      "uncovered_systems": [
+        "system_0_0_energy_accounting_begin_uncovered",
+        "system_1_2_soil_water_uncovered",
+        "system_1_3_plant_growth_uncovered",
+        "system_1_4_patch_resources_uncovered",
+        "system_2_6_plant_cleanup_uncovered",
+        "system_4_7_derived_state_refresh_uncovered",
+        "system_4_8_vision_uncovered",
+        "system_5_9_lifecycle_update_uncovered",
+        "system_6_11_motor_uncovered",
+        "system_6_12_digestion_uncovered",
+        "system_6_13_metabolism_uncovered",
+        "system_6_14_reproduction_uncovered",
+        "system_7_15_patch_impact_resolve_uncovered",
+        "system_8_16_physics_uncovered",
+        "system_8_17_feeding_uncovered",
+        "system_12_19_derived_state_refresh_uncovered",
+        "system_12_20_species_index_uncovered",
+        "system_12_21_fitness_update_uncovered",
+        "system_12_22_evolution_pressure_uncovered",
+        "system_12_23_stats_uncovered",
+        "system_12_24_adaptive_control_uncovered",
+        "system_12_25_energy_accounting_finalize_uncovered"
+      ],
+      "matching_v4_section_comparisons": 770,
+      "results": [
+        {
+          "run": "off_w0",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w1",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w2",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w4",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w8",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "sampled_w0",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": true,
+            "worker_count": 0
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w1",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 1
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w2",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 2
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w4",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 4
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w8",
+          "match": true,
+          "checkpoint_sha256": "32337435479d7b1e8e6ede5cffa28566a1fc7c2b01b468f5252bd67d629aa8d5",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 8
+          },
+          "freeze_evolution": true,
+          "telemetry_tick_rows": 150
+        }
+      ]
+    },
+    "enabled": {
+      "manifest": {
+        "binary_sha256": "352eb5e984c7829db90b664939524cb82e451cfb37baceec5fde8ccb43cba1ce",
+        "steps": 150,
+        "population": 1000,
+        "patch_memory": 1,
+        "evolution": "enabled",
+        "workers": [
+          0,
+          1,
+          2,
+          4,
+          8
+        ],
+        "profiles": [
+          "off",
+          "sampled"
+        ],
+        "source_commit": "648a36c84bedd89edc7f29b8da1c75e392333d62",
+        "source_dirty": true,
+        "coverage": "ECS fields/order/handles, live AI, serialized genomes, environment fields, lineage, world control, schedule, brain recurrence; uncovered systems explicitly marked"
+      },
+      "uncovered_systems": [
+        "system_0_0_energy_accounting_begin_uncovered",
+        "system_1_2_soil_water_uncovered",
+        "system_1_3_plant_growth_uncovered",
+        "system_1_4_patch_resources_uncovered",
+        "system_2_6_plant_cleanup_uncovered",
+        "system_4_7_derived_state_refresh_uncovered",
+        "system_4_8_vision_uncovered",
+        "system_5_9_lifecycle_update_uncovered",
+        "system_6_11_motor_uncovered",
+        "system_6_12_digestion_uncovered",
+        "system_6_13_metabolism_uncovered",
+        "system_6_14_reproduction_uncovered",
+        "system_7_15_patch_impact_resolve_uncovered",
+        "system_8_16_physics_uncovered",
+        "system_8_17_feeding_uncovered",
+        "system_12_19_derived_state_refresh_uncovered",
+        "system_12_20_species_index_uncovered",
+        "system_12_21_fitness_update_uncovered",
+        "system_12_22_evolution_pressure_uncovered",
+        "system_12_23_stats_uncovered",
+        "system_12_24_adaptive_control_uncovered",
+        "system_12_25_energy_accounting_finalize_uncovered"
+      ],
+      "matching_v4_section_comparisons": 770,
+      "results": [
+        {
+          "run": "off_w0",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w1",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w2",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w4",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "off_w8",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": false
+        },
+        {
+          "run": "sampled_w0",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": true,
+            "worker_count": 0
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w1",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 1
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w2",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 2
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w4",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 4
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        },
+        {
+          "run": "sampled_w8",
+          "match": true,
+          "checkpoint_sha256": "829eba9542a16429075f57495249f32a26c36fc17e2a6c0e51d9cbd42d45a685",
+          "telemetry_database_present": true,
+          "runtime_config": {
+            "deterministic_parallel": true,
+            "fixed_dt": 0.016666666666666666,
+            "serial_jobs": false,
+            "worker_count": 8
+          },
+          "freeze_evolution": false,
+          "telemetry_tick_rows": 150
+        }
+      ]
+    }
+  }
+}

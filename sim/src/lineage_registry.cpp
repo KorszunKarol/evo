@@ -1,6 +1,33 @@
 #include "evolution/sim/lineage_registry.h"
+#include "evolution/sim/state_digest.h"
+
+#include <algorithm>
+#include <vector>
 
 namespace evolution::sim {
+
+void LineageRegistry::append_state_digest(StateDigestBuilder& digest) const {
+    const auto& [next_id, founders, summaries] = *this;
+    digest.add(next_id);
+    // These maps are only queried by key; bucket order is not scientific state.
+    std::vector<genetics::GenomeId> genomes;
+    genomes.reserve(founders.size());
+    for (const auto& [genome, lineage] : founders) genomes.push_back(genome);
+    std::sort(genomes.begin(), genomes.end());
+    digest.add(genomes);
+    for (const auto genome : genomes) digest.add(founders.at(genome));
+    std::vector<LineageId> ids;
+    ids.reserve(summaries.size());
+    for (const auto& [id, summary] : summaries) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    digest.add(ids);
+    for (const auto id : ids) {
+        const auto& [lineage, founder, parent_a, parent_b, genome, generation,
+                     births, deaths, maturities, survival, score, multiplier] = summaries.at(id);
+        digest.fields(lineage, founder, parent_a, parent_b, genome, generation,
+                      births, deaths, maturities, survival, score, multiplier);
+    }
+}
 
 LineageId LineageRegistry::create_founder(genetics::GenomeId genome_id) {
     if (const auto it = founders_by_genome_.find(genome_id); it != founders_by_genome_.end()) {

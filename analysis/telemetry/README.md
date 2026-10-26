@@ -35,6 +35,25 @@ Artifacts:
 - `output/reports/latest/anomalies.csv`
 - `output/reports/latest/charts/**/*.png`
 
+## Patch ecology report
+
+Analyze patch-succession telemetry, including `patch_snapshots`,
+`patch_events`, feeding/birth patch payloads, and patch-system timings:
+
+```bash
+PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry patch-ecology-report \
+  --telemetry-dir output/telemetry/patch_mosaic_validation \
+  --run-id patch_mosaic_validation \
+  --out-json output/telemetry/patch_mosaic_validation/patch_ecology.json \
+  --out-md output/telemetry/patch_mosaic_validation/patch_ecology.md
+```
+
+Run the targeted headless QA campaign:
+
+```bash
+./tools/qa/run_quality_loop.sh --profile patch_ecology_validation
+```
+
 ## Invariant checks
 
 Validate one run:
@@ -153,9 +172,10 @@ The quality proxy output includes resource usage entropy, active consumed resour
 
 ## Runtime mode
 
-Ecological selection is active by default for normal simulation runs. Use
-`EVOL_SELECTION_MODE=shadow` to observe scores without applying pressure, or
-`EVOL_SELECTION_MODE=off` to disable the system.
+Ecological selection is Shadow by default for normal simulation runs, so scores
+are observed without applying pressure. Use `EVOL_SELECTION_MODE=active` only
+for explicit intervention experiments, or `EVOL_SELECTION_MODE=off` to disable
+the system.
 
 ## Shadow prediction harness
 
@@ -240,6 +260,26 @@ PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry ecology-atlas \
 PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry selection-atlas output/telemetry --out output/telemetry/selection_atlas.json
 ```
 
+## Generational closure calibration
+
+Evaluate one Lean database against the autonomous multi-generation contract:
+
+```bash
+PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry generational-closure \
+  output/telemetry/<run_id>/telemetry.sqlite --stage validate --required-ticks 14400
+```
+
+Plan or run the matched-seed Morris and constrained Bayesian calibration pipeline:
+
+```bash
+PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry calibrate-closure \
+  --config analysis/telemetry/calibration/default_generational_closure.json \
+  --phase screen --out-dir output/calibration --dry-run
+```
+
+The calibration workflow and promotion criteria are documented in
+`documentation/architecture/ecosystem_calibration.md`.
+
 ## Optional event charts
 
 Event chart generation is disabled by default.
@@ -255,3 +295,5 @@ PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry generate-report --u
 - `numpy`
 - `matplotlib`
 - `seaborn`
+- `scipy`
+- `scikit-learn`

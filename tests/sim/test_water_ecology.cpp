@@ -4,9 +4,11 @@
 
 #include <gtest/gtest.h>
 
+#include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/water_ecology_system.h"
+#include "evolution/sim/population_monitor.h"
 
 using namespace evolution::sim;
 using namespace evolution::sim::test;
@@ -133,6 +135,46 @@ TEST(WaterEcology, DehydrationCanKillCreature) {
     EXPECT_FALSE(registry.valid(creature));
 }
 
+TEST(WaterEcology, ZeroHealthDeathIsDeferredAndSettlesDuplicateRequestsOnce) {
+    WaterEcologyFixture fixture;
+    fixture.SetUp();
+    const auto genome = fixture.create_test_genome(4);
+    const entt::entity creature = fixture.spawn_herbivore({8.0, 0.0, 8.0}, genome);
+    auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+    world.ensure_population_state(PopulationConfig{});
+
+    auto& hydration = registry.emplace_or_replace<HydrationComponent>(creature);
+    hydration.water = 10.0;
+    hydration.max_water = 10.0;
+    registry.get<HealthComponent>(creature).health = 0.0;
+
+    CreatureHydrationConfig config{};
+    config.enabled = true;
+    config.max_water = 10.0;
+    config.basal_thirst_rate = 0.0;
+    config.movement_thirst_scale = 0.0;
+    config.critical_threshold = 0.1;
+    config.lethal_dry_time_s = 100.0;
+    HydrationSystem system(config);
+    FrameCommandBuffer commands;
+    SimulationContext context(
+        registry, 1.0, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+
+    system.tick(context);
+    defer_creature_death_settlement(
+        context, creature, DeathCause::DEHYDRATION);
+
+    EXPECT_TRUE(registry.valid(creature));
+    EXPECT_FALSE(registry.get<HydrationComponent>(creature).dehydrated);
+    EXPECT_EQ(world.population_event_counters()->deaths_total, 0u);
+
+    commands.apply(registry);
+
+    EXPECT_FALSE(registry.valid(creature));
+    EXPECT_EQ(world.population_event_counters()->deaths_total, 1u);
+}
+
 TEST(WaterEcology, PlantWaterStressChangesGrowth) {
     WaterEcologyFixture fixture;
     fixture.SetUp();
@@ -255,4 +297,124 @@ TEST(WaterEcology, DirtySoilWaterColumnBypassesInactiveCadence) {
 
     EXPECT_GT(soil->at(dirty_x, 0, dirty_z).water, 0.0F);
     EXPECT_FLOAT_EQ(soil->at(clean_x, 0, clean_z).water, 0.0F);
+}
+
+TEST(WaterEcology, SoilWaterApproachesFiniteTerrestrialFieldCapacity) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    SoilVolumeConfig soil_config{};
+    soil_config.width = 1;
+    soil_config.height = 1;
+    soil_config.depth = 1;
+    world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
+
+    PlantWaterEcologyConfig config{};
+    config.enabled = true;
+    config.soil_water_max = 10.0;
+    config.rain_regen_rate = 0.25;
+    config.evaporation_rate = 0.05;
+    SoilWaterSystem system(config);
+
+    for (std::uint64_t tick = 0; tick < 2000; ++tick) {
+        SimulationContext context(
+            registry,
+            0.1,
+            static_cast<double>(tick) * 0.1,
+            tick,
+            FramePhase::WorldUpdate,
+            nullptr,
+            &world);
+        system.tick(context);
+    }
+
+    const double expected = 3.5 * config.rain_regen_rate /
+                            (config.rain_regen_rate + config.evaporation_rate);
+    EXPECT_NEAR(world.soil_volume()->at(0, 0, 0).water, expected, 0.02);
+    EXPECT_LT(world.soil_volume()->at(0, 0, 0).water,
+              config.soil_water_max * 0.5);
+}
+
+TEST(WaterEcology, CachedRechargeMatchesDirectSamplingAcrossMapAndGridChanges) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    TerrainConfig terrain_config{};
+    terrain_config.width_cells = 16;
+    terrain_config.height_cells = 16;
+    Terrain terrain(terrain_config);
+    WaterConfig map_config{};
+    map_config.width_cells = 16;
+    map_config.height_cells = 16;
+    SoilVolumeConfig soil_config{};
+    soil_config.width = 9;
+    soil_config.depth = 7;
+    soil_config.height = 2;
+    world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
+
+    PlantWaterEcologyConfig config{};
+    config.enabled = true;
+    config.soil_update_interval_ticks = 4;
+    SoilWaterSystem system(config);
+    constexpr double dt = 0.125;
+    for (std::uint64_t tick = 0; tick < 32; ++tick) {
+        // Include absence, addition, replacement without an intervening tick,
+        // removal, and changes to both grid geometry and sampling coordinates.
+        if (tick == 4 || tick == 12) {
+            world.set_water_map(nullptr);
+            map_config.water_level_percentile = tick == 4 ? 0.9 : 0.1;
+            world.set_water_map(std::make_unique<WaterMap>(map_config, terrain));
+        }
+        if (tick == 20) world.set_water_map(nullptr);
+        if (tick == 24 || tick == 28) {
+            if (tick == 24) soil_config.width = 11;
+            soil_config.voxel_size = tick == 24 ? 0.5 : 2.0;
+            world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
+        }
+        auto& soil = *world.soil_volume();
+        const int dirty_x = static_cast<int>(tick % soil.width());
+        const int dirty_z = static_cast<int>(tick % soil.depth());
+        soil.mark_soil_water_active_region(
+            Vec3{dirty_x * soil.voxel_size(), 0.0, dirty_z * soil.voxel_size()}, 0);
+        // Independent reference: direct terrain queries and cadence selection.
+        std::vector<float> expected;
+        const auto* map = world.water_map();
+        const float max_water = static_cast<float>(std::max(0.1, config.soil_water_max));
+        for (int z = 0; z < soil.depth(); ++z) {
+            for (int x = 0; x < soil.width(); ++x) {
+                double access = 0.0;
+                if (map != nullptr) {
+                    const double wx = x * soil.voxel_size();
+                    const double wz = z * soil.voxel_size();
+                    const auto zone = classify_water_zone(*map, wx, wz);
+                    access = zone == WaterZone::Aquatic ? 1.0 :
+                             zone == WaterZone::Shoreline ? 0.9 :
+                             std::clamp(1.0 - map->shore_distance(wx, wz) /
+                                        std::max(0.1, config.shore_recharge_radius), 0.0, 1.0);
+                }
+                const bool active = access > 0.0 || (x == dirty_x && z == dirty_z);
+                const auto tile = static_cast<std::uint64_t>(z * soil.width() + x);
+                float result = soil.at(x, 0, z).water;
+                if (active || tile % config.soil_update_interval_ticks ==
+                                  tick % config.soil_update_interval_ticks) {
+                    const double step = active ? dt : dt * config.soil_update_interval_ticks;
+                    const double current = std::clamp(static_cast<double>(result), 0.0,
+                                                      static_cast<double>(max_water));
+                    const double capacity = static_cast<double>(max_water) * (0.35 + 0.65 * access);
+                    const double recharge = config.rain_regen_rate * std::max(0.0, capacity - current) * step;
+                    const double evaporation = config.evaporation_rate * current * (1.0 - 0.35 * access) * step;
+                    result = static_cast<float>(std::clamp(current + recharge - evaporation,
+                                                          0.0, static_cast<double>(max_water)));
+                }
+                expected.push_back(result);
+            }
+        }
+        SimulationContext context(registry, dt, tick * dt, tick,
+                                  FramePhase::WorldUpdate, nullptr, &world);
+        system.tick(context);
+        for (int z = 0; z < soil.depth(); ++z) {
+            for (int x = 0; x < soil.width(); ++x) {
+                EXPECT_EQ(soil.at(x, 0, z).water, expected[z * soil.width() + x])
+                    << "tick=" << tick << " x=" << x << " z=" << z;
+            }
+        }
+    }
 }

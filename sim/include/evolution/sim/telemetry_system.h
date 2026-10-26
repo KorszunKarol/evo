@@ -11,6 +11,7 @@
 #include "evolution/genetics/genome_types.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/math_types.h"
 #include "evolution/sim/scheduler.h"
 
@@ -18,7 +19,7 @@ namespace evolution::sim {
 
 using SpeciesId = std::uint32_t;
 
-constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 8;
+constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 22;
 
 enum class TelemetryProfile : std::uint8_t {
   Off,
@@ -55,7 +56,11 @@ enum class TelemetryEventType : std::uint8_t {
   OVERPOPULATION_CULL,
   REPRODUCTION_FUNNEL,
   SELECTION_SUMMARY,
+  OFFSPRING_MATURED,
+  OFFSPRING_COLD_START,
+  OFFSPRING_FIRST_FEED,
   DRINK_EVENT,
+  PATCH_EVENT,
   ANOMALY,
 };
 
@@ -64,6 +69,8 @@ enum class DeathCause : std::uint8_t {
   OLD_AGE,
   PREDATION,
   DEHYDRATION,
+  PLANT_TOXIN,
+  PLANT_THORNS,
   UNKNOWN,
 };
 
@@ -110,19 +117,115 @@ struct SpawnEventData {
   SpeciesId species_id{0};
   float x{0.0f};
   float z{0.0f};
+  std::uint32_t birth_patch_id{0};
+  std::uint32_t parent_a_patch_id{0};
+  std::uint32_t parent_b_patch_id{0};
+  std::uint8_t birth_patch_stage{0};
+  double birth_patch_food_density{0.0};
+  double birth_patch_grazing{0.0};
+  double birth_patch_danger{0.0};
+  double offspring_investment_energy{0.0};
+  std::uint64_t lineage_id{0};
+  std::uint64_t founder_lineage{0};
+  std::uint32_t generation{0};
+};
+
+struct LineageLinkEventData {
+  genetics::GenomeId child_genome_id{0};
+  genetics::GenomeId parent_a_genome_id{0};
+  genetics::GenomeId parent_b_genome_id{0};
+  bool asexual{false};
+  std::uint64_t lineage_id{0};
+  std::uint64_t founder_lineage{0};
+  std::uint32_t generation{0};
+  std::uint32_t birth_patch_id{0};
+  std::uint32_t parent_a_patch_id{0};
+  std::uint32_t parent_b_patch_id{0};
+  std::uint8_t birth_patch_stage{0};
+  double birth_patch_food_density{0.0};
+  double birth_patch_danger{0.0};
+  double birth_patch_grazing{0.0};
+  double offspring_investment_energy{0.0};
+};
+
+struct OffspringMaturedEventData {
+  std::uint32_t entity_id{0};
+  genetics::GenomeId genome_id{0};
+  std::uint64_t lineage_id{0};
+  std::uint64_t founder_lineage{0};
+  std::uint32_t generation{0};
+  std::uint32_t birth_patch_id{0};
+  std::uint8_t birth_patch_stage{0};
+  double birth_patch_food_density{0.0};
+  double birth_patch_grazing{0.0};
+  double birth_patch_danger{0.0};
+  double offspring_investment_energy{0.0};
+  double age_at_maturity{0.0};
+  double energy_at_maturity{0.0};
+};
+
+struct OffspringColdStartEventData {
+  std::uint32_t entity_id{0};
+  genetics::GenomeId genome_id{0};
+  SpeciesId species_id{0};
+  std::uint64_t lineage_id{0};
+  std::uint64_t founder_lineage{0};
+  std::uint32_t generation{0};
+  std::uint32_t birth_patch_id{0};
+  std::uint8_t birth_patch_stage{0};
+  double birth_patch_food_density{0.0};
+  double birth_patch_grazing{0.0};
+  double birth_patch_danger{0.0};
+  double offspring_investment_energy{0.0};
+  double spawn_energy_fraction{0.0};
+  double spawn_hunger{0.0};
+  double child_max_energy{0.0};
+  double child_start_energy_fraction{0.0};
+  double parent_energy_before{0.0};
+  double parent_energy_after{0.0};
+  std::uint32_t parent_successful_feeds{0};
+  double effective_reproduction_threshold{0.0};
+  double nearest_reachable_plant_distance{0.0};
+  std::uint32_t parent_lifetime_feed_count{0};
+  double parent_brain_attributed_feed_fraction{0.0};
+};
+
+struct OffspringFirstFeedEventData {
+  std::uint32_t entity_id{0};
+  genetics::GenomeId genome_id{0};
+  SpeciesId species_id{0};
+  std::uint64_t lineage_id{0};
+  std::uint64_t founder_lineage{0};
+  std::uint32_t generation{0};
+  std::uint32_t birth_patch_id{0};
+  double ticks_to_first_feed{0.0};
+  std::uint8_t eat_source{0};
+  double energy_transferred{0.0};
+  bool death_before_feed{false};
+  DeathCause death_cause{DeathCause::UNKNOWN};
 };
 
 struct DeathEventData {
   std::uint32_t entity_id{0};
   genetics::GenomeId genome_id{0};
   SpeciesId species_id{0};
+  std::uint64_t lineage_id{0};
+  std::uint64_t founder_lineage{0};
+  std::uint32_t generation{0};
   DeathCause cause{DeathCause::UNKNOWN};
+  std::uint8_t diet{0};
+  std::uint32_t life_stage{0};
+  bool reproduction_allowed{false};
   double age{0.0};
   double energy{0.0};
   double max_energy{0.0};
   float x{0.0f};
   float z{0.0f};
   std::uint32_t offspring_count{0};
+  std::uint32_t successful_feeds{0};
+  std::uint32_t brain_attributed_successful_feeds{0};
+  double net_resource_energy{0.0};
+  double movement_cost{0.0};
   double fitness{0.0};
 };
 
@@ -134,11 +237,30 @@ struct FeedingEventData {
   bool is_carnivore{false};
   std::uint8_t plant_species_id{0};
   std::uint32_t plant_patch_id{0};
+  std::uint32_t eco_patch_id{0};
+  std::uint8_t patch_stage{0};
+  std::uint8_t resource_guild{0};
+  double pre_patch_total_biomass{0.0};
+  double post_patch_total_biomass{0.0};
+  double pre_patch_grazing_short{0.0};
+  double pre_patch_grazing_long{0.0};
+  double pre_patch_corpse{0.0};
+  double pre_patch_danger{0.0};
+  double patch_total_biomass{0.0};
+  double patch_grazing_short{0.0};
+  double patch_grazing_long{0.0};
+  double patch_corpse_nutrients{0.0};
+  double patch_danger{0.0};
+  double patch_moisture{0.0};
+  double patch_recovery_score{0.0};
+  double distance_from_birth_patch{0.0};
+  double distance_from_last_feed_patch{0.0};
   double energy_transferred{0.0};
   double feeding_access{0.0};
   double local_competition_pressure{0.0};
   double toxin_damage{0.0};
   double thorn_damage{0.0};
+  std::uint8_t eat_source{static_cast<std::uint8_t>(ActionSource::None)};
   float actor_energy_before{0.0f};
   float target_energy_before{0.0f};
   float x{0.0f};
@@ -175,6 +297,8 @@ struct BrainOutputData {
   std::uint32_t entity_id{0};
   genetics::GenomeId genome_id{0};
   SpeciesId species_id{0};
+  std::uint8_t brain_kind{0};
+  std::uint16_t module_count{0};
   float raw_impulse_x{0.0f};
   float raw_impulse_z{0.0f};
   float impulse_x{0.0f};
@@ -191,6 +315,8 @@ struct BrainOutputData {
   bool jump{false};
   bool raw_eat{false};
   bool eat{false};
+  std::uint8_t eat_source{0};
+  std::uint8_t move_source{0};
   bool raw_attack{false};
   bool attack{false};
   float forage_option{0.0f};
@@ -207,6 +333,29 @@ struct BrainOutputData {
   std::uint32_t current_patch_id{0};
   std::uint32_t best_patch_id{0};
   float best_patch_score{0.0f};
+  float food_payoff_bearing_rel{0.0f};
+  float food_payoff_strength{0.0f};
+  float nearest_positive_food_dist_norm{1.0f};
+  float positive_food_confidence{0.0f};
+  float reachable_food_bearing_rel{0.0f};
+  float reachable_food_strength{0.0f};
+  float reachable_food_dist_norm{1.0f};
+  float reachable_food_confidence{0.0f};
+  float food_payoff_bearing_error{0.0f};
+  bool food_payoff_aligned{false};
+  bool food_payoff_anti_aligned{false};
+  float distant_food_bearing_rel{0.0f};
+  float distant_food_dist_norm{1.0f};
+  float distant_food_bearing_error{0.0f};
+  bool distant_food_aligned{false};
+  bool distant_food_anti_aligned{false};
+  float patch_food_gradient_bearing_rel{0.0f};
+  float patch_food_gradient_strength{0.0f};
+  float patch_food_gradient_improvement{0.0f};
+  float patch_food_gradient_dist_norm{1.0f};
+  float patch_food_gradient_bearing_error{0.0f};
+  bool patch_food_gradient_aligned{false};
+  bool patch_food_gradient_anti_aligned{false};
   float water_bearing_rel{0.0f};
   float water_dist_norm{1.0f};
   float water_confidence{0.0f};
@@ -329,6 +478,11 @@ public:
   TelemetrySystem &operator=(const TelemetrySystem &) = delete;
 
   void tick(SimulationContext &context) override;
+  // Called by the headless runner after SimulationApp::tick returns.
+  void record_completed_frame(std::uint64_t tick, double duration_ms);
+  StateDigestCoverage append_state_digest(StateDigestBuilder&) const override {
+    return StateDigestCoverage::Observer;
+  }
   [[nodiscard]] std::string_view name() const noexcept override {
     return name_;
   }
@@ -336,6 +490,12 @@ public:
   void emit_spawn(double sim_time, const SpawnEventData &data);
   void emit_death(double sim_time, const DeathEventData &data);
   void emit_feeding(double sim_time, const FeedingEventData &data);
+  // Performs the bounded-profile decision without constructing event payload data.
+  [[nodiscard]] bool should_emit_feeding(std::uint32_t actor_id,
+                                          double competition_pressure,
+                                          double damage) noexcept;
+  void emit_feeding(double sim_time, const FeedingEventData &data,
+                    bool sample_already_checked);
   void emit_drink(double sim_time, const DrinkEventData &data);
   void emit_species_created(double sim_time, const SpeciesCreatedData &data);
   void emit_species_extinct(double sim_time, const SpeciesExtinctData &data);
@@ -352,17 +512,27 @@ public:
   void emit_lineage(double sim_time, genetics::GenomeId child,
                     genetics::GenomeId parent_a, genetics::GenomeId parent_b,
                     bool asexual);
+  void emit_lineage(double sim_time, const LineageLinkEventData &data);
+  void emit_offspring_matured(double sim_time,
+                              const OffspringMaturedEventData &data);
+  void emit_offspring_cold_start(double sim_time,
+                                 const OffspringColdStartEventData &data);
+  void emit_offspring_first_feed(double sim_time,
+                                 const OffspringFirstFeedEventData &data);
   void emit_traits(double sim_time, genetics::GenomeId genome_id,
                    const std::vector<float> &traits);
   void record_memory_grid(std::uint64_t tick, double sim_time,
                           const EcologicalMemoryTelemetry &telemetry,
                           const EcologicalMemoryConfig &config);
+  void emit_patch_event(double sim_time, const PatchImpact &impact);
+  void record_patch_snapshot(const PatchTelemetrySnapshot &snapshot);
 
   void record_event(TelemetryEventType type, std::uint64_t tick,
                     double sim_time, std::uint32_t entity_id,
                     std::uint32_t related_entity_id,
                     genetics::GenomeId genome_id, SpeciesId species_id,
-                    std::string_view severity, std::string payload_json);
+                    std::string_view severity, std::string payload_json,
+                    bool sample_already_checked = false);
 
   void force_snapshot(std::string reason);
   void flush();
@@ -379,6 +549,9 @@ public:
   [[nodiscard]] std::uint64_t events_dropped_total() const noexcept {
     return events_dropped_total_;
   }
+  [[nodiscard]] std::uint64_t events_sampled_out_total() const noexcept {
+    return events_sampled_out_total_;
+  }
 
 private:
   static constexpr std::string_view name_ = "telemetry";
@@ -386,6 +559,7 @@ private:
   struct Impl;
 
   void RecordTick(SimulationContext &context);
+  void RecordEnergyAccounting(SimulationContext &context);
   void RecordSystemTimings(SimulationContext &context);
   void RecordRuntimeMetrics(SimulationContext &context);
   void RecordReproductionFunnel(SimulationContext &context);
@@ -410,8 +584,10 @@ private:
   std::uint64_t prev_reproduction_blocked_density_total_{0};
   std::uint64_t prev_reproduction_blocked_mate_total_{0};
   std::uint64_t prev_reproduction_blocked_energy_total_{0};
+  std::uint64_t prev_reproduction_blocked_feeding_total_{0};
   std::uint64_t events_written_total_{0};
   std::uint64_t events_dropped_total_{0};
+  std::uint64_t events_sampled_out_total_{0};
   std::string forced_snapshot_reason_{};
   std::vector<std::size_t> recent_populations_{};
   std::vector<double> recent_tick_wall_ms_{};

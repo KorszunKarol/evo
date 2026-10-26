@@ -7,10 +7,9 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/components.h"
+#include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/soil_volume.h"
-#include "evolution/sim/lineage_registry.h"
-#include "evolution/sim/population_monitor.h"
 #include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
@@ -28,9 +27,9 @@ namespace {
 [[nodiscard]] double WaterAvailability(const WaterMap* water_map,
                                        double x,
                                        double z,
-                                       const PlantWaterEcologyConfig& config) noexcept {
+    const PlantWaterEcologyConfig& config) noexcept {
     if (water_map == nullptr) {
-        return 1.0;
+        return 0.0;
     }
     const WaterZone zone = classify_water_zone(*water_map, x, z);
     if (zone == WaterZone::Aquatic) {
@@ -81,28 +80,61 @@ void SoilWaterSystem::tick(SimulationContext& context) {
     const std::uint64_t cadence = tick_index_++;
     const std::vector<std::uint32_t> dirty_columns = soil->drain_soil_water_active_columns();
 
-    for (int z = 0; z < soil->depth(); ++z) {
-        for (int x = 0; x < soil->width(); ++x) {
-            const double world_x = static_cast<double>(x) * soil->voxel_size();
-            const double world_z = static_cast<double>(z) * soil->voxel_size();
-            const double water_access = WaterAvailability(water_map, world_x, world_z, config_);
+    const int width = soil->width();
+    const int depth = soil->depth();
+    const double voxel_size = soil->voxel_size();
+    const auto water_revision = context.world().water_map_revision();
+    const auto column_count = static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
+    // WaterMap fields are static between replacements through SimulationWorld.
+    // The revision also detects removal/replacement when an allocator reuses the address.
+    if (cached_water_map_ != water_map || cached_water_map_revision_ != water_revision ||
+        cached_width_ != width || cached_depth_ != depth ||
+        cached_voxel_size_ != voxel_size || water_access_cache_.size() != column_count) {
+        water_access_cache_.resize(column_count);
+        for (int z = 0; z < depth; ++z) {
+            for (int x = 0; x < width; ++x) {
+                water_access_cache_[static_cast<std::size_t>(z * width + x)] =
+                    WaterAvailability(water_map,
+                                      static_cast<double>(x) * voxel_size,
+                                      static_cast<double>(z) * voxel_size,
+                                      config_);
+            }
+        }
+        cached_water_map_ = water_map;
+        cached_water_map_revision_ = water_revision;
+        cached_width_ = width;
+        cached_depth_ = depth;
+        cached_voxel_size_ = voxel_size;
+    }
+
+    // Both the scan and drained dirty columns are in increasing column order.
+    auto dirty_column = dirty_columns.begin();
+    for (int z = 0; z < depth; ++z) {
+        for (int x = 0; x < width; ++x) {
             const std::uint64_t tile_index =
-                static_cast<std::uint64_t>(z) * static_cast<std::uint64_t>(soil->width()) +
+                static_cast<std::uint64_t>(z) * static_cast<std::uint64_t>(width) +
                 static_cast<std::uint64_t>(x);
-            const bool dirty =
-                std::binary_search(dirty_columns.begin(),
-                                   dirty_columns.end(),
-                                   static_cast<std::uint32_t>(tile_index));
+            const double water_access = water_access_cache_[static_cast<std::size_t>(tile_index)];
+            const bool dirty = dirty_column != dirty_columns.end() && *dirty_column == tile_index;
+            if (dirty) {
+                ++dirty_column;
+            }
             const bool active = water_access > 0.0 || dirty;
             if (!active && interval > 1 && (tile_index % interval) != (cadence % interval)) {
                 continue;
             }
             auto voxel = soil->at(x, 0, z);
             const double effective_dt = active || interval == 1 ? dt : dt * static_cast<double>(interval);
+            const double current = std::clamp(
+                static_cast<double>(voxel.water), 0.0, static_cast<double>(max_water));
+            const double field_capacity = static_cast<double>(max_water) *
+                                          (0.35 + 0.65 * water_access);
             const double recharge =
-                (config_.rain_regen_rate + water_access * config_.rain_regen_rate * 4.0) * effective_dt;
-            const double evaporation = config_.evaporation_rate * (1.0 - 0.35 * water_access) * effective_dt;
-            const double next = std::clamp(static_cast<double>(voxel.water) + recharge - evaporation,
+                config_.rain_regen_rate * std::max(0.0, field_capacity - current) *
+                effective_dt;
+            const double evaporation = config_.evaporation_rate * current *
+                                       (1.0 - 0.35 * water_access) * effective_dt;
+            const double next = std::clamp(current + recharge - evaporation,
                                            0.0,
                                            static_cast<double>(max_water));
             voxel.water = static_cast<float>(next);
@@ -121,6 +153,7 @@ void HydrationSystem::tick(SimulationContext& context) {
     std::vector<entt::entity> deaths;
 
     auto view = registry.view<TransformComponent, KinematicsComponent, MetabolismComponent, HydrationComponent>();
+    double hydration_energy_delta = 0.0;
     for (auto entity : view) {
         const auto& transform = view.get<TransformComponent>(entity);
         const auto& kinematics = view.get<KinematicsComponent>(entity);
@@ -135,7 +168,8 @@ void HydrationSystem::tick(SimulationContext& context) {
         hydration.water = std::clamp(hydration.water, 0.0, hydration.max_water);
         hydration.last_drink_amount = 0.0;
 
-        const double speed_norm = std::min(1.0, Speed2d(kinematics) / 12.0);
+        const double speed_norm =
+            std::min(1.0, Speed2d(kinematics) / kMaximumPlanarSpeed);
         const double thirst = std::max(0.0, hydration.basal_thirst_rate) +
                               std::max(0.0, hydration.movement_thirst_scale) * speed_norm;
         hydration.water = std::max(0.0, hydration.water - thirst * dt);
@@ -199,7 +233,9 @@ void HydrationSystem::tick(SimulationContext& context) {
         }
 
         if (hydration.dehydrated) {
+            const double energy_before = metabolism.energy;
             metabolism.energy = std::max(0.0, metabolism.energy - std::max(0.0, config_.dehydration_energy_drain) * dt);
+            hydration_energy_delta += metabolism.energy - energy_before;
             if (auto* health = registry.try_get<HealthComponent>(entity)) {
                 health->health = std::max(0.0, health->health - std::max(0.0, config_.dehydration_damage_rate) * dt);
             }
@@ -213,48 +249,17 @@ void HydrationSystem::tick(SimulationContext& context) {
 
         const bool lethal_dry = config_.lethal_dry_time_s > 0.0 && hydration.dry_time >= config_.lethal_dry_time_s;
         const bool lethal_health = registry.all_of<HealthComponent>(entity) &&
-                                   registry.get<HealthComponent>(entity).health <= 0.0 &&
-                                   hydration.dehydrated;
+                                   registry.get<HealthComponent>(entity).health <= 0.0;
         if (lethal_dry || lethal_health) {
             deaths.push_back(entity);
         }
     }
 
-    for (entt::entity entity : deaths) {
-        if (!registry.valid(entity)) {
-            continue;
-        }
-        if (auto* lineage_registry = context.world().lineage_registry()) {
-            if (const auto* lineage = registry.try_get<LineageComponent>(entity);
-                lineage != nullptr) {
-                if (const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
-                    lineage_registry->record_death(lineage->lineage_id, *ledger);
-                }
-            }
-        }
+    context.world().energy_economy().record_storage_effect(
+        EnergyFlowKind::HydrationDissipation, hydration_energy_delta);
 
-        if (auto* telemetry = context.world().telemetry_system()) {
-            const auto* transform = registry.try_get<TransformComponent>(entity);
-            const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
-            const auto* genome = registry.try_get<GenomeHandleComponent>(entity);
-            const auto* fitness = registry.try_get<FitnessComponent>(entity);
-            DeathEventData d;
-            d.entity_id = static_cast<std::uint32_t>(entt::to_entity(entity));
-            d.genome_id = genome != nullptr ? genome->id : 0;
-            d.cause = DeathCause::DEHYDRATION;
-            d.age = metabolism != nullptr ? metabolism->age : 0.0;
-            d.energy = metabolism != nullptr ? metabolism->energy : 0.0;
-            d.max_energy = metabolism != nullptr ? metabolism->max_energy : 0.0;
-            d.x = transform != nullptr ? static_cast<float>(transform->position.x) : 0.0f;
-            d.z = transform != nullptr ? static_cast<float>(transform->position.z) : 0.0f;
-            d.offspring_count = fitness != nullptr ? fitness->offspring_count : 0;
-            d.fitness = fitness != nullptr ? fitness->last_fitness : 0.0;
-            telemetry->emit_death(context.simulation_time(), d);
-        }
-        if (auto* counters = context.world().population_event_counters()) {
-            ++counters->deaths_total;
-        }
-        registry.destroy(entity);
+    for (entt::entity entity : deaths) {
+        defer_creature_death_settlement(context, entity, DeathCause::DEHYDRATION);
     }
 }
 

@@ -1,0 +1,254 @@
+#include "evolution/sim/energy_economy.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <limits>
+#include <string>
+
+#include "evolution/sim/components.h"
+#include "evolution/sim/environment/soil_volume.h"
+
+namespace evolution::sim {
+
+std::string_view to_string(EnergyEconomyMode mode) noexcept {
+    switch (mode) {
+    case EnergyEconomyMode::Legacy:
+        return "legacy";
+    case EnergyEconomyMode::V2Shadow:
+        return "v2_shadow";
+    case EnergyEconomyMode::V2Active:
+        return "v2_active";
+    }
+    return "legacy";
+}
+
+std::optional<EnergyEconomyMode>
+parse_energy_economy_mode(std::string_view value) noexcept {
+    std::string normalized(value);
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (normalized == "legacy") {
+        return EnergyEconomyMode::Legacy;
+    }
+    if (normalized == "v2_shadow" || normalized == "shadow") {
+        return EnergyEconomyMode::V2Shadow;
+    }
+    if (normalized == "v2_active" || normalized == "active" || normalized == "v2") {
+        return EnergyEconomyMode::V2Active;
+    }
+    return std::nullopt;
+}
+
+EnergyStockSnapshot
+capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
+    EnergyStockSnapshot snapshot{};
+    const auto creature_view = registry.view<MetabolismComponent>();
+    for (const entt::entity entity : creature_view) {
+        const auto& metabolism = creature_view.get<MetabolismComponent>(entity);
+        snapshot.creature_metabolic += metabolism.energy;
+        if (const auto* digestion = registry.try_get<DigestionComponent>(entity)) {
+            snapshot.creature_gut_substrate += digestion->total_substrate();
+        }
+        ++snapshot.creature_count;
+    }
+
+    const auto plant_view = registry.view<PlantComponent>();
+    for (const entt::entity entity : plant_view) {
+        const auto& plant = plant_view.get<PlantComponent>(entity);
+        snapshot.plant_stored +=
+            std::max(0.0, plant.energy) +
+            std::max(0.0, plant.resprout_reserve_energy);
+        ++snapshot.plant_count;
+    }
+    return snapshot;
+}
+
+NitrogenStockSnapshot capture_nitrogen_stocks(
+    const entt::registry& registry, const SoilVolume* soil) noexcept {
+    NitrogenStockSnapshot snapshot{};
+    snapshot.soil_mineral = soil != nullptr ? soil->total_nitrogen() : 0.0;
+    const auto plant_view = registry.view<PlantComponent>();
+    for (const entt::entity entity : plant_view) {
+        const auto& plant = plant_view.get<PlantComponent>(entity);
+        snapshot.plant_stored +=
+            std::max(0.0, plant.nitrogen) +
+            std::max(0.0, plant.resprout_reserve_nitrogen);
+    }
+    const auto digestion_view = registry.view<DigestionComponent>();
+    for (const entt::entity entity : digestion_view) {
+        snapshot.creature_gut += std::max(
+            0.0, digestion_view.get<DigestionComponent>(entity).total_nitrogen());
+    }
+    return snapshot;
+}
+
+void EnergyEconomyState::begin_tick(
+    std::uint64_t tick,
+    const EnergyStockSnapshot& opening,
+    NitrogenStockSnapshot opening_nitrogen) noexcept {
+    if (!auditing_enabled()) {
+        frame_ = {};
+        return;
+    }
+
+    frame_ = {};
+    frame_.tick = tick;
+    frame_.mode = mode_;
+    frame_.opening = opening;
+    frame_.opening_nitrogen = opening_nitrogen;
+    frame_.opening_discontinuity = has_previous_closing_
+                                      ? opening.total_stored() - previous_closing_total_
+                                      : 0.0;
+    frame_.nitrogen_opening_discontinuity =
+        has_previous_closing_nitrogen_
+            ? opening_nitrogen.total_stored() -
+                  previous_closing_nitrogen_total_
+            : 0.0;
+    frame_.started = true;
+}
+
+void EnergyEconomyState::record_storage_effect(
+    EnergyFlowKind kind, double signed_amount) noexcept {
+    const auto index = static_cast<std::size_t>(kind);
+    if (!auditing_enabled() || !frame_.started || frame_.finalized ||
+        index >= frame_.tracked_storage_effects.size() || !std::isfinite(signed_amount)) {
+        return;
+    }
+    frame_.tracked_storage_effects[index] += signed_amount;
+    if (signed_amount < 0.0 &&
+        (kind == EnergyFlowKind::MetabolicDissipation ||
+         kind == EnergyFlowKind::LocomotionDissipation ||
+         kind == EnergyFlowKind::HydrationDissipation)) {
+        frame_.metabolic_movement_expenditure -= signed_amount;
+    }
+}
+
+void EnergyEconomyState::record_primary_production(
+    double energy, double nitrogen_uptake) noexcept {
+    if (!auditing_enabled() || !frame_.started || frame_.finalized) {
+        return;
+    }
+    frame_.primary_production += std::max(0.0, energy);
+    frame_.nutrient_uptake += std::max(0.0, nitrogen_uptake);
+}
+
+void EnergyEconomyState::record_consumer_demand(double energy) noexcept {
+    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+        frame_.consumer_demand += std::max(0.0, energy);
+    }
+}
+
+void EnergyEconomyState::set_edible_biomass_local_demand_ratio(
+    double ratio) noexcept {
+    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+        frame_.edible_biomass_local_demand_ratio =
+            std::isfinite(ratio) ? std::max(0.0, ratio) : 0.0;
+    }
+}
+
+void EnergyEconomyState::record_assimilation(
+    double energy, double nitrogen_return) noexcept {
+    if (!auditing_enabled() || !frame_.started || frame_.finalized) {
+        return;
+    }
+    const double assimilated = std::max(0.0, energy);
+    frame_.assimilated_energy += assimilated;
+    record_nutrient_return(nitrogen_return);
+    cumulative_assimilated_energy_ += assimilated;
+}
+
+void EnergyEconomyState::record_nutrient_return(double nitrogen) noexcept {
+    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+        frame_.nutrient_return += std::max(0.0, nitrogen);
+    }
+}
+
+void EnergyEconomyState::record_external_nitrogen_input(
+    double nitrogen) noexcept {
+    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+        frame_.external_nitrogen_input += std::max(0.0, nitrogen);
+    }
+}
+
+void EnergyEconomyState::record_nitrogen_export(double nitrogen) noexcept {
+    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+        frame_.nitrogen_export += std::max(0.0, nitrogen);
+    }
+}
+
+void EnergyEconomyState::record_reproductive_investment(double energy) noexcept {
+    if (!auditing_enabled() || !frame_.started || frame_.finalized) {
+        return;
+    }
+    const double investment = std::max(0.0, energy);
+    frame_.reproductive_investment += investment;
+    cumulative_reproductive_investment_ += investment;
+}
+
+void EnergyEconomyState::finalize_tick(
+    const EnergyStockSnapshot& closing,
+    NitrogenStockSnapshot closing_nitrogen) noexcept {
+    if (!auditing_enabled() || !frame_.started) {
+        return;
+    }
+    frame_.closing = closing;
+    frame_.closing_nitrogen = closing_nitrogen;
+    frame_.observed_storage_delta =
+        closing.total_stored() - frame_.opening.total_stored();
+    for (const double effect : frame_.tracked_storage_effects) {
+        frame_.tracked_storage_delta += effect;
+    }
+    frame_.closure_error =
+        frame_.observed_storage_delta - frame_.tracked_storage_delta;
+    frame_.observed_nitrogen_delta =
+        closing_nitrogen.total_stored() -
+        frame_.opening_nitrogen.total_stored();
+    frame_.nitrogen_closure_error =
+        frame_.observed_nitrogen_delta - frame_.external_nitrogen_input +
+        frame_.nitrogen_export;
+    frame_.cumulative_assimilated_energy = cumulative_assimilated_energy_;
+    frame_.cumulative_reproductive_investment =
+        cumulative_reproductive_investment_;
+    const double demand_production_ratio = frame_.primary_production > 0.0
+                                               ? frame_.consumer_demand /
+                                                     frame_.primary_production
+                                               : (frame_.consumer_demand > 0.0
+                                                      ? std::numeric_limits<double>::infinity()
+                                                      : 0.0);
+    if (!recovery_active_ && demand_production_ratio >= 1.5) {
+        recovery_active_ = true;
+        recovery_reference_biomass_ = frame_.opening.plant_stored;
+        recovery_start_tick_ = frame_.tick;
+        recovery_sustained_ticks_ = 0;
+    }
+    if (recovery_active_) {
+        if (demand_production_ratio >= 1.5) {
+            recovery_reference_biomass_ = std::max(
+                recovery_reference_biomass_, frame_.opening.plant_stored);
+            recovery_sustained_ticks_ = 0;
+        } else if (demand_production_ratio < 1.0 &&
+                   (recovery_reference_biomass_ <= 0.0 ||
+                    frame_.closing.plant_stored >=
+                        0.9 * recovery_reference_biomass_)) {
+            ++recovery_sustained_ticks_;
+            if (recovery_sustained_ticks_ >= 60U) {
+                last_recovery_ticks_ = static_cast<double>(
+                    frame_.tick - recovery_start_tick_ + 1U);
+                recovery_active_ = false;
+                recovery_sustained_ticks_ = 0;
+            }
+        } else {
+            recovery_sustained_ticks_ = 0;
+        }
+    }
+    frame_.resource_recovery_ticks = last_recovery_ticks_;
+    frame_.resource_recovery_active = recovery_active_;
+    frame_.finalized = true;
+    previous_closing_total_ = closing.total_stored();
+    has_previous_closing_ = true;
+    previous_closing_nitrogen_total_ = closing_nitrogen.total_stored();
+    has_previous_closing_nitrogen_ = true;
+}
+
+}  // namespace evolution::sim

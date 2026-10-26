@@ -64,7 +64,8 @@ public:
     BrainInferenceSystem(genetics::GenomeStorage& storage,
                          ForagingScaffoldMode foraging_scaffold,
                          Timing timing,
-                         ForagingScaffoldMode water_scaffold = ForagingScaffoldMode::Off) noexcept;
+                         ForagingScaffoldMode water_scaffold = ForagingScaffoldMode::Off,
+                         bool egocentric_locomotion_outputs = false) noexcept;
 
     BrainInferenceSystem(genetics::GenomeStorage& storage,
                          ForagingScaffoldMode foraging_scaffold) noexcept;
@@ -80,6 +81,7 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
     /**
      * @brief Retrieve the system identifier.
@@ -116,6 +118,7 @@ private:
     genetics::GenomeStorage& storage_;
     ForagingScaffoldMode foraging_scaffold_{ForagingScaffoldMode::FullOverride};
     ForagingScaffoldMode water_scaffold_{ForagingScaffoldMode::Off};
+    bool egocentric_locomotion_outputs_{false};
     Timing timing_{};
     std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};
     std::vector<double> input_buffer_{};
@@ -123,6 +126,7 @@ private:
     std::vector<double> context_buffer_{};
     std::vector<double> gating_buffer_{};
     std::vector<double> module_buffer_{};
+    std::vector<double> module_weight_buffer_{};
 };
 
 }  // namespace evolution::sim

@@ -5,8 +5,10 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string_view>
+#include <unordered_map>
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_ops.h"
@@ -15,8 +17,11 @@
 #include "evolution/genetics/brain_mlp.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/hot/creature_phase_queries.h"
 
 namespace evolution::sim {
+
+struct EvolutionTuning;
 
 /**
  * @brief System that handles sexual reproduction with preference-based mate selection.
@@ -57,6 +62,7 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
     /**
      * @brief Retrieve system identifier.
@@ -81,6 +87,16 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void set_asexual_fallback(bool enabled) noexcept { asexual_fallback_ = enabled; }
+    void set_freeze_evolution(bool enabled) noexcept { freeze_evolution_ = enabled; }
+    void set_density_gate_enabled(bool enabled) noexcept { density_gate_enabled_ = enabled; }
+    void set_min_successful_feeds(std::uint32_t count) noexcept { min_successful_feeds_ = count; }
+    void set_recent_successful_feed_gate(std::uint32_t count, std::uint32_t window_ticks) noexcept {
+        min_recent_successful_feeds_ = count;
+        successful_feed_window_ticks_ = window_ticks;
+    }
+    void set_require_brain_attributed_feeds(bool enabled) noexcept {
+        require_brain_attributed_feeds_ = enabled;
+    }
 
 private:
     struct CandidateMate {
@@ -89,33 +105,68 @@ private:
         double acceptance_prob{0.0};
     };
 
+    enum class ReproductionAttemptResult {
+        Failed,
+        BlockedEnergy,
+        Success,
+    };
+
     [[nodiscard]] std::vector<CandidateMate> FindCandidates(
         entt::registry& registry,
         entt::entity seeker,
         const Vec3& seeker_pos,
         double radius,
         const CreatureSpatialIndex* creature_index,
-        const EcologicalSelectionConfig& selection_config) const;
+        const EcologicalSelectionConfig& selection_config,
+        std::uint64_t current_tick) const;
 
     [[nodiscard]] double EvaluatePreference(
         const evolution::genome::Genome& evaluator_genome,
         const evolution::genome::Genome& candidate_genome) const noexcept;
 
-    [[nodiscard]] bool AttemptReproduction(
+    [[nodiscard]] ReproductionAttemptResult AttemptReproduction(
         SimulationContext& context,
         entt::entity parent_a,
         entt::entity parent_b,
         std::uint64_t seed,
         double sim_time) const;
 
+    // Everything a sexual child's genome depends on. The child is a pure
+    // function of these, so its energy estimate can be reused across ticks.
+    struct ChildEnergyKey {
+        genetics::GenomeId genome_a{0};
+        genetics::GenomeId genome_b{0};
+        std::uint64_t event_seed{0};
+        genetics::CrossoverParentOrder parent_order{genetics::CrossoverParentOrder::Random};
+        bool operator==(const ChildEnergyKey&) const noexcept = default;
+    };
+    struct ChildEnergyKeyHash {
+        std::size_t operator()(const ChildEnergyKey& key) const noexcept;
+    };
+    using ChildEnergyCache = std::unordered_map<ChildEnergyKey, double, ChildEnergyKeyHash>;
+
+    [[nodiscard]] const double* FindCachedChildEnergy(const ChildEnergyKey& key) const;
+
     static constexpr std::string_view name_ = "reproduction";
+    // Derived phase scratch, rebuilt before any neighborhood query.
+    CreaturePhaseQueries creature_queries_;
     genetics::GenomeStorage& storage_;
     genetics::ReproConfig config_;
     std::uint64_t global_seed_;
     bool asexual_fallback_{false};
+    bool freeze_evolution_{false};
+    bool density_gate_enabled_{true};
+    std::uint32_t min_successful_feeds_{0};
+    std::uint32_t min_recent_successful_feeds_{0};
+    std::uint32_t successful_feed_window_ticks_{0};
+    bool require_brain_attributed_feeds_{false};
     std::vector<CandidateMate> candidate_buffer_{};
     mutable std::vector<double> preference_input_buffer_{};
     mutable std::vector<double> preference_output_buffer_{};
+    // Energy-blocked pairs retry every tick. Entries not looked up for a whole
+    // tick age out, so the cache only holds pairs that are still retrying.
+    mutable ChildEnergyCache child_energy_current_{};
+    mutable ChildEnergyCache child_energy_previous_{};
 };
 
 }  // namespace evolution::sim

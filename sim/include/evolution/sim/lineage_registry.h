@@ -7,6 +7,8 @@
 
 namespace evolution::sim {
 
+class StateDigestBuilder;
+
 struct LineageSummary {
     LineageId lineage_id{0};
     LineageId founder_lineage{0};
@@ -24,6 +26,8 @@ struct LineageSummary {
 
 class LineageRegistry {
 public:
+    void append_state_digest(StateDigestBuilder& digest) const;
+
     [[nodiscard]] LineageId create_founder(genetics::GenomeId genome_id);
     [[nodiscard]] LineageId create_child(LineageId parent_lineage_a,
                                          LineageId parent_lineage_b,

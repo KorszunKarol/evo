@@ -21,7 +21,9 @@ SoilVolume::SoilVolume(const SoilVolumeConfig& config)
     const std::size_t n = static_cast<std::size_t>(config.width) *
                           static_cast<std::size_t>(config.height) *
                           static_cast<std::size_t>(config.depth);
-    nitrogen_.resize(n, 0.0F);
+    const float initial_nitrogen = std::clamp(
+        config.baseline_nutrient, 0.0F, std::max(0.0F, config.max_nutrient));
+    nitrogen_.resize(n, initial_nitrogen);
     phosphorus_.resize(n, 0.0F);
     potassium_.resize(n, 0.0F);
     ph_.resize(n, 7.0F);
@@ -54,6 +56,7 @@ std::size_t SoilVolume::index(int x, int y, int z) const {
 }
 
 SoilVoxelRef SoilVolume::at(int x, int y, int z) {
+    mean_nitrogen_dirty_ = true;
     const std::size_t idx = index(x, y, z);
     return SoilVoxelRef{
         nitrogen_[idx],
@@ -85,8 +88,8 @@ void SoilVolume::mark_soil_water_active_region(const Vec3& position, int radius_
     const int cx = std::clamp(static_cast<int>(position.x / config_.voxel_size), 0, config_.width - 1);
     const int cz = std::clamp(static_cast<int>(position.z / config_.voxel_size), 0, config_.depth - 1);
     const int radius = std::max(0, radius_cells);
-    soil_water_active_columns_.reserve(soil_water_active_columns_.size() +
-                                       static_cast<std::size_t>((radius * 2 + 1) * (radius * 2 + 1)));
+    // Let push_back grow geometrically: reserving one region at a time
+    // repeatedly copies the growing activity list before each tick drains it.
     for (int dz = -radius; dz <= radius; ++dz) {
         const int z = cz + dz;
         if (z < 0 || z >= config_.depth) {
@@ -184,6 +187,28 @@ void SoilVolume::diffuse(double dt) {
     const int width = config_.width;
     const int height = config_.height;
     const int depth = config_.depth;
+    if (height == 1 && width >= 2 && depth >= 2) {
+        const double nitrogen_before = total_nitrogen();
+        for (int z = 0; z < depth; ++z) {
+            const int zm = std::max(0, z - 1);
+            const int zp = std::min(depth - 1, z + 1);
+            for (int x = 0; x < width; ++x) {
+                const int xm = std::max(0, x - 1);
+                const int xp = std::min(width - 1, x + 1);
+                const std::size_t idx = index(x, 0, z);
+                const float center = nitrogen_[idx];
+                const float neighbors = nitrogen_[index(xm, 0, z)] +
+                                        nitrogen_[index(xp, 0, z)] +
+                                        nitrogen_[index(x, 0, zm)] +
+                                        nitrogen_[index(x, 0, zp)];
+                nitrogen_scratch_[idx] = center + rate * (neighbors - center * 4.0F);
+            }
+        }
+        nitrogen_.swap(nitrogen_scratch_);
+        mean_nitrogen_dirty_ = true;
+        restore_surface_nitrogen_total(nitrogen_before);
+        return;
+    }
     if (width < 3 || height < 3 || depth < 3) {
         return;
     }
@@ -263,6 +288,33 @@ void SoilVolume::diffuse(double dt, JobSystem& jobs) {
     const int width = config_.width;
     const int height = config_.height;
     const int depth = config_.depth;
+    if (height == 1 && width >= 2 && depth >= 2) {
+        const std::size_t cell_count =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
+        if (jobs.worker_count() < 2 || cell_count < 16'384ULL) {
+            diffuse(dt);
+            return;
+        }
+        const double nitrogen_before = total_nitrogen();
+        jobs.parallel_for(cell_count, 1024, [&](std::size_t idx) {
+            const int x = static_cast<int>(idx % static_cast<std::size_t>(width));
+            const int z = static_cast<int>(idx / static_cast<std::size_t>(width));
+            const int xm = std::max(0, x - 1);
+            const int xp = std::min(width - 1, x + 1);
+            const int zm = std::max(0, z - 1);
+            const int zp = std::min(depth - 1, z + 1);
+            const float center = nitrogen_[idx];
+            const float neighbors = nitrogen_[index(xm, 0, z)] +
+                                    nitrogen_[index(xp, 0, z)] +
+                                    nitrogen_[index(x, 0, zm)] +
+                                    nitrogen_[index(x, 0, zp)];
+            nitrogen_scratch_[idx] = center + rate * (neighbors - center * 4.0F);
+        });
+        nitrogen_.swap(nitrogen_scratch_);
+        mean_nitrogen_dirty_ = true;
+        restore_surface_nitrogen_total(nitrogen_before);
+        return;
+    }
     if (width < 3 || height < 3 || depth < 3) {
         return;
     }
@@ -343,13 +395,12 @@ void SoilVolume::regenerate(double dt, const BiomeMap* biome_map, double climate
 #ifdef TRACY_ENABLE
     ZoneScopedN("SoilVolume::regenerate");
 #endif
-    // Hardcoded baselines for now, similar to SoilGrid
-    constexpr std::array<double, 4> baselines = {4.0, 5.0, 6.0, 3.0};
-    constexpr std::array<double, 4> rates = {0.06, 0.08, 0.10, 0.04};
-
-    // Default fallback
-    const double def_rate = 0.05 * climate_mult;
-    const float def_base = 4.0F;
+    const double def_rate = static_cast<double>(config_.regeneration_rate) * climate_mult;
+    const float max_nutrient = std::max(0.0F, config_.max_nutrient);
+    const double default_target = std::clamp(
+        static_cast<double>(config_.baseline_nutrient),
+        0.0,
+        static_cast<double>(max_nutrient));
 
     if (biome_map && !biome_idx_cache_valid_) {
         precompute_biome_indices(*biome_map);
@@ -361,19 +412,26 @@ void SoilVolume::regenerate(double dt, const BiomeMap* biome_map, double climate
     for (int z = 0; z < config_.depth; ++z) {
         for (int x = 0; x < width; ++x) {
             double rate = def_rate;
-            float base = def_base;
+            double target = default_target;
 
             if (biome_map && biome_idx_cache_valid_ && !biome_idx_cache_.empty()) {
                 const std::size_t column_idx =
                     static_cast<std::size_t>(z) * width + static_cast<std::size_t>(x);
                 const std::size_t idx = static_cast<std::size_t>(biome_idx_cache_[column_idx]);
-                if (idx < rates.size()) {
-                    rate = rates[idx] * climate_mult;
-                    base = static_cast<float>(baselines[idx]);
+                if (idx < kSoilBiomeRegenerationMultipliers.size()) {
+                    rate = static_cast<double>(config_.regeneration_rate) *
+                           static_cast<double>(kSoilBiomeRegenerationMultipliers[idx]) *
+                           climate_mult;
+                    target = std::clamp(
+                        static_cast<double>(config_.baseline_nutrient) *
+                            static_cast<double>(kSoilBiomeBaselineMultipliers[idx]),
+                        0.0,
+                        static_cast<double>(max_nutrient));
                 }
             }
 
-            const float step = static_cast<float>(rate * dt);
+            const double restoration_fraction =
+                std::clamp(rate * dt, 0.0, 1.0);
             const std::size_t col_base =
                 static_cast<std::size_t>(x) +
                 static_cast<std::size_t>(z) * static_cast<std::size_t>(width);
@@ -382,13 +440,13 @@ void SoilVolume::regenerate(double dt, const BiomeMap* biome_map, double climate
             for (int y = 0; y < height; ++y) {
                 const std::size_t idx = col_base + static_cast<std::size_t>(y) * static_cast<std::size_t>(width) * static_cast<std::size_t>(config_.depth);
                 float val = nitrogen_[idx];
-                if (val < base) {
-                    val += step;
-                    if (val > base) {
-                        val = base;
-                    }
-                    nitrogen_[idx] = val;
-                }
+                val = static_cast<float>(std::clamp(
+                    static_cast<double>(val) +
+                        std::max(0.0, target - static_cast<double>(val)) *
+                            restoration_fraction,
+                    0.0,
+                    static_cast<double>(max_nutrient)));
+                nitrogen_[idx] = val;
             }
         }
     }
@@ -402,11 +460,12 @@ void SoilVolume::regenerate(double dt,
 #ifdef TRACY_ENABLE
     ZoneScopedN("SoilVolume::regenerate_parallel");
 #endif
-    constexpr std::array<double, 4> baselines = {4.0, 5.0, 6.0, 3.0};
-    constexpr std::array<double, 4> rates = {0.06, 0.08, 0.10, 0.04};
-
-    const double def_rate = 0.05 * climate_mult;
-    const float def_base = 4.0F;
+    const double def_rate = static_cast<double>(config_.regeneration_rate) * climate_mult;
+    const float max_nutrient = std::max(0.0F, config_.max_nutrient);
+    const double default_target = std::clamp(
+        static_cast<double>(config_.baseline_nutrient),
+        0.0,
+        static_cast<double>(max_nutrient));
 
     if (biome_map && !biome_idx_cache_valid_) {
         precompute_biome_indices(*biome_map);
@@ -428,30 +487,37 @@ void SoilVolume::regenerate(double dt,
         const int x = static_cast<int>(column_idx % static_cast<std::size_t>(width));
         const int z = static_cast<int>(column_idx / static_cast<std::size_t>(width));
         double rate = def_rate;
-        float base = def_base;
+        double target = default_target;
 
         if (biome_map && biome_idx_cache_valid_ && !biome_idx_cache_.empty()) {
             const std::size_t idx = static_cast<std::size_t>(biome_idx_cache_[column_idx]);
-            if (idx < rates.size()) {
-                rate = rates[idx] * climate_mult;
-                base = static_cast<float>(baselines[idx]);
+            if (idx < kSoilBiomeRegenerationMultipliers.size()) {
+                rate = static_cast<double>(config_.regeneration_rate) *
+                       static_cast<double>(kSoilBiomeRegenerationMultipliers[idx]) *
+                       climate_mult;
+                target = std::clamp(
+                    static_cast<double>(config_.baseline_nutrient) *
+                        static_cast<double>(kSoilBiomeBaselineMultipliers[idx]),
+                    0.0,
+                    static_cast<double>(max_nutrient));
             }
         }
 
-        const float step = static_cast<float>(rate * dt);
+        const double restoration_fraction =
+            std::clamp(rate * dt, 0.0, 1.0);
         const std::size_t col_base =
             static_cast<std::size_t>(x) + static_cast<std::size_t>(z) * static_cast<std::size_t>(width);
 
         for (int y = 0; y < height; ++y) {
             const std::size_t idx = col_base + static_cast<std::size_t>(y) * y_stride;
             float val = nitrogen_[idx];
-            if (val < base) {
-                val += step;
-                if (val > base) {
-                    val = base;
-                }
-                nitrogen_[idx] = val;
-            }
+            val = static_cast<float>(std::clamp(
+                static_cast<double>(val) +
+                    std::max(0.0, target - static_cast<double>(val)) *
+                        restoration_fraction,
+                0.0,
+                static_cast<double>(max_nutrient)));
+            nitrogen_[idx] = val;
         }
     });
 
@@ -474,6 +540,64 @@ double SoilVolume::mean_nitrogen() const noexcept {
     cached_mean_nitrogen_ = sum / static_cast<double>(n);
     mean_nitrogen_dirty_ = false;
     return cached_mean_nitrogen_;
+}
+
+double SoilVolume::total_nitrogen() const noexcept {
+    return mean_nitrogen() * static_cast<double>(nitrogen_.size());
+}
+
+void SoilVolume::restore_surface_nitrogen_total(double target_total) noexcept {
+    const double current_total = total_nitrogen();
+    double residual = target_total - current_total;
+    if (!std::isfinite(residual) || residual == 0.0) {
+        return;
+    }
+
+    const double maximum = std::max(0.0, static_cast<double>(config_.max_nutrient));
+    for (float& stored : nitrogen_) {
+        const double before = static_cast<double>(stored);
+        const double capacity = residual > 0.0 ? maximum - before : before;
+        if (!(capacity > 0.0)) {
+            continue;
+        }
+        const double requested =
+            std::copysign(std::min(std::abs(residual), capacity), residual);
+        const float corrected = static_cast<float>(before + requested);
+        const double applied = static_cast<double>(corrected) - before;
+        if ((residual > 0.0 && applied <= 0.0) ||
+            (residual < 0.0 && applied >= 0.0) ||
+            std::abs(residual - applied) >= std::abs(residual)) {
+            continue;
+        }
+        stored = corrected;
+        residual -= applied;
+        if (std::abs(residual) <= 1e-9) {
+            break;
+        }
+    }
+    mean_nitrogen_dirty_ = true;
+}
+
+double SoilVolume::add_nitrogen_at(const Vec3& position, double amount) noexcept {
+    if (!(amount > 0.0) || !std::isfinite(amount)) {
+        return 0.0;
+    }
+    const int x = std::clamp(static_cast<int>(position.x / config_.voxel_size),
+                             0,
+                             config_.width - 1);
+    const int y = std::clamp(static_cast<int>(position.y / config_.voxel_size),
+                             0,
+                             config_.height - 1);
+    const int z = std::clamp(static_cast<int>(position.z / config_.voxel_size),
+                             0,
+                             config_.depth - 1);
+    const std::size_t i = index(x, y, z);
+    const double before = static_cast<double>(nitrogen_[i]);
+    const double after = std::min(
+        static_cast<double>(config_.max_nutrient), before + amount);
+    nitrogen_[i] = static_cast<float>(after);
+    mean_nitrogen_dirty_ = true;
+    return std::max(0.0, static_cast<double>(nitrogen_[i]) - before);
 }
 
 }  // namespace evolution::sim
