@@ -1,72 +1,112 @@
 class_name PlantRenderer
-extends MultiMeshInstance3D
+extends Node3D
 
-var max_visible: int = 30000
+# Authored detail is presentation; identity, size, cover, condition, and placement
+# come exclusively from simulation snapshots. Every source surface is retained.
+const ASSETS := [
+	["forest/grass_medium_01_mid_a_lod0", "forest/grass_medium_01_mid_b_lod0"],
+	["wetland/reeds_a"],
+	["wetland/water_lily"],
+	["forest/shoreline_shrub"],
+	["forest/grass_medium_01_mid_b_lod0"],
+	["wetland/bush_b"],
+	["forest/fern_02_b_lod0", "forest/fern_02_c_lod0"],
+	["forest/shoreline_shrub"]
+]
+const WIND_SHADER := preload("res://assets/shaders/live_foliage.gdshader")
+var max_visible := 30000
+var batches: Array[MultiMeshInstance3D] = []
+var keys: Array[Vector2i] = []
 var last_count := -1
 
-func setup(material: Material) -> void:
-	name = "PlantInstances"
-	visibility_range_begin = 0.0
-	visibility_range_end = 260.0
-	visibility_range_end_margin = 24.0
-	multimesh = MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.use_colors = false
-	multimesh.mesh = make_mesh()
-	material_override = material
+func setup(_material: Material) -> void:
+	name = "LivingVegetation"
+	for species in ASSETS.size():
+		for variant in ASSETS[species].size():
+			var instance := MultiMeshInstance3D.new()
+			instance.name = "Species%d_Variant%d" % [species, variant]
+			instance.multimesh = MultiMesh.new()
+			instance.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+			instance.multimesh.use_custom_data = true
+			instance.multimesh.mesh = _load_mesh(ASSETS[species][variant], species)
+			add_child(instance)
+			batches.append(instance)
+			keys.append(Vector2i(species, variant))
 
 func apply_buffer(buffer: PackedFloat32Array, changed: bool) -> void:
-	var count := buffer.size() / 12
-	var count_changed := count != last_count
-	if not changed and not count_changed:
+	var count := mini(buffer.size() / 16, max_visible)
+	if not changed and count == last_count:
 		return
-	if count_changed:
-		multimesh.instance_count = count
-		multimesh.visible_instance_count = count
-		last_count = count
-	if count > 0:
-		multimesh.buffer = buffer
+	last_count = count
+	var grouped: Array[PackedFloat32Array] = []
+	for _batch in batches:
+		grouped.append(PackedFloat32Array())
+	for i in count:
+		var base := i * 16
+		var species := clampi(int(buffer[base + 12]), 0, ASSETS.size() - 1)
+		var variant := mini(int(buffer[base + 15] * ASSETS[species].size()), ASSETS[species].size() - 1)
+		var batch := keys.find(Vector2i(species, variant))
+		for column in 12:
+			grouped[batch].append(buffer[base + column])
+		grouped[batch].append(buffer[base + 13]) # Edible foliage fraction.
+		grouped[batch].append(buffer[base + 14]) # Water stress.
+		grouped[batch].append(buffer[base + 15]) # Stable cosmetic pattern.
+		grouped[batch].append(0.0)
+	for i in batches.size():
+		var mm := batches[i].multimesh
+		var instances := grouped[i].size() / 16
+		if mm.instance_count != instances:
+			mm.instance_count = instances
+		mm.visible_instance_count = instances
+		if instances > 0:
+			mm.buffer = grouped[i]
 
-func make_mesh() -> Mesh:
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+func _load_mesh(asset: String, species: int) -> ArrayMesh:
+	var scene := load("res://assets/%s.glb" % asset) as PackedScene
+	if scene == null:
+		push_error("Missing reviewed vegetation asset: " + asset)
+		return ArrayMesh.new()
+	var root := scene.instantiate() as Node3D
+	var parts: Array[Dictionary] = []
+	_collect_meshes(root, Transform3D.IDENTITY, parts)
+	var bounds := AABB()
+	var first := true
+	for part in parts:
+		var part_bounds: AABB = part.transform * part.mesh.get_aabb()
+		bounds = part_bounds if first else bounds.merge(part_bounds)
+		first = false
+	var dimensions := Vector3(maxf(bounds.size.x, 0.001), maxf(bounds.size.y, 0.001), maxf(bounds.size.z, 0.001))
+	var normalize := Transform3D(Basis.from_scale(Vector3.ONE / dimensions), Vector3.ZERO)
+	normalize.origin = -(normalize.basis * Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z))
+	var result := ArrayMesh.new()
+	for part in parts:
+		var mesh: Mesh = part.mesh
+		for surface in mesh.get_surface_count():
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.append_from(mesh, surface, normalize * part.transform)
+			st.commit(result)
+			result.surface_set_material(result.get_surface_count() - 1, _material(mesh.surface_get_material(surface), species))
+	root.free()
+	return result
 
-	# The native transform controls size and placement. These crossed blades
-	# give each real plant a visible, low-poly marsh-grass silhouette.
-	add_blade(tool, Vector3.ZERO, Vector3(0.08, 0.80, 0.03), Vector3(0.48, 2.25, 0.14), 0.23)
-	add_blade(tool, Vector3.ZERO, Vector3(-0.12, 0.92, 0.04), Vector3(-0.42, 2.05, 0.17), 0.25)
-	add_blade(tool, Vector3.ZERO, Vector3(0.02, 0.98, -0.10), Vector3(0.10, 2.42, -0.34), 0.22)
-	add_blade(tool, Vector3.ZERO, Vector3(-0.06, 0.76, -0.10), Vector3(-0.35, 1.86, -0.31), 0.26)
-	add_blade(tool, Vector3.ZERO, Vector3(0.00, 1.12, 0.00), Vector3(0.03, 2.82, -0.02), 0.16)
+func _collect_meshes(node: Node, parent: Transform3D, parts: Array[Dictionary]) -> void:
+	var transform := parent
+	if node is Node3D:
+		transform = parent * node.transform
+	if node is MeshInstance3D and node.mesh != null:
+		parts.append({"mesh": node.mesh, "transform": transform})
+	for child in node.get_children():
+		_collect_meshes(child, transform, parts)
 
-	tool.generate_normals()
-	return tool.commit()
-
-func add_blade(
-	tool: SurfaceTool,
-	base: Vector3,
-	bend: Vector3,
-	tip: Vector3,
-	half_width: float
-) -> void:
-	var rise := tip - base
-	var side := Vector3(-rise.z, 0.0, rise.x).normalized()
-	if side.length_squared() < 0.0001:
-		side = Vector3.RIGHT
-	side *= half_width
-	var base_left := base - side * 0.65
-	var base_right := base + side * 0.65
-	var bend_left := bend - side
-	var bend_right := bend + side
-	var tip_left := tip - side * 0.22
-	var tip_right := tip + side * 0.22
-	add_quad(tool, base_left, base_right, bend_right, bend_left)
-	add_quad(tool, bend_left, bend_right, tip_right, tip_left)
-
-func add_quad(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	tool.add_vertex(a)
-	tool.add_vertex(b)
-	tool.add_vertex(c)
-	tool.add_vertex(a)
-	tool.add_vertex(c)
-	tool.add_vertex(d)
+func _material(source: Material, species: int) -> Material:
+	var standard := source as StandardMaterial3D
+	if standard == null or standard.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+		return source
+	var wind := ShaderMaterial.new()
+	wind.shader = WIND_SHADER
+	wind.set_shader_parameter("albedo_texture", standard.albedo_texture)
+	wind.set_shader_parameter("normal_texture", standard.normal_texture)
+	wind.set_shader_parameter("base_color", standard.albedo_color)
+	wind.set_shader_parameter("wind_strength", 0.025 if species in [3, 5, 7] else 0.045)
+	return wind

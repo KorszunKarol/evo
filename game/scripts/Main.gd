@@ -5,7 +5,6 @@ const MAX_VISIBLE_PLANTS := 30000
 const MAX_VISIBLE_CREATURES := 12000
 const SCREENSHOT_DELAY := 3.0
 const WorldRendererScript := preload("res://scripts/WorldRenderer.gd")
-const MinimapScript := preload("res://scripts/Minimap.gd")
 
 @onready var sim_controller: Node = $SimController
 @onready var world_root: Node3D = $World
@@ -23,9 +22,8 @@ var consume_ms_sum := 0.0
 var consume_ms_max := 0.0
 var static_ready := false
 var screenshot_path := ""
-var screenshot_schedule: Array[float] = []
-var screenshot_index := 0
 var screenshot_armed := false
+var screenshot_captured := false
 var developer_overlay := false
 var selected_id: int = 0
 
@@ -37,12 +35,9 @@ var selection_label: Label
 var pause_button: Button
 var step_button: Button
 var camera_mode_label: Label
-var event_label: Label
-var minimap: Control
 
 func _ready() -> void:
 	_configure_perf_probe()
-	_setup_showcase_lighting()
 	world_renderer = WorldRendererScript.new()
 	world_renderer.name = "WorldRenderer"
 	world_root.add_child(world_renderer)
@@ -50,33 +45,6 @@ func _ready() -> void:
 	_create_hud()
 	sim_controller.call("reset_product_sim")
 	_build_static_world_once()
-
-func _setup_showcase_lighting() -> void:
-	var sun := DirectionalLight3D.new()
-	sun.name = "ShowcaseSun"
-	sun.rotation_degrees = Vector3(-48.0, -28.0, 0.0)
-	sun.light_color = Color(1.0, 0.86, 0.68)
-	sun.light_energy = 1.25
-	sun.shadow_enabled = true
-	add_child(sun)
-	var environment := WorldEnvironment.new()
-	environment.name = "ShowcaseAtmosphere"
-	var resource := Environment.new()
-	resource.background_mode = Environment.BG_COLOR
-	resource.background_color = Color(0.34, 0.48, 0.53)
-	resource.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	resource.ambient_light_color = Color(0.48, 0.62, 0.68)
-	resource.ambient_light_energy = 0.55
-	resource.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	resource.glow_enabled = false
-	resource.fog_enabled = true
-	resource.fog_light_color = Color(0.52, 0.64, 0.66)
-	resource.fog_light_energy = 0.35
-	resource.fog_density = 0.006
-	resource.fog_height = 7.0
-	resource.fog_height_density = 0.018
-	environment.environment = resource
-	add_child(environment)
 
 func _process(delta: float) -> void:
 	_record_frame_time(delta)
@@ -108,11 +76,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_HOME:
 				camera.call("reset_frame")
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			_pick_entity(event.position)
+		_pick_entity(event.position)
 
 func _build_static_world_once() -> void:
-	var biomes: Dictionary = sim_controller.call("get_static_biomes")
-	world_renderer.call("set_biomes", biomes)
+	world_renderer.call("set_biomes", sim_controller.call("get_static_biomes"))
 	var terrain: Dictionary = sim_controller.call("get_static_terrain")
 	static_ready = bool(world_renderer.call(
 		"apply_static_maps",
@@ -125,8 +92,6 @@ func _build_static_world_once() -> void:
 	var mapCenter := Vector3(mapWidth * 0.5, 0.0, mapHeight * 0.5)
 	camera.global_position = mapCenter + Vector3(0.0, 34.0, 42.0)
 	camera.look_at(mapCenter, Vector3.UP)
-	if is_instance_valid(minimap):
-		minimap.call("set_map_data", terrain, biomes)
 
 func _consume_latest_snapshot() -> void:
 	var start_usec := Time.get_ticks_usec()
@@ -149,9 +114,6 @@ func _consume_latest_snapshot() -> void:
 	)
 	var snapshot_diff: Dictionary = sim_controller.call("get_current_snapshot_diff")
 	world_renderer.call("apply_dynamic_buffers", plant_buffer, creature_buffer, snapshot_diff)
-	if is_instance_valid(minimap):
-		minimap.call("set_entity_buffers", plant_buffer, creature_buffer)
-	_update_event_feed(snapshot_diff)
 	_update_hud(sim_controller.call("get_current_render_hud"))
 	var elapsed_ms := float(Time.get_ticks_usec() - start_usec) / 1000.0
 	consume_ms_sum += elapsed_ms
@@ -208,22 +170,6 @@ func _create_hud() -> void:
 	selection_panel.offset_bottom = -82.0
 	selection_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.035, 0.075, 0.09, 0.92), Color(0.73, 0.57, 0.30, 0.65)))
 	layer.add_child(selection_panel)
-	var event_panel := _make_panel("EventFeed", Vector2(16.0, 148.0), Vector2(306.0, 0.0))
-	layer.add_child(event_panel)
-	var event_box := VBoxContainer.new()
-	event_box.add_theme_constant_override("separation", 3)
-	event_panel.add_child(event_box)
-	event_box.add_child(_make_title("RECENT FIELD EVENTS"))
-	event_label = Label.new()
-	event_label.add_theme_font_size_override("font_size", 11)
-	event_label.text = "No recent events"
-	event_box.add_child(event_label)
-	minimap = MinimapScript.new()
-	minimap.name = "Minimap"
-	minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	minimap.position = Vector2(-208.0, 120.0)
-	layer.add_child(minimap)
-	minimap.setup(120.0, 120.0, camera)
 	var selection_box := VBoxContainer.new()
 	selection_box.add_theme_constant_override("separation", 3)
 	selection_panel.add_child(selection_box)
@@ -319,20 +265,10 @@ func _update_hud(hud: Dictionary) -> void:
 	]
 	status_label.text = "WORLD  ·  %s   SNAPSHOT  #%d" % ["READY" if static_ready else "LOADING", sequence]
 
-func _update_event_feed(diff: Dictionary) -> void:
-	if event_label == null:
-		return
-	var births := int(diff.get("spawned_creatures", PackedInt64Array()).size())
-	var deaths := int(diff.get("removed_creatures", PackedInt64Array()).size())
-	var plant_births := int(diff.get("spawned_plants", PackedInt64Array()).size())
-	if births == 0 and deaths == 0 and plant_births == 0:
-		return
-	event_label.text = "CREATURES  +%d / -%d\nPLANTS     +%d" % [births, deaths, plant_births]
-
 func _update_runtime_controls() -> void:
 	if pause_button == null:
 		return
-	var paused: bool = sim_controller.get("paused") == true
+	var paused := bool(sim_controller.get("paused"))
 	pause_button.button_pressed = paused
 	pause_button.text = "PLAY  >" if paused else "PAUSE  ||"
 
@@ -376,13 +312,6 @@ func _configure_perf_probe() -> void:
 	screenshot_path = OS.get_environment("EVOL_VIEWER_SCREENSHOT")
 	if screenshot_path.begins_with("res://"):
 		screenshot_path = ProjectSettings.globalize_path(screenshot_path)
-	var schedule_text := OS.get_environment("EVOL_VIEWER_SCREENSHOTS")
-	if schedule_text.is_empty() and not screenshot_path.is_empty():
-		schedule_text = "3"
-	for token in schedule_text.split(","):
-		if token.strip_edges().is_valid_float():
-			screenshot_schedule.append(maxf(0.1, token.strip_edges().to_float()))
-	screenshot_schedule.sort()
 
 func _record_frame_time(delta: float) -> void:
 	var frame_ms := delta * 1000.0
@@ -418,14 +347,13 @@ func _record_frame_time(delta: float) -> void:
 		get_tree().quit()
 
 func _maybe_schedule_screenshot() -> void:
-	if screenshot_path.is_empty() or screenshot_armed or screenshot_index >= screenshot_schedule.size() or perf_elapsed < screenshot_schedule[screenshot_index]:
+	if screenshot_path.is_empty() or screenshot_armed or screenshot_captured or perf_elapsed < SCREENSHOT_DELAY:
 		return
 	screenshot_armed = true
 	RenderingServer.frame_post_draw.connect(_capture_screenshot, CONNECT_ONE_SHOT)
 
 func _capture_screenshot() -> void:
-	screenshot_index += 1
-	screenshot_armed = false
+	screenshot_captured = true
 	var image := get_viewport().get_texture().get_image()
 	if image == null:
 		push_error("EVOL_VIEWER_SCREENSHOT could not read the viewport")
@@ -433,12 +361,9 @@ func _capture_screenshot() -> void:
 	var parent_dir := screenshot_path.get_base_dir()
 	if not parent_dir.is_empty():
 		DirAccess.make_dir_recursive_absolute(parent_dir)
-	var output_path := screenshot_path
-	if screenshot_schedule.size() > 1:
-		output_path = "%s.%02d.png" % [screenshot_path.trim_suffix(".png"), screenshot_index]
-	var error := image.save_png(output_path)
+	var error := image.save_png(screenshot_path)
 	if error == OK:
-		print("[VIEWER_SCREENSHOT] path=%s elapsed=%.2f size=%dx%d" % [output_path, perf_elapsed, image.get_width(), image.get_height()])
+		print("[VIEWER_SCREENSHOT] path=%s size=%dx%d" % [screenshot_path, image.get_width(), image.get_height()])
 	else:
 		push_error("EVOL_VIEWER_SCREENSHOT failed with error %d" % error)
 

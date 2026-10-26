@@ -1,0 +1,8 @@
+# Preserve editable art and runtime binaries without bloating ordinary Git history.
+assets/source/forest/*.blend filter=lfs diff=lfs merge=lfs -text
+assets/source/forest/textures/*.png filter=lfs diff=lfs merge=lfs -text
+game/assets/forest/*.glb filter=lfs diff=lfs merge=lfs -text
+game/assets/forest/textures/*.png filter=lfs diff=lfs merge=lfs -text
+game/assets/forest/impostors/*.png filter=lfs diff=lfs merge=lfs -text
+
+assets/source/wetland/water_lily.blend filter=lfs diff=lfs merge=lfs -text

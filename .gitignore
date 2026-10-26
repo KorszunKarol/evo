@@ -173,6 +173,7 @@ test-results/
 # Asset cache (if downloading textures/assets)
 assets/.cache/
 assets/temp/
+assets/source/polyhaven
 
 # Personal notes/todos (optional - uncomment if you want to ignore)
 # TODO.md
@@ -196,12 +197,15 @@ documentation/documentation_bundle.md
 
 # Godot local/editor state and downloaded binaries
 game/.godot/
+tools/godot
 tools/godot/Godot_*
 
 # AI planning scratch space
 .codex
 .sisyphus/
 .local/
+*.blend1
+*.blend2
 
 # Local research corpus
 /papers/

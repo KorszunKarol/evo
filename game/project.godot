@@ -1,5 +1,10 @@
 ; Engine configuration file.
-; Godot product frontend for the Evolution deterministic C++ simulation core.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
@@ -7,10 +12,10 @@ config_version=5
 
 config/name="Evolution Sandbox"
 run/main_scene="res://scenes/Main.tscn"
-config/features=PackedStringArray("4.2")
+config/features=PackedStringArray("4.4")
 
 [rendering]
 
-renderer/rendering_method="forward_plus"
-renderer/rendering_method.mobile="forward_plus"
-environment/defaults/default_clear_color=Color(0.34, 0.48, 0.53, 1)
+renderer/rendering_method="gl_compatibility"
+anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/screen_space_aa=1
