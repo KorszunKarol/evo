@@ -1,13 +1,51 @@
-[gd_scene load_steps=4 format=3 uid="uid://evolution_main"]
+[gd_scene load_steps=7 format=3 uid="uid://bguv6ji6ngs8f"]
 
-[ext_resource type="Script" path="res://scripts/Main.gd" id="1_main"]
-[ext_resource type="Script" path="res://scripts/CameraController.gd" id="2_camera"]
-[ext_resource type="Script" path="res://scripts/SimController.gd" id="3_sim"]
+[ext_resource type="Script" uid="uid://djgpbn4iwo5hq" path="res://scripts/Main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://dlomahfpn8fkc" path="res://scripts/CameraController.gd" id="2_camera"]
+[ext_resource type="Script" uid="uid://djv1tg01hsjpn" path="res://scripts/SimController.gd" id="3_sim"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSky_world"]
+sky_top_color = Color(0.23, 0.42, 0.63, 1)
+sky_horizon_color = Color(0.68, 0.76, 0.77, 1)
+ground_bottom_color = Color(0.39, 0.47, 0.43, 1)
+ground_horizon_color = Color(0.68, 0.76, 0.77, 1)
+sun_angle_max = 18.0
+sun_curve = 0.08
+
+[sub_resource type="Sky" id="Sky_world"]
+sky_material = SubResource("ProceduralSky_world")
+
+[sub_resource type="Environment" id="Environment_world"]
+background_mode = 2
+sky = SubResource("Sky_world")
+sky_rotation = Vector3(0, 0.35, 0)
+ambient_light_source = 3
+ambient_light_color = Color(0.62, 0.70, 0.78, 1)
+ambient_light_energy = 0.65
+reflected_light_source = 2
+tonemap_mode = 2
+glow_enabled = true
+glow_intensity = 0.15
+fog_enabled = true
+fog_light_color = Color(0.34, 0.48, 0.46, 1)
+fog_light_energy = 0.38
+fog_density = 0.00045
+fog_height = 8.0
+fog_height_density = 0.0
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_main")
 
 [node name="SimController" type="EvolutionSimNode" parent="."]
+_import_path = NodePath("")
+unique_name_in_owner = false
+process_mode = 0
+process_priority = 0
+process_physics_priority = 0
+process_thread_group = 0
+physics_interpolation_mode = 0
+auto_translate_mode = 0
+editor_description = ""
 script = ExtResource("3_sim")
 
 [node name="World" type="Node3D" parent="."]
@@ -19,4 +57,10 @@ script = ExtResource("2_camera")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.707107, -0.353553, 0.612372, 0, 0.866025, 0.5, -0.707107, -0.353553, 0.612372, 0, 16, 0)
-light_energy = 1.8
+light_energy = 1.0
+light_color = Color(0.93, 0.96, 0.86, 1)
+shadow_enabled = true
+directional_shadow_max_distance = 180.0
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_world")

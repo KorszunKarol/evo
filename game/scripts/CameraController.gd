@@ -14,6 +14,17 @@ var saved_yaw := 0.0
 var saved_pitch := -0.45
 var frame_saved := false
 var topographic := false
+var terrain_heights := PackedFloat32Array()
+var terrain_width := 0
+var terrain_height := 0
+var terrain_cell := 1.0
+
+func set_terrain(heights: PackedFloat32Array, width: int, height: int, cell_size: float) -> void:
+	terrain_heights = heights
+	terrain_width = width
+	terrain_height = height
+	terrain_cell = maxf(cell_size, 0.001)
+	_apply_orbit()
 
 func _ready() -> void:
 	yaw = rotation.y
@@ -59,7 +70,10 @@ func _process(delta: float) -> void:
 func frame_world(center: Vector3, span: float) -> void:
 	orbit_target = center
 	distance = clampf(minf(maxf(span * 0.3, 8.0), 45.0), 4.0, 120.0)
-	yaw = 0.0
+	# Approach the shoreline from the opposite bank so the first composition
+	# keeps the water and dressed vegetation visible instead of filling the
+	# foreground with the nearest terrain slope.
+	yaw = PI
 	pitch = -atan2(0.55, 0.83)
 	saved_target = orbit_target
 	saved_distance = distance
@@ -93,4 +107,15 @@ func _apply_orbit() -> void:
 	var horizontal := cos(pitch) * distance
 	var offset := Vector3(sin(yaw) * horizontal, -sin(pitch) * distance, cos(yaw) * horizontal)
 	global_position = orbit_target + offset
+	if not terrain_heights.is_empty() and terrain_width > 1 and terrain_height > 1:
+		var gx := clampf(global_position.x / terrain_cell, 0.0, float(terrain_width - 1))
+		var gz := clampf(global_position.z / terrain_cell, 0.0, float(terrain_height - 1))
+		var ix := mini(int(gx), terrain_width - 2)
+		var iz := mini(int(gz), terrain_height - 2)
+		var h00 := terrain_heights[iz * terrain_width + ix]
+		var h10 := terrain_heights[iz * terrain_width + ix + 1]
+		var h01 := terrain_heights[(iz + 1) * terrain_width + ix]
+		var h11 := terrain_heights[(iz + 1) * terrain_width + ix + 1]
+		var ground := lerpf(lerpf(h00, h10, gx - ix), lerpf(h01, h11, gx - ix), gz - iz)
+		global_position.y = maxf(global_position.y, ground + 2.2)
 	look_at(orbit_target, Vector3.UP)
