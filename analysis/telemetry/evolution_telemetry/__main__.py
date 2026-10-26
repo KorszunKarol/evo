@@ -8,15 +8,18 @@ from collections.abc import Sequence
 
 COMMANDS = {
     "active-shadow": "active_shadow_comparator",
+    "adaptation-harness": "adaptation_harness",
     "analyze-energy": "analyze_energy_flow",
     "analyze-population": "analyze_population",
     "analyze-species": "analyze_species",
     "autonomous-control-matrix": "autonomous_control_matrix",
     "autonomy-control-report": "autonomy_control_report",
     "brain-matrix-analysis": "brain_matrix_analysis",
+    "calibrate-closure": "calibrate_closure",
     "check-invariants": "check_invariants",
     "ecology-atlas": "ecology_atlas",
     "generate-report": "generate_report",
+    "generational-closure": "generational_closure",
     "inspect-run": "inspect_run",
     "patch-ecology-report": "patch_ecology",
     "patch-validation-matrix": "patch_validation_matrix",

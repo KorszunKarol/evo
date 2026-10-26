@@ -89,6 +89,16 @@ def _write_report_md(path: Path, payload: dict[str, Any]) -> None:
         for run in payload["failed_runs"]:
             lines.append(f"- `{run}`")
         lines.append("")
+    if payload.get("adaptation_harness"):
+        harness = payload["adaptation_harness"]
+        lines.append("## Adaptation")
+        lines.append("")
+        lines.append(f"- Exit: `{harness.get('exit_code')}`")
+        lines.append(f"- Passed: `{'PASS' if harness.get('passed') else 'FAIL'}`")
+        if harness.get("summary_rel"):
+            lines.append(f"- Summary: `{harness['summary_rel']}`")
+        lines.append(f"- Adaptation score: `{harness.get('adaptation_score', 0.0):.6g}`")
+        lines.append("")
     lines.append("## Artifacts")
     lines.append("")
     lines.append("- `summary.json`")
@@ -155,6 +165,57 @@ def _make_perf_summary(run_name: str,
     }
 
 
+def _run_adaptation_harness(sim_app: Path,
+                            out_dir: Path,
+                            config: dict[str, Any],
+                            base_env: dict[str, str]) -> dict[str, Any]:
+    harness_dir = out_dir / "adaptation_harness"
+    summary_json = harness_dir / "adaptation_summary.json"
+    summary_md = harness_dir / "adaptation_summary.md"
+    cmd = [
+        *_module_cmd("adaptation-harness"),
+        "--sim-app",
+        str(sim_app),
+        "--out-root",
+        str(harness_dir),
+        "--preset",
+        str(config.get("preset", "patch_autonomous_strategy_no_scaffold")),
+        "--evolve-steps",
+        str(int(config.get("evolve_steps", 3600))),
+        "--cold-steps",
+        str(int(config.get("cold_steps", 1800))),
+        "--cohort-size",
+        str(int(config.get("cohort_size", 64))),
+        "--min-gen-lift",
+        str(float(config.get("min_gen_lift", 0.05))),
+        "--min-treatment-lift",
+        str(float(config.get("min_treatment_lift", 0.02))),
+        "--out-json",
+        str(summary_json),
+        "--out-md",
+        str(summary_md),
+    ]
+    seeds = [str(seed) for seed in config.get("seeds", [2025])]
+    if seeds:
+        cmd.append("--seeds")
+        cmd.extend(seeds)
+    for key, value in (config.get("env") or {}).items():
+        cmd.extend(["--env", f"{key}={value}"])
+
+    rc = _run(cmd, log_path=harness_dir / "adaptation_harness.log", env=base_env)
+    payload = _load_json(summary_json) if summary_json.exists() else {}
+    return {
+        "exit_code": rc,
+        "passed": rc == 0 and bool(payload.get("passed", False)),
+        "summary_rel": str(summary_json.relative_to(out_dir)) if summary_json.exists() else None,
+        "report_rel": str(summary_md.relative_to(out_dir)) if summary_md.exists() else None,
+        "log_rel": str((harness_dir / "adaptation_harness.log").relative_to(out_dir)),
+        "adaptation_score": float(payload.get("adaptation_score", 0.0) or 0.0),
+        "generation_lift": float(payload.get("generation_lift", 0.0) or 0.0),
+        "treatment_lift": float(payload.get("treatment_lift", 0.0) or 0.0),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run headless quality loop with telemetry gates.")
     parser.add_argument("--profile", type=str, required=True, help="Profile name from tools/qa/profiles/*.json")
@@ -206,6 +267,7 @@ def main() -> int:
     proxy_thresholds = profile.get("proxy_thresholds", {})
     perf_thresholds = profile.get("perf_thresholds", {})
     patch_ecology_report_enabled = bool(profile.get("patch_ecology_report", False))
+    adaptation_cfg = profile.get("adaptation_harness")
     runs = profile.get("runs", [])
     if not isinstance(runs, list) or not runs:
         raise ValueError("Profile must define non-empty runs[]")
@@ -384,6 +446,12 @@ def main() -> int:
                 if not args.keep_going:
                     break
 
+    adaptation_result = None
+    if isinstance(adaptation_cfg, dict) and bool(adaptation_cfg.get("enabled", False)):
+        adaptation_result = _run_adaptation_harness(sim_app, out_dir, adaptation_cfg, base_env)
+        if not adaptation_result["passed"]:
+            failed_runs.append("adaptation_harness")
+
     matrix_rc = _run(
         [
             *_module_cmd("summarize-matrix"),
@@ -407,6 +475,7 @@ def main() -> int:
         "failed_runs": failed_runs,
         "runs": run_results,
         "matrix_exit_code": matrix_rc,
+        "adaptation_harness": adaptation_result,
     }
     _save_json(out_dir / "summary.json", summary_payload)
     _write_report_md(out_dir / "report.md", summary_payload)

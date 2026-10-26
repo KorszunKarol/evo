@@ -173,6 +173,35 @@ def _paired_delta(on: dict[str, Any], off: dict[str, Any]) -> dict[str, float]:
     }
 
 
+def _patch_gradient_alignment_ok(report: dict[str, Any],
+                                 *,
+                                 min_samples: int = 50,
+                                 min_margin: float = 0.02) -> tuple[bool, dict[str, Any]]:
+    behavior = report.get("behavior_gates") or {}
+    samples = int(behavior.get("patch_gradient_samples", 0) or 0)
+    align = float(behavior.get("patch_gradient_alignment_rate", 0.0) or 0.0)
+    anti = float(behavior.get("patch_gradient_anti_alignment_rate", 0.0) or 0.0)
+    critical_codes = {
+        str(alarm.get("code", ""))
+        for alarm in report.get("degeneracy_alarms", [])
+        if str(alarm.get("severity", "")) == "critical"
+    }
+    ok = (
+        samples >= min_samples
+        and align >= anti + min_margin
+        and "patch_gradient_movement_unaligned" not in critical_codes
+        and "patch_gradient_signal_missing" not in critical_codes
+    )
+    return ok, {
+        "samples": samples,
+        "alignment_rate": align,
+        "anti_alignment_rate": anti,
+        "min_samples": min_samples,
+        "min_margin": min_margin,
+        "critical_codes": sorted(critical_codes),
+    }
+
+
 def gate2_or_3(sim_app: Path, root: Path, gate: str, seeds: int, steps: int, base_seed: int) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     runs: list[dict[str, Any]] = []
@@ -185,6 +214,8 @@ def gate2_or_3(sim_app: Path, root: Path, gate: str, seeds: int, steps: int, bas
         delta = _paired_delta(full, shadow)
         checks.append(check(shadow["exit_code"] == 0 and full["exit_code"] == 0, f"seed_{seed_index}_pair_completed"))
         checks.append(check(any(abs(v) > 1e-6 for v in delta.values()), f"seed_{seed_index}_matched_divergence", delta))
+        gradient_ok, gradient_details = _patch_gradient_alignment_ok(full.get("report") or {})
+        checks.append(check(gradient_ok, f"seed_{seed_index}_per_run_patch_gradient_alignment", gradient_details))
         if gate == "3":
             checks.append(check(full.get("report", {}).get("patch_snapshots", {}).get("plant_biomass_final_capacity_fraction", 0.0) > 0.35, f"seed_{seed_index}_biomass_sustained"))
             checks.append(check(full.get("report", {}).get("patch_events", {}).get("top_founder_share", 1.0) < 0.70, f"seed_{seed_index}_founder_not_monoculture"))

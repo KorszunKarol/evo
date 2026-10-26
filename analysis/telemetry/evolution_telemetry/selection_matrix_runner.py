@@ -154,13 +154,30 @@ def run_pair(
     result["safety_passed"] = all(
         bool(check["passed"])
         for check in result["checks"]
-        if check["name"] != "trait_environment_covariance_lift"
+        if check["name"] not in OUTCOME_LIFT_CHECKS
     )
     return result
 
 
-def aggregate_results(pairs: list[dict[str, Any]], min_positive_covariance_fraction: float) -> dict[str, Any]:
+OUTCOME_LIFT_CHECKS = {
+    "trait_environment_covariance_lift",
+    "mature_lineage_lift_floor",
+    "resource_niche_entropy_lift_floor",
+}
+
+
+def aggregate_results(pairs: list[dict[str, Any]],
+                      min_positive_covariance_fraction: float,
+                      min_mean_mature_lineage_lift: float,
+                      min_mean_resource_niche_entropy_lift: float) -> dict[str, Any]:
     completed = [pair for pair in pairs if "error" not in pair]
+    for pair in completed:
+        checks = pair.get("checks", [])
+        pair["safety_passed"] = all(
+            bool(check["passed"])
+            for check in checks
+            if check.get("name") not in OUTCOME_LIFT_CHECKS
+        )
     safety_failed = [
         pair for pair in completed
         if not bool(pair.get("safety_passed", False))
@@ -174,13 +191,33 @@ def aggregate_results(pairs: list[dict[str, Any]], min_positive_covariance_fract
         if completed else 0.0
     )
     covariance_lifts = [float(pair.get("covariance_lift", 0.0)) for pair in completed]
+    mature_lineage_lifts = [float(pair.get("mature_lineage_delta", 0.0)) for pair in completed]
+    resource_niche_entropy_lifts = [
+        float(pair.get("resource_niche_entropy_delta", 0.0)) for pair in completed
+    ]
+    mature_founder_entropy_lifts = [
+        float(pair.get("mature_founder_entropy_delta", 0.0)) for pair in completed
+    ]
     safety_passed = not safety_failed and len(completed) == len(pairs)
     covariance_passed = positive_fraction >= min_positive_covariance_fraction
+    mean_mature_lineage_lift = mean(mature_lineage_lifts) if mature_lineage_lifts else 0.0
+    mean_resource_niche_entropy_lift = (
+        mean(resource_niche_entropy_lifts) if resource_niche_entropy_lifts else 0.0
+    )
+    mature_lineage_lift_passed = mean_mature_lineage_lift >= min_mean_mature_lineage_lift
+    resource_niche_lift_passed = (
+        mean_resource_niche_entropy_lift >= min_mean_resource_niche_entropy_lift
+    )
     if not completed:
         verdict = "inconclusive"
     elif not safety_passed:
         verdict = "unsafe"
-    elif covariance_passed and min_positive_covariance_fraction > 0.0:
+    elif (
+        covariance_passed
+        and mature_lineage_lift_passed
+        and resource_niche_lift_passed
+        and min_positive_covariance_fraction > 0.0
+    ):
         verdict = "beneficial"
     else:
         verdict = "neutral_safe"
@@ -193,18 +230,42 @@ def aggregate_results(pairs: list[dict[str, Any]], min_positive_covariance_fract
             "safety_passed": 0,
             "positive_covariance_lift": 0,
             "covariance_lifts": [],
+            "mature_lineage_lifts": [],
+            "resource_niche_entropy_lifts": [],
+            "mature_founder_entropy_lifts": [],
         })
         summary["pairs"] += 1
         summary["safety_passed"] += 1 if bool(pair.get("safety_passed", False)) else 0
         summary["positive_covariance_lift"] += 1 if float(pair.get("covariance_lift", 0.0)) > 0.0 else 0
         if "error" not in pair:
             summary["covariance_lifts"].append(float(pair.get("covariance_lift", 0.0)))
+            summary["mature_lineage_lifts"].append(float(pair.get("mature_lineage_delta", 0.0)))
+            summary["resource_niche_entropy_lifts"].append(float(pair.get("resource_niche_entropy_delta", 0.0)))
+            summary["mature_founder_entropy_lifts"].append(float(pair.get("mature_founder_entropy_delta", 0.0)))
     for summary in by_world.values():
         lifts = summary["covariance_lifts"]
         summary["mean_covariance_lift"] = mean(lifts) if lifts else 0.0
+        summary["mean_mature_lineage_lift"] = (
+            mean(summary["mature_lineage_lifts"]) if summary["mature_lineage_lifts"] else 0.0
+        )
+        summary["mean_resource_niche_entropy_lift"] = (
+            mean(summary["resource_niche_entropy_lifts"])
+            if summary["resource_niche_entropy_lifts"]
+            else 0.0
+        )
+        summary["mean_mature_founder_entropy_lift"] = (
+            mean(summary["mature_founder_entropy_lifts"])
+            if summary["mature_founder_entropy_lifts"]
+            else 0.0
+        )
 
     return {
-        "passed": safety_passed and covariance_passed,
+        "passed": (
+            safety_passed
+            and covariance_passed
+            and mature_lineage_lift_passed
+            and resource_niche_lift_passed
+        ),
         "verdict": verdict,
         "pairs_total": len(pairs),
         "pairs_completed": len(completed),
@@ -212,7 +273,16 @@ def aggregate_results(pairs: list[dict[str, Any]], min_positive_covariance_fract
         "positive_covariance_lift_count": len(positive_covariance),
         "positive_covariance_lift_fraction": positive_fraction,
         "min_positive_covariance_lift_fraction": min_positive_covariance_fraction,
+        "mature_lineage_lift_passed": mature_lineage_lift_passed,
+        "min_mean_mature_lineage_lift": min_mean_mature_lineage_lift,
+        "resource_niche_entropy_lift_passed": resource_niche_lift_passed,
+        "min_mean_resource_niche_entropy_lift": min_mean_resource_niche_entropy_lift,
         "mean_covariance_lift": mean(covariance_lifts) if covariance_lifts else 0.0,
+        "mean_mature_lineage_lift": mean_mature_lineage_lift,
+        "mean_resource_niche_entropy_lift": mean_resource_niche_entropy_lift,
+        "mean_mature_founder_entropy_lift": (
+            mean(mature_founder_entropy_lifts) if mature_founder_entropy_lifts else 0.0
+        ),
         "by_world": by_world,
     }
 
@@ -227,9 +297,16 @@ def write_result(
     thresholds: dict[str, Any],
     pairs: list[dict[str, Any]],
     min_positive_covariance_fraction: float,
+    min_mean_mature_lineage_lift: float,
+    min_mean_resource_niche_entropy_lift: float,
     world_index_offset: int,
 ) -> dict[str, Any]:
-    aggregate = aggregate_results(pairs, min_positive_covariance_fraction)
+    aggregate = aggregate_results(
+        pairs,
+        min_positive_covariance_fraction,
+        min_mean_mature_lineage_lift,
+        min_mean_resource_niche_entropy_lift,
+    )
     result = {
         **aggregate,
         "root": str(root),
@@ -268,6 +345,8 @@ def main() -> int:
         help="Run a cheap strict tuning matrix on representative failure worlds.",
     )
     parser.add_argument("--min-positive-covariance-fraction", type=float, default=0.30)
+    parser.add_argument("--min-mean-mature-lineage-lift", type=float, default=0.0)
+    parser.add_argument("--min-mean-resource-niche-entropy-lift", type=float, default=0.0)
     parser.add_argument("--min-covariance-lift", type=float, default=0.0)
     parser.add_argument("--allow-no-covariance-lift", action="store_true")
     parser.add_argument("--max-active-founder-share", type=float, default=0.35)
@@ -282,6 +361,8 @@ def main() -> int:
     parser.add_argument("--min-lineage-persistence-ratio", type=float, default=0.55)
     parser.add_argument("--max-resource-entropy-loss", type=float, default=0.15)
     parser.add_argument("--max-trait-cluster-loss", type=int, default=2)
+    parser.add_argument("--min-mature-lineage-lift", type=int, default=0)
+    parser.add_argument("--min-resource-niche-entropy-lift", type=float, default=-1.0)
     parser.add_argument("--out-json", type=Path, default=None)
     parser.add_argument(
         "--checkpoint-each-pair",
@@ -308,6 +389,8 @@ def main() -> int:
         "min_lineage_persistence_ratio": args.min_lineage_persistence_ratio,
         "max_resource_entropy_loss": args.max_resource_entropy_loss,
         "max_trait_cluster_loss": args.max_trait_cluster_loss,
+        "min_mature_lineage_lift": args.min_mature_lineage_lift,
+        "min_resource_niche_entropy_lift": args.min_resource_niche_entropy_lift,
         "allow_no_covariance_lift": args.allow_no_covariance_lift,
     }
     if args.smoke:
@@ -325,6 +408,8 @@ def main() -> int:
             "min_lineage_persistence_ratio": 0.0,
             "max_resource_entropy_loss": None,
             "max_trait_cluster_loss": None,
+            "min_mature_lineage_lift": -1_000_000,
+            "min_resource_niche_entropy_lift": -1.0,
         })
     elif args.calibration:
         worlds = ["default", "toxic", "shoreline"]
@@ -360,12 +445,14 @@ def main() -> int:
                     root=root,
                     worlds=worlds,
                     seeds=seeds,
-                    steps=steps,
-                    thresholds=thresholds,
-                    pairs=pairs,
-                    min_positive_covariance_fraction=min_positive_covariance_fraction,
-                    world_index_offset=args.world_index_offset,
-                )
+            steps=steps,
+            thresholds=thresholds,
+            pairs=pairs,
+            min_positive_covariance_fraction=min_positive_covariance_fraction,
+            min_mean_mature_lineage_lift=args.min_mean_mature_lineage_lift,
+            min_mean_resource_niche_entropy_lift=args.min_mean_resource_niche_entropy_lift,
+            world_index_offset=args.world_index_offset,
+        )
 
     result = write_result(
         path=args.out_json,
@@ -376,6 +463,8 @@ def main() -> int:
         thresholds=thresholds,
         pairs=pairs,
         min_positive_covariance_fraction=min_positive_covariance_fraction,
+        min_mean_mature_lineage_lift=args.min_mean_mature_lineage_lift,
+        min_mean_resource_niche_entropy_lift=args.min_mean_resource_niche_entropy_lift,
         world_index_offset=args.world_index_offset,
     )
     print(json.dumps(result, indent=2, sort_keys=True))
