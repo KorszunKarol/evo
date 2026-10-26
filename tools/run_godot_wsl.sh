@@ -2,11 +2,11 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-godot_bin="${repo_root}/tools/godot/Godot_v4.2.2-stable_linux.x86_64"
+godot_bin="${repo_root}/tools/godot/Godot_v4.4.1-stable_linux.x86_64"
 
 if [[ ! -x "${godot_bin}" ]]; then
-    echo "Godot 4.2.2 is missing at ${godot_bin}" >&2
-    echo "Download it from https://github.com/godotengine/godot/releases/tag/4.2.2-stable" >&2
+    echo "Godot 4.4.1 is missing at ${godot_bin}" >&2
+    echo "Download it from https://github.com/godotengine/godot/releases/tag/4.4.1-stable" >&2
     exit 1
 fi
 
