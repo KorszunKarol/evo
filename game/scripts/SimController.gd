@@ -4,6 +4,7 @@ var paused: bool = false
 var _applied_paused: bool = false
 
 func reset_product_sim() -> void:
+	_validate_extension_package()
 	var telemetry_profile := OS.get_environment("EVOL_VIEWER_TELEMETRY_PROFILE")
 	if telemetry_profile.is_empty():
 		telemetry_profile = "off"
@@ -16,6 +17,21 @@ func reset_product_sim() -> void:
 	var result: Dictionary = super.start_product_runtime()
 	if not bool(result.get("ok", false)):
 		push_error("Failed to start product runtime: %s" % String(result.get("message", "")))
+
+func _validate_extension_package() -> void:
+	var candidates := [
+		"res://addons/evolution_sim/libevolution_sim.linux.template_release.x86_64.so",
+		"res://addons/evolution_sim/libevolution_sim.linux.template_debug.x86_64.so",
+		"res://addons/evolution_sim/evolution_sim.windows.template_release.x86_64.dll",
+		"res://addons/evolution_sim/evolution_sim.windows.template_debug.x86_64.dll"
+	]
+	var present := false
+	for path in candidates:
+		if FileAccess.file_exists(path):
+			present = true
+			break
+	if not present:
+		push_error("EvolutionSim native extension package is incomplete; no debug/release library was found.")
 
 func update_product_runtime() -> void:
 	_apply_runtime_controls(false)
