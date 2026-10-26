@@ -2,7 +2,7 @@
 
 ## Overview
 
-The environment module provides terrain generation, soil nutrient simulation, plant lifecycle management, and feeding interactions. These systems create a living world where creatures can graze, plants grow and reproduce, and resources cycle through the ecosystem.
+The environment module owns terrain, soil mineral nitrogen and water, discrete plant organisms, spatial plant aggregates, feeding harvest, and nutrient return. The default V2 path separates external primary energy from matter: light creates plant chemical energy, while nitrogen, water, phenotype, local light/space, and remaining plant capacity constrain capture.
 
 All environment services (terrain, soil, biomes, water, spatial indexes) are owned by `SimulationWorld` as `unique_ptr<>` members and accessed via `context.world()` rather than `registry.ctx<T>()`.
 
@@ -21,9 +21,29 @@ All environment services (terrain, soil, biomes, water, spatial indexes) are own
 - `sim/include/evolution/sim/environment/ecology.h`
 - `sim/include/evolution/sim/environment/feeding_system.h`
 - `sim/src/environment/feeding_system.cpp`
+- `sim/include/evolution/sim/digestion_system.h`
+- `sim/src/digestion_system.cpp`
+- `sim/include/evolution/sim/energy_economy.h`
+- `sim/src/energy_economy.cpp`
 - `sim/include/evolution/sim/environment/creature_spatial_index.h`
 - `sim/src/environment/creature_spatial_index.cpp`
 - `sim/include/evolution/sim/environment/service_adapters.h`
+
+## Authoritative Stock-Flow Model
+
+| State | Unit | Authority | Main flows |
+|---|---|---|---|
+| Edible plant shoot energy | EU | `PlantComponent::energy` | external light capture; funded establishment; herbivore harvest; seed transfer; cleanup export |
+| Protected plant reserve energy | EU | `PlantComponent::resprout_reserve_energy` | funded establishment; NPP refill after shoot capacity; internal resprout transfer; cleanup export |
+| Plant shoot/reserve nitrogen | NU | `PlantComponent::nitrogen`, `resprout_reserve_nitrogen` | soil uptake; funded establishment; proportional shoot harvest; internal resprout transfer; cleanup return/export |
+| Soil mineral nitrogen | NU | `SoilVolume` mineral-N SoA | finite baseline forcing; diffusion; plant uptake; digestion/death/cleanup return |
+| Soil water | water units | `SoilVolume::water` | finite recharge; evaporation; plant uptake |
+| Creature gut substrate/N | EU/NU | `DigestionComponent` species lanes | feeding harvest; digestion; death settlement |
+| Creature reserve | EU | `MetabolismComponent::energy` | digestion/predation credit; metabolic, locomotion, and hydration dissipation; atomic parental funding at a successful birth |
+
+Energy and nitrogen are audited independently. The current model intentionally has no persistent reproductive or detrital-energy stock and no creature body-nitrogen compartment. Unassimilated chemical energy is dissipated, while gut nitrogen is mineralized locally or explicitly exported when the soil cell cannot accept it. Corpse and patch-memory traces are derived behavioral cues, not additional energy or nutrient stocks.
+
+Edible vegetation has one authority: live positive `PlantComponent::energy`. The resprout reserve is a separate, non-edible stock on the same plant lifecycle owner and is included in EU/NU conservation, but excluded from food availability and patch biomass. `EcoPatchGrid` rebuilds its guild biomass arrays deterministically from actual shoots. Patch biomass is a cadence-bounded cache used for local light/space competition, perception, and telemetry; feeding never consumes a separate patch pool. The grid also derives a fixed-support, zero-padded low-pass biomass field for coarse sensory gradients. That field is observation-only: it cannot be harvested, cannot drive primary production, and exposes no plant or best-patch identity.
 
 ## Key Types
 
@@ -65,7 +85,7 @@ AdaptiveControlState* adaptive_control_state() noexcept; // nullable — disable
 - `max_age_seconds` (default 160.0): Maximum creature lifespan
 - `starting_energy_fraction` (default 0.70): Fraction of max energy at spawn
 - `heritable_diet` (default true): Whether diet type is inherited from parents
-- `forage_radius` (default 128.0): Maximum forage search radius
+- `forage_radius` (default 128.0): Support diameter for the coarse derived vegetation field. It does not grant an exact remote plant query; final approach remains local vision and feeding remains contact-limited.
 
 ### Terrain
 
@@ -137,8 +157,8 @@ double mean_nutrient() const noexcept;
   - `cell_size`: World-space cell size (default: 2.0m)
   - `max_nutrient`: Upper bound per cell (default: 10.0)
   - `diffusion_rate`: Diffusion coefficient (default: 0.5)
-  - `regeneration_rate`: Baseline regen per second (default: 0.05)
-  - `baseline_nutrient`: Floor value maintained (default: 4.0)
+  - `regeneration_rate`: Fractional restoration rate for deficits below the baseline (1/s; default: 0.05)
+  - `baseline_nutrient`: External-forcing target, bounded by `max_nutrient` (default: 4.0)
 
 **Returns**:
 - `at()`: Direct cell access (mutable)
@@ -158,7 +178,7 @@ double mean_nutrient() const noexcept;
 
 ### SoilVolume
 
-**Purpose**: 3D voxel-based soil field used for volumetric nutrient sampling.
+**Purpose**: SoA soil field that authoritatively stores mineral nitrogen and plant-available water. The default runtime uses one root-accessible surface layer; the type retains volumetric dimensions for explicit chemistry scenarios.
 
 **Public API**:
 ```cpp
@@ -181,6 +201,9 @@ double voxel_size() const;
   - `width`, `height`, `depth`: Voxel grid dimensions (default: 64x16x64)
   - `voxel_size`: World-space voxel size in meters (default: 1.0)
   - `diffusion_rate`: Diffusion coefficient (default: 0.1)
+  - `max_nutrient`: Per-voxel mineral-N bound
+  - `regeneration_rate`: Fractional restoration of deficits below the biome-adjusted baseline (1/s)
+  - `baseline_nutrient`: Mineral-N forcing target
 
 **Returns**:
 - `sample()`: Trilinearly interpolated `SoilVoxel`
@@ -191,6 +214,8 @@ double voxel_size() const;
 **Implementation Details**:
 - SoA storage (separate nitrogen, phosphorus, potassium, pH, water vectors) for SIMD-friendly diffusion
 - Only nitrogen is actively diffused/regenerated; other fields exist for API compatibility
+- Regeneration adds only a fraction of the deficit below the biome-adjusted baseline; it does not fill every voxel toward `max_nutrient`
+- The energy/nitrogen accounting frame records the actual total mineral N added by this external forcing
 - Diffusion uses a scratch buffer to avoid read/write conflicts
 - Per-column biome index cache for regeneration loops
 
@@ -208,9 +233,9 @@ double voxel_size() const;
 - `sim/include/evolution/sim/scenario.h`
 
 **Systems**:
-- `SoilWaterSystem`: Updates `SoilVolume::water` from `WaterMap` proximity, rain regeneration, and evaporation. It runs during `WorldUpdate` before plant growth when plant-water ecology is enabled.
+- `SoilWaterSystem`: Relaxes `SoilVolume::water` toward a finite field capacity `max_water * (0.35 + 0.65 * shore_access)` and applies evaporation proportional to current water. Both configured rates are fractional `1/s` rates. It runs before plant growth.
 - `HydrationSystem`: Drains creature hydration from basal thirst and movement, refills when a creature is in or near drinkable water, emits drink events, records dehydration pressure, and can kill entities with `DeathCause::DEHYDRATION`.
-- `PlantGrowthSystem`: When plant-water ecology is enabled, multiplies plant nutrient uptake by a species water-affinity match and deducts soil water in addition to nitrogen.
+- `PlantGrowthSystem`: Applies species water-affinity limitation to potential light capture and deducts water in proportion to realized growth.
 
 **Scenario Controls**:
 - Preset: `SIM_PRESET=water_ecology`
@@ -237,7 +262,7 @@ double cell_size() const noexcept;
 **Parameters**:
 - `BiomeConfig`:
   - `width_cells`, `height_cells`, `cell_size`: Match the terrain grid.
-  - `seed`: Noise seed (defaults to terrain seed for consistency).
+  - `seed`: Independent deterministic biome-noise seed. Bootstrap copies grid dimensions from terrain but does not overwrite this seed.
   - `biome_count`: Number of biomes to generate (2-4).
   - `octaves`, `base_frequency`, `lacunarity`, `gain`: Fractal noise controls.
   - `elevation_bias`, `alpine_threshold`: Optional bias toward alpine biome on high terrain.
@@ -283,6 +308,14 @@ double cell_size() const noexcept;
 **Thread Safety**: Read-only queries are thread-safe after construction.
 
 **Storage**: Owned by `SimulationWorld` as `unique_ptr<WaterMap>`, accessed via `context.world().water_map()`.
+
+### EcoPatchGrid
+
+`EcoPatchGrid` is derived spatial state, not a second vegetation model. `PatchResourceSystem` clears and rebuilds per-guild biomass and plant counts from live plant entities after growth. The previous tick's aggregate is the light/space constraint consumed by the next growth pass.
+
+Patch history retains grazing, disturbance, danger, traffic, corpse cues, births, and deaths with cadence-correct exponential decay. These signals can influence succession classification and perception, but food-opportunity sensors use only derived plant biomass. `nutrient_fast`, `nutrient_slow`, `moisture`, and seed-bank columns remain zero-valued compatibility telemetry; soil, water, and real parent-funded seeds own those meanings.
+
+Local capacity is enforced in two places: growth reaches zero at or above patch capacity, and seeding rejects a child when derived biomass plus pending funded child energy would exceed capacity. There is no biomass regrowth floor, patch colonization spawn, or seed-bank resource source.
 
 ### PlantSpatialIndex
 
@@ -463,7 +496,7 @@ void seed_initial_plants(entt::registry& registry, SimulationWorld& world, const
 
 ### SoilSystem
 
-**Purpose**: Updates soil nutrient diffusion and regeneration each tick.
+**Purpose**: Diffuses mineral nitrogen and applies declared external restoration of deficits below the configured biome baseline.
 
 **Public API**:
 ```cpp
@@ -481,33 +514,42 @@ void set_tick_interval(double interval) noexcept;
 **Responsibilities**:
 - Access `SoilGrid` and/or `SoilVolume` via `context.world()`
 - Call diffusion and regeneration periodically (sub-sampled via tick interval)
-- Uses biome-specific regeneration rates with day/night climate multiplier when `BiomeMap` is present
-- Falls back to uniform regeneration if biome map is absent
+- Uses biome-specific target/rate multipliers with the deterministic climate multiplier when `BiomeMap` is present
+- Falls back to the configured uniform baseline and rate when the biome map is absent
+- Records the actual positive mineral-N addition as external nitrogen input for the accounting frame
 
 **Performance**: O(WxH) for SoilGrid, O(WxHxD) for SoilVolume; sub-sampled to reduce frequency.
 
 ### PlantGrowthSystem
 
-**Purpose**: Updates plant energy from soil nutrients and light.
+**Purpose**: Captures external light energy as plant chemical energy, subject to mineral, water, space, phenotype, and capacity limits.
 
 **Public API**:
 ```cpp
-explicit PlantGrowthSystem(double nutrient_to_energy = 1.0) noexcept;
+explicit PlantGrowthSystem(double solar_capture_scale = 1.0) noexcept;
+PlantGrowthSystem(double solar_capture_scale,
+                  PlantWaterEcologyConfig water_config,
+                  PrimaryProductionConfig primary_production) noexcept;
 void tick(SimulationContext& context) override;
 std::string_view name() const override;
 void set_conversion(double scale) noexcept;
 ```
 
 **Responsibilities**:
-- Sample soil nutrients at plant position (prefers `SoilVolume::sample()` when available, falls back to `SoilGrid::sample()`)
-- Increase plant energy: `energy += min(growth_rate * dt * soil_factor, max_energy)`
-- Clamp energy to valid range
+- Compute daylight from the configured solar day and minimum-light fraction
+- Compute mineral limitation from local soil N and the half-saturation constant
+- Apply species regrowth efficiency, water affinity, derived patch light/space, dormancy, and remaining-capacity bounds
+- Resolve a leafless plant before primary production: transfer a full funded reserve into its shoot, or mark it terminal if the reserve is incomplete
+- Credit realized net primary production to the edible shoot first, then refill the bounded reserve only after shoot capacity
+- Debit `nitrogen_per_energy * realized_growth` from soil and credit the matching shoot or reserve nitrogen stock
+- Debit configured soil water only for realized growth
+- Record primary production and nutrient uptake in the accounting frame
 
 **Component Requirements**: `TransformComponent`, `PlantComponent`
 
 **Data Flow**:
-- Reads: `TransformComponent::position`, `PlantComponent::energy`, `SoilVolume`/`SoilGrid` via `context.world()`
-- Writes: `PlantComponent::energy`
+- Reads: position, plant state/species traits, soil N/water, and derived patch light/space
+- Writes: plant shoot/reserve energy and N, alive state, soil N/water, optional `PlantWaterComponent`, and accounting flows
 
 ### PlantSeedingSystem
 
@@ -531,7 +573,7 @@ void reseed(unsigned int seed) noexcept;
 - Check `PlantComponent::seed_timer >= seed_interval`
 - If `energy >= seed_min_energy`: sample random position within `seed_radius`
 - Test terrain slope, soil availability, biome mask, and water zone compatibility
-- Spawn new plant entity with `seed_cost` deducted from parent
+- Transfer funded seed energy and proportional plant nitrogen from parent to child
 - Reset parent's `seed_timer`
 - Uses `PlantSpeciesRegistry` via `context.world()` for species-specific parameters
 
@@ -543,10 +585,12 @@ void reseed(unsigned int seed) noexcept;
 - Soil availability check (reject if depleted)
 - Biome mask and water zone check via `species_allows_location()`
 - `establish_probability` chance to succeed
+- Derived patch capacity check includes pending child seed energy in the current seeding pass
+- Failed establishment creates no child and debits no parent stock
 
 ### PlantCleanupSystem
 
-**Purpose**: Removes dead plants after a delay period.
+**Purpose**: Settles and removes plants that remain depleted beyond their cleanup delay.
 
 **Public API**:
 ```cpp
@@ -558,14 +602,14 @@ std::string_view name() const override;
 **Responsibilities**:
 - Track plants with `PlantComponent::alive == false`
 - Accumulate `PlantComponent::time_since_depleted`
-- After `cleanup_delay` seconds, destroy entity
-- Prevents immediate removal to allow decomposition effects
+- After `cleanup_delay` seconds, return remaining plant N to local soil up to soil capacity and explicitly export any rejected N
+- Record any residual plant energy as cleanup export, then queue exactly one entity destruction
 
 **Component Requirements**: `PlantComponent`
 
 ### FeedingSystem
 
-**Purpose**: Transfers energy from plants or prey to feeders based on diet.
+**Purpose**: Resolves bounded herbivore harvest into gut substrate/N and bounded predation harvest into predator reserve.
 
 **Public API**:
 ```cpp
@@ -586,14 +630,14 @@ std::string_view name() const override;
 **Responsibilities**:
 - Access `PlantSpatialIndex` and `CreatureSpatialIndex` via `context.world()`
 - For herbivores: query `PlantSpatialIndex` for plants near each herbivore
-- If distance <= `reach + plant.radius`: compute trait-mediated access, damage, and net gain
-- Apply same-niche local competition to herbivore plant-feeding gain
+- If distance <= `reach + plant.radius`, compute trait-mediated access, defenses, gut admission, handling, and competition
+- Debit plant energy and proportional plant N by the admitted raw bite; credit the matching plant-species gut lane rather than metabolic reserve
 - For carnivores: use `CreatureSpatialIndex` to find prey within `engage_distance`
 - Manage pursuit state via `PursuitComponent` (target selection, timeout, disengage)
 - Apply predation damage via `CombatComponent::attack_power` scaled by `Tuning::predation_damage_scale`
 - Track prey health via `HealthComponent` (prey killed when health <= 0)
 - Signal threats to prey via `ThreatComponent` (attacker entity and threat direction)
-- Transfer rate on kill: `prey_metabolism.energy * conversion_efficiency * predation_conversion_efficiency_scale`
+- Clamp combined predation conversion efficiency to `[0, 1]`, so predator credit cannot exceed prey debit
 - Apply attack cooldowns via `CombatComponent::attack_timer`
 - Clear stale `ThreatComponent` markers from invalid attackers each tick
 - Update `MemoryComponent::last_feed_bearing` and `ticks_since_feed` on successful feeds
@@ -615,11 +659,12 @@ std::string_view name() const override;
 
 **Data Flow**:
 - Reads: `PlantSpatialIndex`, `CreatureSpatialIndex`, `PlantSpeciesRegistry`, positions, plant energy, prey energy/health, feeding intent, diet type, `DecisionSnapshot`, `EcologicalTraitComponent`, `CombatComponent`, `PursuitComponent`
-- Writes: `MetabolismComponent::energy`, `PlantComponent::energy`, `PlantComponent::alive`, `PlantComponent::time_since_depleted`, `HealthComponent::health`, `EcologySignatureComponent`, `CombatComponent`, `PursuitComponent`, `ThreatComponent`, `MemoryComponent`
+- Writes: herbivore gut energy/N, plant energy/N/alive state, bounded predator/prey reserve changes, health/combat/pursuit/threat state, feeding experience, ecological observations, patch impacts, and telemetry
 
 **Trait-Mediated Herbivore Feeding**:
 - Access is a sigmoid of reach, bite force, detox, water mobility, and gut compatibility.
-- Gross gain is scaled by species `energy_density`, `digestibility`, access, and creature `gut_efficiency`.
+- Raw harvest is bounded by plant energy, bite rate, access, competition, and remaining gut capacity. `energy_density` cannot multiply a plant debit into extra stored energy.
+- Assimilation efficiency is applied once by `DigestionSystem`, not by feeding.
 - Toxicity, thorns, and hardness are soft penalties; weak creatures can still attempt risky resources.
 - Local competition is `sum(similarity * spatial_kernel)` over nearby creatures and scales net gain by `1 / (1 + alpha * pressure)`.
 
@@ -629,6 +674,14 @@ std::string_view name() const override;
 
 **Performance**: O(H x (P_avg + N_local) + C x N) where H = herbivores, P_avg = nearby plant candidates, N_local = nearby creature candidates for same-niche pressure, C = carnivores, and N = prey candidates. All queries use spatial indexes; the feeding loop performs no heap allocations.
 
+### DigestionSystem
+
+**Purpose**: Converts raw plant substrate in deterministic plant-species order into creature reserve.
+
+For each gut lane, digestion is bounded by stored substrate, digestive power for the tick, remaining creature-reserve capacity, and a shared trait/species assimilation efficiency in `[0, 1]`. The raw substrate debit splits into reserve credit and immediate digestive dissipation. It can never increase total stored energy.
+
+Nitrogen associated with the consumed fraction is removed from the gut. Accepted mineral N is returned to local soil; soil-capacity overflow is recorded as nitrogen export. Nitrogen is not credited to creature reserve and is not treated as energy.
+
 ## Components
 
 ### PlantComponent
@@ -636,9 +689,15 @@ std::string_view name() const override;
 **Structure**:
 ```cpp
 struct PlantComponent {
+    static constexpr std::uint32_t kNoPatch = UINT32_MAX;
     std::uint8_t species_id{0};
+    std::uint32_t patch_id{kNoPatch};
     double energy{10.0};
     double max_energy{20.0};
+        double nitrogen{0.20};
+        double resprout_reserve_energy{0.0};
+        double max_resprout_reserve_energy{0.0};
+        double resprout_reserve_nitrogen{0.0};
     double growth_rate{2.0};
     double radius{0.6};
     double seed_interval{20.0};
@@ -650,9 +709,17 @@ struct PlantComponent {
 ```
 
 **Data Contract**:
-- **Read by**: FeedingSystem, PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem
-- **Written by**: PlantGrowthSystem (energy), PlantSeedingSystem (energy, timer), FeedingSystem (energy, alive, time_since_depleted), PlantCleanupSystem (time_since_depleted, entity destruction)
+- `energy` is the authoritative edible shoot chemical-energy stock; `nitrogen` is its associated mineral N in NU; `max_energy` is shoot capacity, not stored energy.
+- The resprout reserve fields are bounded, non-edible EU/NU owned by the same plant. Bootstrap and funded seeds split existing establishment stock between shoot and reserve. A full reserve can transfer internally into a grazed-to-zero shoot once; an incomplete reserve makes the leafless plant terminal. Real NPP refills shoot before reserve.
+- `alive` represents whether the established plant can grow or resprout. Feeding leaves it set until `PlantGrowthSystem` resolves zero shoot biomass against the reserve contract; terminal plants then await cleanup.
+- `patch_id` is placement metadata. `EcoPatchGrid` still derives authority from transform plus live plant state rather than trusting a separate biomass balance.
+- **Read by**: FeedingSystem, PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem, patch aggregation, sensors, and telemetry
+- **Written by**: growth/resprouting (shoot and reserve EU/NU), funded seeding (parent and child EU/NU), feeding (shoot EU/NU only), terminal mortality (`alive`), and cleanup (settlement and destruction)
 - **Thread Safety**: Not thread-safe
+
+### DigestionComponent
+
+`DigestionComponent` stores raw plant chemical energy and associated nitrogen in fixed plant-species lanes. It also owns gut capacity and digestion rate. Feeding is the only ordinary writer of new gut substrate; `DigestionSystem` is the owner of assimilation/mineralization; centralized death settlement clears and settles remaining gut stocks exactly once.
 
 ### PlantSeedParams
 
@@ -827,31 +894,33 @@ struct CarnivoreTag {};
 
 **Lifetime**: Terrain created once during bootstrap, persists for simulation lifetime.
 
-### Plants to Soil
+### Plants, Light, And Soil
 
-**Contract**: Plants sample soil nutrients for growth.
+**Contract**: Plants capture external light energy only when local mineral N, water, space, phenotype, and capacity permit it.
 
 **Data Flow**:
-- PlantGrowthSystem reads: `context.world().soil_volume()->sample(pos)` when available (fallback: `context.world().soil_grid()->sample(x, z)`)
-- Future: Plants may consume soil nutrients (not implemented in v1)
+- `PlantGrowthSystem` reads local mineral N and, when enabled, local soil water.
+- Realized NPP credits plant energy, debits soil N by the configured quota, and credits the same N to the plant.
+- Soil restoration is a declared external N input. Digestion, plant cleanup, and biological death return N subject to soil capacity.
 
 **Synchronization**: Soil updates occur before plant growth in system order.
 
-### Feeding to Plants to Metabolism
+### Feeding To Plants, Gut, And Metabolism
 
-**Contract**: Feeding transfers energy from plants or prey based on diet.
+**Contract**: Herbivory transfers real plant energy/N into a bounded gut; digestion alone credits creature reserve. Predation uses a separately bounded prey-to-predator transfer.
 
 **Data Flow**:
 - FeedingSystem reads: `DecisionSnapshot::eat` (from `context.decisions()`) when `fresh_this_tick` is true; falls back to `FeedingIntent::request_eat`
 - FeedingSystem reads: `DietComponent::type`, `PlantComponent::energy`, prey `MetabolismComponent::energy`, prey `HealthComponent::health`
 - FeedingSystem reads: `CombatComponent::attack_power`, `conversion_efficiency` for predation damage scaling
 - FeedingSystem reads: `PlantSpatialIndex` and `CreatureSpatialIndex` via `context.world()`
-- FeedingSystem writes: `PlantComponent::energy` or prey `MetabolismComponent::energy` (decreased)
-- FeedingSystem writes: predator `MetabolismComponent::energy` (increased)
+- FeedingSystem debits plant energy/N and credits the matching `DigestionComponent` species lane.
+- DigestionSystem debits gut substrate, credits bounded reserve, dissipates the efficiency loss, and returns/exports gut N.
+- Predation debits prey reserve and credits no more than that debit to the predator.
 - FeedingSystem writes: prey `HealthComponent::health` (damage), `ThreatComponent` (threat signal)
 - Guarantee: Energy never < 0; predator energy clamped to `max_energy`
 
-**Energy Conservation**: Energy transferred atomically; no loss during transfer.
+**Energy Accounting**: Internal debits and credits are measured with conversion losses declared as dissipation. Energy is not required to remain stored because metabolism and imperfect assimilation are terminal sinks; unexplained ledger residual is required to remain within the accounting tolerance.
 
 ### SpatialIndexes to Plants/Creatures
 
@@ -903,7 +972,7 @@ These adapters decouple phenotype and brain systems from concrete environment ty
 ## Testing Strategy
 
 - **Unit tests**: Terrain height/normal correctness, soil diffusion mass conservation
-- **Integration tests**: Plant growth from soil, feeding energy transfer, seeding spawns, predation damage and energy conversion
+- **Integration tests**: nitrogen-limited light capture, plant-to-gut harvest, digestion and N return/export, funded seeding, patch aggregate truth, and bounded predation conversion
 - **Performance tests**: 10k plants + 1k herbivores at 60 Hz
 
 ## Future Extensions
@@ -919,3 +988,32 @@ These adapters decouple phenotype and brain systems from concrete environment ty
 - [Components Module](./components.md) - Component definitions
 - [Physics System Module](./physics_system.md) - Terrain collision integration
 - [Core Simulation Module](./core_simulation.md) - System execution infrastructure
+
+### Soil-water derived-field cache
+
+`SoilWaterSystem` caches water availability as one double per surface soil column
+(8 × width × depth bytes). Recharge, evaporation, cadence, float conversion, and
+row-major update order remain unchanged. Dirty columns are consumed with a monotonic
+cursor over the sorted drained list rather than a binary search per column.
+
+The cache key includes the water-map pointer, `SimulationWorld::water_map_revision()`,
+soil width/depth, and voxel size. Replace water maps through `set_water_map()`;
+water-map fields are static between replacements. The revision catches removal and
+replacement even when an allocator reuses an old address. Future mutable water-map
+operations must participate in invalidation before this invariant can change.
+
+### Creature spatial-query traversal
+
+`CreatureSpatialIndex` retains its 4 m grid and existing entity ordering within
+cells. Rebuild also maintains sorted occupied cell keys (Z then X). A query bounds
+that list to its row band and scans it when there are fewer occupied keys than
+cells in the query rectangle; otherwise it uses the original rectangle probes.
+Both paths preserve row-major callback order and read the same live components
+and exact 3D squared distances. No sensory radius, update cadence, readiness rule,
+or neighbor cap changes. The extra key storage is 8 bytes per occupied cell plus
+vector capacity, and sorting is O(C log C) per rebuild for C occupied cells.
+
+The query work is O(log C + min(B, R) + candidates), where B is occupied cells in
+the query's row band and R is cells in its bounding rectangle. This avoids a large
+number of empty hash lookups for wide social queries in sparse worlds, while
+retaining direct rectangle traversal for small queries in dense worlds.

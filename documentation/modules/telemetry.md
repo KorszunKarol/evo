@@ -31,6 +31,8 @@ Emitted by `BrainInferenceSystem` for each inference step.
 ```cpp
 struct BrainOutputData {
     std::uint32_t entity_id;
+    std::uint8_t brain_kind;
+    std::uint16_t module_count;
     float impulse_x, impulse_z;
     bool jump, eat, attack;
     float hunger, energy_frac, speed;
@@ -38,6 +40,10 @@ struct BrainOutputData {
     std::uint32_t species_id;
 };
 ```
+
+Forensic `brain_traces` include `brain_kind` and `module_count` in their JSON payload so
+controller demand can be stratified by architecture without inferring type from an opaque
+genome identifier.
 
 ### TelemetryConfig
 
@@ -71,7 +77,8 @@ Profiles:
 | Profile | Purpose |
 |---|---|
 | `Off` | Disable telemetry entirely. |
-| `Summary` / `Lean` | Tick metrics, system timings, and important lifecycle events only; no snapshots or debug traces. |
+| `Lean` | Tick metrics and important lifecycle events only; no profiling rows, snapshots, or debug traces. Intended for long ecological validation. |
+| `Summary` | Tick metrics, system timings, runtime metrics, and important lifecycle events; no snapshots or debug traces. |
 | `Sampled` / `Standard` | Routine experiment profile with sampled debug events, sampled feeding events, rare high-damage/high-competition feeding events, full creature snapshots, sampled plant snapshots, and sampled traces. |
 | `Forensic` | High-detail debugging profile with frequent snapshots and full trace capture. |
 | `Custom` | Respect caller-provided capture modes and sample rates. |
@@ -140,7 +147,7 @@ struct PatchMemoryEventData {
 
 ## Event Types
 
-Schema version **6**. Complete list of event types:
+Schema version **18**. Complete list of event types:
 
 | Type | Description |
 |---|---|
@@ -218,6 +225,7 @@ Primary tables:
 |---|---|
 | `runs` | Run metadata, schema version, profile, and resolved config JSON. |
 | `ticks` | Per-tick simulation metrics: wall time, population, births/deaths, energy stats, soil nitrogen, anomaly flags. |
+| `energy_accounting` | Unsampled schema-20 EU/NU opening/closing stocks, declared inputs/exports, closure residuals, proximal ecological ratios, and recovery state. |
 | `system_timings` | Per-system timing samples recorded by the scheduler. |
 | `events` | Important domain events with indexed tick/entity/type columns and JSON payloads. |
 | `entity_snapshots` | Periodic or anomaly-triggered creature/plant state snapshots. |
@@ -227,6 +235,12 @@ Primary tables:
 | `patch_memory_events` | Personal patch-memory slot updates with expected food/risk, revisit delay, gain, hazard, grazing, and density context. |
 | `reproduction_funnel` | Reproduction readiness counters per tick. |
 | `anomalies` | Detected slow ticks, population drops, and future anomaly types. |
+
+Schema 20 requires every audited tick to include energy and nitrogen closure rows. It records atomic reproduction as same-tick parent-reserve debit and child-reserve credit; no persistent reproductive-energy stock is reported. `edible_biomass_local_demand_ratio` divides final live plant EU in demand-active patches by the herbivore EU requested in those patches during that fixed tick, yielding a dimensionless local food-cover value.
+Legacy patch seed-bank, nutrient, and moisture columns remain compatible but emit
+zero because those values are no longer authoritative ecology. Lean telemetry keeps
+the accounting and lifecycle evidence needed for closure while disabling subsystem
+timing samples; use a matched Summary run for p50/p95/p99 subsystem costs.
 
 ## Sampling
 

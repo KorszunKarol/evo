@@ -181,8 +181,10 @@ Tracks the energetic state and lifecycle of a plant entity.
 ```cpp
 struct PlantComponent {
     std::uint8_t species_id{0};
+    std::uint32_t patch_id{kNoPatch};
     double energy{10.0};
     double max_energy{20.0};
+    double nitrogen{0.20};
     double growth_rate{2.0};
     double radius{0.6};
     double seed_interval{20.0};
@@ -196,9 +198,11 @@ struct PlantComponent {
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `species_id` | `uint8_t` | `0` | Plant species identifier |
+| `patch_id` | `uint32_t` | `kNoPatch` | Optional patch identity for structured experiments |
 | `energy` | `double` | `10.0` | Current edible energy store |
 | `max_energy` | `double` | `20.0` | Maximum energy capacity |
-| `growth_rate` | `double` | `2.0` | Energy regenerated per second |
+| `nitrogen` | `double` | `0.20` | Nitrogen incorporated in the plant (NU) |
+| `growth_rate` | `double` | `2.0` | Potential light-driven production (EU/s), before resource limitations |
 | `radius` | `double` | `0.6` | Edible/contact radius (m) |
 | `seed_interval` | `double` | `20.0` | Seconds between seed attempts |
 | `seed_timer` | `double` | `0.0` | Accumulates toward seeding |
@@ -206,7 +210,15 @@ struct PlantComponent {
 | `cleanup_delay` | `double` | `10.0` | Delay before culling dead plant (s) |
 | `alive` | `bool` | `true` | Fast filter for active plants |
 
-**Data Contract**: Read by FeedingSystem, PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem. Written by PlantGrowthSystem (energy), PlantSeedingSystem (energy, timer), FeedingSystem (energy, alive).
+**Data Contract**: Read by FeedingSystem, PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem, and patch aggregation. Growth transfers soil N into plant N while external light creates EU; feeding transfers EU/N into the gut; funded seeding transfers parent EU/N; cleanup settles N once.
+
+#### DigestionComponent
+
+`DigestionComponent` owns harvested but unassimilated food. Its fixed arrays store
+EU and NU by plant species; `capacity` bounds total substrate and `digestion_rate`
+bounds processing power. Feeding credits this component, `DigestionSystem` credits
+bounded reserve energy and returns/exports released nitrogen. It is an authoritative
+accounting stock, not a feeding statistic.
 
 #### PlantWaterComponent
 
@@ -347,7 +359,7 @@ Configuration for trait-mediated ecological selection pressure. Stored in `Simul
 
 ```cpp
 struct EcologicalSelectionConfig {
-    EcologicalSelectionMode mode{EcologicalSelectionMode::Active};
+    EcologicalSelectionMode mode{EcologicalSelectionMode::Shadow};
     double alpha{0.30};
     double offspring_credit_gamma{0.08};
     double founder_diversity_gamma{1.0};
@@ -391,12 +403,19 @@ struct EcologicalFitnessLedgerComponent {
     double ecological_score{0.0};
     double selection_multiplier{1.0};
     std::uint32_t feeding_events{0};
-    std::uint32_t successful_feeds{0};
     std::uint32_t drink_events{0};
 };
 ```
 
 **Data Contract**: Written by `FeedingSystem` and `DerivedStateRefreshSystem`. Read by `EvolutionPressureSystem` for selection multipliers. Not used as a direct fitness reward.
+
+#### FeedingExperienceComponent
+
+Authoritative per-creature evidence that feeding succeeded. It owns lifetime successful-feed counts, brain-attributed counts, bounded recent-feed tick rings, and partial ingestion progress used by Energy Economy V2.
+
+The two recent-history rings have a fixed capacity of 16 entries. Large ingestion events update counts in constant time and never allocate or append one item per energy quantum.
+
+**Data Contract**: Written by feeding and digestion. Read by reproduction gates, brain readiness inputs, cohort export, and telemetry. `EcologicalFitnessLedgerComponent` remains observational selection evidence and does not duplicate this state.
 
 #### HydrationComponent
 
@@ -552,7 +571,7 @@ struct MetabolismComponent {
 | `max_age` | `double` | `0.0` | Maximum age before death (0 = unlimited) |
 | `age` | `double` | `0.0` | Current age in seconds |
 
-**Data Contract**: Read by metabolism, action, feeding systems. Written by metabolism system (energy, age), feeding systems (energy). Entity dies when `energy <= 0` or `age >= max_age` (if `max_age > 0`).
+**Data Contract**: Read by metabolism, action, and feeding systems. Energy is changed by the owning energy-transfer paths. When a `LifecycleComponent` exists, `LifecycleComponent.age` is authoritative and metabolism projects that value for compatibility. Biological death requests are settled centrally by `creature_death_settlement`; an entity dies when reserve energy is exhausted or its configured maximum age is reached.
 
 ---
 
@@ -584,7 +603,7 @@ struct LifecycleComponent {
 | `reproduction_allowed` | `bool` | `true` | Whether entity can reproduce at current stage |
 | `gate_multipliers` | `vector<double>` | `{}` | Per-stage scaling factors |
 
-**Data Contract**: Read by lifecycle, reproduction, metabolism systems. Written by LifecycleSystem (age, stage_index, scales).
+**Data Contract**: Read by lifecycle, reproduction, and metabolism systems. Written by `LifecycleUpdateSystem` (age, stage, scales). Stage capacity growth preserves absolute stored energy; it does not fill newly created capacity.
 
 ---
 
@@ -989,7 +1008,7 @@ struct NameComponent {
 
 #### ReproductionComponent
 
-Reproduction policy, cooldown state, and density-dependent controls.
+Reproduction policy, cooldown state, and density-dependent controls. Offspring are funded atomically from their parents' metabolic reserves when a viable reproduction event succeeds; the component holds no reproductive-energy stock.
 
 ```cpp
 struct ReproductionComponent {
@@ -1009,13 +1028,13 @@ struct ReproductionComponent {
 | `cooldown` | `double` | `5.0` | Min time between attempts (s) |
 | `timer` | `double` | `0.0` | Time remaining before allowed (s) |
 | `mate_radius` | `double` | `3.0` | Spatial query radius for mates (m) |
-| `energy_threshold` | `double` | `120.0` | Min energy required to reproduce |
+| `energy_threshold` | `double` | `120.0` | Legacy compatibility field; offspring affordability is determined by conserved atomic parent funding and a needs-based survival reserve |
 | `density_sensitivity` | `double` | `0.8` | How much local density suppresses reproduction |
 | `ideal_local_density` | `double` | `6.0` | Target neighbor count for density regulation |
 | `density_query_radius` | `double` | `4.0` | Radius for local density queries (m) |
 | `critical_density_pressure` | `double` | `3.0` | Density pressure ratio (`local_count / ideal_local_density`) at which reproduction is fully suppressed |
 
-**Data Contract**: Read by ReproductionSystem. Written by spawn systems (initialization), ReproductionSystem (timer).
+**Data Contract**: Read by `ReproductionSystem`; `MetabolismSystem` consumes only `MetabolismComponent::energy`. A successful birth debits each parent's usable metabolic reserve while retaining enough for the current feeding-recency/cooldown horizon at bounded basal and locomotion expenditure, then credits no more than that debit to the child. Written by spawn systems and `ReproductionSystem`.
 
 ---
 
@@ -1028,7 +1047,7 @@ struct ReproductionComponent {
 | **Physics Entity** | `TransformComponent` + `KinematicsComponent` |
 | **Collidable Entity** | Physics Entity + `ColliderComponent` + `RigidbodyComponent` |
 | **Plant Entity** | `TransformComponent` + `PlantComponent` + `ColliderComponent` |
-| **Living Creature** | `TransformComponent` + `KinematicsComponent` + `MetabolismComponent` + `GenomeHandleComponent` |
+| **Living Creature** | `TransformComponent` + `KinematicsComponent` + `MetabolismComponent` + `DigestionComponent` + `GenomeHandleComponent` |
 | **Evolving Creature** | Living Creature + `FitnessComponent` + `EcologicalFitnessLedgerComponent` |
 | **Herbivore** | Living Creature + `FeedingIntent` + `DietComponent` + `HerbivoreTag` |
 | **Carnivore** | Living Creature + `FeedingIntent` + `DietComponent` + `CombatComponent` + `CarnivoreTag` |

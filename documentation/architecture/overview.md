@@ -17,7 +17,7 @@ The simulation core is still built on an **Entity Component System (ECS)** patte
 
 1. **Deterministic Simulation** — Fixed timestep ensures bit-exact reproducibility across runs.
 2. **Staged Pipeline** — 13 `FramePhase` stages separate world update, ecology, physics, population control, and accounting into strict execution order.
-3. **Deferred Mutation** — Systems queue entity changes into a `FrameCommandBuffer`; mutations are only applied at resolve/commit barriers, preventing iterator invalidation.
+3. **Deferred Mutation** — Systems queue entity changes into a `FrameCommandBuffer`; mutations are applied when entering explicit commit phases and once after accounting, preventing iterator invalidation.
 4. **Service Facade** — `SimulationWorld` owns all global services behind typed accessors; systems never reach into `registry.ctx<T>()`.
 5. **Modular Builds** — Focused CMake targets allow linking only what a consumer needs.
 6. **Product Boundary** — Engine frontends use `sim_api` snapshots, commands, and inspection APIs instead of direct registry access.
@@ -132,6 +132,7 @@ Sources live in `sim/src/` (flat, no ecology subdirectory). Linked as CMake targ
 | `brain_inference_system.h/.cpp` | Neural network inference for creature decisions |
 | `motor_system.h/.cpp` | Translates actuation/decisions into movement |
 | `metabolism_system.h/.cpp` | Energy expenditure, aging, starvation |
+| `creature_death_settlement.h/.cpp` | Single deferred settlement path for biological deaths and non-recycling culls |
 | `fitness_update_system.h/.cpp` | Fitness score computation per creature |
 | `lifecycle_update_system.h/.cpp` | Creature aging and natural death |
 | `reproduction_system.h/.cpp` | Mate selection, genome crossover/mutation, offspring spawning |
@@ -200,7 +201,7 @@ PopulationMonitor is in `sim/src/population_monitor.cpp`. AdaptiveControlSystem 
 
 ## Tick Execution Flow
 
-`SimulationApp::tick()` constructs a `SimulationContext` spanning all 13 phases and iterates each one. The `FrameCommandBuffer` is applied **before** each resolve/commit barrier phase (so spawned entities are visible to systems in that phase) and once more after all phases complete.
+`SimulationApp::tick()` constructs a `SimulationContext` spanning all 13 phases and iterates each one. The `FrameCommandBuffer` is applied when the scheduler enters each explicit `Commit*` phase and once more after all phases complete. Commands queued in a `Resolve*` phase therefore remain pending for later systems in that same phase and become visible after its commit barrier.
 
 ```
 FramePhase::Bootstrap (0)
@@ -210,12 +211,11 @@ FramePhase::WorldUpdate (1)
   SoilSystem
   PlantGrowthSystem
 
-[apply command buffer] ← flushes commands queued during WorldUpdate
 FramePhase::ResolveWorld (2)
   PlantSeedingSystem
   PlantCleanupSystem
 
-[apply command buffer] ← flushes commands queued during ResolveWorld
+[apply command buffer] ← flushes WorldUpdate + ResolveWorld commands
 FramePhase::CommitWorld (3)
 
 FramePhase::RefreshDerivedState (4)
@@ -226,14 +226,13 @@ FramePhase::Decide (5)
   LifecycleUpdateSystem
   BrainInferenceSystem
 
-[apply command buffer] ← flushes commands queued during Decide
 FramePhase::ResolveEcology (6)
   MotorSystem
   FeedingSystem
   MetabolismSystem
   ReproductionSystem
 
-[apply command buffer] ← flushes commands queued during ResolveEcology
+[apply command buffer] ← flushes Decide + ResolveEcology commands
 FramePhase::CommitEcology (7)
 
 FramePhase::Physics (8)
@@ -242,11 +241,10 @@ FramePhase::Physics (8)
 FramePhase::RefreshPopulationState (9)
   PopulationSystem (SnapshotOnly)
 
-[apply command buffer] ← flushes commands queued during RefreshPopulationState
 FramePhase::ResolvePopulationControl (10)
   PopulationSystem (ControlOnly)
 
-[apply command buffer] ← flushes commands queued during ResolvePopulationControl
+[apply command buffer] ← flushes population snapshot + control commands
 FramePhase::CommitPopulationControl (11)
 
 FramePhase::Accounting (12)
@@ -300,21 +298,20 @@ Systems do **not** use `registry.ctx<T>()` for service access.
 
 Apply order within `apply()` is **category order** (not global FIFO): mutations (enqueue order) → destroys (sorted by entity ID) → plant spawns (enqueue order) → creature spawns (enqueue order).
 
+Entity creation through `SimulationWorld` or the spawn queues assigns a monotonic `EntityStableIdComponent` before materialization. Product snapshots, commands, telemetry, and deterministic tie-breaking therefore share one simulation-owned identity authority.
+
 The buffer supports **immediate mode** (tests) where commands execute synchronously, and **deferred mode** (production) where commands accumulate until the next barrier apply.
 
-Barrier applies occur **before** resolve/commit phases so that spawned/destroyed entities are visible to systems running in that phase:
+Barrier applies occur when entering each explicit commit phase and once after all phases:
 
-| Before Phase | Flushes Commands Queued During |
+| Entering Phase | Flushes Commands Queued Since |
 |---|---|
-| ResolveWorld (2) | WorldUpdate |
-| CommitWorld (3) | ResolveWorld |
-| ResolveEcology (6) | Decide |
-| CommitEcology (7) | ResolveEcology |
-| ResolvePopulationControl (10) | RefreshPopulationState |
-| CommitPopulationControl (11) | ResolvePopulationControl |
-| Final (after Accounting) | Accounting |
+| CommitWorld | Previous final flush through ResolveWorld |
+| CommitEcology | CommitWorld systems through ResolveEcology |
+| CommitPopulationControl | CommitEcology systems through ResolvePopulationControl |
+| Final (after Accounting) | CommitPopulationControl systems through Accounting |
 
-**Example**: A plant spawn queued during `WorldUpdate` is applied before `ResolveWorld` begins, so `PlantSeedingSystem` and `PlantCleanupSystem` can see the new entity.
+Systems in the same resolve phase see a stable registry. A plant spawn queued during `ResolveWorld`, for example, becomes visible when `CommitWorld` begins.
 
 ## Thread Safety Model
 

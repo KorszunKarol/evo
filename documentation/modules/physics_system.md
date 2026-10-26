@@ -33,7 +33,15 @@ The physics module now exposes a pluggable backend architecture. `PhysicsSystem`
 - **Responsibilities**:
   - store backend ownership
   - call `sync_from_registry()` then `step()` each tick
+  - enforce world bounds: hard clamp to the terrain domain, cap planar speed, and
+    apply a soft inward return velocity near each edge
   - cache backend statistics for diagnostics
+- **Soft boundary return**: the return band is `min(28 m, 10% of the axis
+  extent)` from each edge, and the inward velocity floor scales linearly up to
+  10 m/s at the edge. Before 2026-10-24 the band was a fixed 28 m, which in
+  compact worlds (e.g. the 63 m `product_viewer`) left only the central ~7 m
+  neutral and herded every body toward the map centre; worlds narrower than
+  56 m had no soft return at all.
 - **Threading**: not thread-safe; invoke on simulation thread only.
 
 ### IPhysicsBackend (interface)
@@ -139,9 +147,9 @@ The physics backend automatically detects and uses terrain heightfields when ava
 - If terrain is null: falls back to flat `ground_height` plane
 
 **Heightfield Collision**:
-- Queries `terrain->height(x, z)` for ground elevation
-- Uses `terrain->normal(x, z)` for proper slope response
-- Applies friction and restitution along local surface normal
+- Queries `terrain->height(x, z)` under the collider centre for ground elevation
+- Uses a vertical contact normal; slopes do not push bodies horizontally, and
+  friction acts in the horizontal plane
 - Prevents tunneling on steep slopes
 
 **Data Contract**:

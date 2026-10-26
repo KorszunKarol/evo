@@ -173,7 +173,7 @@ public:
 
 - `BrainInferenceSystem(storage, enable_hardcoded_foraging)`:
   - `storage`: Reference to `GenomeStorage` (must outlive system)
-  - `enable_hardcoded_foraging`: When true, herbivores with high hunger get steering toward nearest plant (default: `true`)
+  - `enable_hardcoded_foraging`: Legacy Boolean constructor mapping to the diagnostic `full_override` scaffold when true and `off` when false. Product scenarios use the explicit scaffold-mode constructor; the default closure path is `input_only`.
 
 - `BrainInferenceSystem(storage, enable_hardcoded_foraging, timing)`:
   - Same as above, plus explicit `Timing` configuration for update interval, bucket salt, and perception staleness threshold
@@ -297,6 +297,24 @@ The network (single brain or combined modular output) produces 16 values. Output
 | 14 | `pred_local_plant_density_256` | Prediction head | sigmoid |
 | 15 | `pred_alive_256` | Prediction head | sigmoid |
 
+### Founder behavioral priors
+
+Random founder genomes carry mutable navigation priors, not runtime command overrides.
+Food locomotion is initialized from hunger-gated distant-food forward/lateral inputs. Local
+vision supplies an optical payoff direction when edible shoots are visible. Outside visual
+range, `VisionSystem` samples the gradient of a deterministic low-pass field derived from
+authoritative plant shoot EU; it receives neither a plant identity nor an exact best-patch
+target. The distance channel represents directional confidence, not exact range to a remote
+plant. The reachable-food motor contract then reduces desired speed and brakes inside grazing
+range. These remain ordinary heritable
+brain inputs rather than a runtime steering command;
+mate locomotion is initialized from seeker-readiness-gated courtship inputs. The seeker
+must be fully funded, while a prospective target need only be mature, feed-qualified, and
+off cooldown; mating itself still requires both parents to be fully funded. Proximal food, patch,
+pursuit, and memory features remain normal genome inputs available to mutation, but do not
+provide unconditional founder locomotion gain. This makes rest and low-effort states
+expressible while preserving heritable variation and the ability to evolve other policies.
+
 ## Modular Brain Architecture
 
 When the genome contains a `modules` array, the brain uses a modular architecture with optional gating:
@@ -305,7 +323,7 @@ When the genome contains a `modules` array, the brain uses a modular architectur
 
 1. Each module in the `modules` array is evaluated independently using the same `input_buffer_`
 2. Module kind can be `MLP` or `NEAT` independently
-3. Each module produces its own output vector (5 values)
+3. Each module produces its own output vector (16 values)
 
 ### Gating Network
 
@@ -321,7 +339,15 @@ for each module m:
     for each output out:
         adjusted = module_output[m][out] * bias/scale adjustments from plasticity
         outputs[out] += gate_value * adjusted
+        output_weight[out] += gate_value
+
+final_output[out] = outputs[out] / max(1, output_weight[out])
 ```
+
+The final division makes modular inference a bounded weighted mixture. Gate totals below
+one still attenuate an action, while adding or duplicating active modules cannot silently
+increase actuator gain or make thresholded actions more likely solely because the genome
+contains more modules.
 
 ### Plasticity
 
@@ -331,22 +357,12 @@ Each module can have bias and scale adjustments computed from context features, 
 
 If the genome has no `modules` array, the system evaluates a single brain defined by `brain.kind` (either `MLP` or `NEAT`).
 
-## Hardcoded Foraging Override
+## Foraging scaffold modes
 
-When all conditions are met:
-
-- `enable_hardcoded_foraging_` is `true`
-- `hunger_signal > 0.15`
-- Entity is an `Herbivore`
-
-The system overrides neural network outputs:
-
-1. Query `PlantSpatialIndex` for the nearest plant within `forage_radius`
-2. Compute steering direction toward the plant
-3. Blend impulse with `kSteerBlend = 0.7`: `impulse = lerp(network_impulse, plant_direction, 0.7)`
-4. Set `eat = true`
-
-This ensures herbivores can feed even before evolution discovers foraging behavior through neural networks.
+`Off` and `InputOnly` never steer or force eating. `InputOnly` exposes the configured food
+affordance sensors to the genome and is the product default. `SoftHint` and `FullOverride`
+may blend nearest-plant steering for diagnostics; only `FullOverride` can force eating.
+These diagnostic modes are not valid evidence of autonomous behavioral closure.
 
 ## Frame-Level AI State
 
@@ -373,7 +389,7 @@ Stores the complete sensory state for one entity:
 - Contact data (count, normal, force)
 - Threat signal
 - Pursuit data (distance, bearing)
-- Aggregate context (nearest plant/prey bearings, distances, ray fractions, food affordances, local resource means, competition pressure)
+- Aggregate context (visually nearest plant/prey bearings, ray fractions, local food affordances, a coarse derived biomass-field direction, local resource means, and competition pressure)
 
 ### DecisionSnapshot
 
