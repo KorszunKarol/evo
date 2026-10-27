@@ -77,7 +77,7 @@ DIGEST_FIELDS(EvolutionTuning,
     sexual_offspring_start_energy_fraction, heritable_diet, forage_radius,
     niche_competition_alpha, enable_personal_patch_memory, enable_option_persistence,
     enable_patch_sensors, enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
-    enable_plant_defense_costs)
+    enable_plant_defense_costs, morphology_neutral)
 
 DIGEST_FIELDS(Vec3, x, y, z)
 DIGEST_FIELDS(EntityStableIdComponent,
@@ -162,7 +162,11 @@ DIGEST_FIELDS(LocomotionIntentComponent,
     jump)
 DIGEST_FIELDS(LocomotionTraitsComponent,
     max_speed, acceleration, turn_rate, braking, traction,
-    movement_efficiency, aquatic_mobility, slope_penalty, lateral_power)
+    movement_efficiency, aquatic_mobility, slope_penalty, lateral_power,
+    wading_depth, transport_cost_scale)
+DIGEST_FIELDS(MorphologyComponent,
+    length, height, width, trunk_length, max_girth, hip_height, neck_length,
+    tail_length, armour, mouth, damage_taken_scale, segment_count, leg_pairs)
 DIGEST_FIELDS(LocomotionStateComponent,
     mode, speed_fraction, movement_cost_last, stuck_time_s, path_efficiency_accum,
     water_alignment_accum, water_alignment_samples, last_position)
@@ -350,6 +354,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(HeadingComponent);
     DIGEST_POOL(LocomotionIntentComponent);
     DIGEST_POOL(LocomotionTraitsComponent);
+    DIGEST_POOL(MorphologyComponent);
     DIGEST_POOL(LocomotionStateComponent);
     DIGEST_POOL(VisionRaySample);
     DIGEST_POOL(VisionComponent);

@@ -14,11 +14,30 @@ table Vec3F {
   z: float;
 }
 
+// One trunk segment, front to rear. Lengths are world metres.
+table BodySegment {
+  length: float;
+  girth: float;
+  legs: bool;           // carries one bilateral leg pair
+  leg_length: float;
+  leg_thickness: float;
+}
+
+// Evolvable body plan; see documentation/simulation/body_plan.md.
+table BodyPlan {
+  segments: [BodySegment];  // 1..8
+  neck_length: float;
+  tail_length: float;
+  armour: float;            // 0..1 dorsal shell coverage
+  mouth: float;             // 0.1..1 relative gape
+}
+
 table Body {
-  shape: ShapeType;
-  size: Vec3F;          // sphere: x=radius; capsule: x=radius, y=halfHeight; box: half extents
+  shape: ShapeType;     // legacy primitive; used only when plan is absent
+  size: Vec3F;          // legacy: sphere x=radius; capsule x=radius, y=halfHeight; box half extents
   mass_density: float;  // kg/m^3 equivalent
-  color: Vec3F;         // debug/render tint
+  color: Vec3F;         // heritable coat colour
+  plan: BodyPlan;
 }
 
 table MLP {

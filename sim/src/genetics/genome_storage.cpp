@@ -14,6 +14,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/derived_traits.h"
 
 namespace evolution::genetics {
@@ -617,6 +618,14 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed) {
 
     genome.body = std::make_unique<evolution::genome::BodyT>();
     PopulateBody(*genome.body, rng);
+    {
+        // Founder body plan: the legacy primitive's plan with independent variation,
+        // drawn from its own stream so the founder brain draws are unchanged.
+        Pcg32 plan_rng(seed ^ 0x3C6EF372FE94F82BULL);
+        auto plan = PlanGenes(*genome.body);
+        JitterFounderPlan(plan, plan_rng);
+        genome.body->plan = MakeBodyPlanT(plan);
+    }
 
     constexpr std::uint32_t kContextSize = 6;
     const std::size_t module_count = 1 + static_cast<std::size_t>(rng.next_u32() % 3);

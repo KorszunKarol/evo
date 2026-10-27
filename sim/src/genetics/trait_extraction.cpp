@@ -1,5 +1,7 @@
 #include "evolution/genetics/trait_extraction.h"
 
+#include "evolution/genetics/body_plan.h"
+
 #include "evolution/genetics/genome_types.h"
 
 #include <algorithm>
@@ -66,11 +68,10 @@ std::array<double, 8> ExtractTraitVector(const evolution::genome::Genome& genome
     std::array<double, 8> traits{0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
 
     if (const auto* body = genome.body()) {
-        if (const auto* size = body->size()) {
-            traits[0] = Normalize(static_cast<double>(size->x()) / kBodyLengthScale, kMinSize, kMaxSize);
-            traits[1] = Normalize(static_cast<double>(size->y()) / kBodyLengthScale, kMinSize, kMaxSize);
-            traits[2] = Normalize(static_cast<double>(size->z()) / kBodyLengthScale, kMinSize, kMaxSize);
-        }
+        const auto morph = DevelopBody(PlanGenes(*body), body->mass_density());
+        traits[0] = Normalize(0.5 * morph.length / kBodyLengthScale, kMinSize, kMaxSize);
+        traits[1] = Normalize(0.5 * morph.height / kBodyLengthScale, kMinSize, kMaxSize);
+        traits[2] = Normalize(0.5 * morph.width / kBodyLengthScale, kMinSize, kMaxSize);
         traits[3] = Normalize(static_cast<double>(body->mass_density()), kMinDensity, kMaxDensity);
         if (const auto* color = body->color()) {
             traits[4] = std::clamp(static_cast<double>(color->x()), 0.0, 1.0);
@@ -87,11 +88,10 @@ std::array<double, 8> ExtractTraitVector(const evolution::genome::GenomeT& genom
     std::array<double, 8> traits{0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
 
     if (const auto* body = genome.body.get()) {
-        if (const auto* size = body->size.get()) {
-            traits[0] = Normalize(static_cast<double>(size->x) / kBodyLengthScale, kMinSize, kMaxSize);
-            traits[1] = Normalize(static_cast<double>(size->y) / kBodyLengthScale, kMinSize, kMaxSize);
-            traits[2] = Normalize(static_cast<double>(size->z) / kBodyLengthScale, kMinSize, kMaxSize);
-        }
+        const auto morph = DevelopBody(PlanGenes(*body), body->mass_density);
+        traits[0] = Normalize(0.5 * morph.length / kBodyLengthScale, kMinSize, kMaxSize);
+        traits[1] = Normalize(0.5 * morph.height / kBodyLengthScale, kMinSize, kMaxSize);
+        traits[2] = Normalize(0.5 * morph.width / kBodyLengthScale, kMinSize, kMaxSize);
         traits[3] = Normalize(static_cast<double>(body->mass_density), kMinDensity, kMaxDensity);
         if (const auto* color = body->color.get()) {
             traits[4] = std::clamp(static_cast<double>(color->x), 0.0, 1.0);

@@ -373,7 +373,8 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
       water_depth = water_map->depth(item.transform.position.x,
                                      item.transform.position.z);
     }
-    const bool swimming = water_depth > 0.20;
+    // Legs keep a body walking until the water reaches its wading depth.
+    const bool swimming = water_depth > std::max(0.20, locomotion.wading_depth);
     state.mode = swimming   ? LocomotionMode::Swimming
                  : grounded ? LocomotionMode::Ground
                             : LocomotionMode::Airborne;
@@ -394,8 +395,12 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
       water_factor =
           std::clamp(0.42 + 0.46 * locomotion.aquatic_mobility, 0.25, 1.15);
     } else if (water_depth > 0.0) {
-      water_factor =
-          std::clamp(0.72 + 0.18 * locomotion.aquatic_mobility, 0.45, 1.05);
+      // Wading drag grows with the submerged fraction of the legs.
+      const double submerged =
+          std::clamp(water_depth / std::max(0.20, locomotion.wading_depth), 0.0, 1.0);
+      water_factor = std::clamp(1.0 - 0.45 * submerged +
+                                    0.18 * locomotion.aquatic_mobility * submerged,
+                                0.45, 1.05);
     }
 
     double slope_factor = 1.0;
@@ -434,8 +439,9 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
                                          locomotion.braking * mass);
     }
 
-    const double speed = std::sqrt(planar_velocity.x * planar_velocity.x +
-                                   planar_velocity.z * planar_velocity.z);
+    // Explicit fusion pins the historical rounding independently of compiler contraction.
+    const double speed = std::sqrt(std::fma(planar_velocity.x, planar_velocity.x,
+                                            planar_velocity.z * planar_velocity.z));
     state.speed_fraction = std::clamp(speed / max_speed, 0.0, 1.0);
     const double effort =
         std::abs(drive) * (throttle + 0.45 * std::abs(strafe)) +
@@ -446,8 +452,9 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
         swimming
             ? 1.35 - 0.35 * std::clamp(locomotion.aquatic_mobility, 0.0, 1.55)
             : 1.0;
-    const double move_cost =
-        effort * kLocomotionEnergyPerEffortSecond * water_cost / efficiency;
+    const double move_cost = effort * kLocomotionEnergyPerEffortSecond *
+                             water_cost * locomotion.transport_cost_scale /
+                             efficiency;
     total_cost = move_cost * fixed_dt;
 
     speed_fraction = static_cast<float>(state.speed_fraction);

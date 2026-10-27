@@ -184,6 +184,7 @@ add_library(sim_genetics
     sim/src/genetics/derived_traits.cpp
     sim/src/genetics/phenotype_builder.cpp
     sim/src/genetics/genome_ops.cpp
+    sim/src/genetics/body_plan.cpp
     sim/src/genetics/brain_mlp.cpp
     sim/src/genetics/brain_neat.cpp
     sim/src/genetics/trait_extraction.cpp
@@ -476,6 +477,7 @@ add_executable(sim_tests
     tests/genetics/test_trait_extraction.cpp
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
+    tests/genetics/test_body_plan.cpp
     tests/sim/test_fitness_update.cpp
     tests/sim/test_evolution_pressure.cpp
     tests/sim/test_job_system.cpp

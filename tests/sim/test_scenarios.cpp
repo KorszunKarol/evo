@@ -1,4 +1,5 @@
 #include "test_fixtures.h"
+#include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/feeding_system.h"
@@ -440,8 +441,13 @@ TEST(ScenarioPresetTests, PhenotypeChargesCanonicalDerivedBasalRateOnce) {
                        (ecology.movement_efficiency - 1.0) * 0.04,
                    0.85,
                    1.25);
+    const auto* body = storage.get(genome_id)->body();
+    const double structural_cost =
+        evolution::genetics::ComputeConsequences(
+            evolution::genetics::DevelopBody(evolution::genetics::PlanGenes(*body), body->mass_density()))
+            .structural_basal_scale;
     EXPECT_DOUBLE_EQ(lifecycle.base_basal_rate,
-                     std::max(0.05, build.traits.basal_rate) * ecological_cost);
+                     std::max(0.05, build.traits.basal_rate) * ecological_cost * structural_cost);
     EXPECT_LT(lifecycle.base_basal_rate,
               std::max(0.05, build.traits.basal_rate + build.traits.brain_cost));
 

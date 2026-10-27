@@ -484,6 +484,7 @@ void setup_scenario(SimulationApp& app,
         tuning.asexual_offspring_start_energy_fraction = scenario.asexual_offspring_start_energy_fraction;
         tuning.sexual_offspring_start_energy_fraction = scenario.sexual_offspring_start_energy_fraction;
         tuning.heritable_diet = scenario.heritable_diet;
+        tuning.morphology_neutral = scenario.morphology_neutral;
         tuning.forage_radius = scenario.forage_radius;
         tuning.niche_competition_alpha = scenario.niche_competition_alpha;
         tuning.enable_personal_patch_memory = scenario.enable_personal_patch_memory;

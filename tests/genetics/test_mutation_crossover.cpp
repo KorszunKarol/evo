@@ -5,6 +5,7 @@
 
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/genetics/genome_storage.h"
+#include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_ops.h"
 
 using namespace evolution::genetics;
@@ -76,23 +77,30 @@ TEST(Mutation, Determinism) {
     }
 }
 
-TEST(Mutation, BodyDimensionsRemainStableAcrossParameterAndShapeMutations) {
+TEST(Mutation, BodyPlanMutatesWhileLegacyPrimitiveStaysInert) {
+    // Body size evolves through the body plan (documentation/simulation/body_plan.md);
+    // the legacy shape/size fields only seed plans for genomes that lack one.
     GenomeStorage storage;
     const auto id = storage.create_random(123456);
     const auto* genome = storage.get(id);
     ASSERT_NE(genome, nullptr);
     ReproConfig config{};
     config.mutation_rate_scale = 20.0;
-    bool observed_shape_flip = false;
+    const auto parent_body = DevelopBody(PlanGenes(*genome->body()), genome->body()->mass_density());
+    bool observed_envelope_change = false;
+    bool observed_structural_change = false;
     for (std::uint64_t seed = 0; seed < 32; ++seed) {
         const auto child = mutate(*genome->UnPack(), config, seed);
         ASSERT_NE(child.body, nullptr);
+        ASSERT_NE(child.body->plan, nullptr);
         EXPECT_FLOAT_EQ(child.body->size->x, genome->body()->size()->x());
-        EXPECT_FLOAT_EQ(child.body->size->y, genome->body()->size()->y());
-        EXPECT_FLOAT_EQ(child.body->size->z, genome->body()->size()->z());
-        observed_shape_flip |= child.body->shape != genome->body()->shape();
+        const auto child_body = DevelopBody(PlanGenes(*child.body), child.body->mass_density);
+        observed_envelope_change |= child_body.length != parent_body.length;
+        observed_structural_change |= child_body.segment_count != parent_body.segment_count ||
+                                      child_body.leg_pairs != parent_body.leg_pairs;
     }
-    EXPECT_TRUE(observed_shape_flip);
+    EXPECT_TRUE(observed_envelope_change);
+    EXPECT_TRUE(observed_structural_change);
 }
 
 TEST(Crossover, Determinism) {

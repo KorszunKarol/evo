@@ -6,6 +6,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/evolution_tuning.h"
@@ -78,36 +79,17 @@ constexpr std::size_t kCurrentFounderInputCount = 156U;
     return 1.0 / hz;
 }
 
-void ConfigureCollider(sim::ColliderComponent& collider, const evolution::genome::Body& body) {
+void ConfigureCollider(sim::ColliderComponent& collider, const DerivedMorphology& body) {
     collider.material.friction = 0.8;
     collider.material.restitution = 0.05;
     collider.filter = sim::CollisionFilter{};
-
-    const auto* size = body.size();
-    if (size == nullptr) {
-        collider.type = sim::ShapeType::Sphere;
-        collider.sphere.radius = 0.5;
-        return;
-    }
-
-    switch (body.shape()) {
-        case evolution::genome::ShapeType::Sphere:
-            collider.type = sim::ShapeType::Sphere;
-            collider.sphere.radius = std::max(0.1, static_cast<double>(size->x()));
-            break;
-        case evolution::genome::ShapeType::CapsuleY:
-            collider.type = sim::ShapeType::CapsuleY;
-            collider.capsule.radius = std::max(0.1, static_cast<double>(size->x()));
-            collider.capsule.half_height = std::max(0.1, static_cast<double>(size->y()));
-            break;
-        case evolution::genome::ShapeType::Box:
-        default:
-            collider.type = sim::ShapeType::Aabb;
-            collider.aabb.half_extents.x = std::max(0.1, static_cast<double>(size->x()));
-            collider.aabb.half_extents.y = std::max(0.1, static_cast<double>(size->y()));
-            collider.aabb.half_extents.z = std::max(0.1, static_cast<double>(size->z()));
-            break;
-    }
+    // Heading-invariant square footprint around trunk and head; legs, neck and
+    // tail stay inside the vertical extent so contacts follow the developed body.
+    const double footprint = 0.5 * std::max(body.trunk_length + 0.7 * body.max_girth, body.width);
+    collider.type = sim::ShapeType::Aabb;
+    collider.aabb.half_extents.x = std::max(0.1, footprint);
+    collider.aabb.half_extents.y = std::max(0.1, 0.5 * body.height);
+    collider.aabb.half_extents.z = std::max(0.1, footprint);
 }
 
 void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome::Genome& genome) {
@@ -157,7 +139,10 @@ void ConfigureFeedingIntent(sim::FeedingIntent& feeding, const DerivedTraits& tr
     feeding.rate = std::clamp(4.0 + traits.mass * 0.6 + traits.trait_latent[1], 2.0, 14.0);
 }
 
-void ConfigureEcologicalTraits(sim::EcologicalTraitComponent& ecology, const DerivedTraits& traits) {
+void ConfigureEcologicalTraits(sim::EcologicalTraitComponent& ecology,
+                               const DerivedTraits& traits,
+                               const DerivedMorphology& body,
+                               const MorphologyConsequences& physics) {
     const double mass = std::clamp(traits.mass, 0.5, 20.0);
     const double mass_norm = std::clamp((mass - 0.5) / 19.5, 0.0, 1.0);
     const double primary = traits.trait_latent[0];
@@ -169,24 +154,19 @@ void ConfigureEcologicalTraits(sim::EcologicalTraitComponent& ecology, const Der
     const double brain_complexity = traits.trait_latent[6];
     const double module_complexity = traits.trait_latent[7];
 
-    ecology.reach = std::clamp(0.65 + mass * 0.08 + (elongation + 1.0) * 0.5 + primary * 0.12,
-                               0.35,
-                               2.8);
-    ecology.bite_force = std::clamp(0.35 + mass * 0.18 + density * 0.45 - elongation * 0.12, 0.15, 3.2);
+    // Physical traits follow the developed body plan, not colour or latent blends.
+    ecology.reach = physics.feeding_reach;
+    ecology.bite_force = std::clamp((0.35 + mass * 0.18 + density * 0.45) * physics.attack_power_scale, 0.15, 3.2);
     ecology.gut_efficiency = std::clamp(0.72 + color_g * 0.18 - mass_norm * 0.10 + module_complexity * 0.08,
                                         0.45,
                                         1.45);
     ecology.detox_capacity = std::clamp(0.45 + color_r * 0.55 - density * 0.08 - mass_norm * 0.05,
                                         0.0,
                                         1.8);
-    ecology.armor = std::clamp(0.15 + density * 0.42 + mass_norm * 0.28 - color_b * 0.08, 0.0, 1.35);
-    ecology.water_mobility = std::clamp(0.35 + color_b * 0.5 + elongation * 0.16 - density * 0.14,
-                                        0.0,
-                                        1.55);
-    ecology.movement_efficiency = std::clamp(1.18 - mass_norm * 0.35 - std::max(0.0, density) * 0.18 +
-                                                 color_b * 0.10,
-                                             0.45,
-                                             1.55);
+    ecology.armor = body.armour;
+    ecology.water_mobility = physics.aquatic_mobility;
+    // Mass-dependent transport cost is LocomotionTraitsComponent::transport_cost_scale.
+    ecology.movement_efficiency = 1.0;
     ecology.sensory_acuity = std::clamp(0.75 + brain_complexity * 0.35 + module_complexity * 0.12,
                                         0.5,
                                         1.45);
@@ -271,7 +251,8 @@ void ConfigurePatchStrategyTraits(sim::PatchStrategyTraitsComponent& patch,
 
 void ConfigureLocomotionTraits(sim::LocomotionTraitsComponent& locomotion,
                                const sim::EcologicalTraitComponent& ecology,
-                               const DerivedTraits& traits) {
+                               const DerivedTraits& traits,
+                               const MorphologyConsequences& physics) {
     const double mass = std::clamp(traits.mass, 0.5, 20.0);
     const double mass_norm = std::clamp((mass - 0.5) / 19.5, 0.0, 1.0);
     const double efficiency = std::clamp(ecology.movement_efficiency, 0.45, 1.55);
@@ -289,6 +270,14 @@ void ConfigureLocomotionTraits(sim::LocomotionTraitsComponent& locomotion,
     locomotion.aquatic_mobility = aquatic;
     locomotion.slope_penalty = std::clamp(0.55 - efficiency * 0.12 + mass_norm * 0.18, 0.18, 0.85);
     locomotion.lateral_power = std::clamp(0.25 + efficiency * 0.12 - mass_norm * 0.08, 0.12, 0.55);
+    locomotion.max_speed = physics.max_speed;
+    locomotion.acceleration = physics.acceleration;
+    locomotion.turn_rate = physics.turn_rate;
+    locomotion.traction = physics.traction;
+    locomotion.slope_penalty = physics.slope_penalty;
+    locomotion.aquatic_mobility = physics.aquatic_mobility;
+    locomotion.wading_depth = physics.wading_depth;
+    locomotion.transport_cost_scale = physics.transport_cost_scale;
 }
 
 void ConfigureReproduction(sim::ReproductionComponent& reproduction, const DerivedTraits& traits) {
@@ -355,6 +344,20 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         result.traits = ComputeDerivedTraits(*genome);
     }
 
+    const auto* body_genes = genome->body();
+    const double mass_density = body_genes != nullptr ? static_cast<double>(body_genes->mass_density()) : 600.0;
+    const DerivedMorphology own_body =
+        DevelopBody(body_genes != nullptr ? PlanGenes(*body_genes) : ReferenceBodyPlan(), mass_density);
+    const bool morphology_neutral =
+        world != nullptr && world->evolution_tuning() != nullptr && world->evolution_tuning()->morphology_neutral;
+    // Neutral control: the plan is inherited and reported but acts through the reference body.
+    const DerivedMorphology physical_body =
+        morphology_neutral ? DevelopBody(ReferenceBodyPlan(), mass_density) : own_body;
+    if (morphology_neutral) {
+        result.traits = WithReferenceBody(result.traits, mass_density);
+    }
+    const MorphologyConsequences physics = ComputeConsequences(physical_body);
+
     auto& transform = registry.emplace_or_replace<sim::TransformComponent>(entity);
     transform.position = sim::Vec3{0.0, 0.0, 0.0};
 
@@ -367,12 +370,21 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     kinematics.friction = 0.6;
 
     auto& collider = registry.emplace_or_replace<sim::ColliderComponent>(entity);
-    if (const auto* body = genome->body()) {
-        ConfigureCollider(collider, *body);
-    } else {
-        collider.type = sim::ShapeType::Sphere;
-        collider.sphere.radius = 0.5;
-    }
+    ConfigureCollider(collider, physical_body);
+    auto& morphology = registry.emplace_or_replace<sim::MorphologyComponent>(entity);
+    morphology.length = own_body.length;
+    morphology.height = own_body.height;
+    morphology.width = own_body.width;
+    morphology.trunk_length = own_body.trunk_length;
+    morphology.max_girth = own_body.max_girth;
+    morphology.hip_height = own_body.hip_height;
+    morphology.neck_length = own_body.neck_length;
+    morphology.tail_length = own_body.tail_length;
+    morphology.armour = own_body.armour;
+    morphology.mouth = own_body.mouth;
+    morphology.segment_count = own_body.segment_count;
+    morphology.leg_pairs = own_body.leg_pairs;
+    morphology.damage_taken_scale = physics.damage_taken_scale;
 
     registry.emplace_or_replace<sim::RigidbodyComponent>(entity);
 
@@ -388,13 +400,15 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
     auto& feeding = registry.emplace_or_replace<sim::FeedingIntent>(entity);
     ConfigureFeedingIntent(feeding, result.traits);
+    feeding.reach = physics.feeding_reach;
+    feeding.rate *= physics.feeding_rate_scale;
     if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
         feeding.rate *= std::clamp(tuning->feeding_rate_scale, 0.10, 8.0);
     }
     registry.emplace_or_replace<sim::HydrationComponent>(entity);
     registry.emplace_or_replace<sim::DrinkIntent>(entity);
     auto& ecology = registry.emplace_or_replace<sim::EcologicalTraitComponent>(entity);
-    ConfigureEcologicalTraits(ecology, result.traits);
+    ConfigureEcologicalTraits(ecology, result.traits, physical_body, physics);
     if (world != nullptr &&
         world->energy_economy().mode() == sim::EnergyEconomyMode::V2Active) {
         auto& digestion =
@@ -411,7 +425,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     ConfigurePatchStrategyTraits(patch_strategy, ecology, result.traits);
     registry.emplace_or_replace<sim::PatchLifeHistoryComponent>(entity);
     auto& locomotion_traits = registry.emplace_or_replace<sim::LocomotionTraitsComponent>(entity);
-    ConfigureLocomotionTraits(locomotion_traits, ecology, result.traits);
+    ConfigureLocomotionTraits(locomotion_traits, ecology, result.traits, physics);
     registry.emplace_or_replace<sim::LocomotionIntentComponent>(entity);
     registry.emplace_or_replace<sim::LocomotionStateComponent>(entity);
     registry.emplace_or_replace<sim::EcologySignatureComponent>(entity);
@@ -421,7 +435,8 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
                                             ecology.water_mobility * 0.035 + ecology.sensory_acuity * 0.03 -
                                             (ecology.movement_efficiency - 1.0) * 0.04,
                                         0.85,
-                                        1.25);
+                                        1.25) *
+                           physics.structural_basal_scale;
 
     registry.emplace_or_replace<sim::GenomeHandleComponent>(entity, sim::GenomeHandleComponent{id});
     registry.emplace_or_replace<sim::ActuationComponent>(entity);
@@ -534,6 +549,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
                                                         sim::DietComponent{sim::DietType::Carnivore});
         auto& combat = registry.emplace_or_replace<sim::CombatComponent>(entity);
         ConfigureCombat(combat, result.traits);
+        combat.attack_power *= physics.attack_power_scale;
         registry.emplace_or_replace<sim::PursuitComponent>(entity);
     } else {
         registry.emplace_or_replace<sim::HerbivoreTag>(entity);
