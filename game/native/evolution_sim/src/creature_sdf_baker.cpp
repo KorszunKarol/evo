@@ -103,7 +103,7 @@ Anatomy anatomy(int type) {
            {.045F, .045F, .045F}, 1);
     a.tube({.30F, .73F, 0}, {-.23F, .81F, 0}, {.045F, .045F, .045F},
            {.038F, .038F, .04F}, 1);
-    a.head = {.11F, .90F, 0};
+    a.head = {-.10F, .90F, 0};
     a.tube({-.23F, .81F, 0}, a.head, {.038F, .04F, .04F}, {.05F, .04F, .05F}, 1,
            0, .3F);
     a.tube({-.24F, .62F, 0}, {-.41F, .66F, 0}, {.10F, .045F, .16F},
@@ -111,9 +111,9 @@ Anatomy anatomy(int type) {
   } else if (type == 3) {
     a.ell({-.19F, .56F, 0}, {.27F, .15F, .39F}, 0, 0, 0, .07F);
     a.ell({-.03F, .43F, 0}, {.25F, .115F, .39F}, 0, 0, 0, .06F);
-    a.head = {-.19F, .74F, 0};
-    a.tube({-.19F, .64F, 0}, a.head, {.09F, .08F, .12F}, {.06F, .06F, .07F}, 1,
-           0, .3F, .05F);
+    a.head = {-.12F, .70F, 0};
+    a.tube({-.17F, .63F, 0}, a.head, {.055F, .05F, .065F},
+           {.035F, .035F, .045F}, 1, 0, .3F, .05F);
     for (float side : {-1.0F, 1.0F})
       a.tube({0, .60F, side * .31F}, {.11F, .53F, side * .35F},
              {.045F, .045F, .045F}, {.028F, .03F, .03F}, 0);
@@ -141,11 +141,11 @@ Anatomy anatomy(int type) {
   a.ell(a.head, head_radius, 1, 0, 1, .04F);
   if (type == 2) {
     a.tube(a.head + Vector3(.045F, -.005F, 0),
-           a.head + Vector3(.29F, -.015F, 0), {.045F, .028F, .045F},
-           {.008F, .008F, .008F}, 1, 3, 1, .025F);
-    a.tube(a.head + Vector3(.045F, .005F, 0), a.head + Vector3(.24F, .005F, 0),
+           a.head + Vector3(.55F, -.015F, 0), {.045F, .028F, .045F},
+           {.014F, .014F, .014F}, 1, 3, 1, .025F);
+    a.tube(a.head + Vector3(.045F, .005F, 0), a.head + Vector3(.50F, .005F, 0),
            {.04F, .03F, .04F}, {.012F, .018F, .018F}, 1, 4, 1, .025F);
-    a.tube(a.head + Vector3(.24F, .005F, 0), a.head + Vector3(.26F, -.04F, 0),
+    a.tube(a.head + Vector3(.50F, .005F, 0), a.head + Vector3(.53F, -.04F, 0),
            {.012F, .018F, .018F}, {.008F, .008F, .012F}, 1, 4, 1, .02F);
   } else {
     a.ell(a.head + Vector3(.10F, -.025F, 0), {.045F, .04F, .065F}, 1, 3, 1,

@@ -18,7 +18,7 @@ uniform vec3 bone_pivots[19];
 uniform vec3 feet[8];
 varying vec3 object_point;
 varying vec3 object_normal;
-varying float region_id;
+varying flat float region_id;
 varying float density;
 varying float shell_weight;
 
@@ -80,15 +80,15 @@ void vertex() {
 		v+=CUSTOM1.xyz*(region_id<3.5 ? 1.0-diet : diet);
 	} else {
 		vec3 plate=CUSTOM1.xyz;
-		plate.y*=min(axes.x,min(axes.y,axes.z))/axes.y;
+		plate.y=clamp(plate.y,-0.04,0.04)*min(axes.x,min(axes.y,axes.z))/axes.y;
 		vec3 spine=CUSTOM2.xyz;
-		spine.y*=min(axes.x,min(axes.y,axes.z))/axes.y;
-		v+=plate*plates+spine*spines;
+		spine.y=clamp(spine.y,-0.12,0.12);
+		v+=plate*CUSTOM0.w*plates+spine*spines;
 		n=normalize(mix(n,CUSTOM3.xyz,min(plates,spines)));
 	}
 	float head_scale=mix(0.6,1.0,brain);
 	vec3 head_axes=vec3(head_scale);
-	if (capsule_head) { head_axes.y*=clamp(axes.z/axes.y,0.10,1.0); }
+	if (capsule_head) { head_axes.y*=clamp(2.0*axes.z/axes.y,0.20,1.0); }
 	if (region_id>1.5 && region_id<2.5) {
 		vec3 centre=head_pivot+(CUSTOM1.xyz-head_pivot)*head_axes;
 		v=centre+(v-CUSTOM1.xyz)*head_scale;
@@ -109,9 +109,32 @@ void vertex() {
 	NORMAL=normalize(mix(n1,n0,CUSTOM0.z));
 }
 
+// Fixed object-space value field: identical geometry has identical markings.
+float lattice(vec2 p) {
+	return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
+}
+float value_noise(vec2 p) {
+	vec2 cell=floor(p), t=fract(p);
+	t=t*t*(3.0-2.0*t);
+	return mix(mix(lattice(cell),lattice(cell+vec2(1,0)),t.x),
+		mix(lattice(cell+vec2(0,1)),lattice(cell+vec2(1,1)),t.x),t.y);
+}
 void fragment() {
 	bool eye=region_id>1.5 && region_id<2.5;
-	ALBEDO=eye ? vec3(0.018) : COLOR.rgb;
-	ROUGHNESS=eye ? 0.20 : 0.80;
-	SPECULAR=eye ? 0.5 : 0.2;
+	vec3 weights=pow(abs(normalize(object_normal)),vec3(4.0));
+	weights/=max(dot(weights,vec3(1.0)),0.001);
+	vec3 p=object_point*7.0;
+	float mottle=dot(weights,vec3(value_noise(p.yz),value_noise(p.xz),value_noise(p.xy)));
+	float countershade=mix(1.10,0.78,smoothstep(-0.65,0.65,object_normal.y));
+	float extremity=1.0-0.12*(1.0-smoothstep(0.02,0.18,object_point.y));
+	float shell=smoothstep(0.20,0.50,density);
+	float keratin=mix(1.0,0.68,clamp(shell_weight,0.0,1.0));
+	// Pigment is specified in display RGB; lighting operates in linear RGB.
+	vec3 linear_coat=mix(COLOR.rgb/12.92,pow((COLOR.rgb+vec3(0.055))/1.055,vec3(2.4)),step(vec3(0.04045),COLOR.rgb));
+	vec3 pigment=linear_coat*countershade*mix(0.87,1.06,mottle)*extremity*keratin;
+	ALBEDO=eye ? vec3(0.012,0.016,0.013) : pigment;
+	ROUGHNESS=eye ? 0.22 : mix(mix(0.72,0.85,mottle),mix(0.35,0.50,mottle),shell);
+	SPECULAR=eye ? 0.5 : mix(0.25,0.38,shell);
+	BACKLIGHT=eye ? vec3(0.0) : pigment*0.12*(1.0-shell);
+	SSS_STRENGTH=eye ? 0.0 : 0.06*(1.0-shell);
 }

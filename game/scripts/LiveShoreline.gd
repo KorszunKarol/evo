@@ -12,6 +12,7 @@ var capture_sim_seconds := 22.0
 var followed_id := -1
 var follow_look := Vector3.ZERO
 var follow_side := 1.0
+var capture_caption := ""
 
 func _ready() -> void:
 	controller = EvolutionSimNode.new()
@@ -82,6 +83,8 @@ func _process(delta: float) -> void:
 		if elapsed - diagnostic_elapsed >= 5.0:
 			diagnostic_elapsed = elapsed
 			print("[LIVE_ECOLOGY] ", hud, " creatures_in_pond=", in_pond)
+	if not capture_caption.is_empty():
+		ecology_label.text = capture_caption
 	living_creatures.advance(delta, bool(controller.get("paused")))
 	_update_follow_camera(delta)
 	var duration := OS.get_environment("EVOL_VIEWER_PERF_SECONDS")
@@ -101,55 +104,136 @@ func _capture_due() -> bool:
 
 func _capture() -> void:
 	await super._capture()
-	# One close-up for every currently represented archetype, prioritising land motion.
 	var closeup := OS.get_environment("EVOL_SHORELINE_CLOSEUP")
 	if closeup.is_empty():
 		return
+	var was_paused: bool = controller.get("paused")
+	controller.set("paused", true)
+	followed_id = -1
+	# Drain the last published snapshot before selecting fixed capture poses.
+	await get_tree().create_timer(0.25).timeout
+	var saved_pose := camera.transform
 	for archetype in 6:
-		var bounds := _capture_bounds()
-		var best_flank := 1.0
-		var best := -INF
-		var candidate := -1
-		for id in living_creatures.tracks:
-			var track = living_creatures.tracks[id]
-			if track.visual.archetype != archetype:
-				continue
-			var separation := 3.0
-			for other_id in living_creatures.tracks:
-				if other_id == id:
+		var pick := _capture_pick(archetype)
+		if pick.is_empty():
+			print("[SHORELINE_CLOSEUP] no_clear_candidate=", CreatureMorphology.NAMES[archetype])
+			continue
+		var path := _closeup_path(closeup, CreatureMorphology.NAMES[archetype])
+		await _capture_creature(pick, path)
+	# Natural density extremes of one body plan, at identical camera scale.
+	var density_pair: Array[Dictionary] = []
+	var widest := 0.0
+	var pair_score := -INF
+	for archetype in 6:
+		var low := _capture_pick(archetype, -1)
+		var high := _capture_pick(archetype, 1)
+		if low.is_empty() or high.is_empty():
+			continue
+		var spread: float = living_creatures.tracks[high.id].visual.density_D-living_creatures.tracks[low.id].visual.density_D
+		var low_track = living_creatures.tracks[low.id]
+		var high_track = living_creatures.tracks[high.id]
+		var score := spread+(1.0 if _height(low_track.pos.x,low_track.pos.z)>=level else 0.0)+(1.0 if _height(high_track.pos.x,high_track.pos.z)>=level else 0.0)
+		if low.id != high.id and spread>0.2 and score>pair_score:
+			pair_score=score
+			widest = spread
+			density_pair = [low, high]
+	if not density_pair.is_empty():
+		var images: Array[Image] = []
+		var archetype: int = living_creatures.tracks[density_pair[0].id].visual.archetype
+		var base_name: String = CreatureMorphology.NAMES[archetype]
+		for i in 2:
+			images.append(await _capture_creature(density_pair[i], _closeup_path(closeup, base_name+ ("_density_low" if i==0 else "_density_high"))))
+		var pair := Image.create(images[0].get_width()*2, images[0].get_height(), false, images[0].get_format())
+		for i in 2:
+			pair.blit_rect(images[i], Rect2i(Vector2i.ZERO, images[i].get_size()), Vector2i(images[0].get_width()*i, 0))
+		var pair_path := _closeup_path(closeup, base_name+"_density_pair")
+		pair.save_png(pair_path)
+		print("[SHORELINE_DENSITY_PAIR] spread=", widest, " path=", pair_path)
+	camera.transform = saved_pose
+	controller.set("paused", was_paused)
+
+func _closeup_path(pattern: String, name: String) -> String:
+	var path := pattern.replace("%d", name).replace("%s", name)
+	if path == pattern:
+		path = pattern.get_basename()+"_"+name+".png"
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	return path
+
+func _capture_creature(pick: Dictionary, path: String) -> Image:
+	var track = living_creatures.tracks[pick.id]
+	camera.position = pick.eye
+	camera.look_at(track.pos+Vector3.UP*track.dims.y*0.5, Vector3.UP)
+	var caption := ecology_label.text
+	capture_caption = "%s • D=%.4f • B=%.4f • diet=%d • L/H/W=%s\nPaused snapshot • inherited pigment • natural density relief" % [CreatureMorphology.NAMES[track.visual.archetype], track.visual.density_D, track.visual.brain_B, track.visual.diet, track.dims]
+	await get_tree().create_timer(0.65).timeout
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	var error := image.save_png(path)
+	if error != OK:
+		push_error("Creature close-up failed: %s (%d)" % [path,error])
+	print("[SHORELINE_CLOSEUP] archetype=%s id=%d D=%.5f dims=%s land=%s speed=%.5f coat=%s clear_ray=true scenery_blocks=%d path=%s" % [CreatureMorphology.NAMES[track.visual.archetype],pick.id,track.visual.density_D,track.dims,_height(track.pos.x,track.pos.z)>=level,track.speed,track.coat,pick.scenery_blocks,path])
+	capture_caption = ""
+	ecology_label.text = caption
+	return image
+
+func _capture_pick(archetype: int, density_extreme: int = 0) -> Dictionary:
+	var best := -INF
+	var pick := {}
+	var scenery := _capture_scenery_bounds()
+	for id in living_creatures.tracks:
+		var track = living_creatures.tracks[id]
+		if track.visual.archetype != archetype:
+			continue
+		var forward := living_creatures.track_forward(id)
+		for flank in [1.0,-1.0,2.0,-2.0]:
+			for orbit in [-0.3,0.0,0.3]:
+				var eye := _follow_eye(track.pos,forward,track.dims,flank,orbit)
+				if _creature_occludes(id,eye,track.pos+Vector3.UP*track.dims.y*0.5):
 					continue
-				var other = living_creatures.tracks[other_id]
-				separation = minf(separation, track.pos.distance_to(other.pos) - 0.5 * other.dims.length())
-			var forward: Vector3 = living_creatures.track_forward(id)
-			var view := _capture_view(track.pos, forward, track.dims, bounds)
-			var score: float = track.speed + separation * 5.0 + track.dims.x * 2.0 - view.y * 20.0 + (100.0 if _height(track.pos.x, track.pos.z) >= level else 0.0)
-			if score > best:
-				best = score
-				candidate = id
-				best_flank = view.x
-		if candidate < 0:
-			print("[SHORELINE_CLOSEUP] absent=", CreatureMorphology.NAMES[archetype])
+				var blocked := 0
+				var look: Vector3 = track.pos+Vector3.UP*track.dims.y*0.5
+				for box in scenery:
+					if box.intersects_segment(eye,look)!=null:
+						blocked+=1
+				var land := _height(track.pos.x,track.pos.z)>=level
+				var score: float = (10000.0 if land else 0.0)+minf(track.speed,5.0)+track.dims.x/track.dims.y-blocked*2000.0
+				if density_extreme != 0:
+					score = density_extreme*track.visual.density_D*1000000.0+(100000000.0 if land else 0.0)-blocked*10.0
+				if score>best:
+					best=score
+					pick={"id":id,"eye":eye,"scenery_blocks":blocked}
+	return pick
+
+func _capture_scenery_bounds() -> Array[AABB]:
+	var bounds: Array[AABB] = []
+	for node in find_children("*","VisualInstance3D",true,false):
+		if not node.is_visible_in_tree() or living_creatures.is_ancestor_of(node):
 			continue
-		followed_id = candidate
-		follow_look = living_creatures.track_position(candidate)
-		follow_side = best_flank
-		_update_follow_camera(10.0)
-		await get_tree().create_timer(2.5).timeout
-		if not living_creatures.tracks.has(candidate):
+		if node is MultiMeshInstance3D and node.multimesh != null:
+			var mm: MultiMesh = node.multimesh
+			var count := mm.visible_instance_count if mm.visible_instance_count>=0 else mm.instance_count
+			for i in count:
+				var box: AABB = node.global_transform*mm.get_instance_transform(i)*mm.mesh.get_aabb()
+				if box.size.length()<15.0:
+					bounds.append(box)
+		elif node is MeshInstance3D and node.mesh != null:
+			var box: AABB = node.global_transform*node.get_aabb()
+			if box.size.length()<15.0:
+				bounds.append(box)
+	return bounds
+
+func _creature_occludes(chosen: int, eye: Vector3, look: Vector3) -> bool:
+	for id in living_creatures.tracks:
+		if id == chosen:
 			continue
-		_update_follow_camera(10.0)
-		await RenderingServer.frame_post_draw
-		var archetype_name: String = CreatureMorphology.NAMES[archetype]
-		var path := closeup.replace("%d", archetype_name).replace("%s", archetype_name)
-		if path == closeup:
-			path = closeup.get_basename() + "_" + archetype_name + ".png"
-		if not path.get_base_dir().is_empty():
-			DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-		var error := get_viewport().get_texture().get_image().save_png(path)
-		if error != OK:
-			push_error("Creature close-up failed: %s (error %d)" % [path, error])
-			continue
-		print("[SHORELINE_CLOSEUP] archetype=", archetype_name, " creature=", candidate, " dims=", living_creatures.track_dims(candidate), " path=", path)
+		var other = living_creatures.tracks[id]
+		var forward := living_creatures.track_forward(id)
+		var basis := Basis(forward, Vector3.UP, Vector3(-forward.z,0,forward.x))
+		var inverse := Transform3D(basis,other.pos).affine_inverse()
+		var box := AABB(Vector3(-other.dims.x*0.5,0,-other.dims.z*0.5),other.dims).grow(0.08)
+		if box.intersects_segment(inverse*eye,inverse*look)!=null:
+			return true
+	return false
 
 func _creatures_over_water() -> int:
 	var count := 0
@@ -188,45 +272,13 @@ func _update_follow_camera(delta: float) -> void:
 	follow_look = follow_look.lerp(target + Vector3.UP * 0.5 * dims.y, 1.0 - exp(-delta * 6.0))
 	camera.look_at(follow_look, Vector3.UP)
 
-func _follow_eye(target: Vector3, forward: Vector3, dims: Vector3, flank: float) -> Vector3:
-	var side := Vector3(-forward.z, 0, forward.x) * flank
-	var distance := maxf(2.4 * dims.x + 1.0, 2.2 * dims.y)
-	var eye := target + side * distance + forward * (0.9 * dims.x + 0.3)
-	eye.y = maxf(_height(eye.x, eye.z), level) + 0.7 * dims.y + 0.6
+func _follow_eye(target: Vector3, forward: Vector3, dims: Vector3, flank: float, orbit: float = 0.0) -> Vector3:
+	var side := Vector3(-forward.z,0,forward.x)*signf(flank)
+	# At FOV 58, this distance puts the full envelope near 40% of frame height.
+	var distance := maxf(dims.y,dims.x)/(0.8*tan(deg_to_rad(camera.fov)*0.5))
+	var eye := target+(side*0.86+forward*(0.50 if absf(flank)<1.5 else -0.50)).normalized().rotated(Vector3.UP,orbit)*distance
+	eye.y = maxf(target.y+dims.y*0.62,maxf(level,_height(eye.x,eye.z))+0.12)
 	return eye
-
-# Capture-only broad phase: conservative bounds include alpha foliage and nearby bodies.
-func _capture_bounds() -> Array[AABB]:
-	var bounds: Array[AABB] = []
-	for node in find_children("*", "VisualInstance3D", true, false):
-		if not node.is_visible_in_tree():
-			continue
-		if node is MultiMeshInstance3D and node.multimesh != null:
-			var mm: MultiMesh = node.multimesh
-			var count := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
-			for i in count:
-				var pose: Transform3D = node.global_transform * mm.get_instance_transform(i)
-				bounds.append(pose * mm.mesh.get_aabb())
-		elif node is MeshInstance3D and node.mesh != null:
-			bounds.append(node.global_transform * node.get_aabb())
-	return bounds
-
-func _capture_view(target: Vector3, forward: Vector3, dims: Vector3, bounds: Array[AABB]) -> Vector2:
-	var best_side := 1.0
-	var best_score := INF
-	var look := target + Vector3.UP * dims.y * 0.5
-	for flank in [1.0, -1.0]:
-		var eye := _follow_eye(target, forward, dims, flank)
-		var score := 0.0
-		for box in bounds:
-			if box.intersects_segment(eye, look) != null:
-				score += 1.0
-			if box.has_point(eye):
-				score += 5.0
-		if score < best_score:
-			best_score = score
-			best_side = flank
-	return Vector2(best_side, best_score)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
