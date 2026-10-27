@@ -1,5 +1,7 @@
 #include "evolution/sim_api/evolution_sim.h"
 
+#include "evolution/genetics/body_plan.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -509,19 +511,14 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             if (collider->type == sim::ShapeType::Aabb) half_height = collider->aabb.half_extents.y;
             if (collider->type == sim::ShapeType::CapsuleY) half_height = collider->capsule.half_height + collider->capsule.radius;
             instance.ground_clearance = static_cast<float>(half_height - collider->offset.y);
-            double half_x = collider->sphere.radius;
-            double half_z = collider->sphere.radius;
-            if (collider->type == sim::ShapeType::Aabb) {
-                half_x = collider->aabb.half_extents.x;
-                half_z = collider->aabb.half_extents.z;
-            }
-            if (collider->type == sim::ShapeType::CapsuleY) {
-                half_x = collider->capsule.radius;
-                half_z = collider->capsule.radius;
-            }
-            instance.visual_traits.body_length = static_cast<float>(2.0 * std::max(half_x, half_z));
-            instance.visual_traits.body_width = static_cast<float>(2.0 * std::min(half_x, half_z));
-            instance.visual_traits.body_height = static_cast<float>(2.0 * half_height);
+        }
+        if (const auto* morphology = registry.try_get<sim::MorphologyComponent>(entity)) {
+            instance.visual_traits.body_length = static_cast<float>(morphology->length);
+            instance.visual_traits.body_height = static_cast<float>(morphology->height);
+            instance.visual_traits.body_width = static_cast<float>(morphology->width);
+            instance.visual_traits.leg_pairs = morphology->leg_pairs;
+            instance.visual_traits.limb_count_hint = static_cast<std::uint8_t>(2 * morphology->leg_pairs);
+            instance.visual_traits.hip_height = static_cast<float>(morphology->hip_height);
         }
         if (const auto* genome = impl_->genome_storage != nullptr
                                      ? impl_->genome_storage->get(instance.genome_id)
@@ -530,6 +527,19 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             traits.generation = genome->generation();
             if (const auto* body = genome->body()) {
                 traits.body_family = static_cast<std::uint8_t>(body->shape());
+                // Fixed-size copy of the immutable plan; summary values come from MorphologyComponent.
+                const auto plan = genetics::PlanGenes(*body);
+                traits.segment_count = plan.segment_count;
+                traits.neck_length = plan.neck_length;
+                traits.tail_length = plan.tail_length;
+                traits.armour = plan.armour;
+                traits.mouth = plan.mouth;
+                for (std::size_t i = 0; i < plan.segment_count; ++i) {
+                    const auto& segment = plan.segments[i];
+                    traits.segments[i] = BodySegmentVisual{segment.length, segment.girth, segment.leg_length,
+                                                           segment.leg_thickness,
+                                                           static_cast<std::uint8_t>(segment.legs ? 1 : 0)};
+                }
                 if (const auto* color = body->color()) {
                     traits.genome_color_r = std::clamp(color->x(), 0.0F, 1.0F);
                     traits.genome_color_g = std::clamp(color->y(), 0.0F, 1.0F);

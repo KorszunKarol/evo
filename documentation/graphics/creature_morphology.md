@@ -1,6 +1,11 @@
 # Creature morphology: gene-to-visual contract
 
-Status: renderer implementation contract, calibrated on the default
+Status: **superseded for topology** by the evolvable
+[body plan](../simulation/body_plan.md). Segments and leg pairs now mutate, so
+the stateless six-archetype classifier and the mutation-stability invariant
+below no longer hold. Renderers should draw the snapshot body plan directly.
+The coat, density relief, eye and jaw rules remain valid art guidance.
+Originally a renderer implementation contract, calibrated on the default
 `product_viewer` [census](data/genome_census_seed_default.json).
 The [distribution summary](genome_census_summary.md) records the measurements.
 This document defines visual interpretation; it adds no simulation behaviour,

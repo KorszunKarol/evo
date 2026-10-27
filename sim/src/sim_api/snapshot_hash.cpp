@@ -68,6 +68,20 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
     mix_float(hash, creature.visual_traits.density);
     mix_float(hash, creature.visual_traits.brain_complexity);
     mix(hash, creature.visual_traits.generation);
+    mix(hash, creature.visual_traits.segment_count);
+    mix(hash, creature.visual_traits.leg_pairs);
+    mix_float(hash, creature.visual_traits.hip_height);
+    mix_float(hash, creature.visual_traits.neck_length);
+    mix_float(hash, creature.visual_traits.tail_length);
+    mix_float(hash, creature.visual_traits.armour);
+    mix_float(hash, creature.visual_traits.mouth);
+    for (const auto& segment : creature.visual_traits.segments) {
+        mix_float(hash, segment.length);
+        mix_float(hash, segment.girth);
+        mix_float(hash, segment.leg_length);
+        mix_float(hash, segment.leg_thickness);
+        mix(hash, segment.legs);
+    }
 }
 
 void mix_plant(std::uint64_t& hash, const PlantRenderInstance& plant) noexcept {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -42,16 +43,25 @@ struct BiomeSnapshot {
     std::vector<std::uint8_t> biome_ids{};
 };
 
+/// One trunk segment of the developed body plan, front to rear, world metres.
+struct BodySegmentVisual {
+    float length{0.0F};
+    float girth{0.0F};
+    float leg_length{0.0F};
+    float leg_thickness{0.0F};
+    std::uint8_t legs{0};
+};
+
 struct CreatureVisualTraits {
-    /// Genome body shape: 0 sphere, 1 capsule, 2 box.
+    /// Legacy genome primitive (0 sphere, 1 capsule, 2 box); the body plan below supersedes it.
     std::uint8_t body_family{0};
     float size{1.0F};
     std::uint8_t limb_count_hint{4};
     std::uint32_t pattern_seed{0};
     std::uint8_t diet_visual_class{0};
     std::uint8_t species_visual_class{0};
-    /// Full body extents in metres from the genome-built collider; length is the
-    /// longer horizontal axis. Lifecycle growth is carried separately by `size`.
+    /// Developed body-plan envelope in metres: length along heading including
+    /// head, neck and tail; height from the foot plane. Growth is carried by `size`.
     float body_length{1.0F};
     float body_height{1.0F};
     float body_width{1.0F};
@@ -65,6 +75,15 @@ struct CreatureVisualTraits {
     float brain_complexity{0.0F};
     /// Genome generation metadata; runtime lineage depth may differ for asexual offspring.
     std::uint32_t generation{0};
+    /// Evolvable body plan (documentation/simulation/body_plan.md); immutable per genome_id.
+    std::uint8_t segment_count{1};
+    std::uint8_t leg_pairs{0};
+    float hip_height{0.0F};
+    float neck_length{0.0F};
+    float tail_length{0.0F};
+    float armour{0.0F};
+    float mouth{0.5F};
+    std::array<BodySegmentVisual, 8> segments{};
 };
 
 struct PlantVisualTraits {

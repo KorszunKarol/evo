@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include "evolution/genetics/body_plan.h"
+
 namespace evolution::sim_api {
 namespace {
 
@@ -122,6 +124,17 @@ TEST(SimApi, VisualTraitsMatchHeritableGenomeFields) {
         EXPECT_FLOAT_EQ(traits.genome_color_b, body->color()->z());
         EXPECT_FLOAT_EQ(traits.density, (genome->cached()->trait_latent()->Get(2) + 1.0F) * 0.5F);
         EXPECT_FLOAT_EQ(traits.brain_complexity, genome->cached()->trait_latent()->Get(6));
+        const auto plan = genetics::PlanGenes(*body);
+        const auto developed = genetics::DevelopBody(plan, body->mass_density());
+        EXPECT_EQ(traits.segment_count, developed.segment_count);
+        EXPECT_EQ(traits.leg_pairs, developed.leg_pairs);
+        EXPECT_FLOAT_EQ(traits.body_length, static_cast<float>(developed.length));
+        EXPECT_FLOAT_EQ(traits.body_height, static_cast<float>(developed.height));
+        EXPECT_FLOAT_EQ(traits.armour, plan.armour);
+        for (std::size_t i = 0; i < plan.segment_count; ++i) {
+            EXPECT_FLOAT_EQ(traits.segments[i].leg_length, plan.segments[i].leg_length);
+            EXPECT_EQ(traits.segments[i].legs != 0, plan.segments[i].legs);
+        }
         EXPECT_EQ(traits.pattern_seed,
                   static_cast<std::uint32_t>(traits.genome_color_r * 31.0F) * 1024U +
                   static_cast<std::uint32_t>(traits.genome_color_g * 31.0F) * 32U +
@@ -143,6 +156,9 @@ TEST(ProductRuntime, SnapshotHashCapturesGenomeVisualFields) {
     auto changed = original;
     changed.world.creatures.front().visual_traits.generation = 1;
     EXPECT_NE(hash, hash_render_snapshot(changed));
+    auto reshaped = original;
+    reshaped.world.creatures.front().visual_traits.segments[3].leg_length = 0.4F;
+    EXPECT_NE(hash, hash_render_snapshot(reshaped));
 }
 
 TEST(SimApi, BuildsProductSnapshotWithStableIds) {
