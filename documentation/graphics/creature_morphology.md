@@ -173,18 +173,54 @@ Do not manufacture chewing or biting events from speed or IDs.
 
 ## Heritable coat
 
-Clamp genome RGB to [0,1], convert that triplet to HSV using one documented
-conversion in the renderer, then set `H'=H`, `S'=clamp(S,0,0.65)` and
-`V'=clamp(V,0.25,0.80)`. Convert back to RGB and let the renderer perform its
-usual colour-space handling. Achromatic coats stay achromatic; do not invent
-a hue for grey. Hue quantiles are reported in degrees in the summary.
+Clamp genome RGB to [0,1], then use Godot `Color` RGB/HSV conversion. All hue
+arithmetic below is in degrees. This continuous pigment map retains hue order and
+pulls colours toward ochre/brown (30), olive (100) and slate (210), with no species
+or identity inputs.
 
-Base coat is uniform unless density relief exists. Plate/spine surfaces use
-the same hue and saturation, with value multiplied by `1-0.12*D`; there is no
-species palette, seeded noise, random spotting, hash-based stripe orientation
-or generation-based colour. `pattern_seed` packs 5-bit RGB bins and changes at
-quantization boundaries: it must not drive a random pattern or material swap.
-Use the unquantized genome RGB for continuous coat inheritance.
+Unwrap hue into `[30,390)`. Choose adjacent anchors `(a,b)` from
+`(30,100)`, `(100,210)`, `(210,390)`; 390 is 30 on the next revolution.
+Set `t=(h-a)/(b-a)`, `e=a+(b-a)*smoothstep(0.35,0.65,t)` and
+`h'=(0.45*h+0.55*e) mod 360`. This is the continuous version of the requested
+nearest-earth-anchor pull: hard nearest-anchor selection would jump at each
+midpoint. The cubic transition keeps parents and children with nearby hues
+nearby, including across the 360/0 seam. Its hue derivative is bounded by 3.20.
+
+Set `g=smoothstep(0,0.08,S)*smoothstep(0,0.08,V)`,
+`S'=g*(0.12+0.33*S)` and `V'=0.18+0.42*V`, then convert back to RGB.
+Outside the near-grey/near-black bands, the requested saturation/value formula
+is exact. The fade is necessary: a nonzero saturation intercept combined with
+an achromatic exception is discontinuous at grey and black. Achromatic genomes
+remain achromatic. The complete map is continuous on the closed RGB cube,
+with `S'<=0.45` and `0.18<=V'<=0.60`.
+
+The following reproducible swatches are live-creature genome colours sorted by
+raw HSV hue at each census tick; each quantile selects the nearest actual row
+at `round((n-1)*p)`, rather than constructing an artificial channelwise colour.
+Hex triplets are sRGB display swatches, rounded to 8-bit channels. Old is the
+previous HSV clamp; pigment is the new mapping. This is a paired colour
+comparison, not a new population distribution estimate.
+
+| Tick | Hue rank | Sorted index / n | Genome | Old coat | Pigment coat |
+|---:|---|---:|---|---|---|
+| 3600 | P10 | 9/93 | `#89855d` | `#89855d` | `#676050` |
+| 3600 | P50 | 46/93 | `#3b9b42` | `#3b9b42` | `#506f4b` |
+| 3600 | P90 | 83/93 | `#b785a8` | `#b785a8` | `#7b6166` |
+| 7200 | P10 | 18/180 | `#b7bb49` | `#b7bb49` | `#7d7b55` |
+| 7200 | P50 | 90/180 | `#10dfa4` | `#47cca6` | `#508c8a` |
+| 7200 | P90 | 161/180 | `#a43c7a` | `#a43c7a` | `#734d4d` |
+| 18000 | P10 | 9/94 | `#af9055` | `#af9055` | `#776855` |
+| 18000 | P50 | 46/94 | `#82e59e` | `#73cc8c` | `#6b8e69` |
+| 18000 | P90 | 84/94 | `#972859` | `#973560` | `#6d4946` |
+
+Energy dulling remains a separate transient CPU operation after pigment mapping.
+Geometry-driven countershading and fixed, unseeded object-space triplanar mottling
+modulate the inherited pigment; they never choose a colour family. Extremities
+are slightly darker. Density relief uses darker keratin-like tones of the same
+hue. Skin roughness is 0.60–0.85; shell roughness is 0.35–0.50, with soft-skin
+backlight fading as shell relief grows. No wall-clock or seeded pattern motion
+is permitted. `pattern_seed`, genome hashes, IDs and species remain forbidden
+appearance inputs.
 
 ## Acceptance and implementation limits
 

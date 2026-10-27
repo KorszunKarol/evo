@@ -39,9 +39,9 @@ func run() -> void:
 	check(grey.r == grey.g and grey.g == grey.b, "grey remains achromatic")
 	row[16] = 2.0; row[17] = -1.0; row[18] = 0.0
 	var limited: Color = Morphology.visual_for(row).coat
-	check(limited.s <= 0.650001 and limited.v <= 0.800001 and limited.v >= 0.25, "HSV clamps")
+	check(limited.s <= 0.450001 and limited.v <= 0.600001 and limited.v >= 0.18, "pigment bounds")
 	row[16] = 0; row[17] = 0; row[18] = 0
-	check(is_equal_approx(Morphology.visual_for(row).coat.v, 0.25), "black value floor")
+	check(is_equal_approx(Morphology.visual_for(row).coat.v, 0.18), "pigment black value floor")
 	# Exactly representable thresholds, plus neighbours on either side.
 	row[15] = 1; row[12] = 0.5; row[13] = 2.0
 	check(Morphology.visual_for(row).archetype == 2, "capsule equality >= 4")
