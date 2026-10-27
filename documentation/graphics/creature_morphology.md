@@ -48,8 +48,8 @@ current population: a birth or death must not change another creature's body.
 |---|---|---|---:|---|---|
 | Sphere | `L < 0.70` | Compact crawler | 6 | Tripod | 16 / 26 / 6 |
 | Sphere | `L >= 0.70` | Broad crawler | 8 | Wave | 16 / 28 / 15 |
-| Capsule | `A >= 4.00` | Biped strider | 2 | Alternating | 15 / 37 / 9 |
-| Capsule | `A < 4.00` | Low capsule quadruped | 4 | Trot | 25 / 42 / 43 |
+| Capsule | `A >= 4.00` | Stilt wader | 2 | Alternating | 15 / 37 / 9 |
+| Capsule | `A < 4.00` | Upright stalker | 2 | Alternating | 25 / 42 / 43 |
 | Box | `A >= 1.00` | Upright grazer | 4 | Trot | 8 / 24 / 12 |
 | Box | `A < 1.00` | Low hexapod grazer | 6 | Tripod | 13 / 23 / 9 |
 
@@ -84,13 +84,16 @@ plane is `position.y-ground_clearance`. Keep visible anatomy inside that envelop
 apart from transient stride motion; render meshes never redefine collisions.
 The current GDExtension packed motion row already exports foot-plane Y rather
 than centre Y; do not subtract clearance a second time when consuming that row.
-Sphere crawlers retain a round, low torso; capsule striders keep an upright
-elongated torso; low capsules use a horizontal shoulder/hip arrangement within
-the same L/H/W; box grazers retain broad, squared shoulders with rounded joints.
+Sphere crawlers retain a round, low torso; stilt waders have two long legs, a
+slim vertical torso, long neck and small head on top (heron/crane silhouette);
+upright stalkers have two powerful legs, a torso tilted forward 20–30 degrees
+and a counterweight tail inside the envelope (theropod/kangaroo silhouette);
+box grazers retain broad, squared shoulders with rounded joints.
+Both capsule archetypes are upright bipeds because CapsuleY colliders are vertical.
 Do not replace variable proportions with a single uniformly scaled prefab.
 
 Use leg reach `0.30*H` for crawlers, `0.40*H` for quadrupeds/hexapod grazers and
-`0.55*H` for bipeds. Reserve the remaining height for trunk/head. Pair roots
+`0.55*H` for stilt waders and `0.40*H` for upright stalkers. Reserve the remaining height for trunk/head. Pair roots
 bilaterally at `z=±0.25*W`; distribute pairs uniformly along `[-0.30*L,0.30*L]`.
 The biped has one pair under the pelvis. Torso cross sections and head allocation
 must fit the remaining envelope; legs taper with W rather than a universal
@@ -100,12 +103,12 @@ not a different skeleton.
 Number each side's legs front to rear, left `Li`, right `Ri` (zero based).
 Phase offsets, in cycles:
 
-- Alternating: L0=0, R0=0.5.
+- Alternating (both capsule archetypes): L0=0, R0=0.5; upright stalker duty factor 0.50.
 - Trot: L0/R1=0, R0/L1=0.5.
 - Tripod: L0/L2/R1=0, R0/R2/L1=0.5.
 - Eight-leg wave: `Li=i/4`, `Ri=(i/4+0.5) mod 1`; duty factor 0.75.
 
-Use duty factor 0.60 for the other gaits. Accumulate travelled horizontal distance
+Use duty factor 0.60 for the other gaits except the upright stalker (0.50). Accumulate travelled horizontal distance
 from adjacent snapshots in simulation time; phase advances by distance divided
 by `0.8*L`. Stride amplitude ramps from zero to `0.18*L` as `speed/L` rises from
 0 to 1 per second (clamped). Ground-contact stance moves feet backwards relative
