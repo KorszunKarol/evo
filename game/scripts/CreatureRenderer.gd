@@ -53,7 +53,10 @@ func setup() -> void:
 		material.set_shader_parameter("gait_type", Morphology.GAITS[archetype])
 		material.set_shader_parameter("leg_reach", BodyMesh.REACH[archetype])
 		material.set_shader_parameter("duty_factor", 0.75 if archetype == 1 else (0.50 if archetype == 3 else 0.60))
-		material.set_shader_parameter("head_pivot", BodyMesh.HEAD[archetype])
+		material.set_shader_parameter("head_pivot", mm.mesh.get_meta("head_pivot"))
+		material.set_shader_parameter("bone_pivots", mm.mesh.get_meta("bone_pivots"))
+		material.set_shader_parameter("feet", mm.mesh.get_meta("feet"))
+		material.set_shader_parameter("capsule_head", archetype == 2 or archetype == 3)
 		material.set_shader_parameter("upright_lean", tan(deg_to_rad(25.0)) if archetype == 3 else 0.0)
 		bucket.instance.material_override = material
 		buckets.append(bucket)
