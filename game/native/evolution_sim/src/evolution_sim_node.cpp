@@ -388,29 +388,34 @@ godot::PackedFloat32Array EvolutionSimNode::build_creature_multimesh_buffer(int 
 }
 
 godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances) const {
-    // Layout per creature (15 floats): feet position xyz, heading xz, velocity xz,
-    // growth size, energy fraction, health fraction, species id, diet, and genome
-    // body length/height/width in metres.
-    static constexpr int kCreatureMotionStride = 15;
+    // Append-only row: feet xyz, heading xz, velocity xz, growth, energy, health,
+    // legacy species metadata (not appearance), diet, L/H/W, body family,
+    // inherited RGB, density D, brain complexity C.
+    static constexpr int kCreatureMotionStride = 21;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
     godot::PackedFloat32Array state;
     out["stride"] = kCreatureMotionStride;
-    if (!current_frame_.current) {
+    // Synchronous tick_once probes use the same snapshot translation as runtime.
+    sim_api::WorldSnapshot synchronous;
+    if (!current_frame_.current && sim_) {
+        synchronous = sim_->build_world_snapshot();
+    }
+    if (!current_frame_.current && !sim_) {
         out["snapshot_seq"] = 0;
         out["ids"] = ids;
         out["state"] = state;
         return out;
     }
-    const auto& snapshot = *current_frame_.current;
+    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
     const int count = std::min<int>(std::max(0, max_instances),
-                                    static_cast<int>(snapshot.world.creatures.size()));
+                                    static_cast<int>(world.creatures.size()));
     ids.resize(count);
     state.resize(count * kCreatureMotionStride);
     auto id_writer = ids.ptrw();
     auto writer = state.ptrw();
     for (int i = 0; i < count; ++i) {
-        const auto& creature = snapshot.world.creatures[static_cast<std::size_t>(i)];
+        const auto& creature = world.creatures[static_cast<std::size_t>(i)];
         id_writer[i] = static_cast<std::int64_t>(creature.id);
         float* row = writer + i * kCreatureMotionStride;
         row[0] = static_cast<float>(creature.position.x);
@@ -428,9 +433,18 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
         row[12] = creature.visual_traits.body_length;
         row[13] = creature.visual_traits.body_height;
         row[14] = creature.visual_traits.body_width;
+        row[15] = static_cast<float>(creature.visual_traits.body_family);
+        row[16] = creature.visual_traits.genome_color_r;
+        row[17] = creature.visual_traits.genome_color_g;
+        row[18] = creature.visual_traits.genome_color_b;
+        row[19] = creature.visual_traits.density;
+        row[20] = creature.visual_traits.brain_complexity;
     }
-    out["snapshot_seq"] = static_cast<std::int64_t>(snapshot.header.snapshot_seq);
-    out["tick_count"] = static_cast<std::int64_t>(snapshot.header.tick);
+    out["snapshot_seq"] = current_frame_.current
+        ? static_cast<std::int64_t>(current_frame_.current->header.snapshot_seq)
+        : static_cast<std::int64_t>(sim_->tick_count() + 1);
+    out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
+    out["sim_time"] = world.sim_time;
     out["ids"] = ids;
     out["state"] = state;
     return out;
