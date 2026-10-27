@@ -523,8 +523,31 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             instance.visual_traits.body_width = static_cast<float>(2.0 * std::min(half_x, half_z));
             instance.visual_traits.body_height = static_cast<float>(2.0 * half_height);
         }
-        instance.visual_traits.body_family = static_cast<std::uint8_t>(instance.genome_id % 5);
-        instance.visual_traits.pattern_seed = static_cast<std::uint32_t>(instance.genome_id);
+        if (const auto* genome = impl_->genome_storage != nullptr
+                                     ? impl_->genome_storage->get(instance.genome_id)
+                                     : nullptr) {
+            auto& traits = instance.visual_traits;
+            traits.generation = genome->generation();
+            if (const auto* body = genome->body()) {
+                traits.body_family = static_cast<std::uint8_t>(body->shape());
+                if (const auto* color = body->color()) {
+                    traits.genome_color_r = std::clamp(color->x(), 0.0F, 1.0F);
+                    traits.genome_color_g = std::clamp(color->y(), 0.0F, 1.0F);
+                    traits.genome_color_b = std::clamp(color->z(), 0.0F, 1.0F);
+                }
+            }
+            if (const auto* cached = genome->cached();
+                cached != nullptr && cached->trait_latent() != nullptr &&
+                cached->trait_latent()->size() >= 7) {
+                // Density latent is signed; brain complexity is already in [0, 1].
+                traits.density = std::clamp(0.5F * (cached->trait_latent()->Get(2) + 1.0F), 0.0F, 1.0F);
+                traits.brain_complexity = std::clamp(cached->trait_latent()->Get(6), 0.0F, 1.0F);
+            }
+            // Pattern follows the heritable tint, so lineages keep their markings.
+            traits.pattern_seed = static_cast<std::uint32_t>(traits.genome_color_r * 31.0F) * 1024U +
+                                  static_cast<std::uint32_t>(traits.genome_color_g * 31.0F) * 32U +
+                                  static_cast<std::uint32_t>(traits.genome_color_b * 31.0F);
+        }
         instance.visual_traits.diet_visual_class = static_cast<std::uint8_t>(instance.diet);
         instance.visual_traits.species_visual_class = static_cast<std::uint8_t>(instance.species_id % 16);
         snapshot.hud.total_creature_energy += energy;

@@ -12,6 +12,13 @@
 
 namespace evolution::genetics {
 
+/// Genome body extents are authored at this fraction of their original
+/// metre-scale ranges so founders are deer-sized (~0.5-1 m) in viewer worlds.
+/// Mass divides out the cube and body distance divides out the factor, so mass,
+/// every mass-derived trait, and species distances are unchanged; only physical
+/// extents (colliders, contacts, rendering) shrink.
+inline constexpr double kBodyLengthScale = 0.4;
+
 /**
  * @brief Canonical identifier for genomes stored in GenomeStorage.
  * @param None.

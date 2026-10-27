@@ -282,7 +282,7 @@ The network (single brain or combined modular output) produces 16 values. Output
 |-------|--------|---------|-----------------|
 | 0 | `impulse_x` | Direct, clamped | [-1, 1] |
 | 1 | `impulse_z` | Direct, clamped | [-1, 1] |
-| 2 | `jump` | Threshold | > 0.5 → true |
+| 2 | `jump` | Threshold | > 0.5 → true; the motor applies one take-off impulse only when the body's support point is within 0.25 m of the terrain and it is not already rising |
 | 3 | `eat` | Threshold | > 0.5 → true |
 | 4 | `attack` | Threshold | > 0.5 → true |
 | 5 | `forage_here` | Option logit | sigmoid |

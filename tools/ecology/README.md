@@ -28,3 +28,33 @@ and stress turnover. Compare ECS digests from repeat runs separately from
 wall-clock timings. Performance comparisons should run without competing builds
 or other simulation probes. Long-run ecosystem closure is a separate campaign;
 a ten-minute vegetation run cannot establish open-ended ecosystem stability.
+
+## Genome census
+
+`genome_census` runs the unmodified `product_viewer` scenario with all default
+seeds, a 1/60 s fixed tick and serial jobs. It samples every extant creature
+(in stable-ID order) at ticks 3600, 7200 and 18000: 60, 120 and 300 simulated
+seconds. There is no renderer, and the scenario already disables SQLite telemetry.
+
+```
+cmake --build build/linux-release --target genome_census
+build/linux-release/bin/genome_census --output documentation/graphics/data/genome_census_seed_default.json
+```
+
+The JSON preserves raw genome data and realized collider dimensions separately.
+`parent_genome_ids` and `generation` are genome metadata;
+`lineage_parent_genome_ids` and `lineage_generation` are runtime ancestry.
+These may differ for asexual offspring because mutation currently retains the
+source genome's ancestry metadata. `parent_stable_ids` contains null for a parent
+whose entity no longer exists; an empty array means no parentage component.
+Genome IDs are unsigned 64-bit integers: use a lossless JSON reader (JavaScript
+must preserve integer tokens as BigInt/string before numeric conversion).
+
+`body_shape`: 0 sphere, 1 capsule, 2 box. `collider_shape` uses the ECS enum:
+0 sphere, 1 AABB, 2 capsule. `collider_extents_xyz` are full dimensions in world
+units; `collider_half_extents_xyz` are half dimensions. Diet: 0 herbivore,
+1 carnivore. Samples occur after the target tick has completed; reported time
+can differ by floating-point accumulation error. Final ECS digests allow repeat
+runs to check deterministic agreement. See the measured
+[summary](../../documentation/graphics/genome_census_summary.md) and
+[morphology contract](../../documentation/graphics/creature_morphology.md).

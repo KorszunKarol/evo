@@ -35,8 +35,8 @@ evolution::genetics::GenomeId create_reachable_food_eat_mlp_genome(
     genome.body = std::make_unique<evolution::genome::BodyT>();
     genome.body->shape = evolution::genome::ShapeType::CapsuleY;
     genome.body->size = std::make_unique<evolution::genome::Vec3FT>();
-    genome.body->size->x = 0.45f;
-    genome.body->size->y = 0.60f;
+    genome.body->size->x = static_cast<float>(0.45 * evolution::genetics::kBodyLengthScale);
+    genome.body->size->y = static_cast<float>(0.60 * evolution::genetics::kBodyLengthScale);
     genome.body->size->z = 0.0f;
     genome.body->mass_density = 500.0f;
     genome.body->color = std::make_unique<evolution::genome::Vec3FT>();

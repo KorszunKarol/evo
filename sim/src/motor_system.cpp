@@ -16,10 +16,18 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-[[nodiscard]] double
-EstimateOnGround(const TransformComponent &transform) noexcept {
-  return (transform.position.y < 0.1) ? 1.0 : 0.0;
+/// Distance from the body origin down to its lowest support point.
+[[nodiscard]] double SupportClearance(const ColliderComponent &collider) noexcept {
+  double half_height = collider.sphere.radius;
+  if (collider.type == ShapeType::Aabb) {
+    half_height = collider.aabb.half_extents.y;
+  } else if (collider.type == ShapeType::CapsuleY) {
+    half_height = collider.capsule.half_height + collider.capsule.radius;
+  }
+  return half_height - collider.offset.y;
 }
+
+constexpr double kGroundContactTolerance = 0.25;
 
 [[nodiscard]] double ClampEnergy(double value, double max_value) noexcept {
   return std::clamp(value, 0.0, max_value);
@@ -105,6 +113,7 @@ struct MotorWorkItem {
   bool has_genome{false};
   GenomeHandleComponent genome{};
   bool has_debug_actuation{false};
+  double support_clearance{0.0};
 };
 
 struct MotorWorkResult {
@@ -273,6 +282,15 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
   float water_alignment = 0.0F;
   std::uint8_t locomotion_mode =
       static_cast<std::uint8_t>(LocomotionMode::Ground);
+  // Ground contact is measured from the body's support point to the terrain
+  // under it, so it holds on any terrain elevation and for any body size.
+  const auto *ground_terrain = world.terrain();
+  const double ground_y = ground_terrain != nullptr
+                              ? ground_terrain->height(item.transform.position.x,
+                                                       item.transform.position.z)
+                              : 0.0;
+  const bool grounded = item.transform.position.y - item.support_clearance - ground_y <=
+                        kGroundContactTolerance;
 
   if (movement_model == MovementModel::LocomotionV1) {
     HeadingComponent heading =
@@ -350,11 +368,6 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
 
     const auto *terrain = world.terrain();
     const auto *water_map = world.water_map();
-    const double ground_y = terrain != nullptr
-                                ? terrain->height(item.transform.position.x,
-                                                  item.transform.position.z)
-                                : 0.0;
-    const bool grounded = item.transform.position.y - ground_y <= 0.25;
     double water_depth = 0.0;
     if (water_map != nullptr) {
       water_depth = water_map->depth(item.transform.position.x,
@@ -480,7 +493,8 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
   result.force_delta += planar_force;
 
   bool jump_applied = false;
-  if (want_jump && EstimateOnGround(item.transform) > 0.5) {
+  // One impulse per take-off: a body already rising is not re-launched.
+  if (want_jump && grounded && item.kinematics.linear_velocity.y <= 0.0) {
     const double jump_force = jump_impulse * mass;
     result.force_delta += Vec3{0.0, jump_force, 0.0};
     jump_applied = true;
@@ -586,6 +600,9 @@ void MotorSystem::tick(SimulationContext &context) {
         .genome = genome != nullptr ? *genome : GenomeHandleComponent{},
         .has_debug_actuation = registry.all_of<ActuationComponent>(entity),
     };
+    if (const auto *collider = registry.try_get<ColliderComponent>(entity)) {
+      item.support_clearance = SupportClearance(*collider);
+    }
     if (movement_model_ == MovementModel::LocomotionV1) {
       item.has_heading = true;
       item.heading = registry.get_or_emplace<HeadingComponent>(entity);

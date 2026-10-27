@@ -43,6 +43,7 @@ struct BiomeSnapshot {
 };
 
 struct CreatureVisualTraits {
+    /// Genome body shape: 0 sphere, 1 capsule, 2 box.
     std::uint8_t body_family{0};
     float size{1.0F};
     std::uint8_t limb_count_hint{4};
@@ -54,6 +55,16 @@ struct CreatureVisualTraits {
     float body_length{1.0F};
     float body_height{1.0F};
     float body_width{1.0F};
+    /// Heritable genome tint in [0, 1] per channel; drifts under mutation.
+    float genome_color_r{0.5F};
+    float genome_color_g{0.5F};
+    float genome_color_b{0.5F};
+    /// Normalised body mass density in [0, 1] (light to dense).
+    float density{0.5F};
+    /// Normalised brain complexity in [0, 1] from genome brain parameters.
+    float brain_complexity{0.0F};
+    /// Genome generation metadata; runtime lineage depth may differ for asexual offspring.
+    std::uint32_t generation{0};
 };
 
 struct PlantVisualTraits {

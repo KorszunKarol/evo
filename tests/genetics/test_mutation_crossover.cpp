@@ -76,6 +76,25 @@ TEST(Mutation, Determinism) {
     }
 }
 
+TEST(Mutation, BodyDimensionsRemainStableAcrossParameterAndShapeMutations) {
+    GenomeStorage storage;
+    const auto id = storage.create_random(123456);
+    const auto* genome = storage.get(id);
+    ASSERT_NE(genome, nullptr);
+    ReproConfig config{};
+    config.mutation_rate_scale = 20.0;
+    bool observed_shape_flip = false;
+    for (std::uint64_t seed = 0; seed < 32; ++seed) {
+        const auto child = mutate(*genome->UnPack(), config, seed);
+        ASSERT_NE(child.body, nullptr);
+        EXPECT_FLOAT_EQ(child.body->size->x, genome->body()->size()->x());
+        EXPECT_FLOAT_EQ(child.body->size->y, genome->body()->size()->y());
+        EXPECT_FLOAT_EQ(child.body->size->z, genome->body()->size()->z());
+        observed_shape_flip |= child.body->shape != genome->body()->shape();
+    }
+    EXPECT_TRUE(observed_shape_flip);
+}
+
 TEST(Crossover, Determinism) {
     GenomeStorage storage;
     const GenomeId id_a = storage.create_random(111111);

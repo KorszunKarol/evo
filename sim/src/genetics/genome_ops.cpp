@@ -649,9 +649,9 @@ namespace {
     const auto* size_b = body_b->size();
 
     if (size_a && size_b) {
-        const double dx = static_cast<double>(size_a->x()) - static_cast<double>(size_b->x());
-        const double dy = static_cast<double>(size_a->y()) - static_cast<double>(size_b->y());
-        const double dz = static_cast<double>(size_a->z()) - static_cast<double>(size_b->z());
+        const double dx = (static_cast<double>(size_a->x()) - static_cast<double>(size_b->x())) / kBodyLengthScale;
+        const double dy = (static_cast<double>(size_a->y()) - static_cast<double>(size_b->y())) / kBodyLengthScale;
+        const double dz = (static_cast<double>(size_a->z()) - static_cast<double>(size_b->z())) / kBodyLengthScale;
         dist_sq += dx * dx + dy * dy + dz * dz;
     }
 
