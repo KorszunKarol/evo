@@ -9,7 +9,7 @@ const WorldDressingRendererScript := preload("res://scripts/WorldDressingRendere
 const BIOME_COLORS: Array[Color] = [Color(0.32,0.38,0.17), Color(0.20,0.30,0.15), Color(0.24,0.34,0.23), Color(0.45,0.44,0.37)]
 
 var plant_renderer: Node3D
-var creature_renderer: MultiMeshInstance3D
+var creature_renderer: CreatureRendererScript
 var dressing_renderer: Node3D
 var terrain_instance: MeshInstance3D
 var water_instance: MeshInstance3D
@@ -19,7 +19,6 @@ var _water_signature := ""
 var _terrain_material: Material
 var _water_material: Material
 var _plant_material: Material
-var _creature_material: Material
 var viewCamera: Camera3D
 var terrainHeights: PackedFloat32Array
 var terrainWidth: int
@@ -58,7 +57,7 @@ func setup() -> void:
 
 	creature_renderer = CreatureRendererScript.new()
 	creature_renderer.max_visible = MAX_VISIBLE_CREATURES
-	creature_renderer.setup(_creature_material)
+	creature_renderer.setup()
 	add_child(creature_renderer)
 	dressing_renderer = WorldDressingRendererScript.new()
 	dressing_renderer.name = "ShorelineDressing"
@@ -79,7 +78,7 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 
 func apply_dynamic_buffers(
 	plant_buffer: PackedFloat32Array,
-	creature_buffer: PackedFloat32Array,
+	creature_state: Dictionary,
 	snapshot_diff: Dictionary
 ) -> void:
 	var full_refresh := bool(snapshot_diff.get("full_refresh", true))
@@ -87,18 +86,16 @@ func apply_dynamic_buffers(
 		or snapshot_diff.get("dirty_plant_ranges", PackedInt32Array()).size() > 0 \
 		or snapshot_diff.get("spawned_plants", PackedInt64Array()).size() > 0 \
 		or snapshot_diff.get("removed_plants", PackedInt64Array()).size() > 0
-	var creature_changed: bool = full_refresh \
-		or snapshot_diff.get("dirty_creature_ranges", PackedInt32Array()).size() > 0 \
-		or snapshot_diff.get("spawned_creatures", PackedInt64Array()).size() > 0 \
-		or snapshot_diff.get("removed_creatures", PackedInt64Array()).size() > 0
 	plant_renderer.apply_buffer(plant_buffer, plant_changed)
-	creature_renderer.apply_buffer(creature_buffer, creature_changed)
-	if not focused and creature_buffer.size() >= 16 and not terrainHeights.is_empty():
-		var focus := Vector3(creature_buffer[3], creature_buffer[7], creature_buffer[11])
+	creature_renderer.apply_motion_state(creature_state)
+	var rows: PackedFloat32Array = creature_state["state"]
+	var stride := int(creature_state["stride"])
+	if not focused and not rows.is_empty() and not terrainHeights.is_empty():
+		var focus := Vector3(rows[0], rows[1], rows[2])
 		var bestScore: float = INF
 		var mapCenter := Vector2(float(terrainWidth - 1) * terrainCell * 0.5, float(terrainHeight - 1) * terrainCell * 0.5)
-		for offset in range(0, creature_buffer.size(), 16):
-			var candidate := Vector3(creature_buffer[offset+3], creature_buffer[offset+7], creature_buffer[offset+11])
+		for offset in range(0, rows.size(), stride):
+			var candidate := Vector3(rows[offset], rows[offset+1], rows[offset+2])
 			var ground: float = sample_height(candidate.x, candidate.z)
 			var score: float = absf(ground - surfaceLevel - 0.6) * 8.0 + Vector2(candidate.x,candidate.z).distance_to(mapCenter) * 0.12
 			if score < bestScore:
@@ -227,9 +224,6 @@ void fragment() {
 	SPECULAR = prop_kind >= 4 ? 0.18 : 0.12;
 }
 """)
-	var creature_coat := ShaderMaterial.new()
-	creature_coat.shader = load("res://assets/shaders/creature_coat.gdshader")
-	_creature_material = creature_coat
 
 func make_material(code: String) -> ShaderMaterial:
 	var shader := Shader.new()

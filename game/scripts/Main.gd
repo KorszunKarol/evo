@@ -50,6 +50,7 @@ func _process(delta: float) -> void:
 	_record_frame_time(delta)
 	sim_controller.call("update_product_runtime")
 	_consume_latest_snapshot()
+	world_renderer.creature_renderer.advance(delta, bool(sim_controller.get("paused")))
 	_update_runtime_controls()
 	_maybe_schedule_screenshot()
 
@@ -108,12 +109,12 @@ func _consume_latest_snapshot() -> void:
 		"build_plant_multimesh_buffer",
 		MAX_VISIBLE_PLANTS
 	)
-	var creature_buffer: PackedFloat32Array = sim_controller.call(
-		"build_creature_multimesh_buffer",
+	var creature_state: Dictionary = sim_controller.call(
+		"get_creature_motion_state",
 		MAX_VISIBLE_CREATURES
 	)
 	var snapshot_diff: Dictionary = sim_controller.call("get_current_snapshot_diff")
-	world_renderer.call("apply_dynamic_buffers", plant_buffer, creature_buffer, snapshot_diff)
+	world_renderer.call("apply_dynamic_buffers", plant_buffer, creature_state, snapshot_diff)
 	_update_hud(sim_controller.call("get_current_render_hud"))
 	var elapsed_ms := float(Time.get_ticks_usec() - start_usec) / 1000.0
 	consume_ms_sum += elapsed_ms

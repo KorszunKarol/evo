@@ -13,7 +13,7 @@ var captured := false
 var frame_times := PackedFloat32Array()
 
 func _ready() -> void:
-	get_viewport().use_taa = true
+	get_viewport().use_taa = RenderingServer.get_current_rendering_method() == "forward_plus"
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	rng.seed = 20261001
@@ -67,10 +67,10 @@ func _build_lighting() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.65
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.ssao_enabled = true
+	env.ssao_enabled = RenderingServer.get_current_rendering_method() == "forward_plus"
 	env.ssao_radius = 0.65
 	env.ssao_intensity = 1.5
-	env.ssr_enabled = true
+	env.ssr_enabled = RenderingServer.get_current_rendering_method() == "forward_plus"
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.64, 0.72, 0.72)
 	env.fog_density = 0.004
@@ -306,7 +306,11 @@ func _capture() -> void:
 	await RenderingServer.frame_post_draw
 	var path := OS.get_environment("EVOL_SHORELINE_CAPTURE")
 	if not path.is_empty():
-		get_viewport().get_texture().get_image().save_png(path)
+		if not path.get_base_dir().is_empty():
+			DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+		var error := get_viewport().get_texture().get_image().save_png(path)
+		if error != OK:
+			push_error("Shoreline capture failed: %s (error %d)" % [path, error])
 	print("[SHORELINE_RENDER] cpu_ms=", RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()), " gpu_ms=", RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), " triangles=", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 	frame_times.sort()
 	if not frame_times.is_empty():

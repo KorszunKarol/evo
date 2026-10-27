@@ -97,9 +97,6 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("build_plant_multimesh_buffer", "max_instances"),
                                 &EvolutionSimNode::build_plant_multimesh_buffer,
                                 DEFVAL(50000));
-    godot::ClassDB::bind_method(D_METHOD("build_creature_multimesh_buffer", "max_instances"),
-                                &EvolutionSimNode::build_creature_multimesh_buffer,
-                                DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_creature_motion_state", "max_instances"),
                                 &EvolutionSimNode::get_creature_motion_state,
                                 DEFVAL(50000));
@@ -298,93 +295,6 @@ godot::PackedFloat32Array EvolutionSimNode::build_plant_multimesh_buffer(int max
     packed_plant_snapshot_seq_ = snapshot.header.snapshot_seq;
     packed_plant_limit_ = max_instances;
     return plant_multimesh_buffer_;
-}
-
-godot::PackedFloat32Array EvolutionSimNode::build_creature_multimesh_buffer(int max_instances) {
-    if (!current_frame_.current) {
-        creature_multimesh_buffer_.resize(0);
-        return creature_multimesh_buffer_;
-    }
-    const auto& snapshot = *current_frame_.current;
-    const int count = std::min<int>(std::max(0, max_instances),
-                                    static_cast<int>(snapshot.world.creatures.size()));
-    if (packed_creature_snapshot_seq_ == snapshot.header.snapshot_seq &&
-        packed_creature_limit_ == max_instances &&
-        creature_multimesh_buffer_.size() == count * 16) {
-        return creature_multimesh_buffer_;
-    }
-
-    static constexpr float palette[][3] = {
-        {0.82F, 0.62F, 0.30F},
-        {0.35F, 0.62F, 0.78F},
-        {0.60F, 0.78F, 0.35F},
-        {0.76F, 0.44F, 0.38F},
-        {0.58F, 0.50F, 0.82F},
-        {0.80F, 0.78F, 0.62F},
-    };
-
-    const bool can_patch =
-        !snapshot.diff.full_refresh &&
-        packed_creature_snapshot_seq_ != 0 &&
-        packed_creature_limit_ == max_instances &&
-        creature_multimesh_buffer_.size() == count * 16;
-    if (!can_patch) {
-        creature_multimesh_buffer_.resize(count * 16);
-    }
-    auto writer = creature_multimesh_buffer_.ptrw();
-    auto write_creature = [&](int i) {
-        const auto& creature = snapshot.world.creatures[static_cast<std::size_t>(i)];
-        const float size = std::clamp(creature.visual_traits.size, 0.35F, 3.0F);
-        float fx = static_cast<float>(creature.heading.x);
-        float fz = static_cast<float>(creature.heading.z);
-        const float len = std::sqrt(fx * fx + fz * fz);
-        if (len > 0.0001F && std::isfinite(len)) {
-            fx /= len;
-            fz /= len;
-        } else {
-            fx = 1.0F;
-            fz = 0.0F;
-        }
-        const float rx = fz;
-        const float rz = -fx;
-        const float sx = size * 0.9F;
-        const float sy = size * 0.38F;
-        const float sz = size * 0.55F;
-        const float x = static_cast<float>(creature.position.x);
-        const float y = static_cast<float>(creature.position.y) - creature.ground_clearance + size * 0.49F;
-        const float z = static_cast<float>(creature.position.z);
-        const int base = i * 16;
-        writer[base + 0] = fx * sx; writer[base + 1] = 0.0F; writer[base + 2] = fz * sx; writer[base + 3] = x;
-        writer[base + 4] = 0.0F;    writer[base + 5] = sy;   writer[base + 6] = 0.0F;    writer[base + 7] = y;
-        writer[base + 8] = rx * sz; writer[base + 9] = 0.0F; writer[base + 10] = rz * sz; writer[base + 11] = z;
-
-        const auto& color = palette[creature.species_id % (sizeof(palette) / sizeof(palette[0]))];
-        const float vitality = std::clamp(0.35F +
-                                              0.45F * static_cast<float>(creature.energy_fraction) +
-                                              0.20F * static_cast<float>(creature.health_fraction),
-                                          0.2F,
-                                          1.0F);
-        writer[base + 12] = color[0] * vitality;
-        writer[base + 13] = color[1] * vitality;
-        writer[base + 14] = color[2] * vitality;
-        writer[base + 15] = 1.0F;
-    };
-    if (can_patch) {
-        for (const auto& range : snapshot.diff.dirty_creature_ranges) {
-            const int begin = std::clamp<int>(static_cast<int>(range.begin), 0, count);
-            const int end = std::clamp<int>(static_cast<int>(range.end), begin, count);
-            for (int i = begin; i < end; ++i) {
-                write_creature(i);
-            }
-        }
-    } else {
-        for (int i = 0; i < count; ++i) {
-            write_creature(i);
-        }
-    }
-    packed_creature_snapshot_seq_ = snapshot.header.snapshot_seq;
-    packed_creature_limit_ = max_instances;
-    return creature_multimesh_buffer_;
 }
 
 godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances) const {

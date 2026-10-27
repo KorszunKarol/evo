@@ -11,6 +11,7 @@ var sim_time := 0.0
 var capture_sim_seconds := 22.0
 var followed_id := -1
 var follow_look := Vector3.ZERO
+var follow_side := 1.0
 
 func _ready() -> void:
 	controller = EvolutionSimNode.new()
@@ -25,15 +26,13 @@ func _ready() -> void:
 	living_plants.setup(null)
 	add_child(living_plants)
 	living_creatures = CreatureRendererScript.new()
-	# Coat, gait and body proportions arrive per instance from snapshot motion state.
-	var creature_material := ShaderMaterial.new()
-	creature_material.shader = load("res://assets/shaders/creature_coat.gdshader")
-	living_creatures.setup(creature_material, true)
+	living_creatures.setup()
 	add_child(living_creatures)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	ecology_label = Label.new()
 	ecology_label.position = Vector2(24, 78)
+	ecology_label.add_theme_font_size_override("font_size", 13)
 	ecology_label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.88))
 	ecology_label.add_theme_color_override("font_shadow_color", Color.BLACK)
 	ecology_label.add_theme_constant_override("shadow_offset_x", 1)
@@ -77,16 +76,23 @@ func _process(delta: float) -> void:
 		var species: PackedInt32Array = hud.get("plant_species_counts", PackedInt32Array())
 		if species.size() == 8:
 			ecology_label.text += "\nGrass %d  •  reeds %d  •  lilies %d  •  ferns %d  •  shrubs %d" % [species[0], species[1], species[2], species[6], species[3] + species[5] + species[7]]
-		ecology_label.text += "\nSimulated: low plants and creatures (coat = species, body shape = genome, thin dull coat = low energy).\nScenery only: tall trees, rocks and fallen wood."
+		ecology_label.text += "\nSimulated: low plants and creatures (body plan = genome shape and proportions, colour = inherited genome colour.\nplates/spines = density, eyes = brain size, jaws = carnivore, dull coat = low energy).\nScenery only: tall trees, rocks and fallen wood."
 		if followed_id >= 0:
 			ecology_label.text += "\nFollowing creature #%d  (move the camera to release)" % followed_id
 		if elapsed - diagnostic_elapsed >= 5.0:
 			diagnostic_elapsed = elapsed
 			print("[LIVE_ECOLOGY] ", hud, " creatures_in_pond=", in_pond)
-	living_creatures.advance(delta)
+	living_creatures.advance(delta, bool(controller.get("paused")))
 	_update_follow_camera(delta)
 	var duration := OS.get_environment("EVOL_VIEWER_PERF_SECONDS")
 	if duration.is_valid_float() and duration.to_float() > 0.0 and elapsed >= duration.to_float():
+		var samples := frame_times.duplicate()
+		var total := 0.0
+		for ms in samples:
+			total += ms
+		samples.sort()
+		if not samples.is_empty():
+			print("[MORPHOLOGY_PERF] n=%d mean_ms=%.4f p95_ms=%.4f creatures=%d renderer=%s" % [samples.size(), total / samples.size(), samples[int(samples.size() * 0.95)], living_creatures.tracks.size(), RenderingServer.get_video_adapter_name()])
 		get_tree().quit()
 
 func _capture_due() -> bool:
@@ -95,17 +101,55 @@ func _capture_due() -> bool:
 
 func _capture() -> void:
 	await super._capture()
-	# Optional close-up burst (path pattern with %d) so gait poses can be reviewed.
+	# One close-up for every currently represented archetype, prioritising land motion.
 	var closeup := OS.get_environment("EVOL_SHORELINE_CLOSEUP")
 	if closeup.is_empty():
 		return
-	_follow_next_creature(true)
-	await get_tree().create_timer(2.5).timeout
-	for frame in 3:
+	for archetype in 6:
+		var bounds := _capture_bounds()
+		var best_flank := 1.0
+		var best := -INF
+		var candidate := -1
+		for id in living_creatures.tracks:
+			var track = living_creatures.tracks[id]
+			if track.visual.archetype != archetype:
+				continue
+			var separation := 3.0
+			for other_id in living_creatures.tracks:
+				if other_id == id:
+					continue
+				var other = living_creatures.tracks[other_id]
+				separation = minf(separation, track.pos.distance_to(other.pos) - 0.5 * other.dims.length())
+			var forward: Vector3 = living_creatures.track_forward(id)
+			var view := _capture_view(track.pos, forward, track.dims, bounds)
+			var score: float = track.speed + separation * 5.0 + track.dims.x * 2.0 - view.y * 20.0 + (100.0 if _height(track.pos.x, track.pos.z) >= level else 0.0)
+			if score > best:
+				best = score
+				candidate = id
+				best_flank = view.x
+		if candidate < 0:
+			print("[SHORELINE_CLOSEUP] absent=", CreatureMorphology.NAMES[archetype])
+			continue
+		followed_id = candidate
+		follow_look = living_creatures.track_position(candidate)
+		follow_side = best_flank
+		_update_follow_camera(10.0)
+		await get_tree().create_timer(2.5).timeout
+		if not living_creatures.tracks.has(candidate):
+			continue
+		_update_follow_camera(10.0)
 		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png(closeup % frame)
-		await get_tree().create_timer(0.15).timeout
-	print("[SHORELINE_CLOSEUP] creature=", followed_id, " frames=3")
+		var archetype_name: String = CreatureMorphology.NAMES[archetype]
+		var path := closeup.replace("%d", archetype_name).replace("%s", archetype_name)
+		if path == closeup:
+			path = closeup.get_basename() + "_" + archetype_name + ".png"
+		if not path.get_base_dir().is_empty():
+			DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+		var error := get_viewport().get_texture().get_image().save_png(path)
+		if error != OK:
+			push_error("Creature close-up failed: %s (error %d)" % [path, error])
+			continue
+		print("[SHORELINE_CLOSEUP] archetype=", archetype_name, " creature=", candidate, " dims=", living_creatures.track_dims(candidate), " path=", path)
 
 func _creatures_over_water() -> int:
 	var count := 0
@@ -120,21 +164,13 @@ func _manual_camera_input() -> bool:
 			return true
 	return Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 
-func _follow_next_creature(prefer_moving_on_land: bool = false) -> void:
+func _follow_next_creature() -> void:
 	var ids: Array = living_creatures.tracks.keys()
 	if ids.is_empty():
 		return
 	ids.sort()
-	if prefer_moving_on_land:
-		var best := -1.0
-		for id in ids:
-			var track = living_creatures.tracks[id]
-			if _height(track.pos.x, track.pos.z) >= level and track.speed > best:
-				best = track.speed
-				followed_id = id
-	else:
-		var next := ids.bsearch(followed_id + 1)
-		followed_id = ids[next % ids.size()]
+	var next := ids.bsearch(followed_id + 1)
+	followed_id = ids[next % ids.size()]
 	follow_look = living_creatures.track_position(followed_id)
 
 func _update_follow_camera(delta: float) -> void:
@@ -146,15 +182,51 @@ func _update_follow_camera(delta: float) -> void:
 		return
 	var forward := living_creatures.track_forward(followed_id)
 	var dims := living_creatures.track_dims(followed_id)
-	var side := Vector3(-forward.z, 0.0, forward.x)
-	# Three-quarter flank view scaled to the body so silhouette, gait and ground
-	# contact read clearly for small and large genomes alike.
-	var eye := target + side * (2.4 * dims.x + 1.5) - forward * (0.9 * dims.x)
-	eye.y = maxf(_height(eye.x, eye.z), level) + 0.7 * dims.y + 0.6
+	var eye := _follow_eye(target, forward, dims, follow_side)
 	var blend := 1.0 - exp(-delta * 2.5)
 	camera.position = camera.position.lerp(eye, blend)
 	follow_look = follow_look.lerp(target + Vector3.UP * 0.5 * dims.y, 1.0 - exp(-delta * 6.0))
 	camera.look_at(follow_look, Vector3.UP)
+
+func _follow_eye(target: Vector3, forward: Vector3, dims: Vector3, flank: float) -> Vector3:
+	var side := Vector3(-forward.z, 0, forward.x) * flank
+	var distance := maxf(2.4 * dims.x + 1.0, 2.2 * dims.y)
+	var eye := target + side * distance + forward * (0.9 * dims.x + 0.3)
+	eye.y = maxf(_height(eye.x, eye.z), level) + 0.7 * dims.y + 0.6
+	return eye
+
+# Capture-only broad phase: conservative bounds include alpha foliage and nearby bodies.
+func _capture_bounds() -> Array[AABB]:
+	var bounds: Array[AABB] = []
+	for node in find_children("*", "VisualInstance3D", true, false):
+		if not node.is_visible_in_tree():
+			continue
+		if node is MultiMeshInstance3D and node.multimesh != null:
+			var mm: MultiMesh = node.multimesh
+			var count := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+			for i in count:
+				var pose: Transform3D = node.global_transform * mm.get_instance_transform(i)
+				bounds.append(pose * mm.mesh.get_aabb())
+		elif node is MeshInstance3D and node.mesh != null:
+			bounds.append(node.global_transform * node.get_aabb())
+	return bounds
+
+func _capture_view(target: Vector3, forward: Vector3, dims: Vector3, bounds: Array[AABB]) -> Vector2:
+	var best_side := 1.0
+	var best_score := INF
+	var look := target + Vector3.UP * dims.y * 0.5
+	for flank in [1.0, -1.0]:
+		var eye := _follow_eye(target, forward, dims, flank)
+		var score := 0.0
+		for box in bounds:
+			if box.intersects_segment(eye, look) != null:
+				score += 1.0
+			if box.has_point(eye):
+				score += 5.0
+		if score < best_score:
+			best_score = score
+			best_side = flank
+	return Vector2(best_side, best_score)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:

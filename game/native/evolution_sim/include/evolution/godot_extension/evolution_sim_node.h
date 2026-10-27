@@ -35,9 +35,8 @@ public:
     void stop_product_runtime();
     [[nodiscard]] bool poll_render_snapshot();
     [[nodiscard]] godot::PackedFloat32Array build_plant_multimesh_buffer(int max_instances = 50000);
-    [[nodiscard]] godot::PackedFloat32Array build_creature_multimesh_buffer(int max_instances = 50000);
     /// Per-creature motion state keyed by stable ID, for frame-rate interpolation
-    /// and procedural animation in the viewer. See kCreatureMotionStride.
+    /// and procedural animation in the viewer. Returns its append-only row stride.
     [[nodiscard]] godot::Dictionary get_creature_motion_state(int max_instances = 50000) const;
     [[nodiscard]] godot::Dictionary get_current_snapshot_diff() const;
     [[nodiscard]] godot::Dictionary get_current_render_hud() const;
@@ -80,11 +79,8 @@ private:
     std::unique_ptr<sim_api::ProductRuntime> runtime_{};
     sim_api::RenderFrameView current_frame_{};
     godot::PackedFloat32Array plant_multimesh_buffer_{};
-    godot::PackedFloat32Array creature_multimesh_buffer_{};
     std::uint64_t packed_plant_snapshot_seq_{0};
-    std::uint64_t packed_creature_snapshot_seq_{0};
     int packed_plant_limit_{0};
-    int packed_creature_limit_{0};
     sim_api::SimConfig config_{};
     bool paused_{false};
     double time_scale_{1.0};
