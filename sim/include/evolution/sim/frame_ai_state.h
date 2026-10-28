@@ -31,7 +31,7 @@ struct PerceptionSnapshot {
     bool threat_present{false};
     Vec3 threat_direction{0.0, 0.0, 0.0};
     entt::entity pursuit_target{entt::null};
-    double pursuit_distance_norm{0.0};
+    double pursuit_proximity{0.0};
     double pursuit_bearing{0.0};
     // Aggregate perceptual features (computed from vision)
     double nearest_plant_bearing_rel{0.0};  // -1..1, relative to heading

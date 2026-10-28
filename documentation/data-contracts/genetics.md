@@ -151,7 +151,7 @@ struct PerceptionSnapshot {
     bool threat_present;
     Vec3 threat_direction;
     entt::entity pursuit_target;
-    double pursuit_distance_norm;
+    double pursuit_proximity;
     double pursuit_bearing;
     double nearest_plant_bearing_rel;
     double nearest_plant_dist_norm;
@@ -164,7 +164,7 @@ struct PerceptionSnapshot {
 
 **Populator Responsibilities**:
 - **VisionSystem**: Populates `vision_rays`, `vision_buffer`, `active_ray_count`, `heading_forward`, and aggregate features (`nearest_plant_bearing_rel`, `nearest_plant_dist_norm`, `plant_ray_fraction`, `nearest_prey_bearing_rel`, `nearest_prey_dist_norm`, `prey_ray_fraction`)
-- **DerivedStateRefreshSystem**: Populates contact data (`contact_count_norm`, `contact_normal_sum`, `contact_force_norm`), threat data (`threat_present`, `threat_direction`), and pursuit data (`pursuit_target`, `pursuit_distance_norm`, `pursuit_bearing`)
+- **DerivedStateRefreshSystem**: Populates contact data (`contact_count_norm`, `contact_normal_sum`, `contact_force_norm`), threat data (`threat_present`, `threat_direction`), and pursuit data (`pursuit_target`, `pursuit_proximity`, `pursuit_bearing`)
 
 **PerceptionCache Lifecycle**:
 1. `SimulationContext::prepare_caches()` resizes internal storage to registry capacity
@@ -323,7 +323,7 @@ BrainInferenceSystem assembles sensor inputs from 7 input groups, written sequen
 **Group 4: Pursuit (2 inputs)**:
 | Index | Field | Source | Range |
 |-------|-------|--------|-------|
-| 13 | `pursuit_distance_norm` | `PerceptionSnapshot.pursuit_distance_norm` | `[0, 1]` |
+| 13 | `pursuit_proximity` | `PerceptionSnapshot.pursuit_proximity` | `[0, 1]`: `1 - distance / engage_distance`; 0 with no pursuit target |
 | 14 | `pursuit_bearing` | `PerceptionSnapshot.pursuit_bearing` | `[-1, 1]` |
 
 **Group 5: Vision (variable, N×3 inputs)**:
@@ -724,3 +724,18 @@ All systems access world services through `SimulationWorld` facade rather than d
 - [Core Simulation Module](../modules/core_simulation.md) - System execution order
 - [Reproduction Module](../modules/reproduction.md) - ReproductionSystem interface and behavior
 - [Species Index Module](../modules/species_index.md) - SpeciesIndexSystem clustering logic
+
+
+## Founder instincts
+
+Founder brains (MLP, NEAT, EvoRnn) start with small random weights plus fixed,
+mutable instinct priors in `genome_storage.cpp`; no extra RNG draws are used.
+
+- **Foraging:** hunger and reachable food drive eat (output 3); food and mate
+  vectors steer (outputs 0/1).
+- **Hunting:** hunger plus pursuit proximity drive attack (output 4), which is
+  biased so it fires only for a hungry creature close to its pursuit target; the
+  pursuit bearing steers (output 1). Only carnivores hold a pursuit target, so
+  the prior is inert in herbivores. Without it, no founder carnivore ever
+  attacked: attack outputs stayed near 0 while prey was within reach 26-79% of
+  the time, and carnivores died out of old age without breeding.

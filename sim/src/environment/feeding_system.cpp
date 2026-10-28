@@ -1457,9 +1457,15 @@ void FeedingSystem::tick(SimulationContext& context) {
                 predator_ledger->prey_energy_gained += transferable;
                 ++predator_ledger->feeding_events;
             }
+            // Meals count by energy, as for plants, so a predator's rare large
+            // meals satisfy the same feeding-experience gate as frequent grazing.
             auto& predator_experience =
                 registry.get_or_emplace<FeedingExperienceComponent>(entity);
-            record_successful_feed(predator_experience, context.tick_count());
+            predator_experience.record_ingested_energy(
+                transferable,
+                kSuccessfulFeedEnergyQuantum,
+                context.tick_count(),
+                EatSourceFor(registry, context.decisions(), entity));
 
             if (auto* memory = registry.try_get<MemoryComponent>(entity)) {
                 memory->last_feed_bearing =

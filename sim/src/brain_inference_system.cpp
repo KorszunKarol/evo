@@ -176,8 +176,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             perception_is_usable ? perception_snap->contact_force_norm : 0.0;
         const double threat_signal =
             perception_is_usable ? (perception_snap->threat_present ? 1.0 : 0.0) : 0.0;
-        const double pursuit_distance_norm =
-            perception_is_usable ? perception_snap->pursuit_distance_norm : 0.0;
+        const double pursuit_proximity =
+            perception_is_usable ? perception_snap->pursuit_proximity : 0.0;
         const double pursuit_bearing =
             perception_is_usable ? perception_snap->pursuit_bearing : 0.0;
 
@@ -241,7 +241,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
 
         write_feature(threat_signal);
 
-        write_feature(pursuit_distance_norm);
+        write_feature(pursuit_proximity);
         write_feature(pursuit_bearing);
 
         const auto* tuning = world.evolution_tuning();

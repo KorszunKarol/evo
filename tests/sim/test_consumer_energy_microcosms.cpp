@@ -70,9 +70,16 @@ struct ConsumerResult {
                                              FrameCommandBuffer& commands) {
     auto& registry = fixture.app().registry();
     auto& world = fixture.app().world();
+    // Heritable diet makes bodies denser than 780 kg/m^3 carnivores; pick a
+    // herbivore genome so the paid child is a grazer by inheritance.
+    const auto is_herbivore_genome = [&](genetics::GenomeId id) {
+        const auto* genome = fixture.storage().get(id);
+        return genome != nullptr && genome->body() != nullptr &&
+               genome->body()->mass_density() <= 780.0f;
+    };
     genetics::GenomeId genome_a = 0;
     for (std::uint64_t seed = 0xC011EC7U;
-         genome_a == 0 || (genome_a & 0x3ULL) == 0ULL;
+         genome_a == 0 || !is_herbivore_genome(genome_a);
          ++seed) {
         genome_a = fixture.create_test_genome(seed);
     }

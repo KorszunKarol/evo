@@ -168,7 +168,7 @@ struct PerceptionSnapshot {
     bool threat_present;
     Vec3 threat_direction;
     entt::entity pursuit_target;
-    double pursuit_distance_norm;
+    double pursuit_proximity;
     double pursuit_bearing;
     double nearest_plant_bearing_rel;
     double nearest_plant_dist_norm;
