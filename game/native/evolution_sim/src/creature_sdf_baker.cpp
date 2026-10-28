@@ -180,13 +180,29 @@ Anatomy anatomy(int type) {
         a.ell({x, reach[type] + .075F, z * .22F}, {.115F, .13F, .14F}, 0, 0, 0,
               .065F);
     }
-    float dorsal =
-        type < 2 ? .57F
-                 : (type == 2 ? .71F
-                              : (type == 3 ? .69F : (type == 4 ? .74F : .63F)));
-    if (type < 2 || type >= 4)
-      dorsal -= .075F * std::abs(x) / .30F;
     const float ridge_x = type == 3 ? -.19F : x;
+    const auto torso_distance = [&](float y) {
+      float d = 10.0F;
+      for (const auto &part : a.parts)
+        if (part.bone == 0 && part.layer == 0)
+          d = smooth_min(d, distance(part, {ridge_x, y, 0}), part.blend);
+      return d;
+    };
+    float low = 0;
+    for (int sample = 1; sample <= 128; ++sample) {
+      const float y = float(sample) / 128.0F;
+      if (torso_distance(y) <= 0)
+        low = y;
+    }
+    float high = low + 1.0F / 128.0F;
+    for (int iteration = 0; iteration < 8; ++iteration) {
+      const float middle = (low + high) * .5F;
+      if (torso_distance(middle) < 0)
+        low = middle;
+      else
+        high = middle;
+    }
+    const float dorsal = (low + high) * .5F;
     for (float z : {-1.0F, 1.0F}) {
       a.ell({ridge_x - .025F, dorsal - .015F, z * .095F}, {.14F, .05F, .14F}, 0,
             1, 0, .045F);
@@ -198,7 +214,7 @@ Anatomy anatomy(int type) {
         tip(ridge_x - .13F, dorsal + .115F, 0);
     a.tube(start, bend, {.043F, .035F, .045F}, {.030F, .030F, .030F}, 0, 2, 0,
            .03F);
-    a.tube(bend, tip, {.030F, .030F, .030F}, {.010F, .010F, .010F}, 0, 2, 0,
+    a.tube(bend, tip, {.030F, .030F, .030F}, {.018F, .018F, .018F}, 0, 2, 0,
            .02F);
   }
   return a;

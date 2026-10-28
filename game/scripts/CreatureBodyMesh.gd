@@ -1,8 +1,8 @@
 class_name CreatureBodyMesh
 extends RefCounted
 
-const CACHE_VERSION := 9
-const RESOLUTIONS := [32,31,40,38,32,32]
+const CACHE_VERSION := 10
+const RESOLUTIONS := [32,30,40,38,32,32]
 const REACH := [0.30,0.30,0.55,0.40,0.40,0.40]
 
 func build(archetype: int) -> ArrayMesh:
