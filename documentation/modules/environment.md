@@ -34,7 +34,7 @@ All environment services (terrain, soil, biomes, water, spatial indexes) are own
 | State | Unit | Authority | Main flows |
 |---|---|---|---|
 | Edible plant shoot energy | EU | `PlantComponent::energy` | external light capture; funded establishment; herbivore harvest; seed transfer; cleanup export |
-| Protected plant reserve energy | EU | `PlantComponent::resprout_reserve_energy` | funded establishment; NPP refill after shoot capacity; internal resprout transfer; cleanup export |
+| Protected plant reserve energy | EU | `PlantComponent::resprout_reserve_energy` | funded establishment; NPP refill after shoot capacity; internal resprout transfer from a full reserve; cleanup export |
 | Plant shoot/reserve nitrogen | NU | `PlantComponent::nitrogen`, `resprout_reserve_nitrogen` | soil uptake; funded establishment; proportional shoot harvest; internal resprout transfer; cleanup return/export |
 | Soil mineral nitrogen | NU | `SoilVolume` mineral-N SoA | finite baseline forcing; diffusion; plant uptake; digestion/death/cleanup return |
 | Soil water | water units | `SoilVolume::water` | finite recharge; evaporation; plant uptake |
@@ -710,8 +710,9 @@ struct PlantComponent {
 
 **Data Contract**:
 - `energy` is the authoritative edible shoot chemical-energy stock; `nitrogen` is its associated mineral N in NU; `max_energy` is shoot capacity, not stored energy.
-- The resprout reserve fields are bounded, non-edible EU/NU owned by the same plant. Bootstrap and funded seeds split existing establishment stock between shoot and reserve. A full reserve can transfer internally into a grazed-to-zero shoot once; an incomplete reserve makes the leafless plant terminal. Real NPP refills shoot before reserve.
-- `alive` represents whether the established plant can grow or resprout. Feeding leaves it set until `PlantGrowthSystem` resolves zero shoot biomass against the reserve contract; terminal plants then await cleanup.
+- The resprout reserve fields are bounded, non-edible EU/NU owned by the same plant. Bootstrap and funded seeds split existing establishment stock between shoot and reserve. A full reserve can transfer internally into a grazed-to-zero shoot once. Real NPP refills shoot before reserve.
+- `energy` is the grazeable shoot above bite height. Grazing it to zero is not lethal: the crown and basal leaves below bite height (a grazing refuge) keep fixing energy, so herbivores harvest regrowth rather than destroying primary production. Without the refuge the default world overgrazed 92% of plants within 4 minutes and every seed went extinct ([results](../simulation/morphology_evolution_results.md)). Plants die from sustained water stress (`death_cause` 2).
+- `alive` represents whether the established plant can grow or resprout. Feeding never clears it; terminal (water-stressed) plants await cleanup.
 - `patch_id` is placement metadata. `EcoPatchGrid` still derives authority from transform plus live plant state rather than trusting a separate biomass balance.
 - **Read by**: FeedingSystem, PlantGrowthSystem, PlantSeedingSystem, PlantCleanupSystem, patch aggregation, sensors, and telemetry
 - **Written by**: growth/resprouting (shoot and reserve EU/NU), funded seeding (parent and child EU/NU), feeding (shoot EU/NU only), terminal mortality (`alive`), and cleanup (settlement and destruction)

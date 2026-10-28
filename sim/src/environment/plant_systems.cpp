@@ -219,23 +219,19 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
                 continue;
             }
 
+            // The shoot is the grazeable biomass above bite height. Grazing it to
+            // zero leaves the crown and basal leaves, which keep fixing energy
+            // (a grazing refuge), so herbivores harvest regrowth instead of
+            // destroying primary production. A full reserve still resprouts.
             if (plant.energy <= kPlantStockEpsilon) {
                 plant.energy = 0.0;
-                if (!has_full_resprout_reserve(plant)) {
-                    plant.alive = false;
-                    plant.death_cause = 1;
-                    plant.time_since_depleted = 0.0;
-                    continue;
+                if (has_full_resprout_reserve(plant)) {
+                    plant.energy = plant.resprout_reserve_energy;
+                    plant.nitrogen = plant.resprout_reserve_nitrogen;
+                    plant.resprout_reserve_energy = 0.0;
+                    plant.resprout_reserve_nitrogen = 0.0;
+                    plant.seed_timer = 0.0;
                 }
-
-                // A resprout is a strictly internal transfer. Requiring a
-                // full reserve prevents a leafless plant from capturing light
-                // indefinitely through a partially depleted hidden stock.
-                plant.energy = plant.resprout_reserve_energy;
-                plant.nitrogen = plant.resprout_reserve_nitrogen;
-                plant.resprout_reserve_energy = 0.0;
-                plant.resprout_reserve_nitrogen = 0.0;
-                plant.seed_timer = 0.0;
             }
             plant.seed_timer += dt;
             if (primary_production_.plant_development_enabled) plant.age_seconds += dt;
