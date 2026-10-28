@@ -26,22 +26,28 @@ constexpr float kMaxTail = 0.90f;
 constexpr float kMinMouth = 0.10f;
 
 // Reference values are the median default founder (1000 founders, measured with
-// the founder generator), calibrated so a median founder keeps the pre-body-plan
-// tuned locomotion: ~9.5 m/s (below the 12 m/s cap so long legs still gain speed), acceleration ~30, turn ~3.2 rad/s, slope ~0.43.
-// Only the scaling exponents come from the cited laws.
+// the founder generator). Calibration matches the pre-body-plan founder phenotype
+// as measured in the default world (tick 1, seeds 1-2): median mass ~1.6 kg, top
+// speed ~11.5 m/s, movement efficiency 1.13, and maintenance without a structural
+// surcharge. Only the scaling exponents come from the cited laws.
 constexpr double kReferenceHip = 0.27;
-constexpr double kReferenceSpeed = 9.5;
-constexpr double kReferenceStrengthToWeight = 0.0075;
+constexpr double kReferenceSpeed = 11.5;
+constexpr double kReferenceStrengthToWeight = 0.00664;
 constexpr double kReferenceAcceleration = 30.0;
-constexpr double kReferenceMass = 1.31;
+constexpr double kReferenceMass = 1.573;
 constexpr double kReferenceTrunk = 0.57;
 constexpr double kReferenceTurnRate = 3.2;
+// Median founder structural maintenance before normalisation.
+constexpr double kReferenceStructuralBasal = 1.1126;
+// Pre-body-plan founders moved with median efficiency 1.13; transport cost keeps it.
+constexpr double kReferenceTransportCost = 1.0 / 1.13;
 constexpr double kMinimumMass = 0.5;
 constexpr double kMaximumPlanarSpeed = 12.0;
 
-// Mass uses the same volume-to-mass factor as legacy primitive bodies, so
-// founder masses stay in the tuned range.
-constexpr double kVolumeToMass = 0.001 / (kBodyLengthScale * kBodyLengthScale * kBodyLengthScale);
+// Legacy volume-to-mass factor, scaled 1.2x so founder masses (and the energy
+// reserve, Kleiber basal and reproduction thresholds that follow mass) match the
+// pre-body-plan founders.
+constexpr double kVolumeToMass = 1.2 * 0.001 / (kBodyLengthScale * kBodyLengthScale * kBodyLengthScale);
 
 [[nodiscard]] double Cylinder(double diameter, double length) noexcept {
     return kPi * 0.25 * diameter * diameter * length;
@@ -299,10 +305,11 @@ MorphologyConsequences ComputeConsequences(const DerivedMorphology& m) noexcept 
     c.aquatic_mobility = std::clamp(0.15 + 1.2 * m.swim_form, 0.0, 1.55);
     // Cost of transport per kg per metre ~ mass^-0.32 (Taylor, Heglund & Maloiy 1982),
     // so energy per metre ~ mass^0.68 relative to the reference body.
-    c.transport_cost_scale = std::clamp(std::pow(m.mass / kReferenceMass, 0.68), 0.2, 8.0);
-    c.structural_basal_scale = std::clamp(1.0 + 0.035 * m.leg_pairs + 0.02 * (m.segment_count - 1) +
-                                              0.12 * m.armour + 0.08 * (m.mouth - 0.5),
-                                          0.9, 1.6);
+    c.transport_cost_scale = std::clamp(kReferenceTransportCost * std::pow(m.mass / kReferenceMass, 0.68), 0.2, 8.0);
+    c.structural_basal_scale = std::clamp((1.0 + 0.035 * m.leg_pairs + 0.02 * (m.segment_count - 1) +
+                                               0.12 * m.armour + 0.08 * (m.mouth - 0.5)) /
+                                              kReferenceStructuralBasal,
+                                          0.8, 1.45);
     c.feeding_reach = std::clamp(1.0 + 0.4 * m.trunk_length + 1.6 * m.neck_length, 1.0, 3.0);
     c.feeding_rate_scale = 0.55 + 0.9 * m.mouth;
     c.attack_power_scale = 0.6 + 0.8 * m.mouth;

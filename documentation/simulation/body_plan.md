@@ -1,6 +1,6 @@
 # Evolvable body plan
 
-Status: implemented on `work/sim`. Results:
+Status: implemented on `work/sim`. Results (inconclusive: the world goes extinct before selection can act):
 [morphology_evolution_results.md](morphology_evolution_results.md).
 
 ## Why
@@ -64,12 +64,15 @@ size-based paths are no longer used for creatures.
 ## Consequences (scaling laws)
 
 All coefficients are fixed in `body_plan.cpp` and evaluated once at birth.
-Reference constants are the median of 1000 default founders (hip 0.27 m,
-mass 1.31 kg, trunk 0.57 m, strength-to-weight 0.0075), calibrated so a median
-founder keeps the pre-body-plan tuning: speed 9.3 m/s (below the 12 m/s cap so
-longer legs still gain speed), acceleration 30, turn 3.2 rad/s, slope penalty
-0.43. Only exponents come from the cited laws. Mass keeps the pre-existing
-0.5 kg floor, so plans lighter than that do not save mass-dependent costs.
+Reference constants are the median of 1000 default founders. Calibration
+matches the pre-body-plan founder phenotype measured in the default world (see
+[results](morphology_evolution_results.md#calibration-fix-found-by-this-experiment)):
+volume-to-mass is the legacy factor x1.2 (median founder 1.57 kg generator,
+~1.66 kg in world), top speed 11.5 m/s for the reference hip 0.27 m, transport
+cost x0.885 (the lost 1.13 movement efficiency), and structural maintenance
+normalised to 1.0 for the median founder. Only exponents come from the cited
+laws. Mass keeps the pre-existing 0.5 kg floor, so plans lighter than that do
+not save mass-dependent costs.
 
 - **Speed.** `v_max = v_ref * sqrt(h_eff / h_ref)`: dynamic similarity at equal
   Froude number (Alexander & Jayes 1983). Legless bodies use `h_eff` equal to
@@ -122,18 +125,18 @@ transport cost and maintenance.
 
 | Plan | Mass | Speed | Accel | Wade | Swim | Slope pen. | Damage x | Reach | Cost x | Basal x |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| reference quadruped | 1.41 | 9.50 | 28.5 | 0.24 | 0.21 | 0.43 | 0.91 | 1.47 | 1.05 | 1.11 |
-| stilt wader | 0.50 | 12.00 | 15.9 | 0.81 | 0.44 | 0.75 | 1.00 | 2.07 | 0.52 | 1.03 |
-| armoured hexapod | 1.86 | 6.34 | 38.9 | 0.20 | 0.15 | 0.41 | 0.46 | 1.34 | 1.27 | 1.24 |
-| legless swimmer | 0.50 | 3.66 | 8.0 | 0.20 | 1.29 | 0.37 | 1.00 | 1.76 | 0.52 | 1.09 |
-| heavy grazer | 2.45 | 10.97 | 42.0 | 0.32 | 0.25 | 0.44 | 0.82 | 1.71 | 1.53 | 1.16 |
-| small sprinter | 0.50 | 10.26 | 31.8 | 0.28 | 0.41 | 0.49 | 1.00 | 1.39 | 0.52 | 1.07 |
-| long-necked browser | 1.04 | 12.00 | 38.2 | 0.41 | 0.16 | 0.47 | 0.94 | 2.51 | 0.85 | 1.11 |
-| centipede | 0.51 | 4.42 | 42.0 | 0.20 | 0.25 | 0.44 | 0.76 | 1.91 | 0.53 | 1.46 |
+| reference quadruped | 1.70 | 11.50 | 28.5 | 0.24 | 0.21 | 0.43 | 0.91 | 1.47 | 0.93 | 1.00 |
+| stilt wader | 0.50 | 12.00 | 17.9 | 0.81 | 0.44 | 0.75 | 1.00 | 2.07 | 0.41 | 0.93 |
+| armoured hexapod | 2.23 | 7.67 | 38.9 | 0.20 | 0.15 | 0.41 | 0.46 | 1.34 | 1.12 | 1.12 |
+| legless swimmer | 0.50 | 4.43 | 8.0 | 0.20 | 1.29 | 0.37 | 1.00 | 1.76 | 0.41 | 0.98 |
+| heavy grazer | 2.94 | 12.00 | 42.0 | 0.32 | 0.25 | 0.44 | 0.82 | 1.71 | 1.35 | 1.04 |
+| small sprinter | 0.50 | 12.00 | 35.9 | 0.28 | 0.41 | 0.49 | 1.00 | 1.39 | 0.41 | 0.97 |
+| long-necked browser | 1.25 | 12.00 | 38.2 | 0.41 | 0.16 | 0.47 | 0.94 | 2.51 | 0.76 | 1.00 |
+| centipede | 0.61 | 5.35 | 42.0 | 0.20 | 0.25 | 0.44 | 0.76 | 1.91 | 0.47 | 1.31 |
 
 Mutation effect sizes over 10 000 mutations of one founder at default rates:
 the median relative change in mass is 0 (most mutations touch brain genes),
-p90 3.0%, p99 28.8%, max 52.6%. For top speed: p90 0.1%, p99 7.9%, max 12.3%.
+p90 3.0%, p99 28.8%, max 52.6%. For top speed: p90 0.1%, p99 4.7%, max 8.8%.
 
 ## Neutral control
 
