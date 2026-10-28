@@ -6,6 +6,7 @@
 #include <string>
 
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_int64_array.hpp>
 
@@ -94,12 +95,14 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("start_product_runtime"), &EvolutionSimNode::start_product_runtime);
     godot::ClassDB::bind_method(D_METHOD("stop_product_runtime"), &EvolutionSimNode::stop_product_runtime);
     godot::ClassDB::bind_method(D_METHOD("poll_render_snapshot"), &EvolutionSimNode::poll_render_snapshot);
-    godot::ClassDB::bind_method(D_METHOD("build_plant_multimesh_buffer", "max_instances"),
-                                &EvolutionSimNode::build_plant_multimesh_buffer,
+    godot::ClassDB::bind_method(D_METHOD("get_plant_render_state", "max_instances"),
+                                &EvolutionSimNode::get_plant_render_state,
                                 DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_creature_motion_state", "max_instances"),
                                 &EvolutionSimNode::get_creature_motion_state,
                                 DEFVAL(50000));
+    godot::ClassDB::bind_method(D_METHOD("get_visual_truth_snapshot"), &EvolutionSimNode::get_visual_truth_snapshot);
+    godot::ClassDB::bind_method(D_METHOD("probe_visual_truth_field", "id", "plant", "field", "value"), &EvolutionSimNode::probe_visual_truth_field);
     godot::ClassDB::bind_method(D_METHOD("get_current_snapshot_diff"),
                                 &EvolutionSimNode::get_current_snapshot_diff);
     godot::ClassDB::bind_method(D_METHOD("get_current_render_hud"),
@@ -223,6 +226,7 @@ void EvolutionSimNode::stop_product_runtime() {
         runtime_.reset();
     }
     current_frame_ = {};
+    plant_ids_.resize(0);
 }
 
 bool EvolutionSimNode::poll_render_snapshot() {
@@ -234,90 +238,71 @@ bool EvolutionSimNode::poll_render_snapshot() {
     return runtime_->acquire_render_frame(current_frame_, presentation_time);
 }
 
-godot::PackedFloat32Array EvolutionSimNode::build_plant_multimesh_buffer(int max_instances) {
-    if (!current_frame_.current) {
-        plant_multimesh_buffer_.resize(0);
-        return plant_multimesh_buffer_;
+godot::Dictionary EvolutionSimNode::get_plant_render_state(int max_instances) {
+    sim_api::WorldSnapshot synchronous;
+    if (!current_frame_.current && sim_) {
+        synchronous = sim_->build_world_snapshot();
     }
-    const auto& snapshot = *current_frame_.current;
-    const int count = std::min<int>(std::max(0, max_instances),
-                                    static_cast<int>(snapshot.world.plants.size()));
-    if (packed_plant_snapshot_seq_ == snapshot.header.snapshot_seq &&
-        packed_plant_limit_ == max_instances &&
-        plant_multimesh_buffer_.size() == count * 16) {
-        return plant_multimesh_buffer_;
-    }
+    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
+    const auto sequence = current_frame_.current
+        ? current_frame_.current->header.snapshot_seq : world.tick_count + 1;
+    return pack_plants(world, sequence, max_instances, plant_multimesh_buffer_, plant_ids_);
+}
 
-    const bool can_patch =
-        !snapshot.diff.full_refresh &&
-        packed_plant_snapshot_seq_ != 0 &&
-        packed_plant_limit_ == max_instances &&
-        plant_multimesh_buffer_.size() == count * 16;
-    if (!can_patch) {
-        plant_multimesh_buffer_.resize(count * 16);
-    }
-    auto writer = plant_multimesh_buffer_.ptrw();
-    auto write_plant = [&](int i) {
-        const auto& plant = snapshot.world.plants[static_cast<std::size_t>(i)];
+godot::Dictionary EvolutionSimNode::pack_plants(const sim_api::WorldSnapshot& world,
+                                                std::uint64_t sequence, int max_instances,
+                                                godot::PackedFloat32Array& buffer,
+                                                godot::PackedInt64Array& ids) {
+    const int count = std::min<int>(std::max(0, max_instances),
+                                    static_cast<int>(world.plants.size()));
+    buffer.resize(count * 16);
+    ids.resize(count);
+    auto* writer = buffer.ptrw();
+    auto* id_writer = ids.ptrw();
+    for (int i = 0; i < count; ++i) {
+        const auto& plant = world.plants[static_cast<std::size_t>(i)];
+        id_writer[i] = static_cast<std::int64_t>(plant.id);
         const float sx = std::max(0.02F, plant.crown_radius * 2.0F);
         const float sy = std::max(0.02F, plant.height);
-        const float sz = sx;
-        // Stable cosmetic rotation/variant; it never changes simulation state.
+        // AMBIENT: identity selects art orientation/variant, never state tint.
         const auto pattern = static_cast<std::uint32_t>((plant.id * 2654435761ULL) & 0xffffU);
         const float yaw = static_cast<float>(pattern) * (6.28318530718F / 65536.0F);
         const float c = std::cos(yaw);
         const float sn = std::sin(yaw);
-        const float x = static_cast<float>(plant.position.x);
-        const float y = static_cast<float>(plant.position.y);
-        const float z = static_cast<float>(plant.position.z);
-        const int base = i * 16;
-        writer[base + 0] = c * sx;   writer[base + 1] = 0.0F; writer[base + 2] = sn * sz; writer[base + 3] = x;
-        writer[base + 4] = 0.0F; writer[base + 5] = sy;   writer[base + 6] = 0.0F; writer[base + 7] = y;
-        writer[base + 8] = -sn * sx; writer[base + 9] = 0.0F; writer[base + 10] = c * sz;  writer[base + 11] = z;
-        writer[base + 12] = static_cast<float>(plant.species_id);
-        writer[base + 13] = plant.foliage_fraction;
-        writer[base + 14] = plant.stress;
-        writer[base + 15] = static_cast<float>(pattern) / 65536.0F;
-    };
-    if (can_patch) {
-        for (const auto& range : snapshot.diff.dirty_plant_ranges) {
-            const int begin = std::clamp<int>(static_cast<int>(range.begin), 0, count);
-            const int end = std::clamp<int>(static_cast<int>(range.end), begin, count);
-            for (int i = begin; i < end; ++i) {
-                write_plant(i);
-            }
-        }
-    } else {
-        for (int i = 0; i < count; ++i) {
-            write_plant(i);
-        }
+        float* row = writer + i * 16;
+        row[0] = c * sx; row[1] = 0.0F; row[2] = sn * sx; row[3] = static_cast<float>(plant.position.x);
+        row[4] = 0.0F; row[5] = sy; row[6] = 0.0F; row[7] = static_cast<float>(plant.position.y);
+        row[8] = -sn * sx; row[9] = 0.0F; row[10] = c * sx; row[11] = static_cast<float>(plant.position.z);
+        row[12] = static_cast<float>(plant.species_id);
+        row[13] = plant.foliage_fraction;
+        row[14] = plant.stress;
+        row[15] = static_cast<float>(pattern) / 65536.0F;
     }
-    packed_plant_snapshot_seq_ = snapshot.header.snapshot_seq;
-    packed_plant_limit_ = max_instances;
-    return plant_multimesh_buffer_;
+    godot::Dictionary out;
+    out["ids"] = ids;
+    out["buffer"] = buffer;
+    out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
+    out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
+    return out;
 }
 
 godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances) const {
-    // Append-only row: feet xyz, heading xz, velocity xz, growth, energy, health,
-    // legacy species metadata (not appearance), diet, L/H/W, body family,
-    // inherited RGB, density D, brain complexity C.
+    sim_api::WorldSnapshot synchronous;
+    if (!current_frame_.current && sim_) {
+        synchronous = sim_->build_world_snapshot();
+    }
+    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
+    const auto sequence = current_frame_.current ? current_frame_.current->header.snapshot_seq : world.tick_count + 1;
+    return pack_creatures(world, sequence, max_instances);
+}
+
+godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot& world,
+                                                   std::uint64_t sequence, int max_instances) {
     static constexpr int kCreatureMotionStride = 21;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
     godot::PackedFloat32Array state;
     out["stride"] = kCreatureMotionStride;
-    // Synchronous tick_once probes use the same snapshot translation as runtime.
-    sim_api::WorldSnapshot synchronous;
-    if (!current_frame_.current && sim_) {
-        synchronous = sim_->build_world_snapshot();
-    }
-    if (!current_frame_.current && !sim_) {
-        out["snapshot_seq"] = 0;
-        out["ids"] = ids;
-        out["state"] = state;
-        return out;
-    }
-    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
     const int count = std::min<int>(std::max(0, max_instances),
                                     static_cast<int>(world.creatures.size()));
     ids.resize(count);
@@ -350,13 +335,179 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
         row[19] = creature.visual_traits.density;
         row[20] = creature.visual_traits.brain_complexity;
     }
-    out["snapshot_seq"] = current_frame_.current
-        ? static_cast<std::int64_t>(current_frame_.current->header.snapshot_seq)
-        : static_cast<std::int64_t>(sim_->tick_count() + 1);
+    out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
     out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
     out["sim_time"] = world.sim_time;
     out["ids"] = ids;
     out["state"] = state;
+    return out;
+}
+
+godot::Dictionary EvolutionSimNode::get_visual_truth_snapshot() const {
+    // Opt-in diagnostic export: independent raw fields, never used by the normal frame loop.
+    sim_api::WorldSnapshot synchronous;
+    if (!current_frame_.current && sim_) {
+        synchronous = sim_->build_world_snapshot();
+    }
+    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
+    return truth_reference(world);
+}
+
+godot::Dictionary EvolutionSimNode::truth_reference(const sim_api::WorldSnapshot& world) {
+    godot::Array creatures;
+    godot::Array plants;
+    for (const auto& creature : world.creatures) {
+        godot::Dictionary row;
+        row["id"] = static_cast<std::int64_t>(creature.id);
+        row["position"] = to_godot(creature.position);
+        row["position_x"] = creature.position.x;
+        row["position_y"] = creature.position.y;
+        row["position_z"] = creature.position.z;
+        row["heading_x"] = creature.heading.x;
+        row["heading_z"] = creature.heading.z;
+        row["heading"] = to_godot(creature.heading);
+        row["velocity"] = to_godot(creature.velocity);
+        row["ground_clearance"] = creature.ground_clearance;
+        row["energy_fraction"] = creature.energy_fraction;
+        row["health_fraction"] = creature.health_fraction;
+        row["genome_id"] = static_cast<std::int64_t>(creature.genome_id);
+        row["species_id"] = creature.species_id;
+        row["diet"] = static_cast<int>(creature.diet);
+        const auto& visual = creature.visual_traits;
+        row["body_family"] = visual.body_family;
+        row["size"] = visual.size;
+        row["limb_count_hint"] = visual.limb_count_hint;
+        row["pattern_seed"] = visual.pattern_seed;
+        row["diet_visual_class"] = visual.diet_visual_class;
+        row["species_visual_class"] = visual.species_visual_class;
+        row["body_length"] = visual.body_length;
+        row["body_height"] = visual.body_height;
+        row["body_width"] = visual.body_width;
+        row["genome_color_r"] = visual.genome_color_r;
+        row["genome_color_g"] = visual.genome_color_g;
+        row["genome_color_b"] = visual.genome_color_b;
+        row["density"] = visual.density;
+        row["brain_complexity"] = visual.brain_complexity;
+        row["generation"] = visual.generation;
+        row["segment_count"] = visual.segment_count;
+        row["leg_pairs"] = visual.leg_pairs;
+        row["hip_height"] = visual.hip_height;
+        row["neck_length"] = visual.neck_length;
+        row["tail_length"] = visual.tail_length;
+        row["armour"] = visual.armour;
+        row["mouth"] = visual.mouth;
+        godot::Array segments;
+        for (const auto& segment : visual.segments) {
+            godot::Dictionary part;
+            part["length"] = segment.length;
+            part["girth"] = segment.girth;
+            part["legs"] = segment.legs;
+            part["leg_length"] = segment.leg_length;
+            part["leg_thickness"] = segment.leg_thickness;
+            segments.push_back(part);
+        }
+        row["segments"] = segments;
+        creatures.push_back(row);
+    }
+    for (const auto& plant : world.plants) {
+        godot::Dictionary row;
+        row["id"] = static_cast<std::int64_t>(plant.id);
+        row["position"] = to_godot(plant.position);
+        row["position_x"] = plant.position.x;
+        row["position_y"] = plant.position.y;
+        row["position_z"] = plant.position.z;
+        row["radius"] = plant.radius;
+        row["energy_fraction"] = plant.energy_fraction;
+        row["species_id"] = plant.species_id;
+        row["height"] = plant.height;
+        row["crown_radius"] = plant.crown_radius;
+        row["foliage_fraction"] = plant.foliage_fraction;
+        row["development"] = plant.development;
+        row["stress"] = plant.stress;
+        row["zone"] = static_cast<int>(plant.zone);
+        row["archetype"] = plant.visual_traits.archetype;
+        row["scale"] = plant.visual_traits.scale;
+        row["biome"] = plant.visual_traits.biome;
+        row["water_zone"] = plant.visual_traits.water_zone;
+        plants.push_back(row);
+    }
+    godot::Dictionary out;
+    out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
+    out["sim_time"] = world.sim_time;
+    out["creatures"] = creatures;
+    out["plants"] = plants;
+    return out;
+}
+
+godot::Dictionary EvolutionSimNode::probe_visual_truth_field(std::int64_t id, bool plant_kind,
+                                                           const godot::String& field, double value) const {
+    // Mutate a private snapshot copy only; exercise the exact product packers without ECS access.
+    sim_api::WorldSnapshot world = current_frame_.current ? current_frame_.current->world
+        : (sim_ ? sim_->build_world_snapshot() : sim_api::WorldSnapshot{});
+    const std::string name = field.utf8().get_data();
+    bool changed = false;
+    if (plant_kind) {
+        for (auto& plant : world.plants) {
+            if (plant.id != static_cast<sim::EntityStableId>(id)) continue;
+            if (name == "position_x") { plant.position.x = static_cast<decltype(plant.position.x)>(value); changed = true; }
+            else if (name == "position_y") { plant.position.y = static_cast<decltype(plant.position.y)>(value); changed = true; }
+            else if (name == "position_z") { plant.position.z = static_cast<decltype(plant.position.z)>(value); changed = true; }
+            else if (name == "radius") { plant.radius = static_cast<decltype(plant.radius)>(value); changed = true; }
+            else if (name == "energy_fraction") { plant.energy_fraction = static_cast<decltype(plant.energy_fraction)>(value); changed = true; }
+            else if (name == "height") { plant.height = static_cast<decltype(plant.height)>(value); changed = true; }
+            else if (name == "crown_radius") { plant.crown_radius = static_cast<decltype(plant.crown_radius)>(value); changed = true; }
+            else if (name == "foliage_fraction") { plant.foliage_fraction = static_cast<decltype(plant.foliage_fraction)>(value); changed = true; }
+            else if (name == "development") { plant.development = static_cast<decltype(plant.development)>(value); changed = true; }
+            else if (name == "stress") { plant.stress = static_cast<decltype(plant.stress)>(value); changed = true; }
+            else if (name == "species_id") { plant.species_id = static_cast<decltype(plant.species_id)>(value); changed = true; }
+            break;
+        }
+    } else {
+        for (auto& creature : world.creatures) {
+            if (creature.id != static_cast<sim::EntityStableId>(id)) continue;
+            if (name == "position_x") { creature.position.x = static_cast<decltype(creature.position.x)>(value); changed = true; }
+            else if (name == "position_y") { creature.position.y = static_cast<decltype(creature.position.y)>(value); changed = true; }
+            else if (name == "position_z") { creature.position.z = static_cast<decltype(creature.position.z)>(value); changed = true; }
+            else if (name == "heading_x") { creature.heading.x = static_cast<decltype(creature.heading.x)>(value); changed = true; }
+            else if (name == "heading_y") { creature.heading.y = static_cast<decltype(creature.heading.y)>(value); changed = true; }
+            else if (name == "heading_z") { creature.heading.z = static_cast<decltype(creature.heading.z)>(value); changed = true; }
+            else if (name == "velocity_x") { creature.velocity.x = static_cast<decltype(creature.velocity.x)>(value); changed = true; }
+            else if (name == "velocity_y") { creature.velocity.y = static_cast<decltype(creature.velocity.y)>(value); changed = true; }
+            else if (name == "velocity_z") { creature.velocity.z = static_cast<decltype(creature.velocity.z)>(value); changed = true; }
+            else if (name == "energy_fraction") { creature.energy_fraction = static_cast<decltype(creature.energy_fraction)>(value); changed = true; }
+            else if (name == "health_fraction") { creature.health_fraction = static_cast<decltype(creature.health_fraction)>(value); changed = true; }
+            else if (name == "genome_id") { creature.genome_id = static_cast<decltype(creature.genome_id)>(value); changed = true; }
+            else if (name == "species_id") { creature.species_id = static_cast<decltype(creature.species_id)>(value); changed = true; }
+            else if (name == "diet") { creature.diet = static_cast<decltype(creature.diet)>(value); changed = true; }
+            else if (name == "size") { creature.visual_traits.size = static_cast<decltype(creature.visual_traits.size)>(value); changed = true; }
+            else if (name == "body_length") { creature.visual_traits.body_length = static_cast<decltype(creature.visual_traits.body_length)>(value); changed = true; }
+            else if (name == "body_height") { creature.visual_traits.body_height = static_cast<decltype(creature.visual_traits.body_height)>(value); changed = true; }
+            else if (name == "body_width") { creature.visual_traits.body_width = static_cast<decltype(creature.visual_traits.body_width)>(value); changed = true; }
+            else if (name == "body_family") { creature.visual_traits.body_family = static_cast<decltype(creature.visual_traits.body_family)>(value); changed = true; }
+            else if (name == "genome_color_r") { creature.visual_traits.genome_color_r = static_cast<decltype(creature.visual_traits.genome_color_r)>(value); changed = true; }
+            else if (name == "genome_color_g") { creature.visual_traits.genome_color_g = static_cast<decltype(creature.visual_traits.genome_color_g)>(value); changed = true; }
+            else if (name == "genome_color_b") { creature.visual_traits.genome_color_b = static_cast<decltype(creature.visual_traits.genome_color_b)>(value); changed = true; }
+            else if (name == "density") { creature.visual_traits.density = static_cast<decltype(creature.visual_traits.density)>(value); changed = true; }
+            else if (name == "brain_complexity") { creature.visual_traits.brain_complexity = static_cast<decltype(creature.visual_traits.brain_complexity)>(value); changed = true; }
+            else if (name == "generation") { creature.visual_traits.generation = static_cast<decltype(creature.visual_traits.generation)>(value); changed = true; }
+            else if (name == "segment_count") { creature.visual_traits.segment_count = static_cast<decltype(creature.visual_traits.segment_count)>(value); changed = true; }
+            else if (name == "leg_pairs") { creature.visual_traits.leg_pairs = static_cast<decltype(creature.visual_traits.leg_pairs)>(value); changed = true; }
+            else if (name == "hip_height") { creature.visual_traits.hip_height = static_cast<decltype(creature.visual_traits.hip_height)>(value); changed = true; }
+            else if (name == "neck_length") { creature.visual_traits.neck_length = static_cast<decltype(creature.visual_traits.neck_length)>(value); changed = true; }
+            else if (name == "tail_length") { creature.visual_traits.tail_length = static_cast<decltype(creature.visual_traits.tail_length)>(value); changed = true; }
+            else if (name == "armour") { creature.visual_traits.armour = static_cast<decltype(creature.visual_traits.armour)>(value); changed = true; }
+            else if (name == "mouth") { creature.visual_traits.mouth = static_cast<decltype(creature.visual_traits.mouth)>(value); changed = true; }
+            break;
+        }
+    }
+    godot::Dictionary out;
+    out["ok"] = changed;
+    if (!changed) return out;
+    godot::PackedFloat32Array buffer;
+    godot::PackedInt64Array ids;
+    out["reference"] = truth_reference(world);
+    out["creatures"] = pack_creatures(world, 1, 50000);
+    out["plants"] = pack_plants(world, 1, 50000, buffer, ids);
     return out;
 }
 

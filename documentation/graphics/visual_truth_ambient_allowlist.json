@@ -1,0 +1,117 @@
+[
+  {
+    "path": "res://scripts/LiveShoreline.gd",
+    "class": "AMBIENT",
+    "reason": "Distant scenic tree yaw only; simulated plant/creature transforms never use this RNG.",
+    "sha256": "d3243ba094c89a26b5fd255c928249913424251885469701e6bc5ff311da8b39",
+    "expressions": [
+      "_place_distant_tree(placement[0], placement[1], placement[2], placement[3], rng.randf_range(-PI, PI))"
+    ]
+  },
+  {
+    "path": "res://scripts/ShorelineStudy.gd",
+    "class": "AMBIENT",
+    "reason": "Art-study scenic placement and terrain material patches; not live entity state.",
+    "sha256": "f75434a5d21a13e529ed7e46a773efca07b7798eae5fd069b9c6346966c43e5a",
+    "expressions": [
+      "var rng := RandomNumberGenerator.new()",
+      "rng.seed = 20261001",
+      "var noise := FastNoiseLite.new()",
+      "noise.seed = 41",
+      "var patches := NoiseTexture2D.new()",
+      "var x := rng.randf_range(x_range.x, x_range.y)",
+      "var z := rng.randf_range(z_range.x, z_range.y)",
+      "var scale_value := rng.randf_range(minimum, maximum)",
+      "var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * scale_value)",
+      "_place(, point.x, point.z, rng.randf_range(0.65,0.95), rng.randf()*TAU)",
+      "_place(, point.x, point.z, 0.8, rng.randf()*TAU)",
+      "var x := rng.randf_range(9, 17) if i % 2 == 0 else rng.randf_range(42, 51)",
+      "var z := rng.randf_range(5, 34)",
+      "_place( if i % 3 else , x, z, rng.randf_range(0.45,0.85), rng.randf()*TAU)"
+    ]
+  },
+  {
+    "path": "res://scripts/WorldDressingRenderer.gd",
+    "class": "AMBIENT",
+    "reason": "Explicit scenic props only; no simulation entities or state channels.",
+    "sha256": "287c191cb70ede54c1ce227e385e696170e0afc519571fa65883d4871831da52",
+    "expressions": [
+      "var rng := RandomNumberGenerator.new()",
+      "rng.seed = 0x5745544C414E44",
+      "var x := span_x * (0.13 + float(i % 8) * 0.105) + rng.randf_range(-0.8, 0.8)",
+      "var z := span_z * (0.60 + 0.045 * sin(float(i) * 1.7)) + rng.randf_range(-0.65, 0.65)",
+      "_place( % [ if i % 3 == 0 else ( if i % 3 == 1 else )], Vector2(x, z), rng.randf_range(0.86, 1.2), rng.randf_range(-PI, PI))",
+      "var x := span_x * (0.18 + float(i) * 0.085) + rng.randf_range(-0.45, 0.45)",
+      "_place( % [ if i % 2 == 0 else ], Vector2(x, z), rng.randf_range(0.85, 1.18), rng.randf_range(-PI, PI))",
+      "var x := span_x * (0.10 + float(i) * 0.13) + rng.randf_range(-0.35, 0.35)",
+      "_place(, Vector2(x, z), rng.randf_range(0.72, 1.0), rng.randf_range(-PI, PI))",
+      "_place(, Vector2(x, z), rng.randf_range(0.44, 0.62), rng.randf_range(-PI, PI))",
+      "var x := span_x * (0.12 + float(i) * 0.24) + rng.randf_range(-0.45, 0.45)",
+      "_place(, Vector2(x, z), rng.randf_range(0.72, 0.94), rng.randf_range(-PI, PI))",
+      "var x := span_x * (0.14 + float(i) * 0.14) + rng.randf_range(-0.35, 0.35)",
+      "_place( % ( if i % 2 == 0 else ), Vector2(x, z), rng.randf_range(0.70, 0.96), rng.randf_range(-PI, PI))",
+      "var x := span_x * (0.10 + float(i % 5) * 0.20) + rng.randf_range(-0.8, 0.8)",
+      "var z := span_z * (0.31 + float(i / 5) * 0.10) + rng.randf_range(-0.8, 0.8)",
+      "_place(, Vector2(x, z), rng.randf_range(0.40, 0.72), rng.randf_range(-PI, PI))"
+    ]
+  },
+  {
+    "path": "res://assets/shaders/ambient_terrain.gdshader",
+    "class": "AMBIENT",
+    "reason": "Terrain material patches only; no biological entity size, tint, pose or visibility.",
+    "sha256": "238249cbb161891c8184de2147f0d4de58191b030d60af121daf47195bfdfbc7",
+    "expressions": [
+      "return mix(mix(fract(sin(dot(i,k))*43758.5453),fract(sin(dot(i+vec2(1,0),k))*43758.5453),f.x),mix(fract(sin(dot(i+vec2(0,1),k))*43758.5453),fract(sin(dot(i+vec2(1,1),k))*43758.5453),f.x),f.y);"
+    ]
+  },
+  {
+    "path": "res://assets/shaders/ambient_water.gdshader",
+    "class": "AMBIENT",
+    "reason": "Environmental water normal/caustic motion only; no biological entity state.",
+    "sha256": "1fae3e544b12dbff4851ed40f743aefd34ad73ec6cc20728c6c3a1adc9c8688a",
+    "expressions": [
+      "vec3 normal_a = texture(water_normal, uv + vec2(TIME * 0.008, TIME * 0.004)).rgb;",
+      "vec3 normal_b = texture(water_normal, uv * 1.7 - vec2(TIME * 0.005, TIME * 0.009)).rgb;",
+      "float caustic = texture(water_caustics, uv * 1.8 + vec2(TIME * 0.01, -TIME * 0.006)).r;"
+    ]
+  },
+  {
+    "path": "res://assets/shaders/ambient_foliage.gdshaderinc",
+    "class": "AMBIENT",
+    "reason": "User-permitted secondary leaf wind sway; no root transform or SIM colour/condition/visibility changes.",
+    "sha256": "9080570518b346950204653c1bd3a9b29d5ffc4bcefe602cede46f118f771859",
+    "expressions": [
+      "float gust = sin(TIME * 1.1 + phase) + sin(TIME * 1.73 + phase * 1.8) * 0.3;",
+      "return vec3(gust, 0.0, sin(TIME * 0.9 + phase) * 0.45) * strength * bend;"
+    ]
+  },
+  {
+    "path": "res://assets/shaders/shoreline_foliage.gdshader",
+    "class": "AMBIENT",
+    "reason": "Scenic foliage wind only, not live entity condition or root transforms.",
+    "sha256": "76fb1b3cd7d9d5e107dccdfd9a7e9d297e641e98d2f8d31de28387dcd147a5f9",
+    "expressions": [
+      "float gust = sin(TIME*1.1+phase)+sin(TIME*1.73+phase*1.8)*0.3;",
+      "VERTEX.z += sin(TIME*0.9+phase) * wind_strength * bend * 0.45;"
+    ]
+  },
+  {
+    "path": "res://assets/shaders/shoreline_water.gdshader",
+    "class": "AMBIENT",
+    "reason": "Environmental surface ripples only.",
+    "sha256": "37979e3e1e5e46a9e8cb04e99d9c7528730582f0b36468839568b2d46dc97163",
+    "expressions": [
+      "float waves = sin(world_position.x * 9.0 + TIME * 0.7) * cos(world_position.z * 7.0 - TIME * 0.5);",
+      "vec2 ripple = vec2(cos(world_position.x*9.0+TIME*0.7),sin(world_position.z*7.0-TIME*0.5))*0.035;"
+    ]
+  },
+  {
+    "path": "res://native/evolution_sim/src/evolution_sim_node.cpp",
+    "class": "AMBIENT",
+    "reason": "Plant identity hash selects normalized art variant and yaw only; it no longer reaches brightness.",
+    "sha256": "5b0895a45371868f642af64807d1220044133bf2d0bb16b197df648d3827a581",
+    "expressions": [
+      "const auto pattern = static_cast<std::uint32_t>((plant.id * 2654435761ULL) & 0xffffU);"
+    ]
+  }
+]

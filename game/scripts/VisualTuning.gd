@@ -1,0 +1,15 @@
+class_name VisualTuning
+extends Resource
+
+const FIXED_TICK_SECONDS: float = 1.0 / 60.0
+const MIN_DISPLAY_INTERVAL_SECONDS: float = 0.001
+const MAX_DISPLAY_INTERVAL_SECONDS: float = 0.5
+const DEFAULT_DISPLAY_INTERVAL_SECONDS: float = 0.05
+const INITIAL_BATCH_CAPACITY: int = 64
+const STRIDE_BODY_LENGTHS: float = 0.8
+const TELEPORT_MIN_METRES: float = 2.0
+const TELEPORT_BODY_LENGTHS: float = 4.0
+const POSITION_TOLERANCE_METRES: float = 0.001
+const HEADING_TOLERANCE_RADIANS: float = PI / 180.0
+const FIELD_TOLERANCE: float = 0.00001
+const MIN_PLANT_DIMENSION_METRES: float = 0.02

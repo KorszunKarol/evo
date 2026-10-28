@@ -105,16 +105,15 @@ func _consume_latest_snapshot() -> void:
 			sim_controller.call("get_static_water"),
 			camera
 		))
-	var plant_buffer: PackedFloat32Array = sim_controller.call(
-		"build_plant_multimesh_buffer",
+	var plant_state: Dictionary = sim_controller.call(
+		"get_plant_render_state",
 		MAX_VISIBLE_PLANTS
 	)
 	var creature_state: Dictionary = sim_controller.call(
 		"get_creature_motion_state",
 		MAX_VISIBLE_CREATURES
 	)
-	var snapshot_diff: Dictionary = sim_controller.call("get_current_snapshot_diff")
-	world_renderer.call("apply_dynamic_buffers", plant_buffer, creature_state, snapshot_diff)
+	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
 	_update_hud(sim_controller.call("get_current_render_hud"))
 	var elapsed_ms := float(Time.get_ticks_usec() - start_usec) / 1000.0
 	consume_ms_sum += elapsed_ms

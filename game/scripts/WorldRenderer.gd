@@ -18,7 +18,6 @@ var _terrain_signature := ""
 var _water_signature := ""
 var _terrain_material: Material
 var _water_material: Material
-var _plant_material: Material
 var viewCamera: Camera3D
 var terrainHeights: PackedFloat32Array
 var terrainWidth: int
@@ -52,7 +51,7 @@ func setup() -> void:
 
 	plant_renderer = PlantRendererScript.new()
 	plant_renderer.max_visible = MAX_VISIBLE_PLANTS
-	plant_renderer.setup(_plant_material)
+	plant_renderer.setup()
 	add_child(plant_renderer)
 
 	creature_renderer = CreatureRendererScript.new()
@@ -77,16 +76,10 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 	return terrain_instance.mesh != null
 
 func apply_dynamic_buffers(
-	plant_buffer: PackedFloat32Array,
-	creature_state: Dictionary,
-	snapshot_diff: Dictionary
+	plant_state: Dictionary,
+	creature_state: Dictionary
 ) -> void:
-	var full_refresh := bool(snapshot_diff.get("full_refresh", true))
-	var plant_changed: bool = full_refresh \
-		or snapshot_diff.get("dirty_plant_ranges", PackedInt32Array()).size() > 0 \
-		or snapshot_diff.get("spawned_plants", PackedInt64Array()).size() > 0 \
-		or snapshot_diff.get("removed_plants", PackedInt64Array()).size() > 0
-	plant_renderer.apply_buffer(plant_buffer, plant_changed)
+	plant_renderer.apply_state(plant_state)
 	creature_renderer.apply_motion_state(creature_state)
 	var rows: PackedFloat32Array = creature_state["state"]
 	var stride := int(creature_state["stride"])
@@ -118,50 +111,8 @@ func sample_height(x: float, z: float) -> float:
 	return lerpf(lerpf(terrainHeights[iz * terrainWidth + ix], terrainHeights[iz * terrainWidth + ix + 1], gx - ix), lerpf(terrainHeights[(iz + 1) * terrainWidth + ix], terrainHeights[(iz + 1) * terrainWidth + ix + 1], gx - ix), gz - iz)
 
 func _create_materials() -> void:
-	_terrain_material = make_material("""
-shader_type spatial;
-varying vec3 worldPoint;
-uniform sampler2D grass_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D dirt_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D sand_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D grass_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D dirt_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D grass_roughness : filter_linear_mipmap, repeat_enable;
-uniform sampler2D dirt_roughness : filter_linear_mipmap, repeat_enable;
-uniform float water_level;
-void vertex() {
- worldPoint = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-float noise(vec2 p) {
- vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
- vec2 k = vec2(127.1,311.7);
- return mix(mix(fract(sin(dot(i,k))*43758.5453),fract(sin(dot(i+vec2(1,0),k))*43758.5453),f.x),mix(fract(sin(dot(i+vec2(0,1),k))*43758.5453),fract(sin(dot(i+vec2(1,1),k))*43758.5453),f.x),f.y);
-}
-void fragment() {
- float patch = noise(worldPoint.xz * 0.13);
- float small_patch = noise(worldPoint.xz * 0.47);
- vec2 uv = worldPoint.xz * 0.38;
- // Automatic derivatives select distance-appropriate mips; the extra bias
- // suppresses scanned leaf noise without erasing close ground detail.
- vec3 grass_scan = texture(grass_albedo, uv, 1.2).rgb;
- vec3 grass = mix(vec3(0.10, 0.145, 0.047), grass_scan * vec3(0.72, 0.92, 0.52), 0.55);
- grass *= mix(vec3(0.78, 0.84, 0.72), vec3(1.17, 1.10, 0.90), patch);
- vec3 dirt = texture(dirt_albedo, uv * 0.77, 1.2).rgb * vec3(0.83, 0.88, 0.78);
- vec3 sand = texture(sand_albedo, uv * 0.62, 1.2).rgb;
- vec3 rock = texture(rock_albedo, uv * 0.55, 1.5).rgb;
- float shore = 1.0 - smoothstep(water_level + 0.12, water_level + 1.25, worldPoint.y + (patch - 0.5) * 0.65);
- float bare_patch = smoothstep(0.64, 0.86, small_patch) * 0.28;
- float highland = smoothstep(water_level + 5.0, water_level + 10.0, worldPoint.y);
- vec3 bank = mix(dirt, sand * vec3(0.54, 0.56, 0.43), smoothstep(0.58, 0.85, patch) * 0.36);
- ALBEDO = mix(mix(grass, dirt, bare_patch), bank, shore);
- ALBEDO = mix(ALBEDO, rock, highland * 0.22);
- vec3 ground_normal = mix(texture(grass_normal, uv, 1.7).rgb, texture(dirt_normal, uv * 0.77, 1.7).rgb, shore);
- NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), ground_normal, 0.32);
- ROUGHNESS = mix(0.96, 0.79, shore);
- SPECULAR = 0.16;
-}
-""")
+	_terrain_material = ShaderMaterial.new()
+	_terrain_material.shader = preload("res://assets/shaders/ambient_terrain.gdshader")
 	_terrain_material.set_shader_parameter("grass_albedo", load("res://assets/textures/terrain/leafy_grass/albedo.jpg"))
 	_terrain_material.set_shader_parameter("dirt_albedo", load("res://assets/textures/terrain/mud_forest/albedo.jpg"))
 	_terrain_material.set_shader_parameter("sand_albedo", load("res://assets/textures/terrain/sand_albedo.png"))
@@ -170,67 +121,10 @@ void fragment() {
 	_terrain_material.set_shader_parameter("dirt_normal", load("res://assets/textures/terrain/mud_forest/normal_gl.jpg"))
 	_terrain_material.set_shader_parameter("grass_roughness", load("res://assets/textures/terrain/leafy_grass/roughness.jpg"))
 	_terrain_material.set_shader_parameter("dirt_roughness", load("res://assets/textures/terrain/mud_forest/roughness.jpg"))
-	_water_material = make_material("""
-shader_type spatial;
-	render_mode cull_disabled;
-varying vec3 worldPoint;
-uniform sampler2D water_normal;
-uniform sampler2D water_caustics;
-void vertex() { worldPoint = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() {
- float depth = COLOR.a;
- vec2 uv = worldPoint.xz * 0.035;
- vec3 normal_a = texture(water_normal, uv + vec2(TIME * 0.008, TIME * 0.004)).rgb;
- vec3 normal_b = texture(water_normal, uv * 1.7 - vec2(TIME * 0.005, TIME * 0.009)).rgb;
- NORMAL_MAP = mix(normal_a, normal_b, 0.5);
- float caustic = texture(water_caustics, uv * 1.8 + vec2(TIME * 0.01, -TIME * 0.006)).r;
- vec3 shallow = vec3(0.08, 0.30, 0.28);
- vec3 deep = vec3(0.015, 0.075, 0.11);
-	 ALBEDO = mix(shallow, deep, smoothstep(0.02, 0.9, depth)) + vec3(caustic * 0.02);
-	 ALPHA = 0.58 + depth * 0.18;
-	 ROUGHNESS = 0.62; METALLIC = 0.0; SPECULAR = 0.12;
-}
-""")
+	_water_material = ShaderMaterial.new()
+	_water_material.shader = preload("res://assets/shaders/ambient_water.gdshader")
 	_water_material.set_shader_parameter("water_normal", load("res://assets/textures/water/water_normal.png"))
 	_water_material.set_shader_parameter("water_caustics", load("res://assets/textures/water/water_caustics.png"))
-	_plant_material = make_material("""
-shader_type spatial;
-render_mode cull_disabled;
-uniform vec3 prop_tint = vec3(0.42, 0.58, 0.20);
-uniform int prop_kind = 0;
-varying float plantTone;
-varying float heightFactor;
-void vertex() {
- plantTone = fract(sin(float(INSTANCE_ID)*12.9898)*43758.5453);
- float height = mix(0.88, 1.10, fract(plantTone * 17.0));
- float width = mix(0.90, 1.10, fract(plantTone * 31.0));
- if (prop_kind < 4) {
-  VERTEX.y *= height;
-  VERTEX.xz *= width;
-  VERTEX.x += sin(TIME*1.2 + MODEL_MATRIX[3].x + MODEL_MATRIX[3].z)*0.035*max(VERTEX.y,0.0);
- }
- heightFactor = VERTEX.y;
-}
-void fragment() {
-	float vertical = clamp(heightFactor * 0.35 + 0.5, 0.0, 1.0);
-	vec3 base = prop_tint * mix(0.64, 0.98, plantTone);
-	if (prop_kind < 4) {
-	 base *= mix(0.76, 1.02, vertical);
-	} else {
-	 base *= mix(0.76, 1.00, vertical);
-	}
-	ALBEDO = COLOR.rgb * base;
-	ROUGHNESS = prop_kind >= 4 ? 0.84 : 0.92;
-	SPECULAR = prop_kind >= 4 ? 0.18 : 0.12;
-}
-""")
-
-func make_material(code: String) -> ShaderMaterial:
-	var shader := Shader.new()
-	shader.code = code
-	var material := ShaderMaterial.new()
-	material.shader = shader
-	return material
 
 func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 	var width := int(terrain.get("width", 0))

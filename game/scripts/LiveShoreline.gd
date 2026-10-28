@@ -24,7 +24,7 @@ func _ready() -> void:
 	if requested_capture.is_valid_float():
 		capture_sim_seconds = requested_capture.to_float()
 	living_plants = PlantRendererScript.new()
-	living_plants.setup(null)
+	living_plants.setup()
 	add_child(living_plants)
 	living_creatures = CreatureRendererScript.new()
 	living_creatures.setup()
@@ -66,8 +66,7 @@ func _process(delta: float) -> void:
 		return
 	controller.call("update_product_runtime")
 	if bool(controller.call("poll_render_snapshot")):
-		var diff: Dictionary = controller.call("get_current_snapshot_diff")
-		living_plants.apply_buffer(controller.call("build_plant_multimesh_buffer", 30000), bool(diff.get("plants_changed", true)))
+		living_plants.apply_state(controller.call("get_plant_render_state", 30000))
 		living_creatures.apply_motion_state(controller.call("get_creature_motion_state", 12000))
 		var hud: Dictionary = controller.call("get_current_render_hud")
 		sim_time = float(hud.get("sim_time", 0.0))

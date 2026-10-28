@@ -34,10 +34,13 @@ public:
     [[nodiscard]] godot::Dictionary start_product_runtime();
     void stop_product_runtime();
     [[nodiscard]] bool poll_render_snapshot();
-    [[nodiscard]] godot::PackedFloat32Array build_plant_multimesh_buffer(int max_instances = 50000);
+    [[nodiscard]] godot::Dictionary get_plant_render_state(int max_instances = 50000);
     /// Per-creature motion state keyed by stable ID, for frame-rate interpolation
     /// and procedural animation in the viewer. Returns its append-only row stride.
     [[nodiscard]] godot::Dictionary get_creature_motion_state(int max_instances = 50000) const;
+    [[nodiscard]] godot::Dictionary get_visual_truth_snapshot() const;
+    [[nodiscard]] godot::Dictionary probe_visual_truth_field(std::int64_t id, bool plant,
+                                                            const godot::String& field, double value) const;
     [[nodiscard]] godot::Dictionary get_current_snapshot_diff() const;
     [[nodiscard]] godot::Dictionary get_current_render_hud() const;
     [[nodiscard]] godot::Dictionary get_static_terrain();
@@ -71,6 +74,11 @@ protected:
     static void _bind_methods();
 
 private:
+    static godot::Dictionary pack_plants(const sim_api::WorldSnapshot& world, std::uint64_t sequence,
+                                         int limit, godot::PackedFloat32Array& buffer,
+                                         godot::PackedInt64Array& ids);
+    static godot::Dictionary pack_creatures(const sim_api::WorldSnapshot& world, std::uint64_t sequence, int limit);
+    static godot::Dictionary truth_reference(const sim_api::WorldSnapshot& world);
     [[nodiscard]] sim_api::EvolutionSim& sim();
     [[nodiscard]] const sim_api::EvolutionSim& sim() const;
     [[nodiscard]] godot::Dictionary submit_command(const sim_api::SimCommand& command);
@@ -79,8 +87,7 @@ private:
     std::unique_ptr<sim_api::ProductRuntime> runtime_{};
     sim_api::RenderFrameView current_frame_{};
     godot::PackedFloat32Array plant_multimesh_buffer_{};
-    std::uint64_t packed_plant_snapshot_seq_{0};
-    int packed_plant_limit_{0};
+    godot::PackedInt64Array plant_ids_{};
     sim_api::SimConfig config_{};
     bool paused_{false};
     double time_scale_{1.0};

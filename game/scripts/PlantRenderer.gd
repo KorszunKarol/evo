@@ -14,52 +14,79 @@ const ASSETS := [
 	["forest/shoreline_shrub"]
 ]
 const WIND_SHADER := preload("res://assets/shaders/live_foliage.gdshader")
-var max_visible := 30000
-var batches: Array[MultiMeshInstance3D] = []
-var keys: Array[Vector2i] = []
-var last_count := -1
+const Tuning := preload("res://scripts/VisualTuning.gd")
+const BUFFER_STRIDE: int = 16
 
-func setup(_material: Material) -> void:
+class Batch:
+	var instance := MultiMeshInstance3D.new()
+	var buffer := PackedFloat32Array()
+	var count: int = 0
+	var capacity: int = 0
+
+var max_visible: int = 30000
+var batches: Array[Batch] = []
+var keys: Array[Vector2i] = []
+var slots: Dictionary[int, Vector2i] = {}
+var _snapshot_seq: int = -1
+
+func setup() -> void:
 	name = "LivingVegetation"
 	for species in ASSETS.size():
 		for variant in ASSETS[species].size():
-			var instance := MultiMeshInstance3D.new()
-			instance.name = "Species%d_Variant%d" % [species, variant]
-			instance.multimesh = MultiMesh.new()
-			instance.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-			instance.multimesh.use_custom_data = true
-			instance.multimesh.mesh = _load_mesh(ASSETS[species][variant], species)
-			add_child(instance)
-			batches.append(instance)
+			var batch := Batch.new()
+			batch.instance.name = "Species%d_Variant%d" % [species, variant]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_custom_data = true
+			mm.mesh = _load_mesh(ASSETS[species][variant], species)
+			batch.instance.multimesh = mm
+			add_child(batch.instance)
+			batches.append(batch)
 			keys.append(Vector2i(species, variant))
+			_reserve(batch, Tuning.INITIAL_BATCH_CAPACITY)
 
-func apply_buffer(buffer: PackedFloat32Array, changed: bool) -> void:
-	var count := mini(buffer.size() / 16, max_visible)
-	if not changed and count == last_count:
+func _reserve(batch: Batch, count: int) -> void:
+	if count <= batch.capacity:
 		return
-	last_count = count
-	var grouped: Array[PackedFloat32Array] = []
-	for _batch in batches:
-		grouped.append(PackedFloat32Array())
-	for i in count:
-		var base := i * 16
-		var species := clampi(int(buffer[base + 12]), 0, ASSETS.size() - 1)
-		var variant := mini(int(buffer[base + 15] * ASSETS[species].size()), ASSETS[species].size() - 1)
-		var batch := keys.find(Vector2i(species, variant))
+	batch.capacity = maxi(Tuning.INITIAL_BATCH_CAPACITY, batch.capacity)
+	while batch.capacity < count:
+		batch.capacity *= 2
+	batch.buffer.resize(batch.capacity * BUFFER_STRIDE)
+	batch.instance.multimesh.instance_count = batch.capacity
+	batch.instance.multimesh.visible_instance_count = 0
+
+func apply_state(state: Dictionary) -> void:
+	var sequence: int = state.snapshot_seq
+	if sequence == _snapshot_seq:
+		return
+	_snapshot_seq = sequence
+	var buffer: PackedFloat32Array = state.buffer
+	var ids: PackedInt64Array = state.ids
+	var count: int = mini(ids.size(), max_visible)
+	slots.clear()
+	for batch in batches:
+		batch.count = 0
+	for index in count:
+		var base: int = index * BUFFER_STRIDE
+		var species: int = clampi(int(buffer[base + 12]), 0, ASSETS.size() - 1)
+		var variant: int = mini(int(buffer[base + 15] * ASSETS[species].size()), ASSETS[species].size() - 1)
+		var group: int = keys.find(Vector2i(species, variant))
+		var batch: Batch = batches[group]
+		_reserve(batch, batch.count + 1)
+		slots[ids[index]] = Vector2i(group, batch.count)
+		var destination: int = batch.count * BUFFER_STRIDE
 		for column in 12:
-			grouped[batch].append(buffer[base + column])
-		grouped[batch].append(buffer[base + 13]) # Edible foliage fraction.
-		grouped[batch].append(buffer[base + 14]) # Water stress.
-		grouped[batch].append(buffer[base + 15]) # Stable cosmetic pattern.
-		grouped[batch].append(0.0)
-	for i in batches.size():
-		var mm := batches[i].multimesh
-		var instances := grouped[i].size() / 16
-		if mm.instance_count != instances:
-			mm.instance_count = instances
-		mm.visible_instance_count = instances
-		if instances > 0:
-			mm.buffer = grouped[i]
+			batch.buffer[destination + column] = buffer[base + column]
+		batch.buffer[destination + 12] = buffer[base + 13]
+		batch.buffer[destination + 13] = buffer[base + 14]
+		batch.buffer[destination + 14] = 0.0
+		batch.buffer[destination + 15] = 0.0
+		batch.count += 1
+	for batch in batches:
+		var mm: MultiMesh = batch.instance.multimesh
+		if batch.count > 0:
+			mm.buffer = batch.buffer
+		mm.visible_instance_count = batch.count
 
 func _load_mesh(asset: String, species: int) -> ArrayMesh:
 	var scene := load("res://assets/%s.glb" % asset) as PackedScene
