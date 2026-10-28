@@ -119,6 +119,7 @@ struct SimulationScenario {
     double asexual_offspring_start_energy_fraction{0.40}; ///< Child max-energy fraction funded by asexual reproduction.
     double sexual_offspring_start_energy_fraction{0.45}; ///< Child max-energy fraction funded by sexual reproduction.
     bool heritable_diet{true}; ///< Use mass_density threshold for diet instead of hash.
+    bool morphology_neutral{false}; ///< Control: body plans are inherited but have the reference body's physics.
     double forage_radius{128.0}; ///< Search radius for herbivore plant foraging (meters).
     double niche_competition_alpha{0.08}; ///< Strength of same-niche feeding competition (0 disables ablation).
     bool enable_personal_patch_memory{true}; ///< Attach bounded per-creature patch memory to new phenotypes.

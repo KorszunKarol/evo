@@ -1,5 +1,7 @@
 #include "evolution/genetics/derived_traits.h"
 
+#include "evolution/genetics/body_plan.h"
+
 #include <algorithm>
 #include <cmath>
 #include <span>
@@ -22,63 +24,14 @@ namespace {
     return body_maintenance + neural_maintenance;
 }
 
-constexpr double kPi = 3.141592653589793238462643383279502884;
-
-[[nodiscard]] double ExtractVolume(const evolution::genome::Body& body) noexcept {
-    const auto* size = body.size();
-    if (size == nullptr) {
-        return 1.0;
-    }
-    const double x = static_cast<double>(size->x());
-    const double y = static_cast<double>(size->y());
-    const double z = static_cast<double>(size->z());
-
-    switch (body.shape()) {
-        case evolution::genome::ShapeType::Sphere: {
-            const double radius = std::max(0.05, x);
-            return (4.0 / 3.0) * kPi * radius * radius * radius;
-        }
-        case evolution::genome::ShapeType::CapsuleY: {
-            const double radius = std::max(0.05, x);
-            const double half_height = std::max(0.05, y);
-            const double cylinder_height = 2.0 * half_height;
-            const double sphere_volume = (4.0 / 3.0) * kPi * radius * radius * radius;
-            const double cylinder_volume = kPi * radius * radius * cylinder_height;
-            return sphere_volume + cylinder_volume;
-        }
-        case evolution::genome::ShapeType::Box:
-        default:
-            return 8.0 * std::max(0.05, x) * std::max(0.05, y) * std::max(0.05, z);
-    }
+[[nodiscard]] double MassDensity(const evolution::genome::Body& body) noexcept {
+    return static_cast<double>(body.mass_density());
 }
 
-[[nodiscard]] double ExtractVolume(const evolution::genome::BodyT& body) noexcept {
-    const auto* size = body.size.get();
-    if (size == nullptr) {
-        return 1.0;
-    }
-    const double x = static_cast<double>(size->x);
-    const double y = static_cast<double>(size->y);
-    const double z = static_cast<double>(size->z);
-
-    switch (body.shape) {
-        case evolution::genome::ShapeType::Sphere: {
-            const double radius = std::max(0.05, x);
-            return (4.0 / 3.0) * kPi * radius * radius * radius;
-        }
-        case evolution::genome::ShapeType::CapsuleY: {
-            const double radius = std::max(0.05, x);
-            const double half_height = std::max(0.05, y);
-            const double cylinder_height = 2.0 * half_height;
-            const double sphere_volume = (4.0 / 3.0) * kPi * radius * radius * radius;
-            const double cylinder_volume = kPi * radius * radius * cylinder_height;
-            return sphere_volume + cylinder_volume;
-        }
-        case evolution::genome::ShapeType::Box:
-        default:
-            return 8.0 * std::max(0.05, x) * std::max(0.05, y) * std::max(0.05, z);
-    }
+[[nodiscard]] double MassDensity(const evolution::genome::BodyT& body) noexcept {
+    return static_cast<double>(body.mass_density);
 }
+
 
 [[nodiscard]] double EstimateBrainCost(const evolution::genome::MLP* mlp) noexcept {
     if (mlp == nullptr) {
@@ -350,27 +303,10 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
         return std::clamp(t * 2.0 - 1.0, -1.0, 1.0);
     };
     if (body != nullptr) {
-        double primary = 0.5;
-        double secondary = 0.5;
-        if (const auto* size = body->size()) {
-            const double x = static_cast<double>(size->x()) / kBodyLengthScale;
-            const double y = static_cast<double>(size->y()) / kBodyLengthScale;
-            switch (body->shape()) {
-                case evolution::genome::ShapeType::Sphere:
-                    primary = std::max(0.1, x);
-                    secondary = primary;
-                    break;
-                case evolution::genome::ShapeType::CapsuleY:
-                    primary = std::max(0.1, x);
-                    secondary = std::max(0.1, y);
-                    break;
-                case evolution::genome::ShapeType::Box:
-                default:
-                    primary = std::max(0.1, x);
-                    secondary = std::max(0.1, y);
-                    break;
-            }
-        }
+        // Envelope half-extents in reference (pre-kBodyLengthScale) units.
+        const auto morph = DevelopBody(PlanGenes(*body), MassDensity(*body));
+        const double primary = std::max(0.1, 0.5 * std::max(morph.length, morph.width) / kBodyLengthScale);
+        const double secondary = std::max(0.1, 0.5 * morph.height / kBodyLengthScale);
         latent[0] = normalise(primary, 0.1, 4.0);
         latent[1] = normalise(secondary, 0.1, 5.0);
         latent[2] = normalise(static_cast<double>(body->mass_density()), 100.0, 1500.0);
@@ -395,27 +331,10 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
         return std::clamp(t * 2.0 - 1.0, -1.0, 1.0);
     };
     if (body != nullptr) {
-        double primary = 0.5;
-        double secondary = 0.5;
-        if (const auto* size = body->size.get()) {
-            const double x = static_cast<double>(size->x) / kBodyLengthScale;
-            const double y = static_cast<double>(size->y) / kBodyLengthScale;
-            switch (body->shape) {
-                case evolution::genome::ShapeType::Sphere:
-                    primary = std::max(0.1, x);
-                    secondary = primary;
-                    break;
-                case evolution::genome::ShapeType::CapsuleY:
-                    primary = std::max(0.1, x);
-                    secondary = std::max(0.1, y);
-                    break;
-                case evolution::genome::ShapeType::Box:
-                default:
-                    primary = std::max(0.1, x);
-                    secondary = std::max(0.1, y);
-                    break;
-            }
-        }
+        // Envelope half-extents in reference (pre-kBodyLengthScale) units.
+        const auto morph = DevelopBody(PlanGenes(*body), MassDensity(*body));
+        const double primary = std::max(0.1, 0.5 * std::max(morph.length, morph.width) / kBodyLengthScale);
+        const double secondary = std::max(0.1, 0.5 * morph.height / kBodyLengthScale);
         latent[0] = normalise(primary, 0.1, 4.0);
         latent[1] = normalise(secondary, 0.1, 5.0);
         latent[2] = normalise(static_cast<double>(body->mass_density), 100.0, 1500.0);
@@ -431,19 +350,11 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 }
 
 [[nodiscard]] double ComputeMass(const evolution::genome::Body& body) noexcept {
-    const double density = std::clamp(static_cast<double>(body.mass_density()), 50.0, 2000.0);
-    const double volume = ExtractVolume(body);
-    constexpr double kVolumeToMass =
-        0.001 / (kBodyLengthScale * kBodyLengthScale * kBodyLengthScale);
-    return std::max(0.5, density * volume * kVolumeToMass);
+    return DevelopBody(PlanGenes(body), MassDensity(body)).mass;
 }
 
 [[nodiscard]] double ComputeMass(const evolution::genome::BodyT& body) noexcept {
-    const double density = std::clamp(static_cast<double>(body.mass_density), 50.0, 2000.0);
-    const double volume = ExtractVolume(body);
-    constexpr double kVolumeToMass =
-        0.001 / (kBodyLengthScale * kBodyLengthScale * kBodyLengthScale);
-    return std::max(0.5, density * volume * kVolumeToMass);
+    return DevelopBody(PlanGenes(body), MassDensity(body)).mass;
 }
 
 }  // namespace
@@ -581,6 +492,20 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::GenomeT& genome) noe
     traits.basal_rate = ComputeBasalMaintenance(traits.mass, traits.brain_cost);
     traits.trait_latent =
         BuildTraitLatent(genome.body.get(), traits.brain_params, traits.module_count);
+    return traits;
+}
+
+DerivedTraits WithReferenceBody(DerivedTraits traits, double mass_density) noexcept {
+    const auto morph = DevelopBody(ReferenceBodyPlan(), mass_density);
+    traits.mass = morph.mass;
+    traits.basal_rate = ComputeBasalMaintenance(traits.mass, traits.brain_cost);
+    const auto normalise = [](double value, double min_v, double max_v) noexcept {
+        const double t = (std::clamp(value, min_v, max_v) - min_v) / (max_v - min_v);
+        return std::clamp(t * 2.0 - 1.0, -1.0, 1.0);
+    };
+    traits.trait_latent[0] =
+        normalise(std::max(0.1, 0.5 * std::max(morph.length, morph.width) / kBodyLengthScale), 0.1, 4.0);
+    traits.trait_latent[1] = normalise(std::max(0.1, 0.5 * morph.height / kBodyLengthScale), 0.1, 5.0);
     return traits;
 }
 

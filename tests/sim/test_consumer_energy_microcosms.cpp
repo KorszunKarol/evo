@@ -417,8 +417,11 @@ TEST(ConsumerEnergyMicrocosm,
     world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.set_forage_radius(72.0);
 
+    // Existence check: this founder's untrained brain approaches a ready mate.
+    // Genome ids hash the whole genome, so schema changes (e.g. the body plan)
+    // reshuffle which seed passes the id filter; re-pick a founder if so.
     genetics::GenomeId genome_id = 0;
-    for (std::uint64_t seed = 0xA11EEU;
+    for (std::uint64_t seed = 0xA11F1U;
          genome_id == 0 || (genome_id & 0x3ULL) == 0ULL;
          ++seed) {
         genome_id = fixture.create_test_genome(seed);

@@ -34,6 +34,13 @@ namespace evolution::genetics {
  */
 [[nodiscard]] DerivedTraits ComputeDerivedTraits(const evolution::genome::GenomeT& genome) noexcept;
 
+/**
+ * @brief Replace the body-plan-dependent traits (mass, basal rate, size latents)
+ *        with those of the reference body at the same tissue density.
+ * @note Used by the neutral-morphology control so a plan has no physical effect.
+ */
+[[nodiscard]] DerivedTraits WithReferenceBody(DerivedTraits traits, double mass_density) noexcept;
+
 }  // namespace evolution::genetics
 
 

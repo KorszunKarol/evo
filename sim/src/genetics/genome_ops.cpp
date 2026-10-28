@@ -8,6 +8,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/trait_extraction.h"
 
@@ -37,6 +38,9 @@ namespace {
     clone->size = CloneVec3(body->size);
     clone->mass_density = body->mass_density;
     clone->color = CloneVec3(body->color);
+    if (body->plan) {
+        clone->plan = MakeBodyPlanT(PlanGenes(*body));
+    }
     return clone;
 }
 
@@ -189,6 +193,11 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
             }
         }
         JitterColor(*genome.body, rng, weight_sigma * 0.2);
+        // Own stream so body-plan mutation does not shift the brain mutation draws.
+        Pcg32 plan_rng(seed ^ 0x6A09E667F3BCC909ULL);
+        auto plan = PlanGenes(*genome.body);
+        MutateBodyPlan(plan, plan_rng, mutate_rate_struct, weight_sigma * 0.5);
+        genome.body->plan = MakeBodyPlanT(plan);
     }
 
     // MLP mutations
@@ -493,6 +502,11 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
     child.body = CloneBody(fitter.body);
     if (!child.body) {
         child.body = CloneBody(other.body);
+    } else if (other.body) {
+        // The donor fixes the segment count; aligned segments and head/limb genes recombine.
+        Pcg32 plan_rng(seed ^ 0xBB67AE8584CAA73BULL);
+        child.body->plan = MakeBodyPlanT(
+            CrossBodyPlans(PlanGenes(*fitter.body), PlanGenes(*other.body), plan_rng));
     }
 
     // Brain kind: prefer fitter, fallback to other
@@ -644,23 +658,21 @@ namespace {
         return body_a == body_b ? 0.0 : 1.0;
     }
 
-    double dist_sq = 0.0;
-    const auto* size_a = body_a->size();
-    const auto* size_b = body_b->size();
-
-    if (size_a && size_b) {
-        const double dx = (static_cast<double>(size_a->x()) - static_cast<double>(size_b->x())) / kBodyLengthScale;
-        const double dy = (static_cast<double>(size_a->y()) - static_cast<double>(size_b->y())) / kBodyLengthScale;
-        const double dz = (static_cast<double>(size_a->z()) - static_cast<double>(size_b->z())) / kBodyLengthScale;
-        dist_sq += dx * dx + dy * dy + dz * dz;
-    }
+    // Developed envelope in reference units plus segment and leg-pair counts.
+    const auto ma = DevelopBody(PlanGenes(*body_a), body_a->mass_density());
+    const auto mb = DevelopBody(PlanGenes(*body_b), body_b->mass_density());
+    const double dl = (ma.length - mb.length) / kBodyLengthScale;
+    const double dh = (ma.height - mb.height) / kBodyLengthScale;
+    const double dw = (ma.width - mb.width) / kBodyLengthScale;
+    double dist_sq = dl * dl + dh * dh + dw * dw;
 
     const double density_diff = static_cast<double>(body_a->mass_density()) -
                                 static_cast<double>(body_b->mass_density());
     dist_sq += density_diff * density_diff * 1e-6;  // Normalize density scale
 
-    const double shape_penalty = (body_a->shape() == body_b->shape()) ? 0.0 : 0.5;
-    dist_sq += shape_penalty * shape_penalty;
+    const double segment_diff = 0.25 * (static_cast<int>(ma.segment_count) - static_cast<int>(mb.segment_count));
+    const double leg_diff = 0.5 * (static_cast<int>(ma.leg_pairs) - static_cast<int>(mb.leg_pairs));
+    dist_sq += segment_diff * segment_diff + leg_diff * leg_diff;
 
     return std::sqrt(dist_sq);
 }

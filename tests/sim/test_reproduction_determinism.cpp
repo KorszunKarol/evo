@@ -385,8 +385,9 @@ TEST(ReproductionDeterminism, InsufficientEnergyBlocks) {
 
     auto& metab_a = registry.get<MetabolismComponent>(parent_a);
     auto& metab_b = registry.get<MetabolismComponent>(parent_b);
-    metab_a.energy = 50.0;  // Below threshold
-    metab_b.energy = 50.0;  // Below threshold
+    // Below any child's funding need: the minimum juvenile max energy is 50.
+    metab_a.energy = 5.0;
+    metab_b.energy = 5.0;
 
     ReproductionSystem repro_system(fixture.storage(), config, global_seed);
     SimulationContext context(registry, 0.016, 0.0);

@@ -1410,9 +1410,12 @@ void FeedingSystem::tick(SimulationContext& context) {
         const double cooldown_scale = std::clamp(tuning_.attack_cooldown_scale, 0.2, 5.0);
         const double attack_window_s =
             std::clamp(std::max(dt, combat->attack_cooldown * cooldown_scale), dt, 0.20);
+        const auto* prey_body = registry.try_get<MorphologyComponent>(prey);
+        const double armour_scale = prey_body != nullptr ? prey_body->damage_taken_scale : 1.0;
         const double damage = std::max(
             0.0,
-            combat->attack_power * std::clamp(tuning_.predation_damage_scale, 0.1, 5.0) * attack_window_s);
+            combat->attack_power * std::clamp(tuning_.predation_damage_scale, 0.1, 5.0) * attack_window_s *
+                armour_scale);
         if (damage <= 0.0) {
             continue;
         }

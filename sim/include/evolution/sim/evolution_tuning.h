@@ -11,6 +11,7 @@ struct EvolutionTuning {
     double asexual_offspring_start_energy_fraction{0.40};
     double sexual_offspring_start_energy_fraction{0.45};
     bool heritable_diet{true};
+    bool morphology_neutral{false};
     double forage_radius{128.0};
     double niche_competition_alpha{0.08};
     bool enable_personal_patch_memory{true};

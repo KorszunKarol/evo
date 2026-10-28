@@ -753,6 +753,31 @@ struct LocomotionTraitsComponent {
     double aquatic_mobility{0.0};
     double slope_penalty{0.35};
     double lateral_power{0.35};
+    double wading_depth{0.20};          ///< water shallower than this is walked, not swum
+    double transport_cost_scale{1.0};   ///< energy per metre relative to the reference body
+};
+
+/**
+ * @brief Developed body plan of a creature (documentation/simulation/body_plan.md).
+ *
+ * Computed once at phenotype build. Lengths in world metres. In neutral
+ * morphology mode the physical consequences use the reference body instead,
+ * but these fields still describe the creature's own plan.
+ */
+struct MorphologyComponent {
+    double length{0.0};
+    double height{0.0};
+    double width{0.0};
+    double trunk_length{0.0};
+    double max_girth{0.0};
+    double hip_height{0.0};
+    double neck_length{0.0};
+    double tail_length{0.0};
+    double armour{0.0};
+    double mouth{0.5};
+    double damage_taken_scale{1.0};  ///< predation damage multiplier from armour
+    std::uint8_t segment_count{1};
+    std::uint8_t leg_pairs{0};
 };
 
 enum class LocomotionMode : std::uint8_t {

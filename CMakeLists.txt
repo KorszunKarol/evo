@@ -184,6 +184,7 @@ add_library(sim_genetics
     sim/src/genetics/derived_traits.cpp
     sim/src/genetics/phenotype_builder.cpp
     sim/src/genetics/genome_ops.cpp
+    sim/src/genetics/body_plan.cpp
     sim/src/genetics/brain_mlp.cpp
     sim/src/genetics/brain_neat.cpp
     sim/src/genetics/trait_extraction.cpp
@@ -411,6 +412,12 @@ target_link_libraries(plant_community_probe PRIVATE sim_core)
 add_executable(genome_census tools/ecology/genome_census.cpp)
 target_link_libraries(genome_census PRIVATE sim_core)
 
+add_executable(niche_survey tools/ecology/niche_survey.cpp)
+target_link_libraries(niche_survey PRIVATE sim_core)
+
+add_executable(morphology_evolution tools/ecology/morphology_evolution.cpp)
+target_link_libraries(morphology_evolution PRIVATE sim_core)
+
 # Compiler warnings
 target_compile_options(sim_runtime PRIVATE
     ${PROJECT_WARNING_FLAGS}
@@ -474,6 +481,7 @@ add_executable(sim_tests
     tests/genetics/test_trait_extraction.cpp
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
+    tests/genetics/test_body_plan.cpp
     tests/sim/test_fitness_update.cpp
     tests/sim/test_evolution_pressure.cpp
     tests/sim/test_job_system.cpp

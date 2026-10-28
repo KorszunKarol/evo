@@ -1140,7 +1140,62 @@ TEST(EnergyEconomy, FullResproutReserveTransfersInternallyWithoutPrimaryProducti
                 1e-12);
 }
 
-TEST(EnergyEconomy, PartialResproutReserveIsTerminalAndSettlesAllStocks) {
+TEST(EnergyEconomy, GrazedToZeroShootWithPartialReserveSurvivesAndRegrows) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    SoilVolumeConfig soil_config{};
+    soil_config.width = 1;
+    soil_config.height = 1;
+    soil_config.depth = 1;
+    soil_config.max_nutrient = 10.0F;
+    soil_config.baseline_nutrient = 5.0F;
+    world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
+    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
+
+    const entt::entity plant_entity = registry.create();
+    registry.emplace<TransformComponent>(
+        plant_entity, TransformComponent{.position = {0.0, 0.0, 0.0}});
+    registry.emplace<PlantComponent>(
+        plant_entity,
+        PlantComponent{.energy = 0.0,
+                       .max_energy = 10.0,
+                       .nitrogen = 0.0,
+                       .resprout_reserve_energy = 1.0,
+                       .max_resprout_reserve_energy = 4.0,
+                       .resprout_reserve_nitrogen = 0.02,
+                       .growth_rate = 1.0});
+
+    world.energy_economy().begin_tick(
+        0,
+        capture_legacy_energy_stocks(registry),
+        capture_nitrogen_stocks(registry, world.soil_volume()));
+    SimulationContext context(registry, 1.0, 0.0, 0,
+                              FramePhase::WorldUpdate, nullptr, &world);
+    PlantGrowthSystem growth(
+        1.0,
+        PlantWaterEcologyConfig{},
+        PrimaryProductionConfig{.solar_day_length_s = 0.0,
+                                .minimum_light_fraction = 1.0});
+    growth.tick(context);
+    world.energy_economy().finalize_tick(
+        capture_legacy_energy_stocks(registry),
+        capture_nitrogen_stocks(registry, world.soil_volume()));
+
+    // The crown below bite height survives grazing and keeps fixing energy;
+    // the partial reserve is neither spent nor lost.
+    const auto& plant = registry.get<PlantComponent>(plant_entity);
+    EXPECT_TRUE(plant.alive);
+    EXPECT_EQ(plant.death_cause, 0);
+    EXPECT_GT(plant.energy, 0.0);
+    EXPECT_NEAR(plant.resprout_reserve_energy, 1.0, 1e-12);
+    ASSERT_NE(world.energy_economy().frame(), nullptr);
+    EXPECT_NEAR(world.energy_economy().frame()->primary_production, plant.energy, 1e-12);
+    EXPECT_NEAR(world.energy_economy().frame()->closure_error, 0.0, 1e-12);
+    // Soil nitrogen is float-backed.
+    EXPECT_NEAR(world.energy_economy().frame()->nitrogen_closure_error, 0.0, 1e-6);
+}
+
+TEST(EnergyEconomy, CleanupOfDeadPlantSettlesShootAndReserveStocks) {
     entt::registry registry;
     SimulationWorld world(registry);
     SoilVolumeConfig soil_config{};
@@ -1164,18 +1219,14 @@ TEST(EnergyEconomy, PartialResproutReserveIsTerminalAndSettlesAllStocks) {
                        .max_resprout_reserve_energy = 4.0,
                        .resprout_reserve_nitrogen = 0.02,
                        .growth_rate = 5.0,
-                       .cleanup_delay = 0.0});
+                       .cleanup_delay = 0.0,
+                       .alive = false,
+                       .death_cause = 2});
 
     world.energy_economy().begin_tick(
         0,
         capture_legacy_energy_stocks(registry),
         capture_nitrogen_stocks(registry, world.soil_volume()));
-    SimulationContext growth_context(registry, 1.0, 0.0, 0,
-                                     FramePhase::WorldUpdate, nullptr, &world);
-    PlantGrowthSystem growth;
-    growth.tick(growth_context);
-    ASSERT_FALSE(registry.get<PlantComponent>(plant_entity).alive);
-
     FrameCommandBuffer commands;
     SimulationContext cleanup_context(registry, 1.0, 0.0, 0,
                                       FramePhase::ResolveWorld, &commands, &world);
