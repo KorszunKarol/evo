@@ -8,6 +8,7 @@
 
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/derived_traits.h"
+#include "evolution/sim/action_observation.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/simulation_world.h"
@@ -431,6 +432,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     registry.emplace_or_replace<sim::EcologySignatureComponent>(entity);
     registry.emplace_or_replace<sim::EcologicalFitnessLedgerComponent>(entity);
     registry.emplace_or_replace<sim::FeedingExperienceComponent>(entity);
+    registry.emplace_or_replace<sim::ActionObservationComponent>(entity);
     metabolism.basal_rate *= std::clamp(1.04 + ecology.armor * 0.05 + ecology.detox_capacity * 0.035 +
                                             ecology.water_mobility * 0.035 + ecology.sensory_acuity * 0.03 -
                                             (ecology.movement_efficiency - 1.0) * 0.04,

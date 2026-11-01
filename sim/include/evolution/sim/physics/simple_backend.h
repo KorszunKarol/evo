@@ -10,7 +10,6 @@
 #include "evolution/sim/physics/broad_phase.h"
 #include "evolution/sim/physics/narrow_phase.h"
 #include "evolution/sim/physics/physics_types.h"
-#include "evolution/sim/physics/solver.h"
 
 namespace evolution::sim {
 

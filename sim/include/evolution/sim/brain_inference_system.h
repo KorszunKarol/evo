@@ -31,44 +31,22 @@ namespace evolution::sim {
  */
 class BrainInferenceSystem final : public ISystem {
 public:
-    enum class ForagingScaffoldMode : std::uint8_t {
-        Off,
-        InputOnly,
-        SoftHint,
-        FullOverride,
-    };
-
-    /**
-     * @brief Construct the system with a reference to genome storage.
-     * @param storage genetics::GenomeStorage& Source of serialized genomes.
-     * @return None.
-     * @throws None.
-     * @complexity O(1).
-     * @note Storage must outlive the system.
-     * @warning Passing a dangling storage reference results in undefined behaviour.
-     * @threadsafe @notthreadsafe.
-     */
-    explicit BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                  bool enable_hardcoded_foraging = true) noexcept;
-
     struct Timing {
         std::uint32_t interval_ticks{1};
         std::uint32_t bucket_salt{0xB0A17U};
         double max_perception_age_s{0.25};
     };
 
+    /**
+     * @brief Construct the system.
+     * @param storage Genome source; must outlive the system.
+     * @param timing Brain update cadence and perception staleness limit.
+     * @param egocentric_locomotion_outputs Interpret outputs as heading-relative locomotion (LocomotionV1).
+     * @threadsafe @notthreadsafe.
+     */
     BrainInferenceSystem(genetics::GenomeStorage& storage,
-                         bool enable_hardcoded_foraging,
-                         Timing timing) noexcept;
-
-    BrainInferenceSystem(genetics::GenomeStorage& storage,
-                         ForagingScaffoldMode foraging_scaffold,
                          Timing timing,
-                         ForagingScaffoldMode water_scaffold = ForagingScaffoldMode::Off,
-                         bool egocentric_locomotion_outputs = false) noexcept;
-
-    BrainInferenceSystem(genetics::GenomeStorage& storage,
-                         ForagingScaffoldMode foraging_scaffold) noexcept;
+                         bool egocentric_locomotion_outputs) noexcept;
 
     /**
      * @brief Evaluate brains for entities whose update interval has elapsed.
@@ -116,8 +94,6 @@ private:
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
-    ForagingScaffoldMode foraging_scaffold_{ForagingScaffoldMode::FullOverride};
-    ForagingScaffoldMode water_scaffold_{ForagingScaffoldMode::Off};
     bool egocentric_locomotion_outputs_{false};
     Timing timing_{};
     std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};

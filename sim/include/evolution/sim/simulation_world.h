@@ -4,13 +4,12 @@
 
 #include <entt/entt.hpp>
 
+#include "evolution/sim/action_observation.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/energy_economy.h"
 
 namespace evolution::sim {
 
-struct AdaptiveControlConfig;
-struct AdaptiveControlState;
 class BiomeMap;
 struct EnvironmentStats;
 struct EvolutionTuning;
@@ -85,7 +84,6 @@ public:
     [[nodiscard]] double forage_radius() const noexcept;
 
     void ensure_population_state(const PopulationConfig& config);
-    void ensure_adaptive_control_state(const AdaptiveControlConfig& config);
     void initialize_spatial_indexes(double plant_cell_size,
                                     int plant_grid_dim_x,
                                     int plant_grid_dim_z,
@@ -136,8 +134,6 @@ public:
     [[nodiscard]] PopulationEventCounters* population_event_counters() noexcept;
     [[nodiscard]] const PopulationEventCounters* population_event_counters() const noexcept;
 
-    [[nodiscard]] AdaptiveControlState* adaptive_control_state() noexcept;
-    [[nodiscard]] const AdaptiveControlState* adaptive_control_state() const noexcept;
     [[nodiscard]] EvolutionTuning* evolution_tuning() noexcept;
     [[nodiscard]] const EvolutionTuning* evolution_tuning() const noexcept;
     [[nodiscard]] EcologicalMemoryField* ecological_memory() noexcept;
@@ -161,6 +157,11 @@ public:
     }
     [[nodiscard]] const EnergyEconomyState& energy_economy() const noexcept {
         return energy_economy_;
+    }
+    /// Observation-only; written by death settlement, read by snapshot extraction.
+    [[nodiscard]] DeathObservationRing& death_observations() noexcept { return death_observations_; }
+    [[nodiscard]] const DeathObservationRing& death_observations() const noexcept {
+        return death_observations_;
     }
 
 private:
@@ -192,10 +193,10 @@ private:
     std::unique_ptr<EnvironmentStats> environment_stats_{};
     std::unique_ptr<PopulationMonitor> population_monitor_{};
     std::unique_ptr<PopulationEventCounters> population_event_counters_{};
-    std::unique_ptr<AdaptiveControlState> adaptive_control_state_{};
     std::unique_ptr<LineageRegistry> lineage_registry_{};
     EcologicalSelectionConfig ecological_selection_config_{};
     EnergyEconomyState energy_economy_{};
+    DeathObservationRing death_observations_{};
 };
 
 }  // namespace evolution::sim

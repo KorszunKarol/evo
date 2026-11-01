@@ -125,7 +125,7 @@ def main() -> int:
     common = {
         "SIM_INITIAL_POPULATION": "24", "SIM_INITIAL_PLANTS": "240",
         "SIM_PLANT_PATCH_COUNT": "4", "SIM_PLANT_PATCH_RADIUS": "5",
-        "SIM_PLANT_PATCH_SPECIES": "0,1,2,3", "EVOL_FORAGING_SCAFFOLD": "input_only",
+        "SIM_PLANT_PATCH_SPECIES": "0,1,2,3", "EVOL_MOTOR_BLEND": "1.0",
         "EVOL_PATCH_ECOLOGY_EFFECTS": "1",
     }
     cases = {

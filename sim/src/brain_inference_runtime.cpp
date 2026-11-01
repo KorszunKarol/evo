@@ -6,40 +6,18 @@
 namespace evolution::sim {
 
 BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             bool enable_hardcoded_foraging) noexcept
+                                           Timing timing,
+                                           bool egocentric_locomotion_outputs) noexcept
     : storage_(storage),
-      foraging_scaffold_(enable_hardcoded_foraging ? ForagingScaffoldMode::FullOverride
-                                                   : ForagingScaffoldMode::Off) {}
-
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             bool enable_hardcoded_foraging,
-                                             Timing timing) noexcept
-    : storage_(storage),
-      foraging_scaffold_(enable_hardcoded_foraging ? ForagingScaffoldMode::FullOverride
-                                                   : ForagingScaffoldMode::Off),
-      timing_(timing) {}
-
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             ForagingScaffoldMode foraging_scaffold,
-                                             Timing timing,
-                                             ForagingScaffoldMode water_scaffold,
-                                             bool egocentric_locomotion_outputs) noexcept
-    : storage_(storage),
-      foraging_scaffold_(foraging_scaffold),
-      water_scaffold_(water_scaffold),
       egocentric_locomotion_outputs_(egocentric_locomotion_outputs),
       timing_(timing) {}
 
-BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                             ForagingScaffoldMode foraging_scaffold) noexcept
-    : storage_(storage), foraging_scaffold_(foraging_scaffold) {}
-
 
 StateDigestCoverage BrainInferenceSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [storage, foraging, water, egocentric, timing, runtimes, input, output,
+    const auto& [storage, egocentric, timing, runtimes, input, output,
                  context, gating, module_buffer, module_weights] = *this;
     const auto& [interval, salt, max_age] = timing;
-    digest.fields(foraging, water, egocentric,
+    digest.fields(egocentric,
                   interval, salt, max_age);
     std::vector<NeatRuntimeKey> keys;
     keys.reserve(runtimes.size());

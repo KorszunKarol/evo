@@ -7,14 +7,7 @@
 
 namespace evolution::sim {
 
-[[nodiscard]] EcologicalSelectionConfig resolve_ecological_selection_config_from_env(
-    EcologicalSelectionConfig config = {});
 
-[[nodiscard]] double apply_selection_bias(double probability, double bias) noexcept;
-[[nodiscard]] double clamp_selection_ratio(double base_probability,
-                                           double biased_probability,
-                                           double min_multiplier,
-                                           double max_multiplier) noexcept;
 
 class EvolutionPressureSystem final : public ISystem {
 public:

@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
-#include <cstdlib>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -31,42 +29,6 @@ struct EligibleSample {
     double damage_burden{0.0};
     std::size_t dominant_bucket{0};
 };
-
-[[nodiscard]] double env_double(const char* name, double fallback) {
-    if (const char* value = std::getenv(name); value != nullptr && *value != '\0') {
-        try {
-            return std::stod(value);
-        } catch (...) {
-        }
-    }
-    return fallback;
-}
-
-[[nodiscard]] std::uint32_t env_u32(const char* name, std::uint32_t fallback) {
-    if (const char* value = std::getenv(name); value != nullptr && *value != '\0') {
-        try {
-            return static_cast<std::uint32_t>(std::stoul(value));
-        } catch (...) {
-        }
-    }
-    return fallback;
-}
-
-[[nodiscard]] EcologicalSelectionMode parse_mode(std::string mode, EcologicalSelectionMode fallback) {
-    std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    if (mode == "off") {
-        return EcologicalSelectionMode::Off;
-    }
-    if (mode == "shadow") {
-        return EcologicalSelectionMode::Shadow;
-    }
-    if (mode == "active") {
-        return EcologicalSelectionMode::Active;
-    }
-    return fallback;
-}
 
 [[nodiscard]] double sum_array(const std::array<double, kMaxEcologyResourceBuckets>& values) noexcept {
     return std::accumulate(values.begin(), values.end(), 0.0);
@@ -147,46 +109,6 @@ void apply_parent_credit(entt::registry& registry,
 }
 
 }  // namespace
-
-EcologicalSelectionConfig resolve_ecological_selection_config_from_env(EcologicalSelectionConfig config) {
-    if (const char* value = std::getenv("EVOL_SELECTION_MODE"); value != nullptr && *value != '\0') {
-        config.mode = parse_mode(value, config.mode);
-    }
-    config.alpha = env_double("EVOL_SELECTION_ALPHA", config.alpha);
-    config.founder_diversity_gamma =
-        env_double("EVOL_SELECTION_FOUNDER_DIVERSITY_GAMMA", config.founder_diversity_gamma);
-    config.founder_dominance_target =
-        env_double("EVOL_SELECTION_FOUNDER_DOMINANCE_TARGET", config.founder_dominance_target);
-    config.rarity_beta = env_double("EVOL_SELECTION_RARITY_BETA", config.rarity_beta);
-    config.common_niche_penalty =
-        env_double("EVOL_SELECTION_COMMON_NICHE_PENALTY", config.common_niche_penalty);
-    config.alignment_gamma = env_double("EVOL_SELECTION_ALIGNMENT_GAMMA", config.alignment_gamma);
-    config.damage_to_energy_weight =
-        env_double("EVOL_SELECTION_DAMAGE_TO_ENERGY", config.damage_to_energy_weight);
-    config.min_selection_age_s = env_double("EVOL_SELECTION_MIN_AGE", config.min_selection_age_s);
-    config.min_feeding_events_for_score =
-        env_u32("EVOL_SELECTION_MIN_FEEDING_EVENTS", config.min_feeding_events_for_score);
-    config.offspring_credit_age_s =
-        env_double("EVOL_SELECTION_OFFSPRING_CREDIT_AGE", config.offspring_credit_age_s);
-    return config;
-}
-
-double apply_selection_bias(double probability, double bias) noexcept {
-    const double p = std::clamp(probability, 1e-6, 1.0 - 1e-6);
-    const double logit = std::log(p / (1.0 - p));
-    const double shifted = std::clamp(logit + bias, -40.0, 40.0);
-    return 1.0 / (1.0 + std::exp(-shifted));
-}
-
-double clamp_selection_ratio(double base_probability,
-                             double biased_probability,
-                             double min_multiplier,
-                             double max_multiplier) noexcept {
-    const double p = std::clamp(base_probability, 1e-6, 1.0);
-    const double lo = std::clamp(p * min_multiplier, 0.0, 1.0);
-    const double hi = std::clamp(p * max_multiplier, 0.0, 1.0);
-    return std::clamp(biased_probability, lo, hi);
-}
 
 EvolutionPressureSystem::EvolutionPressureSystem(EcologicalSelectionConfig config)
     : config_(config) {}
@@ -400,7 +322,7 @@ void EvolutionPressureSystem::tick(SimulationContext& context) {
             return multipliers[idx];
         };
         Json payload;
-        payload["mode"] = config_.mode == EcologicalSelectionMode::Active ? "active" : "shadow";
+        payload["mode"] = "shadow";
         payload["eligible_count"] = eligible.size();
         payload["score_mean"] = eligible.empty() ? 0.0 : score_sum / static_cast<double>(eligible.size());
         payload["score_std"] = return_std;

@@ -799,7 +799,7 @@ struct VisionWorkResult {
   }
 
   snap.pursuit_target = entt::null;
-  snap.pursuit_distance_norm = 0.0;
+  snap.pursuit_proximity = 0.0;
   snap.pursuit_bearing = 0.0;
   if (const auto *pursuit = (item.pursuit ? &*item.pursuit : nullptr);
       pursuit != nullptr && pursuit->target_entity != entt::null &&
@@ -813,7 +813,9 @@ struct VisionWorkResult {
           std::sqrt(std::fma(delta.z, delta.z, delta.x * delta.x));
       const double max_dist = std::max(0.1, pursuit->engage_distance);
       snap.pursuit_target = pursuit->target_entity;
-      snap.pursuit_distance_norm = std::clamp(planar_dist / max_dist, 0.0, 1.0);
+      // Proximity, not distance: 1 at contact, 0 at engage distance and when
+      // there is no target, so "no target" and "touching" are distinguishable.
+      snap.pursuit_proximity = 1.0 - std::clamp(planar_dist / max_dist, 0.0, 1.0);
       snap.pursuit_bearing = relative_bearing(delta, heading_angle);
     }
   }

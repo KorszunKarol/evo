@@ -249,8 +249,7 @@ TEST(RuntimeContracts, EvoRnnPhenotypeBuildsAndRunsBrainInference) {
     SimulationContext decide_context(registry, 0.1, 0.0, 0, FramePhase::Decide, nullptr, &world);
     BrainInferenceSystem brain_system(
         storage,
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
     brain_system.tick(decide_context);
 
     const auto* decision = decide_context.decisions().try_get(entity);
@@ -338,10 +337,8 @@ TEST(RuntimeContracts, LiveFounderModulesCanApproachAndEatReachableDistantFood) 
 
     BrainInferenceSystem brain(
         storage,
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
         BrainInferenceSystem::Timing{
             .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
         true);
     brain.tick(context);
 
@@ -466,10 +463,8 @@ TEST(RuntimeContracts, LiveFounderModulesApproachPreviousTickReadyMates) {
     vision.tick(context);
     BrainInferenceSystem brain(
         storage,
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
         BrainInferenceSystem::Timing{
             .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
         true);
     brain.tick(context);
 
@@ -845,12 +840,11 @@ TEST(RuntimeContracts, BrainInferenceStaggeringKeepsCachedDecisionAndAgesIt) {
     const std::size_t skipped_tick = due_tick + 1;
 
     BrainInferenceSystem system(fixture.storage(),
-                                false,
                                 BrainInferenceSystem::Timing{
                                     .interval_ticks = kInterval,
                                     .bucket_salt = kSalt,
                                     .max_perception_age_s = 0.25,
-                                });
+                                }, false);
 
     SimulationContext due_context(registry,
                                   1.0 / 60.0,
@@ -917,8 +911,7 @@ TEST(RuntimeContracts, ModularBrainGatingDoesNotMakeModuleCountAnActuatorGain) {
     context.begin_ai_tick();
     BrainInferenceSystem system(
         fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
     system.tick(context);
 
     const auto* one_decision = ai_state.decisions.try_get(one);
@@ -962,10 +955,8 @@ TEST(RuntimeContracts, SatiatedFounderCohortWithoutResourceOrMateCuesDoesNotCont
 
     BrainInferenceSystem brain(
         storage,
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
         BrainInferenceSystem::Timing{
             .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
         true);
     brain.tick(context);
 
@@ -1047,10 +1038,8 @@ TEST(RuntimeContracts, FounderFoodLocomotionScalesWithHungerWithoutRuntimeOverri
 
     BrainInferenceSystem brain(
         storage,
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
         BrainInferenceSystem::Timing{
             .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
         true);
     brain.tick(context);
 
@@ -1084,61 +1073,6 @@ TEST(RuntimeContracts, FounderFoodLocomotionScalesWithHungerWithoutRuntimeOverri
         << "satiated eat fraction=" << satiated_summary[2];
     EXPECT_GT(hungry_summary[2], 0.60)
         << "hungry eat fraction=" << hungry_summary[2];
-}
-
-TEST(RuntimeContracts, BrainInferenceAttributesReachableFoodEatReflex) {
-    RuntimeContractsFixture fixture;
-    fixture.Initialize();
-    auto& registry = fixture.app().registry();
-    auto& world = fixture.app().world();
-
-    const auto genome_id = create_zero_output_mlp_genome(fixture.storage());
-    const entt::entity creature = fixture.spawn_herbivore(Vec3{0.0, 0.0, 0.0}, genome_id);
-    auto& metabolism = registry.get<MetabolismComponent>(creature);
-    metabolism.energy = metabolism.max_energy * 0.50;
-    registry.get<HeadingComponent>(creature).forward = Vec3{1.0, 0.0, 0.0};
-    [[maybe_unused]] const entt::entity plant = fixture.spawn_plant(Vec3{0.6, 0.0, 0.0}, 0, 10.0);
-
-    RuntimeAiState ai_state;
-    SimulationContext refresh_context(registry,
-                                      1.0 / 60.0,
-                                      0.0,
-                                      0,
-                                      FramePhase::RefreshDerivedState,
-                                      nullptr,
-                                      &world,
-                                      &ai_state);
-    refresh_context.prepare_caches();
-    refresh_derived_state(registry, &world);
-    VisionSystem vision;
-    vision.tick(refresh_context);
-
-    BrainInferenceSystem system(
-        fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::SoftHint,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
-
-    SimulationContext decide_context(registry,
-                                     1.0 / 60.0,
-                                     0.0,
-                                     0,
-                                     FramePhase::Decide,
-                                     nullptr,
-                                     &world,
-                                     &ai_state);
-    decide_context.prepare_caches();
-    decide_context.begin_ai_tick();
-    system.tick(decide_context);
-
-    const auto* decision = ai_state.decisions.try_get(creature);
-    ASSERT_NE(decision, nullptr);
-    EXPECT_TRUE(decision->valid);
-    EXPECT_TRUE(decision->eat);
-    EXPECT_EQ(decision->eat_source, ActionSource::ForagingReflex);
-    const auto* actuation = registry.try_get<ActuationComponent>(creature);
-    ASSERT_NE(actuation, nullptr);
-    EXPECT_TRUE(actuation->eat);
-    EXPECT_EQ(actuation->eat_source, ActionSource::ForagingReflex);
 }
 
 TEST(RuntimeContracts, ScaffoldOffKeepsConfiguredFoodSensorsVisibleToBrain) {
@@ -1176,8 +1110,7 @@ TEST(RuntimeContracts, ScaffoldOffKeepsConfiguredFoodSensorsVisibleToBrain) {
 
     BrainInferenceSystem system(
         fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
 
     SimulationContext decide_context(registry,
                                      1.0 / 60.0,
@@ -1251,8 +1184,7 @@ TEST(RuntimeContracts, BrainAttributedOffspringFirstFeedWorksWithScaffoldOff) {
 
     BrainInferenceSystem brain(
         fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
     context.set_phase(FramePhase::Decide);
     brain.tick(context);
     const auto* decision = ai_state.decisions.try_get(child);
@@ -1313,7 +1245,7 @@ TEST(RuntimeContracts, SelectedRecurrentModulesComposeStateInOrderAcrossTicks) {
     runtime.hidden.fill(0.0);
     runtime.hidden[0] = 0.125;
     runtime.hidden[1] = 0.75;
-    BrainInferenceSystem system(storage, BrainInferenceSystem::ForagingScaffoldMode::Off);
+    BrainInferenceSystem system(storage, BrainInferenceSystem::Timing{}, false);
     double expected = 0.125;
     for (std::uint64_t tick = 0; tick < 3; ++tick) {
         SimulationContext context(registry, 1.0 / 60.0, tick / 60.0, tick,

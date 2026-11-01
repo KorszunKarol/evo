@@ -277,8 +277,7 @@ PYTHONPATH=analysis/telemetry python3 -m evolution_telemetry calibrate-closure \
   --phase screen --out-dir output/calibration --dry-run
 ```
 
-The calibration workflow and promotion criteria are documented in
-`documentation/architecture/ecosystem_calibration.md`.
+Calibration configs live in `analysis/telemetry/calibration/`.
 
 ## Optional event charts
 

@@ -13,7 +13,6 @@
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
-#include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/genetics/brain_neat.h"
 #include "evolution/sim/environment/plant_systems.h"
@@ -251,19 +250,15 @@ TEST(LineageStateDigest, DetectsFounderAndChildAllocation) {
     EXPECT_NE(environment_digest(registry), established);
 }
 
-TEST(WorldControlStateDigest, DetectsPopulationAndAdaptiveHistory) {
+TEST(WorldControlStateDigest, DetectsPopulationHistory) {
     entt::registry registry;
     SimulationWorld world(registry);
     world.ensure_population_state(PopulationConfig{});
-    world.ensure_adaptive_control_state(AdaptiveControlConfig{});
     const auto initial = digest_world_control_state(world);
-    world.population_monitor()->rescue_eligible_streak_ticks++;
+    world.population_monitor()->below_min_streak_ticks++;
     EXPECT_NE(digest_world_control_state(world), initial);
-    world.population_monitor()->rescue_eligible_streak_ticks--;
+    world.population_monitor()->below_min_streak_ticks--;
     EXPECT_EQ(digest_world_control_state(world), initial);
-    world.adaptive_control_state()->population_error_integral = std::nextafter(0.0, 1.0);
-    EXPECT_NE(digest_world_control_state(world), initial);
-    world.adaptive_control_state()->population_error_integral = 0.0;
     world.population_event_counters()->births_total++;
     EXPECT_NE(digest_world_control_state(world), initial);
 }
@@ -387,8 +382,7 @@ TEST(SystemStateDigest, RetainsSoilAndPopulationTickHistory) {
     SimulationContext due(registry, 0.25, 0.75, 3, FramePhase::WorldUpdate, nullptr, &world);
     soil.tick(due);
     EXPECT_EQ(environment_digest(soil), initial);
-    evolution::genetics::GenomeStorage storage;
-    PopulationSystem population(storage, PopulationConfig{}, 123, PopulationSystem::Mode::SnapshotOnly);
+    PopulationSystem population(PopulationConfig{});
     const auto before_population = environment_digest(population);
     population.tick(due);
     EXPECT_NE(environment_digest(population), before_population);

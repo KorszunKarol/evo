@@ -95,7 +95,7 @@ to rendered transforms found two causes, neither in the renderer:
 - The simulation's soft world-boundary return used a fixed 28 m band, which in
   the 63 m `product_viewer` world pushed every body toward the map centre (the
   pond) at up to 10 m/s. Bodies piled up on the pond floor. The band is now
-  capped at 10% of each axis (see `documentation/modules/physics_system.md`).
+  capped at 10% of each axis (see `apply_soft_boundary_return` in `sim/src/physics_system.cpp`).
 
 `LiveShoreline` now colours creatures by species and vitality with the shared
 `creature_coat.gdshader`, reports land/pond counts, names every scenic element

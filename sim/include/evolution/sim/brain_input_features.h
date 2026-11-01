@@ -37,8 +37,6 @@ constexpr std::size_t kLocomotionFeedbackFeatureCount = 2;
 // prevents fully satiated grazing while preserving useful opportunistic feeding. Telemetry
 // treats this helper/reflex path separately from raw brain eat intent because all-sample
 // final eat is confounded by food opportunity (well-fed creatures are often near food).
-constexpr double kForagingReflexHungerFloor = 0.28;
-constexpr double kOverrideForceEatHungerFloor = 0.28;
 
 [[nodiscard]] double SafeDivide(double numerator, double denominator, double default_value) noexcept {
     if (std::abs(denominator) < 1e-9) {

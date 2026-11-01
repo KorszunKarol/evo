@@ -487,7 +487,8 @@ TEST(VisionSystem, PursuitBearingIsHeadingRelative) {
   const auto *snap = context.perception().try_get(observer);
   ASSERT_NE(snap, nullptr);
   EXPECT_EQ(snap->pursuit_target, target);
-  EXPECT_NEAR(snap->pursuit_distance_norm, 0.5, 1e-12);
+  // 10 m of a 20 m engage distance.
+  EXPECT_NEAR(snap->pursuit_proximity, 0.5, 1e-12);
   EXPECT_NEAR(snap->pursuit_bearing, -0.5, 1e-12);
 }
 
@@ -507,8 +508,8 @@ TEST(VisionSystem, PursuitDistancePreservesContractionOrder) {
   system.tick(context);
   const auto *snapshot = context.perception().try_get(observer);
   ASSERT_NE(snapshot, nullptr);
-  // The opposite fused operand order produces the adjacent double ...94a.
-  EXPECT_EQ(snapshot->pursuit_distance_norm, 0x1.8421eddb9b949p-3);
+  // The opposite fused operand order produces the adjacent distance double ...94a.
+  EXPECT_EQ(snapshot->pursuit_proximity, 1.0 - 0x1.8421eddb9b949p-3);
 }
 
 TEST(VisionSystem, StaggeredCadenceKeepsCachedSnapshotAndAgesIt) {

@@ -16,7 +16,6 @@
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
-#include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/population_monitor.h"
 
@@ -737,16 +736,6 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
                                                        max_multiplier));
     }
     double seeding_multiplier = autonomous_local_seeding ? 1.0 : pressure_multiplier_;
-    if (!autonomous_local_seeding) {
-        const auto* adaptive = world.adaptive_control_state();
-        if (adaptive != nullptr &&
-            adaptive->plant_seeding_multiplier_override > 0.0) {
-            seeding_multiplier = std::clamp(
-                adaptive->plant_seeding_multiplier_override,
-                min_multiplier,
-                max_multiplier);
-        }
-    }
     if (!autonomous_local_seeding &&
         active_plants >= population_config.plant_high_pressure_capacity) {
         seeding_multiplier = 0.0;

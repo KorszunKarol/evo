@@ -46,12 +46,9 @@ enum class EcologyResourceBucket : std::uint8_t {
 };
 
 enum class ActionSource : std::uint8_t {
+    // Codes are persisted in telemetry and digests; never renumber.
     Brain = 0,
-    ForagingReflex = 1,
-    ScaffoldSteer = 2,
-    ScaffoldForcedEat = 3,
     MotorBlend = 4,
-    WaterScaffold = 5,
     None = 6,
 };
 
@@ -64,7 +61,6 @@ enum class FeedingMode : std::uint8_t {
 enum class EcologicalSelectionMode : std::uint8_t {
     Off,
     Shadow,
-    Active,
 };
 
 struct EcologicalSelectionConfig {

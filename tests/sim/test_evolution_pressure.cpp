@@ -146,19 +146,6 @@ TEST(EvolutionPressureSystem, CommonNichePenaltyRewardsViableUnderusedResources)
     EXPECT_GT(rare_after.selection_multiplier, common_after.selection_multiplier);
 }
 
-TEST(EvolutionPressureSystem, LogitBiasIsMonotonicAndRatioClamped) {
-    const double base = 0.2;
-    const double up = apply_selection_bias(base, 1.0);
-    const double down = apply_selection_bias(base, -1.0);
-    EXPECT_GT(up, base);
-    EXPECT_LT(down, base);
-
-    const double clamped_up = clamp_selection_ratio(base, up, 0.65, 1.45);
-    const double clamped_down = clamp_selection_ratio(base, down, 0.65, 1.45);
-    EXPECT_LE(clamped_up / base, 1.45 + 1e-12);
-    EXPECT_GE(clamped_down / base, 0.65 - 1e-12);
-}
-
 TEST(EvolutionPressureSystem, OffspringSurvivalCreditAppliesOnceAndDecays) {
     entt::registry registry;
     const entt::entity parent = make_creature(registry, 50.0, 10, 30.0);

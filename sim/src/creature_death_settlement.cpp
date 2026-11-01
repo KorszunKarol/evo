@@ -124,6 +124,16 @@ void settle_creature_death(entt::registry& registry,
     const bool biological =
         disposition == CreatureDeathDisposition::BiologicalCorpse;
     const auto* transform = registry.try_get<TransformComponent>(entity);
+    {
+        DeathObservation death{.tick = tick, .cause = cause};
+        if (const auto* stable = registry.try_get<EntityStableIdComponent>(entity)) death.id = stable->id;
+        if (const auto* diet = registry.try_get<DietComponent>(entity)) death.diet = diet->type;
+        if (transform != nullptr) death.position = transform->position;
+        if (const auto* body = registry.try_get<MorphologyComponent>(entity)) {
+            death.body_length = static_cast<float>(body->length);
+        }
+        world.death_observations().record(death);
+    }
     double returned_nitrogen = 0.0;
     double exported_nitrogen = 0.0;
     if (auto* digestion = registry.try_get<DigestionComponent>(entity)) {

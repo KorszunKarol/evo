@@ -33,14 +33,12 @@ namespace {
     scenario.environment.plants.patch_radius = 8.0;
     scenario.initial_population = 36;
     scenario.environment.plants.initial_count = 1680;
-    scenario.population.rescue_batch_size = 0;
     scenario.population.min_viable_population = 12;
     scenario.population.max_carry_capacity = 120;
     scenario.population.target_cap = 96;
     scenario.population.hard_cap = 180;
     scenario.population.plant_soft_capacity = 800;
     scenario.population.plant_high_pressure_capacity = 1200;
-    scenario.adaptive_control.enabled = false;
     scenario.stats_interval_s = 99999.0;
     scenario.telemetry.enabled = false;
     scenario.telemetry.profile = TelemetryProfile::Off;

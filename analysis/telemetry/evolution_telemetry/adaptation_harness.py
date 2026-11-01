@@ -334,7 +334,7 @@ def main() -> int:
                     "EVOL_GENOME_SEED": str(seed + 424242),
                     "EVOL_REPRODUCTION_SEED": str(seed + 31337),
                     "EVOL_FREEZE_EVOLUTION": "1",
-                    "EVOL_FORAGING_SCAFFOLD": "off",
+                    "EVOL_MOTOR_BLEND": "1.0",
                 }
                 cold_id = _cold_run_id(treatment, label, seed)
                 cold_info = _run_sim(args.sim_app, out_dir / "cold_runs", cold_id, args.cold_steps, cold_env)

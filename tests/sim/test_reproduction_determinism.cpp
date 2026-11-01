@@ -677,8 +677,8 @@ TEST(ReproductionDeterminism, BrainAttributedFeedGateBlocksReflexOnlyParents) {
         repro.energy_threshold = 50.0;
         registry.get<MetabolismComponent>(parent).energy = 1000.0;
         auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(parent);
-        experience.record_successful_feed(1, ActionSource::ForagingReflex);
-        experience.record_successful_feed(2, ActionSource::ForagingReflex);
+        experience.record_successful_feed(1, ActionSource::MotorBlend);
+        experience.record_successful_feed(2, ActionSource::MotorBlend);
     }
 
     ReproductionSystem repro_system(fixture.storage(), ReproConfig{}, 12345);
@@ -708,7 +708,7 @@ TEST(ReproductionDeterminism, BrainAttributedRecentFeedGateAllowsBrainFedParents
         repro.energy_threshold = 50.0;
         registry.get<MetabolismComponent>(parent).energy = 1000.0;
         auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(parent);
-        experience.record_successful_feed(1, ActionSource::ForagingReflex);
+        experience.record_successful_feed(1, ActionSource::MotorBlend);
         experience.record_successful_feed(8, ActionSource::Brain);
     }
 
@@ -860,9 +860,8 @@ TEST(ReproductionDeterminism, BrainReadsPublishedReadinessInsteadOfLegacyThresho
     context.begin_ai_tick();
     BrainInferenceSystem brain(
         fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
         BrainInferenceSystem::Timing{
-            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
+            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
     brain.tick(context);
 
     const auto* decision = ai_state.decisions.try_get(creature);

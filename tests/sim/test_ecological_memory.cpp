@@ -156,7 +156,7 @@ TEST(EcologicalMemorySystems, BehaviorInfluenceSteersAwayFromDanger) {
     VisionSystem vision;
     vision.tick(context);
 
-    BrainInferenceSystem brain_system(storage, false);
+    BrainInferenceSystem brain_system(storage, BrainInferenceSystem::Timing{}, false);
     brain_system.tick(context);
 
     const auto* decision = context.decisions().try_get(creature);
@@ -249,101 +249,6 @@ TEST(EcologicalMemorySystems, ToxicPlantFeedingDepositsDanger) {
     EXPECT_EQ(patch_memory.slots[0].patch_id, 42U);
     EXPECT_GT(patch_memory.slots[0].visit_count, 0U);
     EXPECT_GT(patch_memory.slots[0].last_feed_rate, 0.0);
-}
-
-TEST(EcologicalMemorySystems, ForagingScaffoldModesSeparateHintFromOverride) {
-    entt::registry registry;
-    evolution::genetics::GenomeStorage storage;
-    SimulationWorld world(registry);
-    EnvironmentConfig env{};
-    env.terrain.width_cells = 32;
-    env.terrain.height_cells = 32;
-    env.terrain.cell_size = 1.0;
-    env.soil_mode = SoilMode::Legacy2D;
-    env.soil.width_cells = 32;
-    env.soil.height_cells = 32;
-    env.soil.cell_size = 1.0;
-    initialize_environment(registry, world, env);
-
-    const auto plant_entity = registry.create();
-    registry.emplace<TransformComponent>(plant_entity, TransformComponent{Vec3{4.0, 0.0, 2.0}});
-    auto& plant = registry.emplace<PlantComponent>(plant_entity);
-    plant.energy = 10.0;
-    plant.radius = 1.0;
-
-    const auto genome_id = storage.create_random(77);
-    const auto creature = registry.create();
-    registry.emplace<TransformComponent>(creature, TransformComponent{Vec3{2.0, 0.0, 2.0}});
-    registry.emplace<KinematicsComponent>(creature);
-    auto& metabolism = registry.emplace<MetabolismComponent>(creature);
-    metabolism.energy = 10.0;
-    metabolism.max_energy = 100.0;
-    registry.emplace<LifecycleComponent>(creature);
-    registry.emplace<GenomeHandleComponent>(creature, GenomeHandleComponent{genome_id});
-    auto& brain = registry.emplace<BrainComponent>(creature);
-    brain.output_count = 0;
-    brain.update_interval = 0.0;
-    registry.emplace<DietComponent>(creature, DietComponent{.type = DietType::Herbivore});
-    registry.emplace<HerbivoreTag>(creature);
-    registry.emplace<HeadingComponent>(creature).forward = Vec3{1.0, 0.0, 0.0};
-    registry.emplace<BrainRuntimeMemoryComponent>(creature);
-    registry.emplace<BrainOptionStateComponent>(creature);
-    registry.emplace<PatchMemoryComponent>(creature);
-
-    SimulationContext refresh_context(registry, 0.1, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &world);
-    DerivedStateRefreshSystem refresh;
-    refresh.tick(refresh_context);
-
-    SimulationContext off_context(registry, 0.1, 0.0, 0, FramePhase::Decide, nullptr, &world);
-    BrainInferenceSystem off_brain(
-        storage,
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 1, .max_perception_age_s = 0.25});
-    off_brain.tick(off_context);
-    const auto* off_decision = off_context.decisions().try_get(creature);
-    ASSERT_NE(off_decision, nullptr);
-    EXPECT_TRUE(off_decision->valid);
-    EXPECT_FALSE(off_decision->eat);
-    EXPECT_NEAR(off_decision->impulse_x, 0.0, 1e-9);
-    EXPECT_NEAR(off_decision->impulse_z, 0.0, 1e-9);
-
-    SimulationContext input_context(registry, 0.1, 0.0, 1, FramePhase::Decide, nullptr, &world);
-    BrainInferenceSystem input_brain(
-        storage,
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 1, .max_perception_age_s = 0.25});
-    input_brain.tick(input_context);
-    const auto* input_decision = input_context.decisions().try_get(creature);
-    ASSERT_NE(input_decision, nullptr);
-    EXPECT_TRUE(input_decision->valid);
-    EXPECT_FALSE(input_decision->eat);
-    EXPECT_NEAR(input_decision->impulse_x, 0.0, 1e-9);
-    EXPECT_NEAR(input_decision->impulse_z, 0.0, 1e-9);
-
-    SimulationContext soft_context(registry, 0.1, 0.0, 2, FramePhase::Decide, nullptr, &world);
-    BrainInferenceSystem soft_brain(
-        storage,
-        BrainInferenceSystem::ForagingScaffoldMode::SoftHint,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 1, .max_perception_age_s = 0.25});
-    soft_brain.tick(soft_context);
-    const auto* soft_decision = soft_context.decisions().try_get(creature);
-    ASSERT_NE(soft_decision, nullptr);
-    EXPECT_TRUE(soft_decision->valid);
-    EXPECT_FALSE(soft_decision->eat);
-    EXPECT_GT(soft_decision->impulse_x, 0.20);
-    const double soft_impulse_x = soft_decision->impulse_x;
-
-    SimulationContext full_context(registry, 0.1, 0.0, 3, FramePhase::Decide, nullptr, &world);
-    BrainInferenceSystem full_brain(
-        storage,
-        BrainInferenceSystem::ForagingScaffoldMode::FullOverride,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 1, .max_perception_age_s = 0.25});
-    full_brain.tick(full_context);
-    const auto* full_decision = full_context.decisions().try_get(creature);
-    ASSERT_NE(full_decision, nullptr);
-    EXPECT_TRUE(full_decision->valid);
-    EXPECT_TRUE(full_decision->eat);
-    EXPECT_GT(full_decision->impulse_x, soft_impulse_x);
 }
 
 TEST(EcologicalMemorySystems, DisabledMemoryProducesNoInfluence) {

@@ -8,7 +8,6 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_ops.h"
-#include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
@@ -92,7 +91,6 @@ struct SimulationScenario {
     InitialBrainKind initial_brain_kind{InitialBrainKind::Any}; ///< Optional seed-population brain-family filter.
     bool enable_species_index{true};        ///< Run species clustering system.
     bool enable_population_system{true};    ///< Run population monitoring/control system.
-    bool enable_population_control{true};   ///< Allow rescue/cull commands in addition to observation.
     PopulationConfig population{};          ///< Population dynamics and safety-net configuration.
     TelemetryConfig telemetry{};           ///< SQLite telemetry capture configuration.
     EnergyEconomyMode energy_economy_mode{EnergyEconomyMode::Legacy}; ///< Energy model and accounting rollout mode.
@@ -103,7 +101,6 @@ struct SimulationScenario {
     bool enable_feeding_debug{false};      ///< Enables periodic feeding diagnostic logs.
     double feeding_debug_interval_s{5.0};  ///< Feeding debug log interval in seconds.
     bool enable_species_info_logs{false};  ///< Enables species index info-level clustering logs.
-    AdaptiveControlConfig adaptive_control{}; ///< Closed-loop ecological control tuning.
     EcologicalSelectionConfig ecological_selection{}; ///< Shadow/active ecological selection tuning.
     double predation_damage_scale{1.0}; ///< Scalar for carnivore damage application.
     double predation_conversion_efficiency_scale{1.0}; ///< Scalar for carnivore harvest efficiency.
@@ -131,11 +128,6 @@ struct SimulationScenario {
     bool enable_reproduction_density_gate{true}; ///< Enforce local/global density reproduction gates.
     double motor_blend{0.0}; ///< 0.0 = full hardcoded foraging, 1.0 = full brain control.
     MovementModel movement_model{MovementModel::LegacyImpulse}; ///< Movement/action execution contract.
-    bool brain_foraging{true}; ///< When true, BrainInferenceSystem overrides herbivore movement toward plants.
-    BrainInferenceSystem::ForagingScaffoldMode foraging_scaffold{
-        BrainInferenceSystem::ForagingScaffoldMode::FullOverride}; ///< Curriculum mode for legacy foraging help.
-    BrainInferenceSystem::ForagingScaffoldMode water_movement_scaffold{
-        BrainInferenceSystem::ForagingScaffoldMode::Off}; ///< Diagnostic water-navigation scaffold.
     bool asexual_fallback{true}; ///< When true, creatures clone themselves if no mate is found.
     std::uint32_t min_successful_feeds_for_reproduction{0}; ///< Lifetime successful feeds required before reproduction.
     std::uint32_t min_recent_successful_feeds_for_reproduction{0}; ///< Recent successful feeds required before reproduction.
@@ -204,7 +196,7 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
  * @brief Preset: evolutionary benchmark scenario.
  *
  * 144x144 terrain, 300 plants, 150 creatures, no telemetry, no species index.
- * Callers should set motor_blend and brain_foraging after this preset.
+ * Callers should set motor_blend after this preset.
  */
 [[nodiscard]] SimulationScenario make_benchmark_scenario();
 

@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/population_monitor.h"
@@ -33,11 +32,10 @@ entt::entity spawn_plant(entt::registry& registry, bool alive) {
 
 TEST(PopulationMonitor, CountsCreatureAndPlantBuckets) {
     entt::registry registry;
-    evolution::genetics::GenomeStorage storage;
 
     PopulationConfig config{};
     config.world_area_override = 100.0;
-    PopulationSystem system(storage, config, 123);
+    PopulationSystem system(config);
     SimulationWorld world{registry};
 
     spawn_creature(registry, true, false);
@@ -59,12 +57,11 @@ TEST(PopulationMonitor, CountsCreatureAndPlantBuckets) {
 
 TEST(PopulationMonitor, EmaConvergesForSteadyPopulation) {
     entt::registry registry;
-    evolution::genetics::GenomeStorage storage;
 
     PopulationConfig config{};
     config.monitor_ema_window = 30;
     config.world_area_override = 1.0;
-    PopulationSystem system(storage, config, 456);
+    PopulationSystem system(config);
     SimulationWorld world{registry};
 
     for (int i = 0; i < 20; ++i) {
@@ -88,14 +85,13 @@ TEST(PopulationMonitor, EmaConvergesForSteadyPopulation) {
 
 TEST(PopulationMonitor, ThresholdFlagsAreEdgeAccurate) {
     entt::registry registry;
-    evolution::genetics::GenomeStorage storage;
 
     PopulationConfig config{};
     config.min_viable_population = 3;
     config.max_carry_capacity = 4;
     config.hard_cap = 6;
     config.world_area_override = 1.0;
-    PopulationSystem system(storage, config, 789);
+    PopulationSystem system(config);
     SimulationWorld world{registry};
 
     spawn_creature(registry, true, false);
@@ -126,54 +122,4 @@ TEST(PopulationMonitor, ThresholdFlagsAreEdgeAccurate) {
     system.tick(ctx_c);
     auto& monitor_c = *world.population_monitor();
     EXPECT_TRUE(monitor_c.latest.above_hard_cap);
-}
-
-TEST(PopulationMonitor, SnapshotAndControlModesCanBeSplitAcrossPhases) {
-    entt::registry registry;
-    evolution::genetics::GenomeStorage storage;
-
-    PopulationConfig config{};
-    config.min_viable_population = 0;
-    config.hard_cap = 2;
-    config.target_cap = 1;
-    config.world_area_override = 10.0;
-
-    PopulationSystem snapshot_system(storage, config, 321, PopulationSystem::Mode::SnapshotOnly);
-    PopulationSystem control_system(storage, config, 321, PopulationSystem::Mode::ControlOnly);
-    SimulationWorld world{registry};
-
-    const entt::entity low_fit = spawn_creature(registry, true, false);
-    const entt::entity high_fit = spawn_creature(registry, true, false);
-    const entt::entity top_fit = spawn_creature(registry, true, false);
-    registry.emplace<FitnessComponent>(low_fit, FitnessComponent{.last_fitness = 1.0});
-    registry.emplace<FitnessComponent>(high_fit, FitnessComponent{.last_fitness = 2.0});
-    registry.emplace<FitnessComponent>(top_fit, FitnessComponent{.last_fitness = 3.0});
-
-    SimulationContext snapshot_ctx(
-        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshPopulationState, nullptr, &world);
-    snapshot_system.tick(snapshot_ctx);
-
-    const auto& monitor_before_control = *world.population_monitor();
-    EXPECT_EQ(monitor_before_control.latest.creature_count, 3u);
-    EXPECT_TRUE(registry.valid(low_fit));
-
-    SimulationContext control_ctx(
-        registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolvePopulationControl, nullptr, &world);
-    control_system.tick(control_ctx);
-
-    auto& stale_monitor = *world.population_monitor();
-    EXPECT_EQ(stale_monitor.latest.creature_count, 3u);
-
-    DerivedStateRefreshSystem final_refresh(
-        DerivedStateRefreshSystem::Mode::SpatialAndPopulation, config);
-    SimulationContext refresh_ctx(
-        registry, 1.0 / 60.0, 0.0, 0, FramePhase::Accounting, nullptr, &world);
-    final_refresh.tick(refresh_ctx);
-
-    auto creatures = registry.view<MetabolismComponent>();
-    EXPECT_EQ(creatures.size(), 1u);
-    EXPECT_TRUE(registry.valid(top_fit));
-
-    const auto& refreshed_monitor = *world.population_monitor();
-    EXPECT_EQ(refreshed_monitor.latest.creature_count, 1u);
 }
