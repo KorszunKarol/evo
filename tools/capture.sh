@@ -7,7 +7,6 @@ out="${1:?usage: tools/capture.sh OUT_DIR [warmup_sim_s] [clip_s]}"
 warmup="${2:-20}"
 clip="${3:-6}"
 godot="${GODOT_BIN:-$root/tools/godot/Godot_v4.4.1-stable_linux.x86_64}"
-[[ -x "$godot" ]] || godot="/home/karolito/evolution-sim/tools/godot/Godot_v4.4.1-stable_linux.x86_64"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 unset LIBGL_ALWAYS_SOFTWARE
