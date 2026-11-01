@@ -67,7 +67,7 @@ Do not stop for minor clarifications when a reasonable, safe, reversible choice 
 
 When implementing, the agent should:
 
-- inspect the existing code and documentation before changing architecture
+- inspect the existing code before changing architecture
 - make focused, reviewable changes
 - preserve working defaults
 - keep deterministic behavior unless explicitly changing it
@@ -78,22 +78,17 @@ When implementing, the agent should:
 
 ## Documentation
 
-Project documentation lives in the `documentation/` folder.
+The code is the documentation. Keep prose docs to a minimum: they drift and are costly to maintain.
 
-Use it whenever needed to understand:
+`documentation/` holds only material that cannot live in code:
 
-- architecture
-- module ownership
-- data contracts
-- simulation phases
-- requirements
-- testing strategy
-- runtime expectations
-- current product direction
+- `simulation/` — body-plan design and experiment results (with their data)
+- `graphics/` — visual design notes and data read by Godot probes
+- `data-contracts/state_verification.md` — checkpoint/digest verification rules
 
-If code and documentation disagree, treat the code as the immediate source of truth, but note the documentation drift and update docs when the change is significant.
-
-Do not invent architecture blindly. Check the docs and the existing code shape first.
+Do not add architecture overviews, module summaries, API references, or validation reports. Put a short
+comment next to the code instead, or record results in the commit message. Do not invent architecture
+blindly: read the existing code shape first.
 
 ## Telemetry-Backed Verification
 
@@ -226,11 +221,9 @@ When the environment supports spawning sub-agents or delegated tasks, use them f
 Use cheaper models for broad, low-risk, token-heavy exploration such as:
 
 - searching the codebase for relevant files
-- summarizing existing documentation
 - listing likely integration points
 - comparing several implementation options
 - gathering prior tests related to a subsystem
-- checking for documentation drift
 - drafting a first-pass migration checklist
 
 Reserve stronger models or main-agent reasoning for:
@@ -244,7 +237,7 @@ Reserve stronger models or main-agent reasoning for:
 
 Do not burn expensive reasoning tokens on mechanical exploration when a cheaper delegated pass can gather the facts.
 
-Sub-agent outputs should be treated as inputs, not unquestioned truth. The main agent must verify important claims against code, tests, documentation, or telemetry.
+Sub-agent outputs should be treated as inputs, not unquestioned truth. The main agent must verify important claims against code, tests, or telemetry.
 
 ## Testing and Validation
 
@@ -319,7 +312,7 @@ Prefer incremental, reviewable changes, but do not let reviewability become an e
 
 For large architecture work:
 
-1. inspect existing code and docs
+1. inspect existing code
 2. identify the measured performance target or scalability bottleneck
 3. write or update a short plan
 4. land the fastest safe foundation, even if it is less abstract

@@ -192,8 +192,6 @@ experiments/
 trace.tracy
 *.tracy
 
-# Generated documentation bundles
-documentation/documentation_bundle.md
 
 # Godot local/editor state and downloaded binaries
 game/.godot/
