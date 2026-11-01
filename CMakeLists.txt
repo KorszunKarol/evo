@@ -511,6 +511,7 @@ add_executable(sim_tests
     tests/sim/test_creature_spatial_index.cpp
     tests/sim/test_plant_spatial_index.cpp
     tests/sim/test_vision_system.cpp
+    tests/sim/test_action_observation.cpp
     tests/sim/test_contact_sense.cpp
     tests/sim/test_physics_world_bounds.cpp
     tests/sim/test_advanced_predation.cpp

@@ -236,6 +236,8 @@ DIGEST_FIELDS(ReproductionComponent,
 DIGEST_FIELDS(ReproductionReadinessComponent,
     evaluation_tick, required_energy, available_energy, lifecycle_allowed, density_allowed,
     timer_ready, energy_ready, feeding_ready, mate_signal_ready, ready)
+DIGEST_FIELDS(ActionObservationComponent,
+    last_feed_tick, last_feed_target, last_attack_tick, last_attack_target)
 
 DIGEST_FIELDS(SnapshotMetadata,
     valid, fresh_this_tick, last_update_tick, age_s)
@@ -380,6 +382,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(LifecycleComponent);
     DIGEST_POOL(ReproductionComponent);
     DIGEST_POOL(ReproductionReadinessComponent);
+    DIGEST_POOL(ActionObservationComponent);
 #undef DIGEST_POOL
     for (const auto [id, storage] : registry.storage()) {
         if (!storage.empty() && !covered.contains(id)) {

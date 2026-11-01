@@ -4,6 +4,7 @@
 
 #include <entt/entt.hpp>
 
+#include "evolution/sim/action_observation.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/energy_economy.h"
 
@@ -162,6 +163,11 @@ public:
     [[nodiscard]] const EnergyEconomyState& energy_economy() const noexcept {
         return energy_economy_;
     }
+    /// Observation-only; written by death settlement, read by snapshot extraction.
+    [[nodiscard]] DeathObservationRing& death_observations() noexcept { return death_observations_; }
+    [[nodiscard]] const DeathObservationRing& death_observations() const noexcept {
+        return death_observations_;
+    }
 
 private:
     struct StableIdAllocatorState {
@@ -196,6 +202,7 @@ private:
     std::unique_ptr<LineageRegistry> lineage_registry_{};
     EcologicalSelectionConfig ecological_selection_config_{};
     EnergyEconomyState energy_economy_{};
+    DeathObservationRing death_observations_{};
 };
 
 }  // namespace evolution::sim

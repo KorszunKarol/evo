@@ -13,6 +13,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "evolution/sim/action_observation.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/evolution_tuning.h"
@@ -65,6 +66,20 @@ void record_successful_feed(FeedingExperienceComponent& experience,
                             std::uint64_t tick,
                             ActionSource eat_source = ActionSource::None) noexcept {
     experience.record_successful_feed(tick, eat_source);
+}
+
+[[nodiscard]] EntityStableId StableIdOf(const entt::registry& registry, entt::entity entity) noexcept {
+    const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+    return stable != nullptr ? stable->id : 0;
+}
+
+// Observation components are emplaced at phenotype build, so recording only writes the
+// actor's own row and never changes storage layout.
+void ObserveFeed(entt::registry& registry, entt::entity actor, entt::entity target, std::uint64_t tick) {
+    if (auto* observation = registry.try_get<ActionObservationComponent>(actor)) {
+        observation->last_feed_tick = tick;
+        observation->last_feed_target = StableIdOf(registry, target);
+    }
 }
 
 [[nodiscard]] ActionSource EatSourceFor(entt::registry& registry,
@@ -1425,6 +1440,10 @@ void FeedingSystem::tick(SimulationContext& context) {
             prey_ledger->predation_damage_taken += damage;
         }
         combat->damage_dealt += damage;
+        if (auto* observation = registry.try_get<ActionObservationComponent>(entity)) {
+            observation->last_attack_tick = context.tick_count();
+            observation->last_attack_target = StableIdOf(registry, prey);
+        }
         combat->attack_timer =
             std::max(0.01, combat->attack_cooldown * cooldown_scale);
 
@@ -1439,7 +1458,10 @@ void FeedingSystem::tick(SimulationContext& context) {
             0.0,
             1.0);
         const double harvestable = prey_total_energy * conversion_efficiency;
-        const double transferable = std::min({remaining_transfer, remaining_capacity, harvestable});
+        // A kill is a carcass meal, not a grazing bite: the predator eats what fits
+        // in its remaining capacity. The per-tick grazing rate (remaining_transfer)
+        // used to cap it at ~0.1 EU per kill, so predators starved while killing.
+        const double transferable = std::min(remaining_capacity, harvestable);
         if (transferable > 0.0) {
             const double predator_energy_before = metabolism.energy;
             const double prey_stored_before = prey_metabolism.energy;
@@ -1453,6 +1475,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 (metabolism.energy - predator_energy_before) +
                 (prey_stored_after - prey_stored_before);
             ++fed_count;
+            ObserveFeed(registry, entity, prey, context.tick_count());
             if (auto* predator_ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
                 predator_ledger->prey_energy_gained += transferable;
                 ++predator_ledger->feeding_events;
@@ -1812,6 +1835,8 @@ void FeedingSystem::tick(SimulationContext& context) {
                             feeding_frame->feeding_foods[resource_index].entity);
                         if (plant != nullptr) {
                             plant->energy = std::max(0.0, plant->energy - outcome.amount_harvested);
+                            ObserveFeed(registry, consumer_it->second,
+                                        feeding_frame->feeding_foods[resource_index].entity, context.tick_count());
                             plant->nitrogen = std::max(0.0,
                                 plant->nitrogen - static_cast<double>(outcome.nitrogen_harvested));
                             if (patch_grid != nullptr && patch_grid->enabled()) {
@@ -2009,6 +2034,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 std::clamp(metabolism->energy + net_gain, 0.0, metabolism->max_energy);
         }
         plant->energy -= applied_transfer;
+        ObserveFeed(registry, queued_claim.claim.source, queued_claim.claim.target, context.tick_count());
         const double gut_energy_after =
             digestion != nullptr ? digestion->total_substrate() : 0.0;
         herbivory_storage_delta +=
