@@ -5,7 +5,6 @@
 #include <stdexcept>
 #include <utility>
 
-#include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
@@ -168,13 +167,6 @@ void SimulationWorld::ensure_population_state(const PopulationConfig& config) {
     }
 }
 
-void SimulationWorld::ensure_adaptive_control_state(const AdaptiveControlConfig& config) {
-    if (!adaptive_control_state_) {
-        adaptive_control_state_ = std::make_unique<AdaptiveControlState>(AdaptiveControlState{.config = config});
-    }
-    adaptive_control_state_->config = config;
-}
-
 void SimulationWorld::initialize_spatial_indexes(double plant_cell_size,
                                                  int plant_grid_dim_x,
                                                  int plant_grid_dim_z,
@@ -318,14 +310,6 @@ PopulationEventCounters* SimulationWorld::population_event_counters() noexcept {
 
 const PopulationEventCounters* SimulationWorld::population_event_counters() const noexcept {
     return population_event_counters_.get();
-}
-
-AdaptiveControlState* SimulationWorld::adaptive_control_state() noexcept {
-    return adaptive_control_state_.get();
-}
-
-const AdaptiveControlState* SimulationWorld::adaptive_control_state() const noexcept {
-    return adaptive_control_state_.get();
 }
 
 EvolutionTuning* SimulationWorld::evolution_tuning() noexcept {

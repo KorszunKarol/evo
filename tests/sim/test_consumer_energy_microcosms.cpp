@@ -265,12 +265,10 @@ struct ConsumerResult {
     LifecycleUpdateSystem lifecycle(fixture.storage());
     BrainInferenceSystem brain(
         fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
         BrainInferenceSystem::Timing{
             .interval_ticks = 1,
             .bucket_salt = 0xB0A17U,
             .max_perception_age_s = 0.25},
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
         true);
     MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1, 0.0);
     FeedingSystem feeding(FeedingSystem::Tuning{.enable_debug = false});
@@ -456,12 +454,10 @@ TEST(ConsumerEnergyMicrocosm,
     LifecycleUpdateSystem lifecycle(fixture.storage());
     BrainInferenceSystem brain(
         fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::InputOnly,
         BrainInferenceSystem::Timing{
             .interval_ticks = 1,
             .bucket_salt = 0xB0A17U,
             .max_perception_age_s = 0.25},
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
         true);
     MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1, 0.0);
     MetabolismSystem metabolism(false);

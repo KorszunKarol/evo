@@ -36,9 +36,8 @@ BASE_ENV = {
 }
 
 MODE_ENV = {
-    "off": {"EVOL_FORAGING_SCAFFOLD": "off"},
-    "input_only": {"EVOL_FORAGING_SCAFFOLD": "input_only"},
-    "full_override": {"EVOL_FORAGING_SCAFFOLD": "full_override"},
+    # Foraging scaffolds were removed; the brain alone controls feeding and movement.
+    "off": {"EVOL_MOTOR_BLEND": "1.0"},
 }
 
 VARIANT_ENV = {
@@ -179,7 +178,7 @@ def _check_pair(mode: str, active: dict[str, Any], baseline: dict[str, Any], ste
     patch_events = active_report.get("patch_events") or {}
     baseline_behavior = baseline_report.get("behavior_gates") or {}
     baseline_patch_events = baseline_report.get("patch_events") or {}
-    autonomous_mode = mode in {"off", "input_only"}
+    autonomous_mode = mode == "off"
     active_conversion = float(behavior.get("eat_to_feed_conversion_10", 0.0))
     baseline_conversion = float(baseline_behavior.get("eat_to_feed_conversion_10", 0.0))
     active_food_gain = float(patch_events.get("food_gain_per_meter", 0.0))
@@ -249,12 +248,12 @@ def _check_pair(mode: str, active: dict[str, Any], baseline: dict[str, Any], ste
         )
     )
 
-    conversion_floor = 0.45 if mode == "full_override" else 0.55
+    conversion_floor = 0.55
     conversion_ok = active_conversion >= conversion_floor and _not_less_than(
         active_conversion,
         baseline_conversion,
-        relative_slack=0.20 if mode == "full_override" else 0.08,
-        absolute_slack=0.05 if mode == "full_override" else 0.01,
+        relative_slack=0.08,
+        absolute_slack=0.01,
     )
     brain_autonomy_ok = (
         final_eat_samples >= 20
@@ -270,8 +269,6 @@ def _check_pair(mode: str, active: dict[str, Any], baseline: dict[str, Any], ste
         relative_slack=0.35,
         absolute_slack=1000.0,
     )
-    if mode == "full_override":
-        movement_efficiency_ok = movement_efficiency_ok or positive_control_outcome
 
     autonomous_outcome_ok = conversion_ok and offspring_first_feed_ok and mature_offspring_stable and total_food_stable
     if autonomous_mode:
@@ -407,7 +404,7 @@ def _check_mode_summary(mode: str, pairs: list[dict[str, Any]]) -> dict[str, Any
         ),
         "mean_patch_gradient_alignment_improved": _mean(gradient_alignment_deltas) >= 0.05,
     }
-    if mode in {"off", "input_only"}:
+    if mode == "off":
         checks.update({
             "mean_food_gain_per_meter_improved": _mean(food_gain_deltas) > 0.0,
             "food_gain_per_meter_improved_in_seed_majority": (
@@ -497,7 +494,7 @@ def main() -> int:
     parser.add_argument("--steps", type=int, default=3000)
     parser.add_argument("--seeds", type=int, default=3)
     parser.add_argument("--base-seed", type=int, default=4242)
-    parser.add_argument("--modes", default="off,input_only,full_override")
+    parser.add_argument("--modes", default="off")
     parser.add_argument("--prune-databases", action="store_true", help="Delete telemetry DBs after reports are captured.")
     parser.add_argument("--with-adaptation", action="store_true",
                         help="Run the long cold-transfer adaptation harness and include it in summary.json.")

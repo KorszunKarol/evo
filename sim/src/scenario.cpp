@@ -17,7 +17,6 @@
 
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/brain_inference_system.h"
-#include "evolution/sim/adaptive_control_system.h"
 #include "evolution/sim/components.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/digestion_system.h"
@@ -625,15 +624,11 @@ void setup_scenario(SimulationApp& app,
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
                                 std::make_unique<BrainInferenceSystem>(
                                     storage,
-                                    scenario.brain_foraging
-                                        ? scenario.foraging_scaffold
-                                        : BrainInferenceSystem::ForagingScaffoldMode::Off,
                                     BrainInferenceSystem::Timing{
                                         .interval_ticks = std::max<std::uint32_t>(1, scenario.brain_interval_ticks),
                                         .bucket_salt = 0xB0A17U,
                                         .max_perception_age_s = scenario.max_perception_age_s,
                                     },
-                                    scenario.water_movement_scaffold,
                                     scenario.movement_model == MovementModel::LocomotionV1));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<MotorSystem>(35.0,
@@ -672,17 +667,7 @@ void setup_scenario(SimulationApp& app,
     }
     if (scenario.enable_population_system) {
         app.scheduler().add_system(Scheduler::SystemStage::RefreshPopulationState,
-                                   std::make_unique<PopulationSystem>(storage,
-                                                                      scenario.population,
-                                                                      scenario.genome_seed,
-                                                                      PopulationSystem::Mode::SnapshotOnly));
-        if (scenario.enable_population_control) {
-            app.scheduler().add_system(Scheduler::SystemStage::ResolvePopulationControl,
-                                       std::make_unique<PopulationSystem>(storage,
-                                                                          scenario.population,
-                                                                          scenario.genome_seed,
-                                                                          PopulationSystem::Mode::ControlOnly));
-        }
+                                   std::make_unique<PopulationSystem>(scenario.population));
     }
     SpeciesIndexSystem* species_index_ptr = nullptr;
     std::unique_ptr<SpeciesIndexSystem> species_index{};
@@ -713,8 +698,6 @@ void setup_scenario(SimulationApp& app,
                                std::make_unique<EvolutionPressureSystem>(scenario.ecological_selection));
     app.scheduler().add_system(Scheduler::SystemStage::Accounting,
                                std::make_unique<StatsSystem>(scenario.stats_interval_s));
-    app.scheduler().add_system(Scheduler::SystemStage::Accounting,
-                               std::make_unique<AdaptiveControlSystem>(scenario.adaptive_control));
 
     if (scenario.energy_economy_mode != EnergyEconomyMode::Legacy) {
         app.scheduler().add_system(
@@ -732,7 +715,6 @@ void setup_scenario(SimulationApp& app,
     }
 
     app.world().ensure_population_state(scenario.population);
-    app.world().ensure_adaptive_control_state(scenario.adaptive_control);
     app.world().set_telemetry_system(telemetry_ptr);
     app.world().set_species_index_system(species_index_ptr);
     app.world().set_forage_radius(scenario.forage_radius);
@@ -778,8 +760,6 @@ SimulationScenario make_default_scenario() {
     s.population.hard_cap = 2000;
     s.population.target_cap = 1500;
     s.population.max_carry_capacity = 1200;
-    s.population.rescue_batch_size = 0;
-    s.enable_population_control = false;
 
     s.initial_population = 300;
     s.genome_seed = 0xDEADBEEF;
@@ -792,13 +772,6 @@ SimulationScenario make_default_scenario() {
     s.telemetry.profile = TelemetryProfile::Lean;
     s.telemetry.flush_interval_ticks = 120;
     s.telemetry.entity_snapshot_interval_ticks = 100;
-    s.adaptive_control.enabled = false;
-    s.adaptive_control.target_population_min = 300;
-    s.adaptive_control.target_population_max = 1200;
-    s.adaptive_control.target_herbivore_plant_ratio_min = 0.03;
-    s.adaptive_control.target_herbivore_plant_ratio_max = 0.25;
-    s.adaptive_control.max_control_step_per_sec = 0.08;
-    s.adaptive_control.cooldown_after_rescue_s = 20.0;
 
     s.basal_rate_scale = 0.75;
     s.plant_growth_scale = 0.18;
@@ -808,8 +781,6 @@ SimulationScenario make_default_scenario() {
     s.sexual_offspring_start_energy_fraction = 0.40;
     s.movement_model = MovementModel::LocomotionV1;
     s.motor_blend = 1.0;
-    s.brain_foraging = true;
-    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::InputOnly;
     s.asexual_fallback = false;
     s.enable_reproduction_density_gate = false;
     s.energy_economy_mode = EnergyEconomyMode::V2Active;
@@ -850,8 +821,6 @@ SimulationScenario make_benchmark_scenario() {
     s.initial_population = 150;
     s.population.hard_cap = 800;
     s.population.target_cap = 500;
-    s.population.rescue_batch_size = 0;
-    s.adaptive_control.enabled = false;
 
     s.telemetry.enabled = false;
     s.telemetry.profile = TelemetryProfile::Off;
@@ -869,7 +838,7 @@ SimulationScenario make_benchmark_scenario() {
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.25;
 
-    // Callers must set motor_blend and brain_foraging after this preset.
+    // Callers must set motor_blend after this preset.
     return s;
 }
 
@@ -882,7 +851,6 @@ SimulationScenario make_profile_scenario() {
     s.max_age_seconds = 80.0;
     s.starting_energy_fraction = 0.70;
     s.motor_blend = 1.0;
-    s.brain_foraging = false;
     s.vision_interval_ticks = 6;
     s.brain_interval_ticks = 6;
     return s;
@@ -949,10 +917,8 @@ SimulationScenario make_memory_microcosm_ablation_scenario() {
     s.population.hard_cap = 500;
     s.population.target_cap = 260;
     s.population.max_carry_capacity = 360;
-    s.population.rescue_batch_size = 0;
     s.population.plant_soft_capacity = 800;
     s.population.plant_high_pressure_capacity = 1200;
-    s.adaptive_control.enabled = false;
 
     s.stats_interval_s = 2.5;
     s.enable_species_index = true;
@@ -965,7 +931,6 @@ SimulationScenario make_memory_microcosm_ablation_scenario() {
     s.forage_radius = 72.0;
     s.niche_competition_alpha = 0.12;
     s.motor_blend = 0.0;
-    s.brain_foraging = true;
     s.asexual_fallback = true;
     s.predation_damage_scale = 0.85;
     s.predation_conversion_efficiency_scale = 1.0;
@@ -1044,8 +1009,6 @@ SimulationScenario make_memory_patch_inputs_only_scenario() {
     s.ecological_memory.behavior_influence = 0.0;
     s.ecological_memory.plant_growth_influence = 0.0;
     s.motor_blend = 1.0;
-    s.brain_foraging = true;
-    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::InputOnly;
     return s;
 }
 
@@ -1054,7 +1017,6 @@ SimulationScenario make_memory_patch_heritable_scenario() {
     s.telemetry.run_id = "memory_patch_heritable";
     s.ecological_memory.heritable_behavior_influence = true;
     s.motor_blend = 0.70;
-    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::SoftHint;
     return s;
 }
 
@@ -1136,13 +1098,11 @@ SimulationScenario make_water_food_tradeoff_scenario() {
     s.population.hard_cap = 420;
     s.population.target_cap = 220;
     s.population.max_carry_capacity = 300;
-    s.population.rescue_batch_size = 0;
     s.population.plant_soft_capacity = 480;
     s.population.plant_high_pressure_capacity = 760;
     s.population.min_plant_seeding_multiplier = 0.04;
     s.population.max_plant_seeding_multiplier = 0.65;
     s.population.seeding_update_interval_s = 1.0;
-    s.adaptive_control.enabled = false;
 
     s.basal_rate_scale = 1.55;
     s.plant_growth_scale = 0.18;
@@ -1151,9 +1111,6 @@ SimulationScenario make_water_food_tradeoff_scenario() {
     s.forage_radius = 72.0;
     s.niche_competition_alpha = 0.10;
     s.movement_model = MovementModel::LocomotionV1;
-    s.brain_foraging = true;
-    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::InputOnly;
-    s.water_movement_scaffold = BrainInferenceSystem::ForagingScaffoldMode::Off;
     s.motor_blend = 1.0;
     s.asexual_fallback = true;
     s.vision_interval_ticks = 6;
@@ -1237,10 +1194,8 @@ void configure_patch_validation_base(SimulationScenario& s, std::string run_id) 
     s.population.hard_cap = 650;
     s.population.target_cap = 360;
     s.population.max_carry_capacity = 420;
-    s.population.rescue_batch_size = 0;
     s.population.plant_soft_capacity = 900;
     s.population.plant_high_pressure_capacity = 1400;
-    s.adaptive_control.enabled = false;
     s.enable_population_system = true;
     s.enable_species_index = true;
     s.species_index_interval_s = 3.0;
@@ -1258,7 +1213,6 @@ void configure_patch_validation_base(SimulationScenario& s, std::string run_id) 
     s.attack_cooldown_scale = 1.0;
     s.predation_locomotion_pursuit_blend = 0.65;
     s.motor_blend = 0.0;
-    s.brain_foraging = true;
     s.asexual_fallback = true;
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
@@ -1326,15 +1280,10 @@ SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
     s.initial_population = 64;
     s.environment.plants.initial_count = 900;
     s.motor_blend = 1.0;
-    s.brain_foraging = true;
-    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::InputOnly;
-    s.water_movement_scaffold = BrainInferenceSystem::ForagingScaffoldMode::Off;
     s.enable_patch_sensors = true;
     s.enable_food_payoff_sensors = true;
     s.enable_personal_patch_memory = true;
     s.enable_option_persistence = true;
-    s.population.rescue_batch_size = 0;
-    s.adaptive_control.enabled = false;
     s.basal_rate_scale = 1.6;
     s.feeding_rate_scale = 2.0;
     s.reproduction_energy_threshold_scale = 0.65;
@@ -1358,8 +1307,6 @@ SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
 SimulationScenario make_patch_autonomous_strategy_no_scaffold_scenario() {
     SimulationScenario s = make_patch_autonomous_strategy_validation_scenario();
     s.telemetry.run_id = "patch_autonomous_strategy_no_scaffold";
-    s.brain_foraging = false;
-    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::Off;
     s.motor_blend = 1.0;
     return s;
 }
@@ -1462,8 +1409,6 @@ namespace {
     s.starting_energy_fraction = 0.68;
     s.niche_competition_alpha = 0.12;
     s.motor_blend = 1.0;
-    s.brain_foraging = true;
-    s.foraging_scaffold = BrainInferenceSystem::ForagingScaffoldMode::InputOnly;
     s.ecological_memory.enabled = true;
     s.ecological_memory.width_cells = 0;
     s.ecological_memory.height_cells = 0;

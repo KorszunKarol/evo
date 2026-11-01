@@ -8,10 +8,6 @@
 
 #include "evolution/sim/scheduler.h"
 
-namespace evolution::genetics {
-class GenomeStorage;
-}
-
 namespace evolution::sim {
 
 class SimulationWorld;
@@ -21,9 +17,6 @@ struct PopulationConfig {
     std::size_t max_carry_capacity{500};
     std::size_t hard_cap{1000};
     std::size_t target_cap{800};
-    std::size_t max_culls_per_tick{8};
-    std::size_t rescue_batch_size{16};
-    std::size_t extinction_grace_ticks{180};
     std::size_t monitor_ema_window{30};
     double soil_depletion_threshold{0.2};
     double min_seeding_multiplier{0.1};
@@ -61,8 +54,6 @@ struct PopulationSnapshot {
 struct PopulationEventCounters {
     std::uint64_t births_total{0};
     std::uint64_t deaths_total{0};
-    std::uint64_t rescues_total{0};
-    std::uint64_t culls_total{0};
     std::uint64_t reproduction_energy_ok_total{0};
     std::uint64_t reproduction_timer_ok_total{0};
     std::uint64_t reproduction_ready_total{0};
@@ -78,15 +69,12 @@ struct PopulationMonitor {
     PopulationConfig config{};
     PopulationSnapshot latest{};
     std::size_t below_min_streak_ticks{0};
-    std::size_t rescue_eligible_streak_ticks{0};
 
     double ema_count{0.0};
     double ema_count_sq{0.0};
     bool ema_initialized{false};
 
     std::uint64_t update_tick{0};
-    std::uint64_t rescue_events{0};
-    std::uint64_t cull_events{0};
 };
 
 void ensure_population_monitor_state(entt::registry& registry, const PopulationConfig& config);
@@ -98,18 +86,11 @@ void refresh_population_snapshot(entt::registry& registry,
                                  PopulationMonitor& monitor,
                                  bool advance_ema = true);
 
+/// Observation-only population monitor: refreshes the population snapshot each tick.
+/// It never spawns or removes creatures; extinction and overshoot are ecological outcomes.
 class PopulationSystem final : public ISystem {
 public:
-    enum class Mode : std::uint8_t {
-        Combined,
-        SnapshotOnly,
-        ControlOnly,
-    };
-
-    PopulationSystem(genetics::GenomeStorage& storage,
-                     const PopulationConfig& config,
-                     std::uint64_t genome_seed,
-                     Mode mode = Mode::Combined) noexcept;
+    explicit PopulationSystem(const PopulationConfig& config) noexcept;
 
     void tick(SimulationContext& context) override;
     StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
@@ -119,16 +100,10 @@ public:
 private:
     static constexpr std::string_view name_ = "population";
 
-    genetics::GenomeStorage& storage_;
     PopulationConfig config_{};
-    std::uint64_t genome_seed_{0};
-    Mode mode_{Mode::Combined};
     std::uint64_t local_tick_{0};
 
     void ensure_monitor_state(SimulationWorld& world);
-    void update_snapshot(SimulationContext& context, PopulationMonitor& monitor);
-    void maybe_rescue(SimulationContext& context, PopulationMonitor& monitor);
-    void maybe_cull(SimulationContext& context, PopulationMonitor& monitor);
 };
 
 }  // namespace evolution::sim

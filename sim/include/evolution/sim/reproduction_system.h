@@ -117,7 +117,6 @@ private:
         const Vec3& seeker_pos,
         double radius,
         const CreatureSpatialIndex* creature_index,
-        const EcologicalSelectionConfig& selection_config,
         std::uint64_t current_tick) const;
 
     [[nodiscard]] double EvaluatePreference(

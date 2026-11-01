@@ -170,7 +170,6 @@ TEST(ScenarioPresetTests, MemoryMicrocosmIsCompactAndContrasted) {
     EXPECT_EQ(on.environment.terrain.width_cells, off.environment.terrain.width_cells);
     EXPECT_EQ(off.initial_population, 80U);
     EXPECT_EQ(on.environment.plants.initial_count, 260U);
-    EXPECT_FALSE(on.adaptive_control.enabled);
     EXPECT_EQ(on.ecological_memory.width_cells, 0U);
     EXPECT_EQ(on.ecological_memory.height_cells, 0U);
     EXPECT_GT(on.ecological_memory.behavior_influence, off.ecological_memory.behavior_influence);
@@ -204,11 +203,9 @@ TEST(ScenarioPresetTests, MemoryPatchScenarioUsesExplicitResourcePatches) {
     EXPECT_EQ(inputs_only.ecological_memory.behavior_influence, 0.0);
     EXPECT_EQ(inputs_only.ecological_memory.plant_growth_influence, 0.0);
     EXPECT_EQ(inputs_only.motor_blend, 1.0);
-    EXPECT_EQ(inputs_only.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
     EXPECT_TRUE(heritable.ecological_memory.enabled);
     EXPECT_TRUE(heritable.ecological_memory.heritable_behavior_influence);
     EXPECT_GT(heritable.ecological_memory.behavior_influence, 0.0);
-    EXPECT_EQ(heritable.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::SoftHint);
     EXPECT_GT(heritable.motor_blend, 0.5);
 }
 
@@ -263,8 +260,6 @@ TEST(ScenarioPresetTests, WaterFoodTradeoffEncodesEcologicalPressure) {
     EXPECT_TRUE(tradeoff.water_ecology.creature_hydration.enabled);
     EXPECT_TRUE(tradeoff.water_ecology.plant_water.enabled);
     EXPECT_EQ(tradeoff.movement_model, MovementModel::LocomotionV1);
-    EXPECT_EQ(tradeoff.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
-    EXPECT_EQ(tradeoff.water_movement_scaffold, BrainInferenceSystem::ForagingScaffoldMode::Off);
     EXPECT_EQ(tradeoff.initial_population, 64U);
     EXPECT_EQ(tradeoff.environment.plants.patch_count, 4U);
     EXPECT_LT(tradeoff.environment.plants.initial_count, make_water_ecology_scenario().environment.plants.initial_count);
@@ -274,7 +269,6 @@ TEST(ScenarioPresetTests, WaterFoodTradeoffEncodesEcologicalPressure) {
               make_water_ecology_scenario().water_ecology.creature_hydration.basal_thirst_rate);
     EXPECT_LT(tradeoff.water_ecology.plant_water.rain_regen_rate,
               make_water_ecology_scenario().water_ecology.plant_water.rain_regen_rate);
-    EXPECT_FALSE(tradeoff.adaptive_control.enabled);
     EXPECT_EQ(tradeoff.telemetry.profile, TelemetryProfile::Sampled);
 }
 
@@ -293,16 +287,11 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_EQ(default_scenario.environment.plants.patch_count, 32U);
     EXPECT_DOUBLE_EQ(default_scenario.environment.plants.patch_radius, 28.0);
     EXPECT_DOUBLE_EQ(default_scenario.environment.plants.patch_margin_fraction, 0.08);
-    EXPECT_EQ(default_scenario.population.rescue_batch_size, 0U);
-    EXPECT_FALSE(default_scenario.adaptive_control.enabled);
-    EXPECT_FALSE(default_scenario.enable_population_control);
     EXPECT_FALSE(default_scenario.enable_reproduction_density_gate);
     EXPECT_FALSE(default_scenario.asexual_fallback);
     EXPECT_EQ(default_scenario.energy_economy_mode,
               EnergyEconomyMode::V2Active);
     EXPECT_EQ(default_scenario.telemetry.profile, TelemetryProfile::Lean);
-    EXPECT_EQ(default_scenario.foraging_scaffold,
-              BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
     EXPECT_DOUBLE_EQ(default_scenario.motor_blend, 1.0);
     EXPECT_EQ(default_scenario.ecological_selection.mode,
               EcologicalSelectionMode::Shadow);
@@ -340,16 +329,11 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_EQ(autonomous.environment.plants.initial_count, 900U);
     EXPECT_EQ(autonomous.movement_model, MovementModel::LocomotionV1);
     EXPECT_DOUBLE_EQ(autonomous.motor_blend, 1.0);
-    EXPECT_TRUE(autonomous.brain_foraging);
-    EXPECT_EQ(autonomous.foraging_scaffold, BrainInferenceSystem::ForagingScaffoldMode::InputOnly);
-    EXPECT_EQ(autonomous.water_movement_scaffold, BrainInferenceSystem::ForagingScaffoldMode::Off);
     EXPECT_TRUE(autonomous.enable_patch_sensors);
     EXPECT_TRUE(autonomous.enable_patch_food_gradient_sensors);
     EXPECT_TRUE(autonomous.enable_food_payoff_sensors);
     EXPECT_TRUE(autonomous.enable_personal_patch_memory);
     EXPECT_TRUE(autonomous.enable_option_persistence);
-    EXPECT_EQ(autonomous.population.rescue_batch_size, 0U);
-    EXPECT_FALSE(autonomous.adaptive_control.enabled);
     EXPECT_DOUBLE_EQ(autonomous.basal_rate_scale, 1.6);
     EXPECT_DOUBLE_EQ(autonomous.feeding_rate_scale, 2.0);
     EXPECT_DOUBLE_EQ(autonomous.reproduction_energy_threshold_scale, 0.65);
@@ -365,9 +349,6 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_TRUE(autonomous_no_scaffold.patch_ecology.enabled);
     EXPECT_EQ(autonomous_no_scaffold.movement_model, MovementModel::LocomotionV1);
     EXPECT_DOUBLE_EQ(autonomous_no_scaffold.motor_blend, 1.0);
-    EXPECT_FALSE(autonomous_no_scaffold.brain_foraging);
-    EXPECT_EQ(autonomous_no_scaffold.foraging_scaffold,
-              BrainInferenceSystem::ForagingScaffoldMode::Off);
     EXPECT_TRUE(autonomous_no_scaffold.enable_patch_sensors);
     EXPECT_TRUE(autonomous_no_scaffold.enable_patch_food_gradient_sensors);
     EXPECT_TRUE(autonomous_no_scaffold.enable_food_payoff_sensors);
@@ -885,7 +866,6 @@ TEST(EcologyViability, BirthsOccurInPilotBand) {
     scenario.genome_seed = 1000;
     scenario.reproduction_seed = 1001;
     scenario.motor_blend = 1.0;
-    scenario.brain_foraging = false;
     scenario.max_age_seconds = 500.0;
     scenario.min_successful_feeds_for_reproduction = 0;
     scenario.min_recent_successful_feeds_for_reproduction = 0;
@@ -942,7 +922,6 @@ TEST(EcologyViability, ResourceFreeEnvironmentCannotFundBirths) {
     scenario.genome_seed = 1000;
     scenario.reproduction_seed = 1001;
     scenario.motor_blend = 1.0;
-    scenario.brain_foraging = false;
     scenario.max_age_seconds = 500.0;
     scenario.min_successful_feeds_for_reproduction = 100000;
     scenario.min_recent_successful_feeds_for_reproduction = 100000;

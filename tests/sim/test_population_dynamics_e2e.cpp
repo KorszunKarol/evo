@@ -35,8 +35,6 @@ SimulationScenario MakeScenario() {
     scenario.reproduction_seed = 9091;
 
     scenario.population.min_viable_population = 6;
-    scenario.population.extinction_grace_ticks = 60;
-    scenario.population.rescue_batch_size = 6;
     scenario.population.max_carry_capacity = 120;
     scenario.population.hard_cap = 180;
     scenario.population.target_cap = 140;
@@ -60,26 +58,6 @@ TEST(PopulationDynamicsE2E, PopulationStaysWithinHardCap) {
         ASSERT_NE(monitor, nullptr);
         EXPECT_LE(monitor->latest.creature_count, scenario.population.hard_cap);
     }
-}
-
-TEST(PopulationDynamicsE2E, RescueTriggersWhenBelowMinViable) {
-    SimulationApp app;
-    evolution::genetics::GenomeStorage storage;
-    auto scenario = MakeScenario();
-    scenario.initial_population = 1;
-    scenario.population.min_viable_population = 8;
-    scenario.population.extinction_grace_ticks = 2;
-    scenario.population.rescue_batch_size = 4;
-
-    setup_scenario(app, storage, scenario);
-
-    for (int i = 0; i < 10; ++i) {
-        app.tick();
-    }
-
-    const auto* counters = app.world().population_event_counters();
-    ASSERT_NE(counters, nullptr);
-    EXPECT_GE(counters->rescues_total, 1u);
 }
 
 TEST(PopulationDynamicsE2E, DeterministicPopulationTrajectory) {

@@ -53,12 +53,6 @@ under `benchmarks/` only if they are wired through CMake, documented, repeatable
 and useful as product performance or simulation-health validation. Correctness
 checks should prefer `tests/`; ecological validation should prefer QA profiles.
 
-## Docs
-
-- `tools/docs/bundle_docs.sh`: regenerates the ignored documentation bundle.
-
-Canonical documentation stays under `documentation/`.
-
 ## Windows And Dev Helpers
 
 - `tools/windows/`: Windows-native bootstrap, configure, build, and test helpers.

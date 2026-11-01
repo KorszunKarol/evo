@@ -46,7 +46,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
 
     const Terrain* terrain = world.terrain();
     const SoilGrid* soil = world.soil_grid();
-    const auto* plant_index = world.plant_spatial_index();
     const double global_density =
         std::clamp(static_cast<double>(registry.storage<entt::entity>().in_use()) / 250.0, 0.0, 1.0);
         const double fixed_dt = context.fixed_dt();
@@ -691,9 +690,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         LocomotionCommand final_locomotion{};
         bool raw_eat = false;
         bool raw_attack = false;
-        double foraging_scaffold_strength = 0.0;
-        double water_scaffold_strength = 0.0;
-        bool foraging_forced_eat = false;
         bool has_option_event = false;
         BrainOptionEventData option_event;
 
@@ -877,120 +873,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                     move_source = ActionSource::MotorBlend;
                 }
             }
-            if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
-                foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
-                forage_option > 0.55 && hunger_signal > kForagingReflexHungerFloor && perception_is_usable &&
-                (perception_snap->reachable_food_confidence > 0.05 ||
-                 perception_snap->nearest_plant_dist_norm < 0.20)) {
-                if (!raw_eat) {
-                    eat_source = ActionSource::ForagingReflex;
-                }
-                eat = true;
-            }
-            if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
-                foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
-                patch_food_gradient.target_patch_id != kInvalidEcoPatchId &&
-                hunger_signal > 0.10) {
-                const auto* strategy = registry.try_get<PatchStrategyTraitsComponent>(entity);
-                const double recovery_sense =
-                    strategy != nullptr ? std::clamp(strategy->recovery_gradient_sensitivity, 0.10, 2.25) : 1.0;
-                const double danger_avoid =
-                    strategy != nullptr ? std::clamp(strategy->danger_avoidance_bias, 0.10, 2.25) : 1.0;
-                const double corpse_pull =
-                    strategy != nullptr ? std::clamp(strategy->corpse_bloom_attraction, 0.10, 2.25) : 1.0;
-                const double patch_drive = std::clamp(
-                    hunger_signal *
-                        (0.12 * recovery_sense *
-                             patch_food_gradient.target_opportunity +
-                         0.06 * corpse_pull * local_patch_corpse -
-                         0.10 * danger_avoid * local_patch_danger) *
-                        patch_food_gradient.strength,
-                    -0.18,
-                    0.18);
-                impulse_x = std::clamp(impulse_x +
-                                           patch_food_gradient.direction.x *
-                                               patch_drive,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
-                impulse_z = std::clamp(impulse_z +
-                                           patch_food_gradient.direction.z *
-                                               patch_drive,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
-                if (std::abs(patch_drive) > 1e-9) {
-                    move_source = ActionSource::ScaffoldSteer;
-                }
-            }
-        }
-
-        if (foraging_scaffold_ != ForagingScaffoldMode::Off &&
-            foraging_scaffold_ != ForagingScaffoldMode::InputOnly &&
-            hunger_signal > kOverrideForceEatHungerFloor && plant_index != nullptr) {
-            const auto* diet = registry.try_get<DietComponent>(entity);
-            if (diet != nullptr && diet->type == DietType::Herbivore) {
-                entt::entity nearest_plant = entt::null;
-                double nearest_dist_sq = std::numeric_limits<double>::max();
-                const double forage_radius = world.forage_radius();
-                plant_index->for_each_in_radius(
-                    registry,
-                    transform.position,
-                    forage_radius,
-                    [&](entt::entity plant_entity, double dist_sq) {
-                        if (dist_sq < nearest_dist_sq) {
-                            nearest_dist_sq = dist_sq;
-                            nearest_plant = plant_entity;
-                        }
-                    });
-
-                if (nearest_plant != entt::null) {
-                    const auto* plant_transform = registry.try_get<TransformComponent>(nearest_plant);
-                    if (plant_transform != nullptr) {
-                        const Vec3 delta = plant_transform->position - transform.position;
-                        const double len_sq = delta.x * delta.x + delta.z * delta.z;
-                        if (len_sq > 1e-9) {
-                            const double inv_len = 1.0 / std::sqrt(len_sq);
-                            const double target_x = delta.x * inv_len;
-                            const double target_z = delta.z * inv_len;
-                            const double kSteerBlend =
-                                foraging_scaffold_ == ForagingScaffoldMode::SoftHint ? 0.28 : 0.7;
-                            foraging_scaffold_strength = kSteerBlend;
-                            impulse_x = std::clamp(impulse_x * (1.0 - kSteerBlend) + target_x * kSteerBlend,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
-                            impulse_z = std::clamp(impulse_z * (1.0 - kSteerBlend) + target_z * kSteerBlend,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
-                            move_source = ActionSource::ScaffoldSteer;
-                            if (foraging_scaffold_ == ForagingScaffoldMode::FullOverride) {
-                                eat = true;
-                                foraging_forced_eat = true;
-                                if (!raw_eat) {
-                                    eat_source = ActionSource::ScaffoldForcedEat;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (water_scaffold_ != ForagingScaffoldMode::Off &&
-            water_scaffold_ != ForagingScaffoldMode::InputOnly &&
-            thirst_signal > 0.15 && perception_is_usable && heading != nullptr &&
-            perception_snap->nearest_drinkable_water_confidence > 0.0) {
-            const Vec3 toward_water =
-                HeadingRelativeDirection(heading->forward, perception_snap->nearest_drinkable_water_bearing_rel);
-            const double blend = water_scaffold_ == ForagingScaffoldMode::SoftHint ? 0.30 : 0.35;
-            const double distance_pressure = perception_snap->nearest_drinkable_water_dist_norm;
-            const double strength = blend * std::clamp(0.55 * thirst_signal + 0.45 * distance_pressure, 0.0, 1.0);
-            water_scaffold_strength = strength;
-            impulse_x = std::clamp(impulse_x * (1.0 - strength) + toward_water.x * strength,
-                                   -kImpulseClamp,
-                                   kImpulseClamp);
-            impulse_z = std::clamp(impulse_z * (1.0 - strength) + toward_water.z * strength,
-                                   -kImpulseClamp,
-                                   kImpulseClamp);
-            move_source = ActionSource::WaterScaffold;
         }
 
         if (perception_is_usable) {
@@ -1318,9 +1200,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 bd.option_age_s = static_cast<float>(option_state->age_s);
                 bd.option_strength = static_cast<float>(option_state->strength);
             }
-            bd.foraging_scaffold_strength = static_cast<float>(foraging_scaffold_strength);
-            bd.foraging_forced_eat = foraging_forced_eat;
-            bd.water_scaffold_strength = static_cast<float>(water_scaffold_strength);
             bd.current_patch_id = patch_memory != nullptr ? patch_memory->current_patch_id : PlantComponent::kNoPatch;
             bd.best_patch_id = patch_summary.best_patch_id;
             bd.best_patch_score = static_cast<float>(patch_summary.best_score);

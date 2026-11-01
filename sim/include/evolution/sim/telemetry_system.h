@@ -327,9 +327,6 @@ struct BrainOutputData {
   std::uint8_t current_option{0};
   float option_age_s{0.0f};
   float option_strength{0.0f};
-  float foraging_scaffold_strength{0.0f};
-  bool foraging_forced_eat{false};
-  float water_scaffold_strength{0.0f};
   std::uint32_t current_patch_id{0};
   std::uint32_t best_patch_id{0};
   float best_patch_score{0.0f};
@@ -451,22 +448,6 @@ struct ActuationData {
   bool jumped{false};
 };
 
-struct RescueEventData {
-  std::uint32_t before_count{0};
-  std::uint32_t spawned{0};
-  std::uint32_t after_count{0};
-  std::uint32_t grace_ticks{0};
-  float effective_min_viable{0.0f};
-};
-
-struct CullEventData {
-  std::uint32_t before_count{0};
-  std::uint32_t culled{0};
-  std::uint32_t after_count{0};
-  std::uint32_t hard_cap{0};
-  std::uint32_t target_cap{0};
-};
-
 class TelemetrySystem final : public ISystem {
 public:
   explicit TelemetrySystem(TelemetryConfig config);
@@ -507,8 +488,6 @@ public:
   void emit_patch_memory_event(double sim_time,
                                const PatchMemoryEventData &data);
   void emit_actuation(double sim_time, const ActuationData &data);
-  void emit_rescue(double sim_time, const RescueEventData &data);
-  void emit_cull(double sim_time, const CullEventData &data);
   void emit_lineage(double sim_time, genetics::GenomeId child,
                     genetics::GenomeId parent_a, genetics::GenomeId parent_b,
                     bool asexual);

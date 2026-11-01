@@ -1706,9 +1706,6 @@ void TelemetrySystem::emit_brain_output(double sim_time,
                {"current_option", d.current_option},
                {"option_age_s", d.option_age_s},
                {"option_strength", d.option_strength},
-               {"foraging_scaffold_strength", d.foraging_scaffold_strength},
-               {"foraging_forced_eat", d.foraging_forced_eat},
-               {"water_scaffold_strength", d.water_scaffold_strength},
                {"current_patch_id", d.current_patch_id},
                {"best_patch_id", d.best_patch_id},
                {"best_patch_score", d.best_patch_score},
@@ -1998,28 +1995,6 @@ void TelemetrySystem::emit_actuation(double sim_time, const ActuationData &d) {
                {"jumped", d.jumped}};
   record_event(TelemetryEventType::ACTUATION_APPLIED, tick_counter_, sim_time,
                d.entity_id, 0, d.genome_id, 0, "debug", payload.dump());
-}
-
-void TelemetrySystem::emit_rescue(double sim_time, const RescueEventData &d) {
-  Json payload{{"before_count", d.before_count},
-               {"spawned", d.spawned},
-               {"after_count", d.after_count},
-               {"grace_ticks", d.grace_ticks},
-               {"effective_min_viable", d.effective_min_viable}};
-  record_event(TelemetryEventType::POPULATION_RESCUE, tick_counter_, sim_time,
-               0, 0, 0, 0, "warn", payload.dump());
-  force_snapshot("population_rescue");
-}
-
-void TelemetrySystem::emit_cull(double sim_time, const CullEventData &d) {
-  Json payload{{"before_count", d.before_count},
-               {"culled", d.culled},
-               {"after_count", d.after_count},
-               {"hard_cap", d.hard_cap},
-               {"target_cap", d.target_cap}};
-  record_event(TelemetryEventType::OVERPOPULATION_CULL, tick_counter_, sim_time,
-               0, 0, 0, 0, "warn", payload.dump());
-  force_snapshot("overpopulation_cull");
 }
 
 void TelemetrySystem::emit_lineage(double sim_time, genetics::GenomeId child,

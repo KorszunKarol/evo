@@ -101,27 +101,21 @@ void StatsSystem::emit_report(SimulationContext& context) {
 
     double reproduction_rate = 0.0;
     double death_rate = 0.0;
-    std::uint64_t rescue_count = 0;
-    std::uint64_t cull_count = 0;
     if (const auto* counters = world.population_event_counters()) {
         const double dt_window = std::max(1e-6, context.simulation_time() - prev_report_time_);
         const std::uint64_t births_delta = counters->births_total - prev_births_total_;
         const std::uint64_t deaths_delta = counters->deaths_total - prev_deaths_total_;
         reproduction_rate = static_cast<double>(births_delta) / dt_window;
         death_rate = static_cast<double>(deaths_delta) / dt_window;
-        rescue_count = counters->rescues_total;
-        cull_count = counters->culls_total;
 
         prev_births_total_ = counters->births_total;
         prev_deaths_total_ = counters->deaths_total;
-        prev_rescues_total_ = counters->rescues_total;
-        prev_culls_total_ = counters->culls_total;
     }
     prev_report_time_ = context.simulation_time();
 
     update_environment_stats(registry, world);
 
-    spdlog::info("[t={:.2f}s] entities={} metabolism={} mean_energy={:.3f} plants={} mean_plant={:.3f} soil_mean={:.3f} herbivores={} herb_mean={:.3f} feed_rate={:.3f} density={:.6f} h:p={:.3f} c:h={:.3f} repro_rate={:.3f} death_rate={:.3f} stability={:.3f} rescues={} culls={}",
+    spdlog::info("[t={:.2f}s] entities={} metabolism={} mean_energy={:.3f} plants={} mean_plant={:.3f} soil_mean={:.3f} herbivores={} herb_mean={:.3f} feed_rate={:.3f} density={:.6f} h:p={:.3f} c:h={:.3f} repro_rate={:.3f} death_rate={:.3f} stability={:.3f}",
                  context.simulation_time(),
                  alive_entities,
                  metabolism_count,
@@ -137,9 +131,7 @@ void StatsSystem::emit_report(SimulationContext& context) {
                  carnivore_to_herbivore_ratio,
                  reproduction_rate,
                  death_rate,
-                 population_stability_index,
-                 rescue_count,
-                 cull_count);
+                 population_stability_index);
 }
 
 }  // namespace evolution::sim

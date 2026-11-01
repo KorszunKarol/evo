@@ -92,8 +92,6 @@ private:
     StateDigest state_{14695981039346656037ULL, 0x6a09e667f3bcc909ULL};
 };
 
-struct AdaptiveControlConfig;
-void append_state_digest(StateDigestBuilder& digest, const AdaptiveControlConfig& config);
 struct EcologicalSelectionConfig;
 void append_state_digest(StateDigestBuilder& digest, const EcologicalSelectionConfig& config);
 struct PlantWaterEcologyConfig;

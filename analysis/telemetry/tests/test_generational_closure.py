@@ -34,7 +34,6 @@ class GenerationalClosureTest(unittest.TestCase):
                 },
                 "ecological_selection": {"mode": selection_mode},
                 "evolution": {"energy_economy_mode": "v2_active"},
-                "brain_and_movement": {"foraging_scaffold": "input_only"},
             }
         }
         conn = sqlite3.connect(self.database)

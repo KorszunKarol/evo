@@ -246,9 +246,9 @@ TEST(TelemetrySystem, BrainOutputIncludesPatchFoodGradientFields) {
   data.impulse_x = 1.0f;
   data.eat = true;
   data.eat_source = static_cast<std::uint8_t>(
-      evolution::sim::ActionSource::ScaffoldForcedEat);
+      evolution::sim::ActionSource::Brain);
   data.move_source =
-      static_cast<std::uint8_t>(evolution::sim::ActionSource::ScaffoldSteer);
+      static_cast<std::uint8_t>(evolution::sim::ActionSource::MotorBlend);
   data.patch_food_gradient_bearing_rel = 0.25f;
   data.patch_food_gradient_strength = 0.75f;
   data.patch_food_gradient_improvement = 0.20f;
@@ -283,12 +283,12 @@ TEST(TelemetrySystem, BrainOutputIncludesPatchFoodGradientFields) {
                           "WHERE name='move_source';"),
             1);
   EXPECT_EQ(db.scalar_int("SELECT eat_source FROM brain_traces LIMIT 1;"),
-            static_cast<int>(evolution::sim::ActionSource::ScaffoldForcedEat));
+            static_cast<int>(evolution::sim::ActionSource::Brain));
   EXPECT_EQ(db.scalar_int("SELECT move_source FROM brain_traces LIMIT 1;"),
-            static_cast<int>(evolution::sim::ActionSource::ScaffoldSteer));
+            static_cast<int>(evolution::sim::ActionSource::MotorBlend));
   EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.eat_source') "
                           "FROM events WHERE type='brain_output' LIMIT 1;"),
-            static_cast<int>(evolution::sim::ActionSource::ScaffoldForcedEat));
+            static_cast<int>(evolution::sim::ActionSource::Brain));
   EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.brain_kind') "
                           "FROM brain_traces LIMIT 1;"),
             2);

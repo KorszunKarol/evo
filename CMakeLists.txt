@@ -237,7 +237,6 @@ add_library(sim_physics
     sim/src/physics_system.cpp
     sim/src/physics/broad_phase.cpp
     sim/src/physics/narrow_phase.cpp
-    sim/src/physics/solver.cpp
     sim/src/physics/simple_backend.cpp
     sim/src/physics/state_digest.cpp
 )
@@ -257,7 +256,6 @@ add_library(sim_ecology
     sim/src/brain_inference_system.cpp
     sim/src/brain_neural_kernel.cpp
     sim/src/brain_inference_runtime.cpp
-    sim/src/adaptive_control_system.cpp
     sim/src/perception/vision_system.cpp
     sim/src/motor_system.cpp
     sim/src/system_state_digest.cpp
@@ -517,12 +515,10 @@ add_executable(sim_tests
     tests/sim/test_advanced_predation.cpp
     tests/sim/test_population_monitor.cpp
     tests/sim/test_density_reproduction.cpp
-    tests/sim/test_population_safety.cpp
     tests/sim/test_population_dynamics_e2e.cpp
     tests/sim/test_environment_bootstrap_regression.cpp
     tests/sim/test_scenario_bootstrap_feeding.cpp
     tests/sim/test_scaling_controls.cpp
-    tests/sim/test_adaptive_control.cpp
     tests/sim/test_sim_api.cpp
     tests/sim/ecology/test_patch_ecology.cpp
     tests/sim/ecology/test_niche_ecology.cpp

@@ -188,8 +188,7 @@ TEST(OffspringFirstFeed, BrainAttributedFirstFeedRateStaysHealthyWithScaffoldOff
     VisionSystem vision;
     BrainInferenceSystem brain(
         fixture.storage(),
-        BrainInferenceSystem::ForagingScaffoldMode::Off,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
     FeedingSystem feeding;
 
     for (std::size_t tick = 1; tick <= 60; ++tick) {

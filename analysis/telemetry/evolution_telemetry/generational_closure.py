@@ -224,11 +224,9 @@ def analyze_closure(
     energy_mode = str(
         _nested(scenario, "scenario", "evolution", "energy_economy_mode", default="unknown")
     ).lower()
-    foraging_scaffold = str(
-        _nested(scenario, "scenario", "brain_and_movement", "foraging_scaffold", default="unknown")
-    ).lower()
+    # Population rescue/cull was removed from the simulator; older provenance may still record it.
     population_control = bool(
-        _nested(scenario, "scenario", "population", "control_enabled", default=True)
+        _nested(scenario, "scenario", "population", "control_enabled", default=False)
     )
 
     spawns: dict[int, tuple[int, dict[str, Any]]] = {}
@@ -365,12 +363,6 @@ def analyze_closure(
         checks.extend(
             [
                 _check("energy_economy_active", energy_mode, "v2_active", energy_mode == "v2_active"),
-                _check(
-                    "brain_controlled_foraging",
-                    foraging_scaffold,
-                    "input_only or off",
-                    foraging_scaffold in {"input_only", "off"},
-                ),
                 _check("population_control_disabled", population_control, "false", not population_control),
                 _check("lean_telemetry_profile", str(telemetry_profile), "lean", str(telemetry_profile).lower() == "lean"),
                 _check(
@@ -506,7 +498,6 @@ def analyze_closure(
             "mean_tick_wall_ms": statistics.fmean(float(row[7]) for row in tick_rows),
             "selection_mode": selection_mode,
             "energy_economy_mode": energy_mode,
-            "foraging_scaffold": foraging_scaffold,
             "population_control_enabled": population_control,
             "consumer_demand_primary_production_ratio": (
                 float(energy_summary[2] or 0.0) / float(energy_summary[3])
