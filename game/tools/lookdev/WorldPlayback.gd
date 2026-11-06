@@ -1,7 +1,11 @@
 extends Node
 ## Renderer dictionaries retain their packed array types across platforms.
 var world: Dictionary = {}
-var paused := true
+var paused: bool:
+	get:
+		return true
+	set(_value):
+		pass
 var _pending := true
 
 static func instantiate_main(world_path: String, scene_path: String) -> Node:
@@ -40,7 +44,7 @@ func update_product_runtime() -> void:
 	pass
 
 func set_paused(_value: bool) -> void:
-	paused = true
+	pass
 
 func poll_render_snapshot() -> bool:
 	var result := _pending
@@ -90,9 +94,14 @@ func restore_pose(main: Node) -> void:
 			tracks[id].set(key, world["pose"]["tracks"][id][key])
 	renderer.set("_interpolation", world["pose"]["interpolation"])
 	var buckets: Array = renderer.get("buckets")
+	var stride: int = renderer.get_script().get_script_constant_map()["BUFFER_STRIDE"]
 	for i in buckets.size():
 		buckets[i].buffer = world["pose"]["buffers"][i]
+		# A population may have shrunk since these buffers grew during recording.
+		buckets[i].capacity = buckets[i].buffer.size() / stride
+		buckets[i].instance.multimesh.instance_count = buckets[i].capacity
 		buckets[i].instance.multimesh.buffer = buckets[i].buffer
+		buckets[i].instance.multimesh.visible_instance_count = buckets[i].count
 	main.set_process(false)
 	main.set_process_unhandled_input(false)
 	main.get("look").update(world["pose"]["interpolation"])
