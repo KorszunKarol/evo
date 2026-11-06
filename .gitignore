@@ -208,3 +208,7 @@ tools/godot/Godot_*
 # Local research corpus
 /papers/
 /game/output/
+
+# Windows linker/debug artifacts next to the built extension
+game/addons/**/*.ilk
+game/addons/**/*.pdb
