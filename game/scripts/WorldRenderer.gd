@@ -203,6 +203,9 @@ func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _build_skirt(heights, width, height, cell_size))
 	terrain_instance.mesh = mesh
 	_terrain_signature = signature
+	# The island's cut faces: vegetation shaders clip anything hanging past them.
+	var extent := Vector2(float(width - 1), float(height - 1)) * cell_size
+	RenderingServer.global_shader_parameter_set(&"look_world_bounds", Vector4(0.0, 0.0, extent.x, extent.y))
 	_frame_camera(camera, width, height, cell_size)
 
 ## Island underside: the terrain border drops as a strata cliff into a tapered

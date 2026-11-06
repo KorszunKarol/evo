@@ -133,7 +133,13 @@ void fragment() {
 	float shell=smoothstep(0.20,0.50,density);
 	float keratin=mix(1.0,0.68,clamp(shell_weight,0.0,1.0));
 	// Pigment is specified in display RGB; lighting operates in linear RGB.
-	vec3 linear_coat=mix(COLOR.rgb/12.92,pow((COLOR.rgb+vec3(0.055))/1.055,vec3(2.4)),step(vec3(0.04045),COLOR.rgb));
+	// Exposure of the coat albedo: pigment_for/energy_coat produce values in about
+	// [0.13, 0.6], which lit at ground level reads as a black blob. Remap value
+	// monotonically into [0.30, 0.88] keeping hue and saturation, so genome colour
+	// order and energy dulling survive while bodies separate from the meadow.
+	float coat_value=max(max(COLOR.r,COLOR.g),max(COLOR.b,0.001));
+	vec3 coat=COLOR.rgb*((0.30+0.58*clamp((coat_value-0.13)/0.47,0.0,1.0))/coat_value);
+	vec3 linear_coat=mix(coat/12.92,pow((coat+vec3(0.055))/1.055,vec3(2.4)),step(vec3(0.04045),coat));
 	vec3 pigment=linear_coat*countershade*mix(0.87,1.06,mottle)*extremity*keratin;
 	ALBEDO=eye ? vec3(0.012,0.016,0.013) : pigment;
 	ROUGHNESS=eye ? 0.22 : mix(mix(0.72,0.85,mottle),mix(0.35,0.50,mottle),shell);

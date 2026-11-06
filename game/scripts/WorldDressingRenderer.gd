@@ -107,7 +107,8 @@ static func apply_foliage_materials(node: Node) -> void:
 			if source is BaseMaterial3D and source.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
 				var material := ShaderMaterial.new()
 				material.shader = FOLIAGE_SHADER
-				material.set_shader_parameter("leaf_albedo", source.albedo_texture)
+				material.set_shader_parameter("leaf_albedo", PlantRenderer.bled_texture(source.albedo_texture))
+				material.set_shader_parameter("leaf_alpha", source.albedo_texture)
 				material.set_shader_parameter("leaf_tint", source.albedo_color)
 				node.set_surface_override_material(surface, material)
 	for child in node.get_children():

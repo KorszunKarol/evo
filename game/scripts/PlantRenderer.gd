@@ -14,6 +14,10 @@ const ASSETS := [
 	["forest/shoreline_shrub"]
 ]
 const WIND_SHADER := preload("res://assets/shaders/live_foliage.gdshader")
+const LILY_SHADER := preload("res://assets/shaders/lily_pad.gdshader")
+const MACRO_NOISE := preload("res://assets/look/macro_noise.png")
+## ASSETS index of the floating-leaf species; it gets the waxy pad material.
+const LILY_SPECIES := 2
 const Tuning := preload("res://scripts/VisualTuning.gd")
 const BUFFER_STRIDE: int = 16
 
@@ -117,6 +121,43 @@ func _load_mesh(asset: String, species: int) -> ArrayMesh:
 	root.free()
 	return result
 
+static var _bled := {}
+
+## glb-embedded leaf textures keep white RGB under alpha 0, so every mip level
+## averages toward white and distant leaves read as pale speckle. Returns a
+## colour-only copy composited over the mean leaf colour (alpha stays in the
+## source texture, which shaders sample separately). Built once per texture.
+static func bled_texture(source: Texture2D) -> Texture2D:
+	if source == null:
+		return null
+	if _bled.has(source):
+		return _bled[source]
+	var image := source.get_image()
+	if image == null or not image.detect_alpha():
+		_bled[source] = source
+		return source
+	image = image.duplicate()
+	if image.is_compressed():
+		image.decompress()
+	image.clear_mipmaps()
+	image.convert(Image.FORMAT_RGBA8)
+	# Mean colour of the opaque texels, from a small resample of the premultiplied image.
+	var probe := image.duplicate()
+	probe.premultiply_alpha()
+	probe.resize(16, 16, Image.INTERPOLATE_BILINEAR)
+	var sum := Color(0, 0, 0, 0)
+	for y in 16:
+		for x in 16:
+			sum += probe.get_pixel(x, y)
+	var mean := Color(sum.r / maxf(sum.a, 0.001), sum.g / maxf(sum.a, 0.001), sum.b / maxf(sum.a, 0.001), 1.0)
+	var color := Image.create_empty(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8)
+	color.fill(mean)
+	color.blend_rect(image, Rect2i(Vector2i.ZERO, image.get_size()), Vector2i.ZERO)
+	color.generate_mipmaps()
+	var texture := ImageTexture.create_from_image(color)
+	_bled[source] = texture
+	return texture
+
 func _collect_meshes(node: Node, parent: Transform3D, parts: Array[Dictionary]) -> void:
 	var transform := parent
 	if node is Node3D:
@@ -126,13 +167,22 @@ func _collect_meshes(node: Node, parent: Transform3D, parts: Array[Dictionary]) 
 	for child in node.get_children():
 		_collect_meshes(child, transform, parts)
 
+## Every simulated plant surface goes through a shader that reads the condition
+## channels (foliage, stress); authored opaque materials would silently hide them.
 func _material(source: Material, species: int) -> Material:
 	var standard := source as StandardMaterial3D
-	if standard == null or standard.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+	if standard == null:
 		return source
+	if species == LILY_SPECIES:
+		var lily := ShaderMaterial.new()
+		lily.shader = LILY_SHADER
+		lily.set_shader_parameter("albedo_texture", standard.albedo_texture)
+		lily.set_shader_parameter("macro_noise", MACRO_NOISE)
+		return lily
 	var wind := ShaderMaterial.new()
 	wind.shader = WIND_SHADER
-	wind.set_shader_parameter("albedo_texture", standard.albedo_texture)
+	wind.set_shader_parameter("albedo_texture", bled_texture(standard.albedo_texture))
+	wind.set_shader_parameter("alpha_texture", standard.albedo_texture)
 	wind.set_shader_parameter("normal_texture", standard.normal_texture)
 	wind.set_shader_parameter("base_color", standard.albedo_color)
 	wind.set_shader_parameter("wind_strength", 0.025 if species in [3, 5, 7] else 0.045)

@@ -171,23 +171,39 @@ func _frame(shot: String) -> void:
 		"close":
 			_frame_close()
 
-## Picks the dry-land creature nearest the population centre so the close-up shows
-## activity rather than a body on the pond floor.
+## Picks the dry-land creature nearest the population centre that stands clear of
+## tall plants, so the close-up shows a body rather than a camera inside a reed bed.
 func _pick_subject() -> int:
 	var c := _world_center()
 	var water: Dictionary = _main.get("sim_controller").call("get_static_water")
 	var water_level: float = float(water.get("water_level", -INF))
+	var tall := _tall_plant_points()
 	var best := -1
-	var best_d := INF
+	var best_score := INF
 	var tracks: Dictionary = _creatures().get("tracks")
 	for id in tracks:
-		if tracks[id].pos.y < water_level:
+		var p: Vector3 = tracks[id].pos
+		if p.y < water_level:
 			continue
-		var d: float = tracks[id].pos.distance_squared_to(c)
-		if d < best_d:
-			best_d = d
+		var clutter := 0
+		for q in tall:
+			if Vector2(p.x - q.x, p.z - q.y).length() < 2.5:
+				clutter += 1
+		var score: float = p.distance_to(c) + 6.0 * clutter
+		if score < best_score:
+			best_score = score
 			best = id
 	return best
+
+## Plant root positions (x, z) of plants taller than 0.6 m, from the live instance buffers.
+func _tall_plant_points() -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for batch in _main.get("world_renderer").get("plant_renderer").get("batches"):
+		for i in batch.count:
+			var b: int = i * 16
+			if Vector3(batch.buffer[b + 1], batch.buffer[b + 5], batch.buffer[b + 9]).length() > 0.6:
+				points.append(Vector2(batch.buffer[b + 3], batch.buffer[b + 11]))
+	return points
 
 func _frame_close() -> void:
 	var tracks: Dictionary = _creatures().get("tracks")
