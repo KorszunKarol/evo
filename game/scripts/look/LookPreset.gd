@@ -24,11 +24,11 @@ extends Resource
 	Color(1.00, 0.74, 0.50), Color(1.00, 0.91, 0.80), Color(1.00, 0.97, 0.92)])
 @export var zenith_colors := PackedColorArray([
 	Color(0.010, 0.018, 0.050), Color(0.07, 0.08, 0.20), Color(0.17, 0.24, 0.46),
-	Color(0.24, 0.40, 0.68), Color(0.22, 0.44, 0.78), Color(0.20, 0.42, 0.80)])
+	Color(0.18, 0.34, 0.66), Color(0.13, 0.33, 0.74), Color(0.10, 0.30, 0.76)])
 ## Also the fog colour: the world dissolves into exactly this air.
 @export var horizon_colors := PackedColorArray([
 	Color(0.035, 0.055, 0.10), Color(0.42, 0.25, 0.30), Color(0.92, 0.55, 0.38),
-	Color(0.93, 0.76, 0.58), Color(0.72, 0.81, 0.88), Color(0.68, 0.80, 0.90)])
+	Color(0.93, 0.76, 0.58), Color(0.66, 0.78, 0.90), Color(0.60, 0.75, 0.91)])
 @export var ambient_colors := PackedColorArray([
 	Color(0.20, 0.27, 0.48), Color(0.36, 0.30, 0.48), Color(0.46, 0.40, 0.54),
 	Color(0.50, 0.54, 0.64), Color(0.54, 0.62, 0.74), Color(0.55, 0.64, 0.77)])
@@ -42,10 +42,10 @@ extends Resource
 @export_group("Energy (monotonic in simulation daylight)")
 ## Simulation daylight that maps to the darkest look; product_viewer's minimum.
 @export var daylight_floor := 0.15
-@export var key_energy_night := 0.42
+@export var key_energy_night := 0.8
 @export var key_energy_noon := 2.1
 @export var key_energy_gamma := 1.25
-@export var ambient_energy_night := 0.42
+@export var ambient_energy_night := 0.8
 @export var ambient_energy_noon := 0.62
 @export var moon_color := Color(0.62, 0.72, 1.0)
 ## The sun hands the key over to the moon across this sun-height window.
@@ -82,7 +82,6 @@ extends Resource
 @export var rim_strength_night := 0.8
 
 @export_group("Shadows")
-@export var shadow_max_distance := 90.0
 @export var shadow_normal_bias := 1.4
 @export var shadow_bias := 0.035
 @export var sun_angular_size_deg := 0.7

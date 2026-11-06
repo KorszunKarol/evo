@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="LookQuality" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/look/LookQuality.gd" id="1_q"]
+
+[resource]
+script = ExtResource("1_q")
+tier_name = "low"
+shadow_atlas_size = 2048
+soft_shadow_quality = 1
+shadow_max_distance = 60.0
+msaa_3d = 0
+ssao = false
+contact_shadows = false
+depth_of_field = false
+grass_budget = 15000
+grass_distance = 24.0
+ripple_resolution = 0
+water_refraction = false
+trail_resolution = 256

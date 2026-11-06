@@ -15,6 +15,7 @@ const STAR_TEXTURE := preload("res://assets/look/stars.png")
 const SKY_PUSH_INTERVAL := 0.1
 
 var preset: LookPreset
+var quality: LookQuality
 ## LOOK-DEV TOOL ONLY: when >= 0 replaces the snapshot's solar phase so LookBench can
 ## render a fixed time of day. Product code never sets this.
 var lookdev_solar_override_phase := -1.0
@@ -25,6 +26,10 @@ var environment := Environment.new()
 var world_environment := WorldEnvironment.new()
 var sky := Sky.new()
 var sky_material := ShaderMaterial.new()
+## LOOK-DEV TOOL ONLY: unlit black world with creatures in flat white, for the
+## readability metric. Built once; swapped in by set_mask_pass().
+var _mask_environment := Environment.new()
+var mask_pass := false
 
 var solar_phase := 0.0
 var daylight := 1.0
@@ -41,8 +46,9 @@ var _has_snapshot := false
 var _sky_pushed_time := -INF
 var _sky_pushed_phase := -1.0
 
-func setup(look: LookPreset = null) -> void:
+func setup(look: LookPreset = null, tier: LookQuality = null) -> void:
 	preset = look if look != null else DEFAULT_PRESET
+	quality = tier if tier != null else LookQuality.from_environment()
 	name = "LookDirector"
 	sky_material.shader = SKY_SHADER
 	sky_material.set_shader_parameter("cloud_tex", CLOUD_TEXTURE)
@@ -53,12 +59,50 @@ func setup(look: LookPreset = null) -> void:
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	_apply_preset()
+	_apply_quality()
+	world_environment.environment = environment
+	add_child(world_environment)
+	for light in [sun, moon]:
+		light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		light.directional_shadow_blend_splits = true
+		light.directional_shadow_max_distance = quality.shadow_max_distance
+		light.shadow_normal_bias = preset.shadow_normal_bias
+		light.shadow_bias = preset.shadow_bias
+		light.light_angular_distance = preset.sun_angular_size_deg
+		add_child(light)
+	sun.name = "Sun"
+	moon.name = "Moon"
+	moon.light_color = preset.moon_color
+	_mask_environment.background_mode = Environment.BG_COLOR
+	_mask_environment.background_color = Color.BLACK
+	_mask_environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	_mask_environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	_mask_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	_evaluate()
+
+## LOOK-DEV TOOL ONLY. Lights off, black sky and globals, creatures emit white;
+## depth still resolves, so occluded creatures stay hidden as in the beauty pass.
+func set_mask_pass(on: bool) -> void:
+	mask_pass = on
+	world_environment.environment = _mask_environment if on else environment
+	RenderingServer.global_shader_parameter_set(&"look_mask_pass", 1.0 if on else 0.0)
+	if on:
+		sun.visible = false
+		moon.visible = false
+		for global_name in [&"look_rim_color", &"look_sky_horizon", &"look_sky_zenith"]:
+			RenderingServer.global_shader_parameter_set(global_name, Vector3.ZERO)
+	else:
+		_sky_pushed_phase = -1.0
+		_evaluate()
+
+## Preset-driven environment state that is not re-evaluated per frame.
+func _apply_preset() -> void:
 	environment.tonemap_mode = preset.tonemapper
 	environment.tonemap_exposure = preset.exposure
 	environment.adjustment_enabled = true
 	environment.adjustment_saturation = preset.saturation
 	environment.adjustment_contrast = preset.contrast
-	environment.glow_enabled = true
 	environment.glow_intensity = preset.glow_intensity
 	environment.glow_bloom = preset.glow_bloom
 	environment.glow_hdr_threshold = preset.glow_hdr_threshold
@@ -69,25 +113,40 @@ func setup(look: LookPreset = null) -> void:
 	environment.fog_aerial_perspective = preset.fog_aerial_perspective
 	environment.fog_height_density = preset.fog_height_density
 	environment.fog_light_energy = 1.0
-	# Forward+ only; the Compatibility tier ignores these and keeps the palette.
-	environment.ssao_enabled = true
-	environment.ssao_intensity = preset.ssao_intensity
-	environment.ssao_radius = 1.2
-	world_environment.environment = environment
-	add_child(world_environment)
+
+## LOOK-DEV / tooling seam: re-apply a (possibly reloaded) preset and quality tier
+## in place without rebuilding nodes. Used by the look-dev server after hot reloads.
+func reapply(look: LookPreset = null, tier: LookQuality = null) -> void:
+	if look != null:
+		preset = look
+	if tier != null:
+		quality = tier
+	_apply_preset()
+	_apply_quality()
 	for light in [sun, moon]:
-		light.shadow_enabled = true
-		light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		light.directional_shadow_blend_splits = true
-		light.directional_shadow_max_distance = preset.shadow_max_distance
+		light.directional_shadow_max_distance = quality.shadow_max_distance
 		light.shadow_normal_bias = preset.shadow_normal_bias
 		light.shadow_bias = preset.shadow_bias
 		light.light_angular_distance = preset.sun_angular_size_deg
-		add_child(light)
-	sun.name = "Sun"
-	moon.name = "Moon"
 	moon.light_color = preset.moon_color
+	_sky_pushed_phase = -1.0
 	_evaluate()
+
+## Viewer-only render cost switches. Forward+-only ones are ignored by Compatibility.
+func _apply_quality() -> void:
+	RenderingServer.directional_shadow_atlas_set_size(quality.shadow_atlas_size, true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(quality.soft_shadow_quality)
+	var viewport := get_viewport()
+	if viewport != null:
+		viewport.msaa_3d = quality.msaa_3d
+		viewport.screen_space_aa = quality.screen_space_aa
+		viewport.use_taa = quality.use_taa
+	environment.ssao_enabled = quality.ssao
+	environment.ssao_intensity = preset.ssao_intensity
+	environment.ssao_radius = 1.2
+	environment.ssil_enabled = quality.ssil
+	environment.sdfgi_enabled = quality.sdfgi
+	environment.glow_enabled = quality.glow
 
 ## The island's lowest rim; height fog pools below it so the underside dissolves.
 func set_world_floor(y: float) -> void:
@@ -113,6 +172,8 @@ func apply_hud(hud: Dictionary) -> void:
 
 ## alpha is the creature renderer's snapshot interpolation, so light moves with bodies.
 func update(alpha: float) -> void:
+	if mask_pass:
+		return
 	_alpha = clampf(alpha, 0.0, 1.0)
 	presentation_time = lerpf(_time_from, _time_to, _alpha)
 	solar_phase = _lerp_phase(_phase_from, _phase_to, _alpha)
@@ -144,6 +205,9 @@ func _evaluate() -> void:
 	moon.light_energy = key * (1.0 - sun_share)
 	sun.visible = sun_share > 0.002
 	moon.visible = sun_share < 0.998
+	# One shadow map at a time: the dominant key casts, the other only fills.
+	sun.shadow_enabled = sun_share >= 0.5
+	moon.shadow_enabled = sun_share < 0.5
 	sun.light_color = _script(preset.sun_colors, height)
 	_aim(sun, sun_dir)
 	_aim(moon, moon_dir)

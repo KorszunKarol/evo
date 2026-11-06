@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="LookQuality" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/look/LookQuality.gd" id="1_q"]
+
+[resource]
+script = ExtResource("1_q")
+tier_name = "ultra"
+soft_shadow_quality = 3
+shadow_max_distance = 100.0
+ssil = true
+volumetric_fog = true
+grass_budget = 120000
+grass_distance = 55.0
+ripple_resolution = 512
+trail_resolution = 1024
