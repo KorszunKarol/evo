@@ -45,6 +45,9 @@ READABILITY_FLOOR = 0.15
 # elsewhere in the frame.
 CONTRAST_WEIGHTS = np.array([0.55, 0.30, 0.15])
 
+# Display luminance below which a background counts as black for Weber contrast.
+BACKGROUND_FLOOR = 0.05
+
 LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
 
 
@@ -60,7 +63,9 @@ def luma(rgb: np.ndarray) -> np.ndarray:
 
 def weber(foreground: float, background: float) -> float:
     """Michelson-style Weber contrast, symmetric and defined at zero background."""
-    return abs(foreground - background) / max(background, 1e-4)
+    # The floor keeps near-black night backgrounds from turning any faint
+    # difference into huge contrast; it only ever lowers the score.
+    return abs(foreground - background) / max(background, BACKGROUND_FLOOR)
 
 
 def creature_masks(mask_rgb: np.ndarray) -> list[np.ndarray]:
@@ -72,7 +77,13 @@ def creature_masks(mask_rgb: np.ndarray) -> list[np.ndarray]:
     lit = (mask_rgb.max(axis=2) > 0.5)
     if not lit.any():
         return []
-    return _label_components(lit)
+    try:
+        from scipy import ndimage
+    except ImportError:
+        return _label_components(lit)
+    labels, count = ndimage.label(lit)
+    sizes = np.bincount(labels.ravel())
+    return [labels == v for v in range(1, count + 1) if sizes[v] >= MIN_CREATURE_PIXELS]
 
 
 def _label_components(lit: np.ndarray) -> list[np.ndarray]:

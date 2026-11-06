@@ -120,6 +120,8 @@ float value_noise(vec2 p) {
 		mix(lattice(cell+vec2(0,1)),lattice(cell+vec2(1,1)),t.x),t.y);
 }
 global uniform vec3 look_rim_color;
+// LookBench readability mask (look-dev only): flat white under an unlit world.
+global uniform float look_mask_pass;
 void fragment() {
 	bool eye=region_id>1.5 && region_id<2.5;
 	vec3 weights=pow(abs(normalize(object_normal)),vec3(4.0));
@@ -142,4 +144,5 @@ void fragment() {
 	// for every creature, so it carries no simulation state.
 	float rim=pow(1.0-clamp(dot(NORMAL,VIEW),0.0,1.0),3.0);
 	EMISSION=eye ? vec3(0.0) : look_rim_color*rim;
+	if (look_mask_pass>0.5) { ALBEDO=vec3(0.0); SPECULAR=0.0; ROUGHNESS=1.0; EMISSION=vec3(1.0); }
 }
