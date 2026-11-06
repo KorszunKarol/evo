@@ -13,6 +13,7 @@
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/plant_structure.h"
+#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
@@ -105,6 +106,7 @@ struct EvolutionSim::Impl {
         genome_storage = std::make_unique<genetics::GenomeStorage>();
         const auto resolved = resolve_api_scenario(config);
         plant_development_enabled = resolved.scenario.primary_production.plant_development_enabled;
+        primary_production = resolved.scenario.primary_production;
         sim::setup_scenario(*app, *genome_storage, resolved.scenario);
         pending_commands.clear();
         selected_entity = 0;
@@ -290,6 +292,7 @@ struct EvolutionSim::Impl {
     }
 
     bool plant_development_enabled{false};
+    sim::PrimaryProductionConfig primary_production{};
     SimConfig config{};
     std::unique_ptr<sim::SimulationApp> app{};
     std::unique_ptr<genetics::GenomeStorage> genome_storage{};
@@ -599,6 +602,8 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
     snapshot.hud.creature_count = static_cast<std::uint32_t>(snapshot.creatures.size());
     snapshot.hud.latest_frame_ms = app.latest_performance().frame_ms;
     snapshot.hud.p50_frame_ms = app.latest_performance().frame_ms;
+    snapshot.hud.solar_phase = sim::solar_day_fraction(impl_->primary_production, snapshot.sim_time);
+    snapshot.hud.daylight = sim::solar_daylight(impl_->primary_production, snapshot.sim_time);
     return snapshot;
 }
 

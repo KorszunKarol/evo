@@ -10,6 +10,15 @@
 
 namespace evolution::sim {
 
+/// Position in the solar day as a fraction in [0, 1); 0 is solar noon. Returns 0
+/// when the day cycle is disabled (non-positive day length).
+[[nodiscard]] double solar_day_fraction(const PrimaryProductionConfig& config, double sim_time) noexcept;
+
+/// External light fraction driving plant capture, in [minimum_light_fraction, 1].
+/// This is the single definition shared by PlantGrowthSystem and the viewer
+/// snapshot, so rendered daylight is the light plants actually receive.
+[[nodiscard]] double solar_daylight(const PrimaryProductionConfig& config, double sim_time) noexcept;
+
 /**
  * @brief Captures external light energy subject to mineral, water, and space limits.
  */

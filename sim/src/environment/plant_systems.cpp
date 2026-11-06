@@ -92,6 +92,29 @@ struct PlantGrowthDelta {
 
 }  // namespace
 
+double solar_day_fraction(const PrimaryProductionConfig& config, double sim_time) noexcept {
+    const double day_length = config.solar_day_length_s;
+    if (day_length <= 0.0) {
+        return 0.0;
+    }
+    const double fraction = std::fmod(sim_time / day_length, 1.0);
+    return fraction < 0.0 ? fraction + 1.0 : fraction;
+}
+
+double solar_daylight(const PrimaryProductionConfig& config, double sim_time) noexcept {
+    const double day_length = config.solar_day_length_s;
+    if (day_length <= 0.0) {
+        return 1.0;
+    }
+    // Expression order is load-bearing: it must stay bit-identical to the
+    // historical inline formula so plant capture digests do not change.
+    const double phase = 2.0 * std::numbers::pi_v<double> * sim_time / day_length;
+    return std::clamp(config.minimum_light_fraction +
+                          (1.0 - config.minimum_light_fraction) * 0.5 * (1.0 + std::cos(phase)),
+                      0.0,
+                      1.0);
+}
+
 PlantGrowthSystem::PlantGrowthSystem(double solar_capture_scale) noexcept
     : solar_capture_scale_(solar_capture_scale) {}
 
@@ -192,19 +215,7 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
     auto view = registry.view<TransformComponent, PlantComponent>();
 
     if (world.energy_economy().mode() == EnergyEconomyMode::V2Active) {
-        const double day_length = primary_production_.solar_day_length_s;
-        const double phase = day_length > 0.0
-                                 ? 2.0 * std::numbers::pi_v<double> *
-                                       context.simulation_time() / day_length
-                                 : 0.0;
-        const double daylight = day_length > 0.0
-                                    ? std::clamp(
-                                          primary_production_.minimum_light_fraction +
-                                              (1.0 - primary_production_.minimum_light_fraction) *
-                                                  0.5 * (1.0 + std::cos(phase)),
-                                          0.0,
-                                          1.0)
-                                    : 1.0;
+        const double daylight = solar_daylight(primary_production_, context.simulation_time());
         const double nitrogen_per_energy =
             std::max(1e-9, primary_production_.nitrogen_per_energy);
         const double nitrogen_half_saturation =

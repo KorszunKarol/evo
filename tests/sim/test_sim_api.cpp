@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include "evolution/genetics/body_plan.h"
+#include "evolution/sim/environment/plant_systems.h"
 
 namespace evolution::sim_api {
 namespace {
@@ -189,6 +190,33 @@ TEST(SimApi, BuildsProductSnapshotWithStableIds) {
     ASSERT_TRUE(inspection.has_value());
     EXPECT_EQ(inspection->kind, EntityKind::Creature);
     EXPECT_EQ(inspection->id, snapshot.creatures.front().id);
+}
+
+TEST(SimApi, HudDaylightMatchesPlantLightClock) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+
+    EvolutionSim sim(config);
+    for (int i = 0; i < 5; ++i) {
+        sim.tick();
+    }
+    const WorldSnapshot snapshot = sim.build_world_snapshot(SnapshotConfig{});
+    // Default scenario light clock: 600 s day, 0.15 minimum light.
+    const sim::PrimaryProductionConfig production{};
+    EXPECT_DOUBLE_EQ(snapshot.hud.daylight, sim::solar_daylight(production, snapshot.sim_time));
+    EXPECT_DOUBLE_EQ(snapshot.hud.solar_phase, sim::solar_day_fraction(production, snapshot.sim_time));
+    EXPECT_GE(snapshot.hud.solar_phase, 0.0);
+    EXPECT_LT(snapshot.hud.solar_phase, 1.0);
+
+    // Noon is full light, midnight is the floor, and phase wraps per day.
+    EXPECT_DOUBLE_EQ(sim::solar_daylight(production, 0.0), 1.0);
+    EXPECT_NEAR(sim::solar_daylight(production, 300.0), 0.15, 1e-12);
+    EXPECT_NEAR(sim::solar_day_fraction(production, 750.0), 0.25, 1e-12);
+    sim::PrimaryProductionConfig disabled{};
+    disabled.solar_day_length_s = 0.0;
+    EXPECT_DOUBLE_EQ(sim::solar_daylight(disabled, 123.0), 1.0);
+    EXPECT_DOUBLE_EQ(sim::solar_day_fraction(disabled, 123.0), 0.0);
 }
 
 TEST(SimApi, QueuesCommandsAtTickBoundary) {

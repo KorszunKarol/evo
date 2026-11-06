@@ -135,6 +135,10 @@ struct TelemetryHudSnapshot {
     double total_creature_energy{0.0};
     double p50_frame_ms{0.0};
     double latest_frame_ms{0.0};
+    /// Solar day position in [0, 1); 0 is solar noon. Derived from sim time.
+    double solar_phase{0.0};
+    /// Light fraction plants receive this tick (sim::solar_daylight).
+    double daylight{1.0};
 };
 
 struct WorldSnapshot {

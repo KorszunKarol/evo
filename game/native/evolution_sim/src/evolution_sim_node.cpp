@@ -566,6 +566,8 @@ godot::Dictionary EvolutionSimNode::get_current_render_hud() const {
     out["total_creature_energy"] = hud.total_creature_energy;
     out["latest_frame_ms"] = hud.latest_frame_ms;
     out["p50_frame_ms"] = hud.p50_frame_ms;
+    out["solar_phase"] = hud.solar_phase;
+    out["daylight"] = hud.daylight;
     godot::PackedInt32Array species_counts;
     species_counts.resize(8);
     for (const auto& plant : snapshot.world.plants) {
@@ -715,6 +717,8 @@ godot::Dictionary EvolutionSimNode::get_hud() {
         out["total_creature_energy"] = hud.total_creature_energy;
         out["latest_frame_ms"] = hud.latest_frame_ms;
         out["p50_frame_ms"] = hud.p50_frame_ms;
+        out["solar_phase"] = hud.solar_phase;
+        out["daylight"] = hud.daylight;
         return out;
     }
 
@@ -726,6 +730,8 @@ godot::Dictionary EvolutionSimNode::get_hud() {
     out["total_creature_energy"] = hud.total_creature_energy;
     out["latest_frame_ms"] = hud.latest_frame_ms;
     out["p50_frame_ms"] = hud.p50_frame_ms;
+    out["solar_phase"] = hud.solar_phase;
+    out["daylight"] = hud.daylight;
     return out;
 }
 
