@@ -5,6 +5,7 @@ const MAX_VISIBLE_PLANTS := 30000
 const MAX_VISIBLE_CREATURES := 12000
 const SCREENSHOT_DELAY := 3.0
 const WorldRendererScript := preload("res://scripts/WorldRenderer.gd")
+const LookDirectorScript := preload("res://scripts/look/LookDirector.gd")
 
 @onready var sim_controller: Node = $SimController
 @onready var world_root: Node3D = $World
@@ -28,6 +29,7 @@ var developer_overlay := false
 var selected_id: int = 0
 
 var world_renderer: Node3D
+var look: LookDirector
 var stats_label: Label
 var status_label: Label
 var developer_label: Label
@@ -42,6 +44,9 @@ func _ready() -> void:
 	world_renderer.name = "WorldRenderer"
 	world_root.add_child(world_renderer)
 	world_renderer.setup()
+	look = LookDirectorScript.new()
+	add_child(look)
+	look.setup()
 	_create_hud()
 	sim_controller.call("reset_product_sim")
 	_build_static_world_once()
@@ -51,6 +56,7 @@ func _process(delta: float) -> void:
 	sim_controller.call("update_product_runtime")
 	_consume_latest_snapshot()
 	world_renderer.creature_renderer.advance(delta, bool(sim_controller.get("paused")))
+	look.update(world_renderer.creature_renderer.get("_interpolation"))
 	_update_runtime_controls()
 	_maybe_schedule_screenshot()
 
@@ -114,7 +120,10 @@ func _consume_latest_snapshot() -> void:
 		MAX_VISIBLE_CREATURES
 	)
 	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
-	_update_hud(sim_controller.call("get_current_render_hud"))
+	var hud: Dictionary = sim_controller.call("get_current_render_hud")
+	look.apply_hud(hud)
+	look.set_world_floor(float(world_renderer.get("skirtTop")))
+	_update_hud(hud)
 	var elapsed_ms := float(Time.get_ticks_usec() - start_usec) / 1000.0
 	consume_ms_sum += elapsed_ms
 	consume_ms_max = maxf(consume_ms_max, elapsed_ms)

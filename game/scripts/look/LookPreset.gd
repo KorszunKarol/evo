@@ -1,0 +1,88 @@
+class_name LookPreset
+extends Resource
+## Art-directed look data. One resource per art direction; LookDirector evaluates it.
+##
+## Colour-script keys are indexed by sun height (sine of the sun's elevation), so
+## every curve below is a function of the simulation's solar phase only.
+## Key-light energy is indexed by simulation daylight and must stay monotonic in it.
+
+@export var display_name := "Specimen Isle"
+
+@export_group("Solar arc")
+## Tilt of the sun's daily circle; noon elevation is 90° minus this.
+@export var arc_latitude_deg := 28.0
+## Yaw of the arc so the setting sun sits behind the default wide framing.
+@export var arc_azimuth_deg := 60.0
+## Moon direction = -sun + this offset; keeps night shadows off the vertical.
+@export var moon_offset := Vector3(0.45, 0.0, 0.3)
+
+@export_group("Colour script")
+## Sun heights (sin elevation): night, dusk, horizon, golden, day, noon.
+@export var key_heights := PackedFloat32Array([-0.6, -0.12, 0.0, 0.14, 0.38, 0.9])
+@export var sun_colors := PackedColorArray([
+	Color(1.00, 0.45, 0.28), Color(1.00, 0.42, 0.24), Color(1.00, 0.52, 0.30),
+	Color(1.00, 0.74, 0.50), Color(1.00, 0.91, 0.80), Color(1.00, 0.97, 0.92)])
+@export var zenith_colors := PackedColorArray([
+	Color(0.010, 0.018, 0.050), Color(0.07, 0.08, 0.20), Color(0.17, 0.24, 0.46),
+	Color(0.24, 0.40, 0.68), Color(0.22, 0.44, 0.78), Color(0.20, 0.42, 0.80)])
+## Also the fog colour: the world dissolves into exactly this air.
+@export var horizon_colors := PackedColorArray([
+	Color(0.035, 0.055, 0.10), Color(0.42, 0.25, 0.30), Color(0.92, 0.55, 0.38),
+	Color(0.93, 0.76, 0.58), Color(0.72, 0.81, 0.88), Color(0.68, 0.80, 0.90)])
+@export var ambient_colors := PackedColorArray([
+	Color(0.20, 0.27, 0.48), Color(0.36, 0.30, 0.48), Color(0.46, 0.40, 0.54),
+	Color(0.50, 0.54, 0.64), Color(0.54, 0.62, 0.74), Color(0.55, 0.64, 0.77)])
+@export var cloud_lit_colors := PackedColorArray([
+	Color(0.07, 0.09, 0.16), Color(0.78, 0.42, 0.42), Color(1.00, 0.64, 0.46),
+	Color(1.00, 0.88, 0.74), Color(0.97, 0.97, 1.00), Color(0.98, 0.99, 1.00)])
+@export var cloud_shade_colors := PackedColorArray([
+	Color(0.015, 0.022, 0.05), Color(0.20, 0.14, 0.26), Color(0.36, 0.27, 0.38),
+	Color(0.46, 0.47, 0.58), Color(0.52, 0.60, 0.72), Color(0.55, 0.64, 0.76)])
+
+@export_group("Energy (monotonic in simulation daylight)")
+## Simulation daylight that maps to the darkest look; product_viewer's minimum.
+@export var daylight_floor := 0.15
+@export var key_energy_night := 0.42
+@export var key_energy_noon := 2.1
+@export var key_energy_gamma := 1.25
+@export var ambient_energy_night := 0.42
+@export var ambient_energy_noon := 0.62
+@export var moon_color := Color(0.62, 0.72, 1.0)
+## The sun hands the key over to the moon across this sun-height window.
+@export var sun_handover := Vector2(-0.08, 0.06)
+
+@export_group("Atmosphere")
+@export var fog_density := 0.0007
+## Height fog starts this far below the island's underside rim and pools beneath it.
+## Off by default: in Compatibility it lights the keel tip as a bright fan.
+@export var fog_height_offset := -34.0
+@export var fog_height_density := 0.0
+@export var fog_sky_affect := 0.0
+@export var fog_aerial_perspective := 0.4
+
+@export_group("Sky")
+@export var sun_disc_cos := 0.99955
+@export var sun_glow := 0.55
+@export var high_cloud_opacity := 0.38
+@export var star_intensity := 1.6
+@export var cloud_sea_scale := 0.055
+
+@export_group("Post")
+@export var tonemapper: Environment.ToneMapper = Environment.TONE_MAPPER_AGX
+@export var exposure := 1.05
+@export var saturation := 1.12
+@export var contrast := 1.06
+@export var glow_intensity := 0.32
+@export var glow_bloom := 0.03
+@export var glow_hdr_threshold := 1.15
+@export var ssao_intensity := 1.4
+
+@export_group("Creature readability")
+@export var rim_strength_day := 0.5
+@export var rim_strength_night := 0.8
+
+@export_group("Shadows")
+@export var shadow_max_distance := 90.0
+@export var shadow_normal_bias := 1.4
+@export var shadow_bias := 0.035
+@export var sun_angular_size_deg := 0.7

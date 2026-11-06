@@ -1,0 +1,203 @@
+class_name LookDirector
+extends Node3D
+## Single owner of all lighting state: sun and moon lights, WorldEnvironment, sky
+## material and the global look uniforms. Nothing else touches them.
+##
+## Inputs are the snapshot's solar_phase / daylight and the interpolated
+## presentation sim time; there is no wall-clock dependence, so pausing the
+## simulation freezes light, clouds, water and sway together.
+
+const SKY_SHADER := preload("res://assets/shaders/look_sky.gdshader")
+const DEFAULT_PRESET := preload("res://assets/look/specimen_isle.tres")
+const CLOUD_TEXTURE := preload("res://assets/look/clouds.png")
+const STAR_TEXTURE := preload("res://assets/look/stars.png")
+## Sky uniforms re-bake radiance when they change; push them at most this often (sim s).
+const SKY_PUSH_INTERVAL := 0.1
+
+var preset: LookPreset
+## LOOK-DEV TOOL ONLY: when >= 0 replaces the snapshot's solar phase so LookBench can
+## render a fixed time of day. Product code never sets this.
+var lookdev_solar_override_phase := -1.0
+
+var sun := DirectionalLight3D.new()
+var moon := DirectionalLight3D.new()
+var environment := Environment.new()
+var world_environment := WorldEnvironment.new()
+var sky := Sky.new()
+var sky_material := ShaderMaterial.new()
+
+var solar_phase := 0.0
+var daylight := 1.0
+var presentation_time := 0.0
+
+var _time_from := 0.0
+var _time_to := 0.0
+var _phase_from := 0.0
+var _phase_to := 0.0
+var _day_from := 1.0
+var _day_to := 1.0
+var _alpha := 1.0
+var _has_snapshot := false
+var _sky_pushed_time := -INF
+var _sky_pushed_phase := -1.0
+
+func setup(look: LookPreset = null) -> void:
+	preset = look if look != null else DEFAULT_PRESET
+	name = "LookDirector"
+	sky_material.shader = SKY_SHADER
+	sky_material.set_shader_parameter("cloud_tex", CLOUD_TEXTURE)
+	sky_material.set_shader_parameter("star_tex", STAR_TEXTURE)
+	sky.sky_material = sky_material
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	environment.tonemap_mode = preset.tonemapper
+	environment.tonemap_exposure = preset.exposure
+	environment.adjustment_enabled = true
+	environment.adjustment_saturation = preset.saturation
+	environment.adjustment_contrast = preset.contrast
+	environment.glow_enabled = true
+	environment.glow_intensity = preset.glow_intensity
+	environment.glow_bloom = preset.glow_bloom
+	environment.glow_hdr_threshold = preset.glow_hdr_threshold
+	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	environment.fog_enabled = true
+	environment.fog_density = preset.fog_density
+	environment.fog_sky_affect = preset.fog_sky_affect
+	environment.fog_aerial_perspective = preset.fog_aerial_perspective
+	environment.fog_height_density = preset.fog_height_density
+	environment.fog_light_energy = 1.0
+	# Forward+ only; the Compatibility tier ignores these and keeps the palette.
+	environment.ssao_enabled = true
+	environment.ssao_intensity = preset.ssao_intensity
+	environment.ssao_radius = 1.2
+	world_environment.environment = environment
+	add_child(world_environment)
+	for light in [sun, moon]:
+		light.shadow_enabled = true
+		light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		light.directional_shadow_blend_splits = true
+		light.directional_shadow_max_distance = preset.shadow_max_distance
+		light.shadow_normal_bias = preset.shadow_normal_bias
+		light.shadow_bias = preset.shadow_bias
+		light.light_angular_distance = preset.sun_angular_size_deg
+		add_child(light)
+	sun.name = "Sun"
+	moon.name = "Moon"
+	moon.light_color = preset.moon_color
+	_evaluate()
+
+## The island's lowest rim; height fog pools below it so the underside dissolves.
+func set_world_floor(y: float) -> void:
+	environment.fog_height = y + preset.fog_height_offset
+
+## Called once per consumed snapshot with the HUD dictionary.
+func apply_hud(hud: Dictionary) -> void:
+	if not hud.has("solar_phase"):
+		return
+	var sim_time := float(hud.get("sim_time", 0.0))
+	if _has_snapshot and sim_time >= _time_to:
+		_time_from = lerpf(_time_from, _time_to, _alpha)
+		_phase_from = _lerp_phase(_phase_from, _phase_to, _alpha)
+		_day_from = lerpf(_day_from, _day_to, _alpha)
+	else:
+		_time_from = sim_time
+		_phase_from = float(hud["solar_phase"])
+		_day_from = float(hud["daylight"])
+	_time_to = sim_time
+	_phase_to = float(hud["solar_phase"])
+	_day_to = float(hud["daylight"])
+	_has_snapshot = true
+
+## alpha is the creature renderer's snapshot interpolation, so light moves with bodies.
+func update(alpha: float) -> void:
+	_alpha = clampf(alpha, 0.0, 1.0)
+	presentation_time = lerpf(_time_from, _time_to, _alpha)
+	solar_phase = _lerp_phase(_phase_from, _phase_to, _alpha)
+	daylight = lerpf(_day_from, _day_to, _alpha)
+	if lookdev_solar_override_phase >= 0.0:
+		solar_phase = lookdev_solar_override_phase
+		var floor_light := preset.daylight_floor
+		daylight = floor_light + (1.0 - floor_light) * 0.5 * (1.0 + cos(TAU * solar_phase))
+	_evaluate()
+
+func sun_direction(phase: float) -> Vector3:
+	var lat := deg_to_rad(preset.arc_latitude_deg)
+	var angle := TAU * phase
+	var on_arc := Vector3(sin(angle), cos(angle) * cos(lat), cos(angle) * sin(lat))
+	return on_arc.rotated(Vector3.UP, deg_to_rad(preset.arc_azimuth_deg)).normalized()
+
+func _evaluate() -> void:
+	var sun_dir := sun_direction(solar_phase)
+	var moon_dir := (-sun_dir + preset.moon_offset).normalized()
+	if moon_dir.y < 0.25:
+		moon_dir = Vector3(moon_dir.x, 0.25, moon_dir.z).normalized()
+	var height := sun_dir.y
+	var light_level := clampf((daylight - preset.daylight_floor) / (1.0 - preset.daylight_floor), 0.0, 1.0)
+	# Total key energy is a monotonic function of simulation daylight; the sun/moon
+	# split only decides where that light comes from.
+	var key := lerpf(preset.key_energy_night, preset.key_energy_noon, pow(light_level, preset.key_energy_gamma))
+	var sun_share := smoothstep(preset.sun_handover.x, preset.sun_handover.y, height)
+	sun.light_energy = key * sun_share
+	moon.light_energy = key * (1.0 - sun_share)
+	sun.visible = sun_share > 0.002
+	moon.visible = sun_share < 0.998
+	sun.light_color = _script(preset.sun_colors, height)
+	_aim(sun, sun_dir)
+	_aim(moon, moon_dir)
+	var night := 1.0 - smoothstep(-0.16, 0.04, height)
+	var horizon := _script(preset.horizon_colors, height)
+	var zenith := _script(preset.zenith_colors, height)
+	var ambient := _script(preset.ambient_colors, height)
+	environment.ambient_light_color = ambient
+	environment.ambient_light_energy = lerpf(preset.ambient_energy_night, preset.ambient_energy_noon, light_level)
+	environment.fog_light_color = horizon
+	var rim_strength := lerpf(preset.rim_strength_day, preset.rim_strength_night, night)
+	var rim_color := horizon.lerp(preset.moon_color, night * 0.6) * rim_strength
+	RenderingServer.global_shader_parameter_set(&"world_time", presentation_time)
+	RenderingServer.global_shader_parameter_set(&"solar_phase", solar_phase)
+	RenderingServer.global_shader_parameter_set(&"daylight", daylight)
+	RenderingServer.global_shader_parameter_set(&"sun_direction", sun_dir)
+	RenderingServer.global_shader_parameter_set(&"look_sky_horizon", Vector3(horizon.r, horizon.g, horizon.b))
+	RenderingServer.global_shader_parameter_set(&"look_sky_zenith", Vector3(zenith.r, zenith.g, zenith.b))
+	RenderingServer.global_shader_parameter_set(&"look_rim_color", Vector3(rim_color.r, rim_color.g, rim_color.b))
+	if absf(presentation_time - _sky_pushed_time) < SKY_PUSH_INTERVAL and solar_phase == _sky_pushed_phase:
+		return
+	_sky_pushed_time = presentation_time
+	_sky_pushed_phase = solar_phase
+	var sun_color := sun.light_color
+	sky_material.set_shader_parameter("zenith_color", zenith)
+	sky_material.set_shader_parameter("horizon_color", horizon)
+	sky_material.set_shader_parameter("cloud_lit_color", _script(preset.cloud_lit_colors, height))
+	sky_material.set_shader_parameter("cloud_shade_color", _script(preset.cloud_shade_colors, height))
+	sky_material.set_shader_parameter("sun_color", sun_color)
+	sky_material.set_shader_parameter("moon_color", preset.moon_color)
+	sky_material.set_shader_parameter("sun_dir", sun_dir)
+	sky_material.set_shader_parameter("moon_dir", moon_dir)
+	sky_material.set_shader_parameter("night", night)
+	sky_material.set_shader_parameter("sun_disc_cos", preset.sun_disc_cos)
+	sky_material.set_shader_parameter("sun_glow", preset.sun_glow)
+	sky_material.set_shader_parameter("high_cloud_opacity", preset.high_cloud_opacity)
+	sky_material.set_shader_parameter("star_intensity", preset.star_intensity)
+	sky_material.set_shader_parameter("cloud_sea_scale", preset.cloud_sea_scale)
+	sky_material.set_shader_parameter("world_time", presentation_time)
+
+func _aim(light: DirectionalLight3D, toward_light: Vector3) -> void:
+	var up := Vector3.UP if absf(toward_light.y) < 0.98 else Vector3.FORWARD
+	light.basis = Basis.looking_at(-toward_light, up)
+
+## Piecewise-linear colour script over preset.key_heights.
+func _script(colors: PackedColorArray, height: float) -> Color:
+	var keys := preset.key_heights
+	if height <= keys[0]:
+		return colors[0]
+	for i in range(1, keys.size()):
+		if height <= keys[i]:
+			return colors[i - 1].lerp(colors[i], (height - keys[i - 1]) / (keys[i] - keys[i - 1]))
+	return colors[colors.size() - 1]
+
+func _lerp_phase(a: float, b: float, t: float) -> float:
+	var delta := fposmod(b - a + 0.5, 1.0) - 0.5
+	return fposmod(a + delta * t, 1.0)

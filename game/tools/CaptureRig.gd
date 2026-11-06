@@ -10,11 +10,12 @@ extends Node
 ##   EVOL_CAPTURE_DIR      output directory (required)
 ##   EVOL_CAPTURE_WARMUP   sim seconds before the first shot (default 20)
 ##   EVOL_CAPTURE_CLIP     clip length in seconds, 0 disables (default 6)
+##   EVOL_CAPTURE_SOLAR    look-dev only: fixed solar phase 0..1 (0 noon, 0.5 midnight)
 
 const MainScene := preload("res://scenes/Main.tscn")
 const CLIP_FPS := 30
 
-enum Phase { WARMUP, WIDE, MEDIUM, CLOSE, CLIP, DONE }
+enum Phase { WARMUP, HERO, WIDE, MEDIUM, CLOSE, CLIP, DONE }
 
 var out_dir := ""
 var warmup_s := 20.0
@@ -38,13 +39,26 @@ func _ready() -> void:
 	clip_s = _env_float("EVOL_CAPTURE_CLIP", clip_s)
 	_main = MainScene.instantiate()
 	add_child(_main)
+	var solar := _env_float("EVOL_CAPTURE_SOLAR", -1.0)
+	if solar >= 0.0:
+		_main.get("look").set("lookdev_solar_override_phase", solar)
 	_hide_hud.call_deferred()
 
 func _process(delta: float) -> void:
 	_elapsed += delta
+	# A script error in Main leaves it without a controller; fail fast instead of spinning.
+	if _main.get("sim_controller") == null:
+		push_error("[CAPTURE] Main failed to initialise")
+		get_tree().quit(3)
+		return
 	match _phase:
 		Phase.WARMUP:
 			if _sim_time() >= warmup_s:
+				_frame_hero()
+				_advance(Phase.HERO)
+		Phase.HERO:
+			if _settled():
+				_capture("00_hero")
 				_frame_wide()
 				_advance(Phase.WIDE)
 		Phase.WIDE:
@@ -106,6 +120,13 @@ func _world_center() -> Vector3:
 	for p in positions:
 		sum += p
 	return sum / float(positions.size())
+
+## Whole island from outside and slightly above, showing the cliff skirt and sky.
+func _frame_hero() -> void:
+	var terrain: Dictionary = _main.get("sim_controller").call("get_static_terrain")
+	var span := float(terrain.get("width", 64)) * float(terrain.get("cell_size", 1.0))
+	var c := Vector3(span * 0.5, 0.0, span * 0.5)
+	_place(c + Vector3(-span * 0.55, span * 0.42, span * 0.95), c + Vector3(0.0, -span * 0.08, 0.0))
 
 func _frame_wide() -> void:
 	var c := _world_center()

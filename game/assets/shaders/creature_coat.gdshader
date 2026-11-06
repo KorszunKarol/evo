@@ -119,6 +119,7 @@ float value_noise(vec2 p) {
 	return mix(mix(lattice(cell),lattice(cell+vec2(1,0)),t.x),
 		mix(lattice(cell+vec2(0,1)),lattice(cell+vec2(1,1)),t.x),t.y);
 }
+global uniform vec3 look_rim_color;
 void fragment() {
 	bool eye=region_id>1.5 && region_id<2.5;
 	vec3 weights=pow(abs(normalize(object_normal)),vec3(4.0));
@@ -137,4 +138,8 @@ void fragment() {
 	SPECULAR=eye ? 0.5 : mix(0.25,0.38,shell);
 	BACKLIGHT=eye ? vec3(0.0) : pigment*0.12*(1.0-shell);
 	SSS_STRENGTH=eye ? 0.0 : 0.06*(1.0-shell);
+	// Sky-coloured rim separates bodies from ground; colour-neutral and identical
+	// for every creature, so it carries no simulation state.
+	float rim=pow(1.0-clamp(dot(NORMAL,VIEW),0.0,1.0),3.0);
+	EMISSION=eye ? vec3(0.0) : look_rim_color*rim;
 }

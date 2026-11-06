@@ -29,6 +29,7 @@ var biomeIds: PackedInt32Array
 var biomeWidth: int
 var biomeHeight: int
 var biomeCell: float = 1.0
+var skirtTop: float = 0.0
 
 func set_biomes(biomes: Dictionary) -> void:
 	biomeIds = biomes.get("ids", PackedInt32Array())
@@ -69,6 +70,7 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 	_terrain_material.set_shader_parameter("water_level", surfaceLevel)
 	if terrain_instance.mesh == null:
 		_rebuild_terrain(terrain, camera)
+	_terrain_material.set_shader_parameter("top_rim", skirtTop)
 	if water_instance.mesh == null:
 		_rebuild_water(water)
 	if dressing_renderer != null:
@@ -111,20 +113,19 @@ func sample_height(x: float, z: float) -> float:
 	return lerpf(lerpf(terrainHeights[iz * terrainWidth + ix], terrainHeights[iz * terrainWidth + ix + 1], gx - ix), lerpf(terrainHeights[(iz + 1) * terrainWidth + ix], terrainHeights[(iz + 1) * terrainWidth + ix + 1], gx - ix), gz - iz)
 
 func _create_materials() -> void:
+	var macro := load("res://assets/look/macro_noise.png")
 	_terrain_material = ShaderMaterial.new()
-	_terrain_material.shader = preload("res://assets/shaders/ambient_terrain.gdshader")
+	_terrain_material.shader = preload("res://assets/shaders/look_terrain.gdshader")
 	_terrain_material.set_shader_parameter("grass_albedo", load("res://assets/textures/terrain/leafy_grass/albedo.jpg"))
 	_terrain_material.set_shader_parameter("dirt_albedo", load("res://assets/textures/terrain/mud_forest/albedo.jpg"))
-	_terrain_material.set_shader_parameter("sand_albedo", load("res://assets/textures/terrain/sand_albedo.png"))
 	_terrain_material.set_shader_parameter("rock_albedo", load("res://assets/textures/terrain/rock_albedo.png"))
 	_terrain_material.set_shader_parameter("grass_normal", load("res://assets/textures/terrain/leafy_grass/normal_gl.jpg"))
 	_terrain_material.set_shader_parameter("dirt_normal", load("res://assets/textures/terrain/mud_forest/normal_gl.jpg"))
-	_terrain_material.set_shader_parameter("grass_roughness", load("res://assets/textures/terrain/leafy_grass/roughness.jpg"))
-	_terrain_material.set_shader_parameter("dirt_roughness", load("res://assets/textures/terrain/mud_forest/roughness.jpg"))
+	_terrain_material.set_shader_parameter("macro_noise", macro)
 	_water_material = ShaderMaterial.new()
-	_water_material.shader = preload("res://assets/shaders/ambient_water.gdshader")
-	_water_material.set_shader_parameter("water_normal", load("res://assets/textures/water/water_normal.png"))
-	_water_material.set_shader_parameter("water_caustics", load("res://assets/textures/water/water_caustics.png"))
+	_water_material.shader = preload("res://assets/shaders/look_water.gdshader")
+	_water_material.set_shader_parameter("water_normal", load("res://assets/look/water_normal.png"))
+	_water_material.set_shader_parameter("macro_noise", macro)
 
 func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 	var width := int(terrain.get("width", 0))
@@ -199,9 +200,87 @@ func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _build_skirt(heights, width, height, cell_size))
 	terrain_instance.mesh = mesh
 	_terrain_signature = signature
 	_frame_camera(camera, width, height, cell_size)
+
+## Island underside: the terrain border drops as a strata cliff into a tapered
+## rock keel, so the world reads as a floating specimen instead of a cut slab.
+## Purely presentational; the keel shape is a fixed function of the edge position.
+func _build_skirt(heights: PackedFloat32Array, width: int, height: int, cell_size: float) -> Array:
+	var ring: Array[Vector2i] = []
+	for x in range(width - 1):
+		ring.append(Vector2i(x, 0))
+	for z in range(height - 1):
+		ring.append(Vector2i(width - 1, z))
+	for x in range(width - 1, 0, -1):
+		ring.append(Vector2i(x, height - 1))
+	for z in range(height - 1, 0, -1):
+		ring.append(Vector2i(0, z))
+	var low := INF
+	var high := -INF
+	for h in heights:
+		low = minf(low, h)
+		high = maxf(high, h)
+	skirtTop = low
+	var center := Vector2(float(width - 1), float(height - 1)) * cell_size * 0.5
+	var span := maxf(float(width - 1), float(height - 1)) * cell_size
+	var drops := [0.0, 2.2, 7.0, 16.0, 30.0, 40.0, 45.0]
+	var insets := [0.0, 0.02, 0.07, 0.2, 0.42, 0.68, 0.88]
+	var rings := drops.size()
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uv2 := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var count := ring.size()
+	for i in count:
+		var cell := ring[i]
+		var top := Vector3(float(cell.x) * cell_size, heights[cell.y * width + cell.x], float(cell.y) * cell_size)
+		var planar := Vector2(top.x, top.z) - center
+		var angle := atan2(planar.y, planar.x)
+		var lumps := 0.5 + 0.25 * sin(angle * 5.0 + 1.3) + 0.15 * sin(angle * 11.0 + 0.4) + 0.1 * sin(angle * 23.0 + 2.1)
+		for r in rings:
+			var inset: float = insets[r] * (0.7 + 0.6 * lumps)
+			var p2 := center + planar * (1.0 - inset)
+			var y: float = top.y if r == 0 else low - drops[r] * (0.75 + 0.5 * lumps) * span / 64.0
+			vertices.append(Vector3(p2.x, y, p2.y))
+			uv2.append(Vector2(1.0, 0.0))
+	# Normals from the actual ring geometry: the keel tapers inward, so its faces
+	# lean outward-and-down and fall into shade instead of catching the sun.
+	normals.resize(vertices.size())
+	for i in count:
+		var prev := ((i - 1 + count) % count) * rings
+		var next := ((i + 1) % count) * rings
+		for r in rings:
+			var along := vertices[next + r] - vertices[prev + r]
+			var down := vertices[i * rings + mini(r + 1, rings - 1)] - vertices[i * rings + maxi(r - 1, 0)]
+			var n := down.cross(along).normalized()
+			var outward := Vector3(vertices[i * rings + r].x - center.x, 0.0, vertices[i * rings + r].z - center.y)
+			if n.dot(outward) < 0.0:
+				n = -n
+			normals[i * rings + r] = n
+	for i in count:
+		var j := (i + 1) % count
+		for r in rings - 1:
+			var a := i * rings + r
+			var b := j * rings + r
+			indices.append_array(PackedInt32Array([a, b, a + 1, b, b + 1, a + 1]))
+	# Close the keel tip.
+	var tip := vertices.size()
+	vertices.append(Vector3(center.x, low - drops[rings - 1] * 1.12 * span / 64.0, center.y))
+	normals.append(Vector3.DOWN)
+	uv2.append(Vector2(1.0, 0.0))
+	for i in count:
+		var j := (i + 1) % count
+		indices.append_array(PackedInt32Array([i * rings + rings - 1, j * rings + rings - 1, tip]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	arrays[Mesh.ARRAY_INDEX] = indices
+	return arrays
 
 func _rebuild_water(water: Dictionary) -> void:
 	var width := int(water.get("width", 0))
@@ -279,6 +358,7 @@ func _frame_camera(camera: Camera3D, width: int, height: int, cell_size: float) 
 	# Keep the whole ecosystem in view while retaining enough elevation to read
 	# terrain relief and creature motion. The previous framing put shallow worlds
 	# inside the fog band and made the viewer appear empty blue.
+	camera.fov = 52.0
 	camera.near = 0.05
 	camera.far = maxf(500.0, span * 4.0)
 	camera.global_position = center + Vector3(0.0, maxf(18.0, span * 0.42), maxf(24.0, span * 0.58))
