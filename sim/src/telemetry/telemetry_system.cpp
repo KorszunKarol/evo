@@ -3242,8 +3242,13 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           copy_component.operator()<PatchLifeHistoryComponent>(entity),
           copy_component.operator()<LineageComponent>(entity),
           copy_patch(transform.position, 0)};
+      // Species from the live species index (was a literal 0, so every creature
+      // snapshot reported one species and snapshot-based diversity read zero).
+      const auto* species_index = context.world().species_index_system();
+      const SpeciesId species =
+          (genome != nullptr && species_index != nullptr) ? species_index->get_species(genome->id) : 0;
       rows.push_back(SnapshotRow{
-          EntityId(entity), false, genome != nullptr ? genome->id : 0, 0,
+          EntityId(entity), false, genome != nullptr ? genome->id : 0, species,
           transform.position,
           kinematics != nullptr ? kinematics->linear_velocity : Vec3{0.0, 0.0, 0.0},
           metabolism.energy, lifecycle != nullptr ? lifecycle->age : metabolism.age,
