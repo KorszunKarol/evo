@@ -11,7 +11,7 @@ score = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(score)
 
 
-def make_db(path, populations, births=(), deaths=()):
+def make_db(path, populations, births=(), deaths=(), payloads=None, species_ids=None, plant_counts=None):
     con = sqlite3.connect(path)
     con.executescript('''
         CREATE TABLE ticks(tick INTEGER PRIMARY KEY, plant_count INTEGER);
@@ -20,11 +20,15 @@ def make_db(path, populations, births=(), deaths=()):
     ''')
     birth_times = {entity: tick for tick, entity, genome in births}
     for tick, entities in populations.items():
-        con.execute('INSERT INTO ticks VALUES (?,?)', (tick, 100))
+        con.execute('INSERT INTO ticks VALUES (?,?)', (tick, plant_counts[tick] if plant_counts else 100))
         for entity, genome in entities:
-            payload = {'lineage': {'lineage_id': entity}, 'ecology_signature': {'grass_energy': 10, 'prey_energy': 0}}
+            payload = {'lineage': {'lineage_id': entity}, 'diet': {'plant_energy': 10, 'prey_energy': 0},
+                       'complexity': {'brain_modules': 1, 'brain_hidden_units': 8, 'brain_connections': 32, 'body_segments': 2, 'legs': 4}}
+            if payloads:
+                payload.update(payloads(tick, entity))
             age = (tick - birth_times.get(entity, 0)) / 60
-            con.execute('INSERT INTO entity_snapshots VALUES (?,?,?,?,?,?,?,?)', (tick, entity, 'creature', genome, 1, age, 1, json.dumps(payload)))
+            species_id = species_ids(tick, entity) if species_ids else 1
+            con.execute('INSERT INTO entity_snapshots VALUES (?,?,?,?,?,?,?,?)', (tick, entity, 'creature', genome, species_id, age, 1, json.dumps(payload)))
     for tick, entity, genome in births:
         con.execute('INSERT INTO events(tick,type,entity_id,genome_id,payload_json) VALUES (?,?,?,?,?)', (tick, 'entity_spawn', entity, genome, json.dumps({'lineage_id': entity, 'parent_a': 1})))
     for tick, entity, genome in deaths:
@@ -79,7 +83,7 @@ def test_missing_prey_diet_is_skipped_not_called_herbivore(tmp_path):
     report = score.score_run(db, persistence_seconds=1)
     assert report['correlations'] is None
     assert all(w['trophic_counts'] is None and w['novelty_phenotype_bins'] is None for w in report['windows'])
-    assert any('ecology_signature.prey_energy' in limitation['missing_field'] for limitation in report['limitations'])
+    assert any('diet.{plant_energy,prey_energy}' in limitation.get('missing_field', '') for limitation in report['limitations'])
 
 
 def test_extinct_short_lived_injection_never_scores(tmp_path):
@@ -122,3 +126,86 @@ def test_genome_handles_recover_unsigned_cpp_identity(tmp_path):
     report = score.score_run(make_db(tmp_path / 'unsigned.sqlite', {tick: [(1, -1)] for tick in (0, 60, 120)}), persistence_seconds=1)
     assert (1 << 64) - 1 in report['activity_by_genome']
     assert -1 not in report['activity_by_genome']
+
+
+def test_realised_diet_roles_include_exact_thresholds_and_unfed(tmp_path):
+    diets = [(0, 0), (91, 9), (90, 10), (10, 90), (9, 91)]
+    db = make_db(tmp_path / 'diet.sqlite', {tick: [(i + 1, i + 10) for i in range(5)] for tick in (0, 60, 120)},
+                 payloads=lambda tick, entity: {'diet': dict(zip(('plant_energy', 'prey_energy'), diets[entity - 1]))})
+    report = score.score_run(db, persistence_seconds=1)
+    assert report['windows'][0]['trophic_counts'] == dict.fromkeys(('herbivore', 'carnivore', 'omnivore', 'unfed'), 0)
+    assert report['windows'][1]['trophic_counts'] == {'herbivore': 1, 'carnivore': 1, 'omnivore': 2, 'unfed': 1}
+    assert report['population_series']['herbivore'] == [0, 1, 1]
+    assert report['population_series']['carnivore'] == [0, 1, 1]
+
+
+def test_phenotype_novelty_ignores_raw_genomes_but_detects_log_bucket(tmp_path):
+    births = [(1, 2, 20), (61, 3, 30), (121, 4, 40)]
+    populations = {tick: [(1, 10)] + [(entity, genome) for born, entity, genome in births if born <= tick] for tick in range(0, 241)}
+
+    def payload(tick, entity):
+        return {'complexity': {'brain_modules': 1, 'brain_hidden_units': 8,
+                               'brain_connections': {1: 32, 2: 63, 3: 64, 4: 127}[entity],
+                               'body_segments': 2, 'legs': 4}}
+
+    report = score.score_run(make_db(tmp_path / 'phenotype.sqlite', populations, births, payloads=payload), persistence_seconds=1)
+    assert [w['novelty_genomes'] for w in report['windows']] == [0, 1, 1, 1, 0]
+    assert [w['novelty_phenotype_bins'] for w in report['windows']] == [0, 0, 1, 0, 0]
+    assert 'uninformative' in report['definitions']['novelty_genomes']
+    assert score._phenotype_bin({'diet': {'plant_energy': 0, 'prey_energy': 0},
+                                 'complexity': {'brain_modules': 0, 'brain_connections': 0, 'body_segments': 1, 'legs': 0}}) == ('unfed', 1, 0, 0, -1)
+
+
+def test_complexity_window_means_maxima_and_known_slopes(tmp_path):
+    def payload(tick, entity):
+        value = 2 * (tick // 60) + (2 if entity == 1 else 6)
+        return {'complexity': {'brain_modules': 1, 'brain_hidden_units': value,
+                               'brain_connections': value * 10, 'body_segments': value, 'legs': value * 2}}
+
+    report = score.score_run(make_db(tmp_path / 'complexity.sqlite', {tick: [(1, 10), (2, 20)] for tick in (0, 60, 120, 180)}, payloads=payload), persistence_seconds=1)
+    assert report['windows'][0]['complexity'] is None
+    assert report['windows'][1]['complexity']['mean'] == {'brain_hidden_units': 6, 'brain_connections': 60, 'body_segments': 6, 'legs': 12}
+    assert report['windows'][1]['complexity']['max'] == {'brain_hidden_units': 8, 'brain_connections': 80, 'body_segments': 8, 'legs': 16}
+    for summary in ('mean', 'max'):
+        assert report['complexity_trend'][summary] == {'brain_hidden_units': 2, 'brain_connections': 20, 'body_segments': 2, 'legs': 4}
+
+
+def test_species_zero_excluded_from_shannon_and_species_trend(tmp_path):
+    def species(tick, entity):
+        return 0 if entity == 3 else 2 if entity == 2 and tick < 120 else 1
+
+    report = score.score_run(make_db(tmp_path / 'species.sqlite', {tick: [(1, 10), (2, 20), (3, 30)] for tick in (0, 60, 120, 180)}, species_ids=species), persistence_seconds=1)
+    assert [w['species_count'] for w in report['windows']] == [0, 2, 1, 1]
+    assert report['windows'][1]['species_unindexed'] == 1
+    assert report['windows'][1]['species_shannon'] == pytest.approx(math.log(2))
+    assert report['windows'][2]['species_shannon'] == 0
+    assert report['species_trend']['species_count'] == pytest.approx(-0.5)
+    assert report['species_trend']['species_shannon'] == pytest.approx(-math.log(2) / 2)
+
+
+def test_population_correlations_use_diet_and_recorded_plant_counts(tmp_path):
+    import random
+    rng = random.Random(8)
+    plants = [0] + [rng.randrange(5) for _ in range(49)]
+    herbivores = [plants[i - 2] if i >= 2 else 0 for i in range(50)]
+    carnivores = [plants[i - 5] if i >= 5 else 0 for i in range(50)]
+
+    def payload(tick, entity):
+        i = tick // 60
+        diet = (10, 0) if entity <= herbivores[i] else (0, 10) if entity <= herbivores[i] + carnivores[i] else (5, 5)
+        return {'diet': dict(zip(('plant_energy', 'prey_energy'), diet))}
+
+    report = score.score_run(make_db(tmp_path / 'correlation.sqlite', {tick: [(entity, entity + 10) for entity in range(1, 11)] for tick in range(0, 3000, 60)},
+                                     payloads=payload, plant_counts={i * 60: count for i, count in enumerate(plants)}), persistence_seconds=1)
+    assert report['population_series']['herbivore'] == herbivores
+    assert report['population_series']['carnivore'] == carnivores
+    assert report['correlations']['herbivore_to_carnivore']['peak']['lag_samples'] == 3
+    assert report['correlations']['plant_to_herbivore']['peak']['lag_samples'] == 2
+    assert report['correlations']['herbivore_to_carnivore']['peak']['correlation'] == pytest.approx(1)
+
+
+def test_clone_shadow_limitation_disallows_sign_interpretation(tmp_path):
+    report = score.score_run(make_db(tmp_path / 'shadow.sqlite', {tick: [(1, 10)] for tick in (0, 60)}), persistence_seconds=1)
+    limitation = next(item for item in report['limitations'] if item['metric'] == 'Bedau-Packard excess activity')
+    assert 'not a neutral-selection model' in limitation['status']
+    assert 'signs are not interpretable' in limitation['status']

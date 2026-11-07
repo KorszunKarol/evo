@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 import itertools
 import json
 import math
@@ -118,17 +118,34 @@ def cohort_complexity(path, persistent_genomes):
 
 
 def _diet(payload):
-    signature = payload.get('ecology_signature', {})
-    if 'prey_energy' not in signature:
+    diet = payload.get('diet', {})
+    if 'plant_energy' not in diet or 'prey_energy' not in diet:
         return None
-    plants = [max(0, signature.get(k, 0)) for k in ('grass_energy', 'toxic_energy', 'hard_plant_energy', 'shoreline_energy', 'aquatic_energy')]
-    prey = max(0, signature['prey_energy'])
-    total = sum(plants) + prey
+    plant, prey = max(0, diet['plant_energy']), max(0, diet['prey_energy'])
+    total = plant + prey
     if not total:
-        return 'unfed', (0,) * 6
+        return 'unfed'
     fraction = prey / total
-    category = 'herbivore' if fraction <= 0.1 else 'carnivore' if fraction >= 0.9 else 'omnivore'
-    return category, tuple(min(9, int(v / total * 10)) for v in plants + [prey])
+    return 'herbivore' if fraction < 0.1 else 'carnivore' if fraction > 0.9 else 'omnivore'
+
+
+def _phenotype_bin(payload):
+    role = _diet(payload)
+    complexity = payload.get('complexity', {})
+    if role is None or any(key not in complexity for key in ('body_segments', 'legs', 'brain_modules', 'brain_connections')):
+        return None
+    connections = complexity['brain_connections']
+    bucket = math.floor(math.log2(connections)) if connections > 0 else -1
+    return role, complexity['body_segments'], complexity['legs'], complexity['brain_modules'], bucket
+
+
+def _slope(points):
+    if len(points) < 2:
+        return None
+    mean_x = sum(x for x, _ in points) / len(points)
+    mean_y = sum(y for _, y in points) / len(points)
+    variance = sum((x - mean_x) ** 2 for x, _ in points)
+    return sum((x - mean_x) * (y - mean_y) for x, y in points) / variance
 
 
 def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
@@ -164,10 +181,12 @@ def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
             windows.append({'index': index, 'start_tick': index * window_ticks, 'end_tick': min((index + 1) * window_ticks - 1, end_tick),
                             'partial': (index + 1) * window_ticks > end_tick + 1,
                             'change': 0, 'novelty_genomes': 0, 'novelty_phenotype_bins': 0,
-                            'persistent_lineages': 0, 'species_shannon': None, 'trophic_counts': None,
+                            'persistent_lineages': 0, 'species_count': 0, 'species_unindexed': 0,
+                            'species_shannon': None, 'trophic_counts': None,
                             'activity': None, 'complexity': None})
         series_h, series_c, series_p, sample_ticks = [], [], [], []
-        missing_diet = False
+        missing_diet = missing_complexity = missing_phenotype = False
+        complexity_fields = ('brain_hidden_units', 'brain_connections', 'body_segments', 'legs')
         last_plant = tick_rows[0]['plant_count']
         plant_iter = iter(tick_rows)
         next_plant = next(plant_iter, None)
@@ -186,9 +205,9 @@ def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
                         raise ValueError('entity_snapshots.payload_json.lineage.lineage_id is required')
                     founders.add(lineage)
                     seen_genomes.add(row['genome_id'])
-                    diet = _diet(payload)
-                    if diet:
-                        seen_bins.add((row['species_id'], diet[1]))
+                    phenotype = _phenotype_bin(payload)
+                    if phenotype is not None:
+                        seen_bins.add(phenotype)
                     living[row['entity_id']] = row['genome_id']
                     first_seen[lineage] = tick
             while next_event is not None and next_event['tick'] <= tick:
@@ -234,21 +253,38 @@ def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
             diet_rows = [(row, _diet(payload)) for row, payload in persistent_rows]
             if any(diet is None for _, diet in diet_rows):
                 missing_diet = True
-            bins = {(row['species_id'], diet[1]) for row, diet in diet_rows if diet}
+            phenotypes = [_phenotype_bin(payload) for _, payload in persistent_rows]
+            if any(phenotype is None for phenotype in phenotypes):
+                missing_phenotype = True
+            bins = {phenotype for phenotype in phenotypes if phenotype is not None}
             window['novelty_phenotype_bins'] += len(bins - seen_bins)
             seen_bins.update(bins)
-            counts = Counter(row['species_id'] for row, _ in persistent_rows)
+            counts = Counter(row['species_id'] for row, _ in persistent_rows if row['species_id'] != 0)
             total = sum(counts.values())
             entropy = -sum((v / total) * math.log(v / total) for v in counts.values()) if total else 0
-            trophic = Counter(diet[0] for _, diet in diet_rows if diet)
+            trophic = Counter(role for _, role in diet_rows if role is not None)
+            structures = [payload.get('complexity', {}) for _, payload in persistent_rows]
+            complete_structures = all(all(key in structure for key in complexity_fields) for structure in structures)
+            if not complete_structures:
+                missing_complexity = True
+            window_complexity = None
+            if structures and complete_structures:
+                window_complexity = {
+                    'lineage_count': len(persistent),
+                    'mean': {key: sum(s[key] for s in structures) / len(structures) for key in complexity_fields},
+                    'max': {key: max(s[key] for s in structures) for key in complexity_fields},
+                }
             activity.update(genomes)
             shadow_genomes = {living[row['entity_id']] for row, _ in persistent_rows if row['entity_id'] in living}
             shadow_activity.update(shadow_genomes)
             real_total, shadow_total = sum(activity.values()), sum(shadow_activity.values())
             real_mean = real_total / len(activity) if activity else 0
             shadow_mean = shadow_total / len(shadow_activity) if shadow_activity else 0
-            window.update({'persistent_lineages': len(persistent), 'species_shannon': entropy,
-                           'trophic_counts': dict(trophic) if not missing_diet else None,
+            window.update({'persistent_lineages': len(persistent), 'species_count': len(counts),
+                           'species_unindexed': sum(row['species_id'] == 0 for row, _ in persistent_rows),
+                           'species_shannon': entropy,
+                           'trophic_counts': {role: trophic[role] for role in ('herbivore', 'carnivore', 'omnivore', 'unfed')} if not missing_diet else None,
+                           'complexity': window_complexity,
                            'activity': {'real_total': real_total, 'real_mean': real_mean,
                                         'shadow_total': shadow_total, 'shadow_mean': shadow_mean,
                                         'excess_total': real_total - shadow_total, 'excess_mean': real_mean - shadow_mean,
@@ -260,18 +296,28 @@ def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
             series_c.append(trophic['carnivore'])
             series_p.append(last_plant)
             sample_ticks.append(tick)
-        limitations = [
-            {'metric': 'per-window complexity', 'missing_field': 'entity_snapshots.payload_json.complexity.{brain_nodes,brain_connections,body_segments,legs}',
-             'where': 'sim/src/telemetry/telemetry_system.cpp creature_payload; values derived from genome at snapshot time', 'status': 'undefined'},
-        ]
+        limitations = [{'metric': 'Bedau-Packard excess activity',
+                        'status': 'the clone shadow is not a neutral-selection model; excess activity signs are not interpretable yet'}]
         if missing_diet or not sample_ticks:
             for window in windows:
-                window['novelty_phenotype_bins'] = None
                 window['trophic_counts'] = None
-            limitations.append({'metric': 'diet phenotype novelty, trophic counts and predator/prey/plant correlations',
-                                'missing_field': 'entity_snapshots.payload_json.ecology_signature.prey_energy',
-                                'where': 'sim/src/telemetry/telemetry_system.cpp creature_payload ecology_signature; add cumulative prey energy alongside the five plant energy fields',
-                                'status': 'skipped; sampled feeding_event is actor-sampled and rare-event biased, so cannot reconstruct population diet'})
+            limitations.append({'metric': 'trophic counts and predator/prey/plant correlations',
+                                'missing_field': 'entity_snapshots.payload_json.diet.{plant_energy,prey_energy}',
+                                'where': 'sim/src/telemetry/telemetry_system.cpp creature_payload', 'status': 'skipped'})
+        if missing_phenotype or missing_diet:
+            for window in windows:
+                window['novelty_phenotype_bins'] = None
+            limitations.append({'metric': 'phenotype novelty',
+                                'missing_field': 'entity_snapshots.payload_json.diet.{plant_energy,prey_energy} and complexity.{brain_modules,brain_connections,body_segments,legs}',
+                                'where': 'sim/src/telemetry/telemetry_system.cpp creature_payload', 'status': 'skipped'})
+        if missing_complexity:
+            limitations.append({'metric': 'per-window complexity',
+                                'missing_field': 'entity_snapshots.payload_json.complexity.{brain_hidden_units,brain_connections,body_segments,legs}',
+                                'where': 'sim/src/telemetry/telemetry_system.cpp creature_payload', 'status': 'incomplete windows skipped'})
+        complexity_trend = {summary: {key: _slope([(w['index'], w['complexity'][summary][key]) for w in windows if w['complexity'] is not None])
+                                     for key in complexity_fields} for summary in ('mean', 'max')}
+        species_trend = {key: _slope([(w['index'], w[key]) for w in windows if w['persistent_lineages']])
+                         for key in ('species_count', 'species_shannon')}
         persistent_genomes = genomes if sample_ticks else set()
         complexity = cohort_complexity(cohort_path, persistent_genomes)
         if cohort_path is None:
@@ -283,16 +329,21 @@ def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
             correlations = {'herbivore_to_carnivore': lagged_cross_correlation(series_h, series_c),
                             'plant_to_herbivore': lagged_cross_correlation(series_p, series_h),
                             'sample_interval_ticks': intervals[0] if intervals else None}
-        return {'format_version': 1, 'source': str(db_path), 'persistence_seconds': persistence_seconds,
+        return {'format_version': 2, 'source': str(db_path), 'persistence_seconds': persistence_seconds,
                 'end_tick': end_tick, 'last_creature_snapshot_tick': sample_ticks[-1] if sample_ticks else None, 'schema': schema, 'event_types': event_types,
-                'definitions': {'baseline': 'initial cohort genomes and diet bins are already seen; initial lineages do not count as change',
+                'definitions': {'baseline': 'initial cohort genomes and phenotype bins are already seen; initial lineages do not count as change',
                                 'persistence': 'lineage_id alive for >= window duration; birth events/initial snapshot establish start; qualification only at observed alive snapshots; no lookahead',
-                                'windows': 'change/novelty sum within window; diversity/trophic counts at final available snapshot; partial final window marked',
+                                'windows': 'change/novelty sum within window; diversity/trophic counts/complexity at final available snapshot; partial final window marked',
                                 'activity': 'cumulative one presence per genome per creature snapshot, restricted to lineages qualified at that snapshot; extinct genome activity retained; mean over all previously active genomes',
                                 'shadow': 'offline clone inheritance null: exact observed birth/death entity schedule; birth inherits genome of a uniformly random living shadow creature; identical observed lineage persistence mask for real and shadow; fixed world/demography, no mutation; not a neutral simulation or canonical selection-free mutation model',
-                                'diet': 'cumulative realized energy fractions in decile bins x species_id; <=10% prey herbivore, >=90% carnivore, otherwise omnivore; no feeding=unfed',
-                                'species_shannon': 'natural logarithms, creature abundance weighted'},
-                'windows': windows, 'complexity_end': complexity, 'correlations': correlations,
+                                'diet': 'cumulative realised prey/(plant+prey); <0.1 herbivore, >0.9 carnivore, otherwise omnivore; zero total=unfed',
+                                'novelty': 'phenotype bin=(trophic role,body_segments,legs,brain_modules,floor(log2(brain_connections))); zero connections bucket=-1; first persistent observation counts once',
+                                'novelty_genomes': 'uninformative: raw genome identity novelty closely tracks births/change because every birth mutates',
+                                'complexity_trend': 'OLS slope per persistence window across window-end means/maxima; empty windows omitted',
+                                'species_trend': 'OLS slope per persistence window, omitting windows with no persistent lineages',
+                                'species_shannon': 'natural logarithms, creature abundance weighted; species 0 excluded from count and Shannon denominator'},
+                'windows': windows, 'complexity_end': complexity, 'complexity_trend': complexity_trend,
+                'species_trend': species_trend, 'correlations': correlations,
                 'population_series': {'ticks': sample_ticks, 'herbivore': None if missing_diet else series_h,
                                       'carnivore': None if missing_diet else series_c, 'plants': series_p},
                 'activity_by_genome': dict(activity), 'shadow_activity_by_genome': dict(shadow_activity),
@@ -319,7 +370,7 @@ def write_scoreboard(report, output_dir):
         windows = run['windows']
         x = [w['end_tick'] / 3600 for w in windows]
         axes[0].plot(x, [w['change'] for w in windows], label=f'run {index + 1} change')
-        axes[0].plot(x, [w['novelty_genomes'] for w in windows], '--', label=f'run {index + 1} genome novelty')
+        axes[0].plot(x, [w['novelty_phenotype_bins'] for w in windows], '--', label=f'run {index + 1} phenotype novelty')
         axes[1].plot(x, [w['species_shannon'] for w in windows], label=f'run {index + 1}')
         axes[2].plot(x, [w['activity']['excess_total'] if w['activity'] else None for w in windows], label=f'run {index + 1}')
     for ax, title in zip(axes, ('Persistent change and novelty', 'Persistent species Shannon diversity (nats)', 'Cumulative presence activity: real minus offline clone shadow')):

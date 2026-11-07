@@ -138,7 +138,7 @@ def main():
                "parallel": args.parallel, "disk_used_before_bytes": baseline.used, "runs": [],
                "telemetry_limitations": [
                    "Feeding events are suppressed to keep telemetry below 2 GB. "
-                   "Snapshot payload_json.ecology_traits/ecology_signature must provide diet mix; "
+                   "Snapshot payload_json.diet must provide diet mix; "
                    "without those fields, diet classes and predator-prey cross-correlations are undefined."
                ]}
     print(f"Output: {batch}", flush=True)
