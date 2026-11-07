@@ -69,16 +69,6 @@ public:
      */
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
-    /**
-     * @brief Configures whether entities should be destroyed when energy is depleted.
-     *
-     * @param enabled bool Flag indicating whether hard depletion should trigger destruction.
-     * @throws None No exceptions are thrown.
-     * @complexity O(1)
-     * @threadsafe @notthreadsafe Should be called on the simulation thread during setup.
-     */
-    void set_destroy_on_zero(bool enabled) noexcept { destroy_on_zero_ = enabled; }
-
 private:
     static constexpr std::string_view name_ = "metabolism";
     bool destroy_on_zero_{true};

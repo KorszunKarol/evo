@@ -69,9 +69,6 @@ struct EcologicalSelectionConfig {
     EcologicalSelectionMode mode{EcologicalSelectionMode::Shadow};
 
     double alpha{0.30};
-    double offspring_credit_gamma{0.08};
-    double founder_diversity_gamma{1.0};
-    double founder_dominance_target{0.28};
     double rarity_beta{0.40};
     double common_niche_penalty{0.35};
     double alignment_gamma{0.25};

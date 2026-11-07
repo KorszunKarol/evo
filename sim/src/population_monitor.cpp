@@ -41,11 +41,6 @@ namespace {
 PopulationSystem::PopulationSystem(const PopulationConfig& config) noexcept
     : config_(config) {}
 
-void ensure_population_monitor_state(entt::registry& registry, const PopulationConfig& config) {
-    SimulationWorld inline_world{registry};
-    inline_world.ensure_population_state(config);
-}
-
 void refresh_population_snapshot(entt::registry& registry,
                                  PopulationMonitor& monitor,
                                  bool advance_ema) {

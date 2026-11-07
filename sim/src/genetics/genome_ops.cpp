@@ -44,21 +44,6 @@ namespace {
     return clone;
 }
 
-[[nodiscard]] std::unique_ptr<evolution::genome::MLPT> CloneMlp(
-    const std::unique_ptr<evolution::genome::MLPT>& mlp) {
-    if (!mlp) {
-        return nullptr;
-    }
-    auto clone = std::make_unique<evolution::genome::MLPT>();
-    clone->input_count = mlp->input_count;
-    clone->output_count = mlp->output_count;
-    clone->hidden_layers = mlp->hidden_layers;
-    clone->weights = mlp->weights;
-    clone->biases = mlp->biases;
-    clone->update_rate_hz = mlp->update_rate_hz;
-    return clone;
-}
-
 [[nodiscard]] std::unique_ptr<evolution::genome::NEATT> CloneNeat(
     const std::unique_ptr<evolution::genome::NEATT>& neat) {
     if (!neat) {
@@ -96,42 +81,6 @@ namespace {
         clone_conn->recurrent = conn->recurrent;
         clone->conns.push_back(std::move(clone_conn));
     }
-    return clone;
-}
-
-[[nodiscard]] std::unique_ptr<evolution::genome::EvoRnnT> CloneEvoRnn(
-    const std::unique_ptr<evolution::genome::EvoRnnT>& rnn) {
-    if (!rnn) {
-        return nullptr;
-    }
-    auto clone = std::make_unique<evolution::genome::EvoRnnT>();
-    clone->input_count = rnn->input_count;
-    clone->output_count = rnn->output_count;
-    clone->hidden_count = rnn->hidden_count;
-    clone->input_weights = rnn->input_weights;
-    clone->recurrent_weights = rnn->recurrent_weights;
-    clone->gate_input_weights = rnn->gate_input_weights;
-    clone->gate_hidden_weights = rnn->gate_hidden_weights;
-    clone->hidden_biases = rnn->hidden_biases;
-    clone->gate_biases = rnn->gate_biases;
-    clone->output_weights = rnn->output_weights;
-    clone->output_biases = rnn->output_biases;
-    clone->update_rate_hz = rnn->update_rate_hz;
-    return clone;
-}
-
-[[nodiscard]] std::unique_ptr<evolution::genome::TraitsCacheT> CloneCache(
-    const std::unique_ptr<evolution::genome::TraitsCacheT>& cache) {
-    if (!cache) {
-        return nullptr;
-    }
-    auto clone = std::make_unique<evolution::genome::TraitsCacheT>();
-    clone->mass = cache->mass;
-    clone->basal_rate = cache->basal_rate;
-    clone->brain_cost = cache->brain_cost;
-    clone->brain_params = cache->brain_params;
-    clone->module_count = cache->module_count;
-    clone->trait_latent = cache->trait_latent;
     return clone;
 }
 
@@ -845,64 +794,6 @@ double compatibility_distance(const evolution::genome::Genome& a,
 
     // Plant trait extraction and creation
     return distance;
-}
-
-[[nodiscard]] std::unique_ptr<::evolution::genome::PlantTraitsT> ExtractPlantTraits(
-    const evolution::genome::Genome* genome) noexcept;
-
-[[nodiscard]] evolution::genome::GenomeT CreateBasePlantGenome(
-    std::uint64_t seed,
-    std::uint8_t species_type) {
-    const double growth_rates[] = {2.0, 1.5, 2.5, 1.0, 2.0};
-    const double max_energies[] = {20.0, 25.0, 15.0, 18.0, 22.0};
-    const double seed_intervals[] = {20.0, 30.0, 15.0, 40.0, 22.0};
-    const double seed_radii[] = {6.0, 5.0, 7.0, 4.0, 6.5};
-    const double establish_probs[] = {0.65, 0.55, 0.70, 0.50, 0.60};
-
-    const std::uint8_t idx = std::clamp(species_type, std::uint8_t{0}, std::uint8_t{4});
-
-    evolution::genome::GenomeT genome;
-    genome.version = 1;
-    genome.generation = 0;
-    genome.rng_seed = seed;
-    genome.plant_traits = std::make_unique<::evolution::genome::PlantTraitsT>();
-
-    auto& traits = *(genome.plant_traits);
-    traits.growth_rate = growth_rates[idx];
-    traits.max_energy = max_energies[idx];
-    traits.seed_interval = seed_intervals[idx];
-    traits.seed_radius = seed_radii[idx];
-    traits.establish_prob = establish_probs[idx];
-
-    const double min_energy = std::max(1.0, traits.max_energy * 0.6);
-    const double seed_cost = std::max(0.5, traits.max_energy * 0.25);
-
-    traits.seed_min_energy = min_energy;
-    traits.seed_cost = seed_cost;
-
-    spdlog::trace("created base plant genome: species={} seed={}",
-                  static_cast<int>(idx),
-                  seed);
-
-    return genome;
-}
-
-[[nodiscard]] std::unique_ptr<::evolution::genome::PlantTraitsT> ExtractPlantTraits(
-    const evolution::genome::Genome* genome) noexcept {
-    if (genome == nullptr) {
-        spdlog::warn("ExtractPlantTraits: null genome");
-        return nullptr;
-    }
-
-    if (!genome->plant_traits()) {
-        spdlog::warn("ExtractPlantTraits: genome lacks plant_traits field");
-        return nullptr;
-    }
-
-    auto traits = std::make_unique<::evolution::genome::PlantTraitsT>();
-    genome->plant_traits()->UnPackTo(traits.get());
-
-    return traits;
 }
 
 

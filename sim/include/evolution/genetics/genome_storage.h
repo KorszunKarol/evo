@@ -127,18 +127,6 @@ public:
     [[nodiscard]] std::vector<GenomeId> ids() const;
 
     /**
-     * @brief Persist all genomes to storage (stub for future disk snapshots).
-     * @param None.
-     * @return None.
-     * @throws None.
-     * @complexity O(1) currently (no-op).
-     * @note Placeholder enabling milestone parity with design doc.
-     * @warning Implementation intentionally empty; expect future behaviour.
-     * @threadsafe @notthreadsafe.
-     */
-    void save_all() const noexcept;
-
-    /**
      * @brief Persist selected genomes into a deterministic binary cohort file.
      * @param path Destination file path.
      * @param ids Ordered genome identifiers to write.

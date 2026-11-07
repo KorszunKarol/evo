@@ -77,7 +77,6 @@ struct PopulationMonitor {
     std::uint64_t update_tick{0};
 };
 
-void ensure_population_monitor_state(entt::registry& registry, const PopulationConfig& config);
 void refresh_population_snapshot(entt::registry& registry,
                                  PopulationMonitor& monitor,
                                  bool advance_ema = true);

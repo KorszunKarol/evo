@@ -74,7 +74,7 @@ DIGEST_FIELDS(Vec3, x, y, z)
 DIGEST_FIELDS(EntityStableIdComponent,
     id)
 DIGEST_FIELDS(EcologicalSelectionConfig,
-    mode, alpha, offspring_credit_gamma, founder_diversity_gamma, founder_dominance_target,
+    mode, alpha,
     rarity_beta, common_niche_penalty, alignment_gamma, damage_to_energy_weight, min_selection_age_s,
     min_feeding_events_for_score, min_net_return_for_rarity, max_rarity_score, min_multiplier, max_multiplier,
     offspring_survival_credit_value, max_offspring_survival_credit, offspring_credit_decay_per_second, offspring_credit_age_s)

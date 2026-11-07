@@ -902,10 +902,6 @@ std::vector<GenomeId> GenomeStorage::ids() const {
     return insertion_order_;
 }
 
-void GenomeStorage::save_all() const noexcept {
-    spdlog::debug("GenomeStorage::save_all() stub invoked; persistence not yet implemented.");
-}
-
 std::size_t GenomeStorage::export_genomes(const std::filesystem::path& path,
                                           std::span<const GenomeId> ids) const {
     if (path.has_parent_path()) {
