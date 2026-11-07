@@ -43,6 +43,7 @@ public:
                                                             const godot::String& field, double value) const;
     [[nodiscard]] godot::Dictionary get_current_snapshot_diff() const;
     [[nodiscard]] godot::Dictionary get_current_render_hud() const;
+    [[nodiscard]] godot::Dictionary get_soil_section() const;
     [[nodiscard]] godot::Dictionary get_static_terrain();
     [[nodiscard]] godot::Dictionary get_static_water();
     [[nodiscard]] godot::Dictionary get_static_biomes();

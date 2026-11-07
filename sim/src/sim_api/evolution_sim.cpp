@@ -14,6 +14,7 @@
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/plant_structure.h"
 #include "evolution/sim/environment/plant_systems.h"
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
@@ -107,6 +108,7 @@ struct EvolutionSim::Impl {
         const auto resolved = resolve_api_scenario(config);
         plant_development_enabled = resolved.scenario.primary_production.plant_development_enabled;
         primary_production = resolved.scenario.primary_production;
+        soil_water_max = resolved.scenario.water_ecology.plant_water.soil_water_max;
         sim::setup_scenario(*app, *genome_storage, resolved.scenario);
         pending_commands.clear();
         selected_entity = 0;
@@ -293,6 +295,7 @@ struct EvolutionSim::Impl {
 
     bool plant_development_enabled{false};
     sim::PrimaryProductionConfig primary_production{};
+    double soil_water_max{0.0};
     SimConfig config{};
     std::unique_ptr<sim::SimulationApp> app{};
     std::unique_ptr<genetics::GenomeStorage> genome_storage{};
@@ -386,6 +389,31 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                     snapshot.biomes.biome_ids.push_back(static_cast<std::uint8_t>(
                         biomes->sample(static_cast<double>(x) * biomes->cell_size(),
                                        static_cast<double>(z) * biomes->cell_size())));
+                }
+            }
+        }
+    }
+
+    if (config.include_soil) {
+        if (const auto* soil = world.soil_volume()) {
+            // Const voxel reads only: the mutable overload marks caches dirty.
+            const int width = soil->width();
+            const int depth = soil->depth();
+            snapshot.soil.width = width;
+            snapshot.soil.depth = depth;
+            snapshot.soil.voxel_size = soil->voxel_size();
+            snapshot.soil.max_nitrogen = soil->max_nutrient();
+            snapshot.soil.max_water = static_cast<float>(impl_->soil_water_max);
+            const auto cells = static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
+            snapshot.soil.nitrogen.resize(cells);
+            snapshot.soil.water.resize(cells);
+            for (int z = 0; z < depth; ++z) {
+                for (int x = 0; x < width; ++x) {
+                    const sim::SoilVoxel voxel = soil->at(x, 0, z);
+                    const auto i = static_cast<std::size_t>(z) * static_cast<std::size_t>(width) +
+                                   static_cast<std::size_t>(x);
+                    snapshot.soil.nitrogen[i] = voxel.nitrogen;
+                    snapshot.soil.water[i] = voxel.water;
                 }
             }
         }

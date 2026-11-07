@@ -242,6 +242,9 @@ void SimulationRunner::maybe_publish_snapshot(bool force) {
     config.include_terrain = force || tick == 0;
     config.include_water = force || tick == 0;
     config.include_biomes = force || tick == 0;
+    // Soil changes on second timescales; the viewer keeps the last section it saw.
+    constexpr std::uint64_t kSoilSnapshotEveryTicks = 30;
+    config.include_soil = force || (tick % kSoilSnapshotEveryTicks) == 0;
     slot->world = sim_->build_world_snapshot(config);
     slot->header.snapshot_seq = next_snapshot_seq_++;
     slot->header.tick = slot->world.tick_count;

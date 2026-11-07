@@ -107,6 +107,7 @@ void EvolutionSimNode::_bind_methods() {
                                 &EvolutionSimNode::get_current_snapshot_diff);
     godot::ClassDB::bind_method(D_METHOD("get_current_render_hud"),
                                 &EvolutionSimNode::get_current_render_hud);
+    godot::ClassDB::bind_method(D_METHOD("get_soil_section"), &EvolutionSimNode::get_soil_section);
     godot::ClassDB::bind_method(D_METHOD("get_static_terrain"), &EvolutionSimNode::get_static_terrain);
     godot::ClassDB::bind_method(D_METHOD("get_static_water"), &EvolutionSimNode::get_static_water);
     godot::ClassDB::bind_method(D_METHOD("get_static_biomes"), &EvolutionSimNode::get_static_biomes);
@@ -575,6 +576,32 @@ godot::Dictionary EvolutionSimNode::get_current_render_hud() const {
     }
     out["plant_species_counts"] = species_counts;
     out["snapshot_seq"] = static_cast<std::int64_t>(snapshot.header.snapshot_seq);
+    return out;
+}
+
+godot::Dictionary EvolutionSimNode::get_soil_section() const {
+    godot::Dictionary out;
+    if (!current_frame_.current) {
+        return out;
+    }
+    const auto& soil = current_frame_.current->world.soil;
+    if (soil.nitrogen.empty()) {
+        return out;
+    }
+    godot::PackedFloat32Array nitrogen;
+    godot::PackedFloat32Array water;
+    nitrogen.resize(static_cast<std::int64_t>(soil.nitrogen.size()));
+    water.resize(static_cast<std::int64_t>(soil.water.size()));
+    std::copy(soil.nitrogen.begin(), soil.nitrogen.end(), nitrogen.ptrw());
+    std::copy(soil.water.begin(), soil.water.end(), water.ptrw());
+    out["tick"] = static_cast<std::int64_t>(current_frame_.current->header.tick);
+    out["width"] = soil.width;
+    out["depth"] = soil.depth;
+    out["voxel_size"] = soil.voxel_size;
+    out["max_nitrogen"] = soil.max_nitrogen;
+    out["max_water"] = soil.max_water;
+    out["nitrogen"] = nitrogen;
+    out["water"] = water;
     return out;
 }
 

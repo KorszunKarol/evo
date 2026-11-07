@@ -16,6 +16,8 @@ struct SnapshotConfig {
     bool include_terrain{true};
     bool include_water{true};
     bool include_biomes{true};
+    /// Soil columns are live but slow; the runner refreshes them every few ticks.
+    bool include_soil{false};
 };
 
 struct TerrainSnapshot {
@@ -34,6 +36,18 @@ struct WaterSnapshot {
     double water_level{0.0};
     double shore_band_max{0.0};
     std::vector<float> depths{};
+};
+
+/// Live soil columns (the runtime SoilVolume is one layer tall), row-major x then z.
+/// Read-only view for the viewer's island cross-section.
+struct SoilSnapshot {
+    int width{0};
+    int depth{0};
+    double voxel_size{1.0};
+    float max_nitrogen{0.0F};
+    float max_water{0.0F};
+    std::vector<float> nitrogen{};
+    std::vector<float> water{};
 };
 
 struct BiomeSnapshot {
@@ -147,6 +161,7 @@ struct WorldSnapshot {
     TerrainSnapshot terrain{};
     WaterSnapshot water{};
     BiomeSnapshot biomes{};
+    SoilSnapshot soil{};
     std::vector<PlantRenderInstance> plants{};
     std::vector<CreatureRenderInstance> creatures{};
     std::vector<OverlayMetric> overlays{};
