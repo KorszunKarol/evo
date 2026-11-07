@@ -1,97 +1,154 @@
 shader_type spatial;
-// Island terrain: meadow top, wet shore, slope rock, and a strata cliff skirt
-// (UV2.x = 1 on the skirt). All variation comes from the offline macro
-// texture; there is no runtime hash noise and no TIME.
-// Vertex COLOR carries the biome tint WorldRenderer computes from sim biomes.
+render_mode diffuse_lambert_wrap, specular_schlick_ggx;
+// Island ground, Painted World style: a splat of painted ground layers
+// (tools/look/texture_kit.py builds the Texture2DArray; layer order below).
+// The cut faces and keel are IslandSection's (look_section / look_rock).
+//
+// TRUTH: vertex COLOR = sim biome weights (R forest, G wetland, B alpine, plains
+// the remainder); terrain geometry (slope -> rock, height above water -> lush
+// lowland vs dry crest); water_level (sand / wet mud / lakebed bands).
+// AMBIENT: texture content and the macro/brush noise that breaks up tiling.
+// No TIME, no runtime hash noise. No painted paths: worn ground will come only
+// from real creature trails.
 
-uniform sampler2D grass_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D dirt_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D grass_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D dirt_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray kit_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray kit_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
+uniform sampler2D brush : filter_linear_mipmap, repeat_enable;
 uniform float water_level = 0.0;
-uniform float top_rim = 0.0;
+/// Metres covered by one texture tile.
+uniform float tile_metres = 5.0;
 
 global uniform vec3 look_rim_color;
 
+const int MEADOW = 0;
+const int MEADOW_DRY = 1;
+const int MEADOW_LUSH = 2;
+const int FOREST_LEAF = 3;
+const int FOREST_MOSS = 4;
+const int WETLAND = 5;
+const int ALPINE = 6;
+const int ROCK = 7;
+const int SAND = 8;
+const int MUD = 9;
+const int LAKEBED = 10;
+const int LAYERS = 11;
+
 varying vec3 world_point;
 varying vec3 world_normal;
-varying float skirt;
 
 void vertex() {
 	world_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	skirt = UV2.x;
 }
 
-vec4 macro(vec2 p) {
-	return texture(macro_noise, p);
+// Two decorrelated taps (offset + rotated, different scale) mixed by macro noise:
+// kills visible tiling at island scale for the price of one extra fetch.
+vec4 layer(int i, vec2 uv, vec2 uv2, float mixer) {
+	vec3 a = texture(kit_albedo, vec3(uv, float(i))).rgb;
+	vec3 b = texture(kit_albedo, vec3(uv2, float(i))).rgb;
+	vec3 c = mix(a, b, mixer);
+	// Alpha = painted "height" (value) for height-aware transitions.
+	return vec4(c, dot(c, vec3(0.3, 0.6, 0.1)));
 }
 
 void fragment() {
-	vec2 uv = world_point.xz * 0.36;
-	vec4 m = macro(world_point.xz * 0.011);
-	vec4 m2 = macro(world_point.xz * 0.047 + vec2(0.31, 0.77));
+	vec2 p = world_point.xz;
+	vec4 m = texture(macro_noise, p * 0.011);
+	vec4 m2 = texture(macro_noise, p * 0.047 + vec2(0.31, 0.77));
+	vec3 strokes_far = texture(brush, p / 23.0 + vec2(0.4, 0.1)).rgb;
 	float slope = 1.0 - clamp(world_normal.y, 0.0, 1.0);
-
-	// Meadow: scanned grass pulled toward a saturated, warm-to-cool palette with
-	// large patches so the wide shot reads as a landscape, not a lawn.
-	vec3 scan = texture(grass_albedo, uv, 0.8).rgb;
-	vec3 lush = vec3(0.105, 0.20, 0.045);
-	vec3 dry = vec3(0.30, 0.27, 0.10);
-	vec3 cool = vec3(0.07, 0.17, 0.09);
-	vec3 meadow = mix(lush, dry, smoothstep(0.42, 0.85, m.r) * 0.75);
-	meadow = mix(meadow, cool, smoothstep(0.55, 0.95, m2.g) * 0.45);
-	meadow *= mix(0.78, 1.18, m2.b);
-	meadow = mix(meadow, meadow * COLOR.rgb * 2.6, 0.35);
-	vec3 grass = mix(meadow, scan * meadow * 3.2, 0.42);
-
-	vec3 dirt = texture(dirt_albedo, uv * 0.8, 0.8).rgb * vec3(0.78, 0.70, 0.58);
-	vec3 rock = texture(rock_albedo, uv * 0.45, 1.0).rgb * vec3(0.74, 0.71, 0.66);
-
-	// Worn dry tracks follow ridged veins of the macro field.
-	float track = smoothstep(0.6, 0.85, m2.r) * smoothstep(0.5, 0.8, m.g) * 0.4;
-	vec3 albedo = mix(grass, dirt, track);
-	float rocky = smoothstep(0.32, 0.55, slope + (m2.b - 0.5) * 0.18);
-	albedo = mix(albedo, rock, rocky);
-
-	// Shore: dark wet mud right at the waterline, a pale dry bank above it.
+	float dist = length(VERTEX);
 	float above = world_point.y - water_level;
-	float wet = 1.0 - smoothstep(0.0, 0.35 + m2.g * 0.25, above);
-	float bank = (1.0 - smoothstep(0.25, 1.1 + m.g * 0.6, above)) * (1.0 - wet);
-	vec3 bank_col = mix(dirt, vec3(0.42, 0.38, 0.28), 0.45);
-	albedo = mix(albedo, bank_col, bank * 0.8);
-	albedo = mix(albedo, dirt * 0.42, wet);
-	float under = 1.0 - smoothstep(-0.6, 0.0, above);
-	albedo = mix(albedo, vec3(0.08, 0.10, 0.07), under * 0.6);
 
-	// Cliff skirt: banded sediment strata under a dark topsoil lip.
-	float depth_below = top_rim - world_point.y;
-	vec2 wall_uv = vec2(world_point.x + world_point.z, world_point.y) * 0.25;
-	float wobble = macro(wall_uv * 0.08).a * 1.6;
-	float strata = macro(vec2(0.13, (world_point.y + wobble) * 0.035)).g;
-	vec3 sediment = mix(vec3(0.16, 0.11, 0.075), vec3(0.36, 0.28, 0.19), strata);
-	sediment = mix(sediment, texture(rock_albedo, wall_uv, 1.0).rgb * 0.5, 0.3);
-	vec3 topsoil = vec3(0.10, 0.07, 0.045);
-	vec3 cliff = mix(topsoil, sediment, smoothstep(0.4, 1.6, depth_below));
-	float keel = smoothstep(6.0, 40.0, depth_below);
-	cliff *= mix(1.0, 0.35, keel);
-	albedo = mix(albedo, cliff, skirt);
+	vec2 uv = p / tile_metres;
+	mat2 rot = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+	vec2 uv2 = rot * uv * 0.71 + vec2(0.37, 0.19);
+	float mixer = smoothstep(0.3, 0.7, m2.b);
+
+	// ---- Layer weights ------------------------------------------------------
+	float w[LAYERS];
+	for (int i = 0; i < LAYERS; i++) { w[i] = 0.0; }
+	// Biome borders wander with the macro noise instead of following the sim grid.
+	// Pure 0/1 interiors stay put; only interpolated border vertices move.
+	vec3 biome = smoothstep(vec3(0.15), vec3(0.85), COLOR.rgb + (m2.g - 0.5) * 0.5);
+	float forest = biome.r;
+	float wetland = biome.g * (1.0 - forest);
+	float alpine = biome.b * (1.0 - forest) * (1.0 - wetland);
+	float plains = max(0.0, 1.0 - forest - wetland - alpine);
+
+	// Plains: lush in the moist lowland near water, dry on exposed crests,
+	// broad painted fields of each in between.
+	float lowland = 1.0 - smoothstep(0.6, 3.5, above + (m.r - 0.5) * 2.0);
+	float crest = smoothstep(4.0, 9.0, above + (m.g - 0.5) * 5.0);
+	float dry = clamp(crest * 0.8 + smoothstep(0.7, 0.9, m.r * 0.7 + strokes_far.b * 0.4) * 0.8, 0.0, 1.0) * (1.0 - lowland);
+	float lush = clamp(lowland + smoothstep(0.6, 0.85, m2.g) * 0.6, 0.0, 1.0) * (1.0 - dry);
+	w[MEADOW_DRY] = plains * dry;
+	w[MEADOW_LUSH] = plains * lush;
+	w[MEADOW] = plains * (1.0 - dry) * (1.0 - lush);
+	// Forest floor: leaf litter with moss in the damp patches.
+	float moss = smoothstep(0.25, 0.55, m2.r * 0.8 + lowland * 0.4 + (1.0 - m.g) * 0.2);
+	w[FOREST_LEAF] = forest * (1.0 - moss);
+	w[FOREST_MOSS] = forest * moss;
+	// Wetland: dark marsh mud broken by lush grass tussocks.
+	float tussock = smoothstep(0.5, 0.7, m2.b);
+	w[WETLAND] = wetland * (1.0 - tussock * 0.6);
+	w[MEADOW_LUSH] += wetland * tussock * 0.6;
+	w[ALPINE] = alpine;
+
+	// Steep ground is bare rock whatever the biome.
+	float rocky = smoothstep(0.34, 0.56, slope + (m2.b - 0.5) * 0.18);
+	for (int i = 0; i < LAYERS; i++) { w[i] *= 1.0 - rocky; }
+	w[ROCK] += rocky;
+
+	// Shore bands from the static water level: sand, wet mud, lakebed.
+	float edge = (m2.g - 0.5) * 0.25 + (strokes_far.r - 0.5) * 0.2;
+	float sand = 1.0 - smoothstep(0.35, 1.0, above + edge);
+	float wet = 1.0 - smoothstep(0.0, 0.22, above + edge * 0.5);
+	float under = 1.0 - smoothstep(-0.25, 0.0, above);
+	float shore = max(sand, max(wet, under));
+	for (int i = 0; i < LAYERS; i++) { w[i] *= 1.0 - shore; }
+	w[SAND] += shore * (1.0 - max(wet, under));
+	w[MUD] += shore * wet * (1.0 - under);
+	w[LAKEBED] += shore * under;
+
+	// ---- Height-aware blend --------------------------------------------------
+	// Only layers that contribute are fetched; within a transition, the brighter
+	// (raised) strokes of one layer push through the other, like overlapping paint.
+	vec3 albedo = vec3(0.0);
+	vec3 nrm = vec3(0.0);
+	float total = 0.0;
+	float near = 1.0 - smoothstep(8.0, 40.0, dist);
+	for (int i = 0; i < LAYERS; i++) {
+		if (w[i] > 0.004) {
+			vec4 s = layer(i, uv, uv2, mixer);
+			float k = pow(w[i], 1.6) * (0.35 + s.a * 2.5);
+			albedo += s.rgb * k;
+			if (near > 0.0) {
+				nrm += texture(kit_normal, vec3(uv, float(i))).rgb * k;
+			}
+			total += k;
+		}
+	}
+	albedo /= max(total, 1e-4);
+	nrm = total > 0.0 ? nrm / total : vec3(0.5, 0.5, 1.0);
+
+	// Painted light over the textures: warm and cool fields and a soft dab
+	// breakup, so the ground reads in big value shapes from the hero camera.
+	float warm = smoothstep(0.4, 0.8, m.r * 0.7 + strokes_far.b * 0.5);
+	float cool = smoothstep(0.55, 0.9, m2.g * 0.6 + (1.0 - strokes_far.b) * 0.5);
+	albedo *= mix(vec3(1.0), vec3(1.12, 1.06, 0.88), warm * 0.5 * (1.0 - shore));
+	albedo *= mix(vec3(1.0), vec3(0.86, 0.96, 1.04), cool * 0.4);
+	albedo *= 1.0 + (strokes_far.g - 0.5) * 0.25;
+	// Deep lakebed darkens toward the pond centre.
+	albedo *= mix(1.0, 0.55, smoothstep(-0.2, -2.5, above));
 
 	ALBEDO = albedo;
-	vec3 n_tex = mix(texture(grass_normal, uv, 1.2).rgb, texture(dirt_normal, uv * 0.8, 1.2).rgb, max(max(track, wet), rocky));
-	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), n_tex, 0.45 * (1.0 - skirt));
-	// The skirt sits below the waterline, so the shore wet mask must not reach it
-	// (a glossy cliff mirrors the pale sky and reads as a grey slab).
-	float wet_top = wet * (1.0 - skirt);
-	ROUGHNESS = mix(mix(mix(0.93, 0.86, rocky), 0.42, wet_top), 0.96, skirt);
-	SPECULAR = mix(mix(0.2, 0.5, wet_top), 0.12 * (1.0 - keel), skirt);
-	// The keel faces down into the bright sky dome; occlude its ambient so the
-	// underside reads as a shadowed rock mass rather than a pale sky mirror.
-	AO = mix(1.0, mix(0.85, 0.25, keel), skirt);
-	AO_LIGHT_AFFECT = 0.0;
-	// Faint sky rim on silhouettes keeps distant ridges off the fog.
+	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), nrm, 0.6 * near);
+	float wet_surface = wet * (1.0 - under);
+	ROUGHNESS = mix(mix(0.95, 0.85, rocky), 0.35, wet_surface);
+	SPECULAR = mix(0.15, 0.5, wet_surface);
+	// Faint sky rim on silhouettes keeps distant ridges off the air.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
-	EMISSION = look_rim_color * fres * 0.25 * (1.0 - skirt);
+	EMISSION = look_rim_color * fres * 0.25;
 }

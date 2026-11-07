@@ -120,6 +120,10 @@ func _consume_latest_snapshot() -> void:
 		MAX_VISIBLE_CREATURES
 	)
 	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
+	if world_renderer.island_section != null:
+		var soil: Dictionary = sim_controller.call("get_soil_section")
+		world_renderer.island_section.apply_soil(soil)
+		world_renderer.grass.apply_soil(soil)
 	var hud: Dictionary = sim_controller.call("get_current_render_hud")
 	look.apply_hud(hud)
 	look.set_world_floor(float(world_renderer.get("skirtTop")))

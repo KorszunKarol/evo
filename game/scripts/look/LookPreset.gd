@@ -21,31 +21,31 @@ extends Resource
 @export var key_heights := PackedFloat32Array([-0.6, -0.12, 0.0, 0.14, 0.38, 0.9])
 @export var sun_colors := PackedColorArray([
 	Color(1.00, 0.45, 0.28), Color(1.00, 0.42, 0.24), Color(1.00, 0.52, 0.30),
-	Color(1.00, 0.74, 0.50), Color(1.00, 0.91, 0.80), Color(1.00, 0.97, 0.92)])
+	Color(1.00, 0.74, 0.50), Color(1.00, 0.90, 0.74), Color(1.00, 0.95, 0.84)])
 @export var zenith_colors := PackedColorArray([
-	Color(0.010, 0.018, 0.050), Color(0.07, 0.08, 0.20), Color(0.17, 0.24, 0.46),
-	Color(0.18, 0.34, 0.66), Color(0.13, 0.33, 0.74), Color(0.10, 0.30, 0.76)])
+	Color(0.025, 0.05, 0.13), Color(0.07, 0.08, 0.20), Color(0.17, 0.24, 0.46),
+	Color(0.18, 0.34, 0.66), Color(0.20, 0.45, 0.70), Color(0.18, 0.46, 0.70)])
 ## Also the fog colour: the world dissolves into exactly this air.
 @export var horizon_colors := PackedColorArray([
-	Color(0.035, 0.055, 0.10), Color(0.42, 0.25, 0.30), Color(0.92, 0.55, 0.38),
-	Color(0.93, 0.76, 0.58), Color(0.66, 0.78, 0.90), Color(0.60, 0.75, 0.91)])
+	Color(0.07, 0.11, 0.21), Color(0.55, 0.40, 0.36), Color(0.95, 0.72, 0.52),
+	Color(0.93, 0.76, 0.58), Color(0.78, 0.88, 0.88), Color(0.76, 0.88, 0.89)])
 @export var ambient_colors := PackedColorArray([
-	Color(0.20, 0.27, 0.48), Color(0.36, 0.30, 0.48), Color(0.46, 0.40, 0.54),
+	Color(0.24, 0.33, 0.62), Color(0.36, 0.30, 0.48), Color(0.46, 0.40, 0.54),
 	Color(0.50, 0.54, 0.64), Color(0.54, 0.62, 0.74), Color(0.55, 0.64, 0.77)])
 @export var cloud_lit_colors := PackedColorArray([
-	Color(0.07, 0.09, 0.16), Color(0.78, 0.42, 0.42), Color(1.00, 0.64, 0.46),
-	Color(1.00, 0.88, 0.74), Color(0.97, 0.97, 1.00), Color(0.98, 0.99, 1.00)])
+	Color(0.17, 0.23, 0.36), Color(0.75, 0.53, 0.42), Color(0.85, 0.68, 0.51),
+	Color(0.85, 0.75, 0.63), Color(0.85, 0.82, 0.73), Color(0.85, 0.82, 0.75)])
 @export var cloud_shade_colors := PackedColorArray([
-	Color(0.015, 0.022, 0.05), Color(0.20, 0.14, 0.26), Color(0.36, 0.27, 0.38),
-	Color(0.46, 0.47, 0.58), Color(0.52, 0.60, 0.72), Color(0.55, 0.64, 0.76)])
+	Color(0.03, 0.04, 0.08), Color(0.14, 0.14, 0.21), Color(0.23, 0.22, 0.30),
+	Color(0.24, 0.26, 0.33), Color(0.17, 0.28, 0.33), Color(0.17, 0.29, 0.34)])
 
 @export_group("Energy (monotonic in simulation daylight)")
 ## Simulation daylight that maps to the darkest look; product_viewer's minimum.
 @export var daylight_floor := 0.15
-@export var key_energy_night := 0.8
+@export var key_energy_night := 1.15
 @export var key_energy_noon := 2.1
 @export var key_energy_gamma := 1.25
-@export var ambient_energy_night := 0.8
+@export var ambient_energy_night := 1.1
 @export var ambient_energy_noon := 0.62
 @export var moon_color := Color(0.62, 0.72, 1.0)
 ## The sun hands the key over to the moon across this sun-height window.
@@ -65,13 +65,30 @@ extends Resource
 @export var sun_glow := 0.55
 @export var high_cloud_opacity := 0.38
 @export var star_intensity := 1.6
-@export var cloud_sea_scale := 0.055
+
+@export_group("Wind (viewer-only; the sim has no wind yet)")
+## Direction the wind blows toward, as a compass yaw in degrees (0 = +x).
+@export var wind_yaw_deg := 35.0
+## 0 calm .. 1 strong breeze.
+@export var wind_strength := 0.45
+## Gust fronts travel this fast across the island (m/s).
+@export var wind_gust_speed := 4.5
+
+@export_group("Cloud sea")
+## Gap between the keel tip and the cloud tops (m).
+@export var cloud_sea_gap := 26.0
+@export var cloud_sea_thickness := 110.0
+@export var cloud_sea_tile := 800.0
+@export var cloud_sea_fade := 3200.0
 
 @export_group("Post")
-@export var tonemapper: Environment.ToneMapper = Environment.TONE_MAPPER_AGX
-@export var exposure := 1.05
-@export var saturation := 1.12
-@export var contrast := 1.06
+@export var tonemapper: Environment.ToneMapper = Environment.TONE_MAPPER_FILMIC
+## Linear value that maps to display white (Filmic/Reinhard/ACES). Headroom keeps
+## the unshaded sky and cloud sea from clipping while the land stays saturated.
+@export var tonemap_white := 3.0
+@export var exposure := 1.25
+@export var saturation := 1.2
+@export var contrast := 1.12
 @export var glow_intensity := 0.32
 @export var glow_bloom := 0.03
 @export var glow_hdr_threshold := 1.15

@@ -15,7 +15,9 @@ extends Resource
 @export var shadow_max_distance := 80.0
 
 @export_group("Antialiasing")
-@export var msaa_3d := Viewport.MSAA_2X
+## Off by default: Godot 4.4 Forward+ MSAA resolves sub-pixel grass blades to
+## black pixels (verified with look_grass; 705 specks per frame with 2x, 0 without).
+@export var msaa_3d := Viewport.MSAA_DISABLED
 @export var screen_space_aa := Viewport.SCREEN_SPACE_AA_FXAA
 @export var use_taa := false
 
@@ -31,8 +33,12 @@ extends Resource
 @export var depth_of_field := true
 
 @export_group("Features")
-## Hard cap on instanced ground-cover blades (feature: grass that reacts).
-@export var grass_budget := 60000
+## Cloud sea heightfield raymarch steps.
+@export var cloud_steps := 40
+## Ground-cover blades per 4 m tile at full detail (0 disables the carpet).
+## Cost scales with this times the tiles inside grass_distance * 0.45.
+@export var grass_tile_blades := 2400
+## Blades thin out with distance and vanish here (m); terrain carries the far field.
 @export var grass_distance := 38.0
 ## Interactive ripple heightfield resolution (0 disables).
 @export var ripple_resolution := 256

@@ -6,7 +6,8 @@ const MAX_VISIBLE_CREATURES := 12000
 const PlantRendererScript := preload("res://scripts/PlantRenderer.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
 const WorldDressingRendererScript := preload("res://scripts/WorldDressingRenderer.gd")
-const BIOME_COLORS: Array[Color] = [Color(0.32,0.38,0.17), Color(0.20,0.30,0.15), Color(0.24,0.34,0.23), Color(0.45,0.44,0.37)]
+## Splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine); see look_terrain.gdshader.
+const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color(0, 1, 0, 1), Color(0, 0, 1, 1)]
 
 var plant_renderer: Node3D
 var creature_renderer: CreatureRendererScript
@@ -29,7 +30,10 @@ var biomeIds: PackedInt32Array
 var biomeWidth: int
 var biomeHeight: int
 var biomeCell: float = 1.0
+## Lowest point of the island (keel tip); LookDirector pools height fog below it.
 var skirtTop: float = 0.0
+var island_section: IslandSection
+var grass: GrassField
 
 func set_biomes(biomes: Dictionary) -> void:
 	biomeIds = biomes.get("ids", PackedInt32Array())
@@ -70,9 +74,16 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 	_terrain_material.set_shader_parameter("water_level", surfaceLevel)
 	if terrain_instance.mesh == null:
 		_rebuild_terrain(terrain, camera)
-	_terrain_material.set_shader_parameter("top_rim", skirtTop)
 	if water_instance.mesh == null:
 		_rebuild_water(water)
+	if island_section == null and terrain_instance.mesh != null:
+		island_section = IslandSection.new()
+		add_child(island_section)
+		island_section.build(terrain, water)
+		skirtTop = island_section.island_bottom
+		grass = GrassField.new()
+		add_child(grass)
+		grass.build(terrain, water, {"ids": biomeIds, "width": biomeWidth, "height": biomeHeight, "cell_size": biomeCell}, LookQuality.from_environment())
 	if dressing_renderer != null:
 		dressing_renderer.call("build", terrain, water)
 	return terrain_instance.mesh != null
@@ -82,6 +93,8 @@ func apply_dynamic_buffers(
 	creature_state: Dictionary
 ) -> void:
 	plant_renderer.apply_state(plant_state)
+	if island_section != null:
+		island_section.apply_plants(plant_state, get_process_delta_time())
 	creature_renderer.apply_motion_state(creature_state)
 	var rows: PackedFloat32Array = creature_state["state"]
 	var stride := int(creature_state["stride"])
@@ -116,12 +129,10 @@ func _create_materials() -> void:
 	var macro := load("res://assets/look/macro_noise.png")
 	_terrain_material = ShaderMaterial.new()
 	_terrain_material.shader = preload("res://assets/shaders/look_terrain.gdshader")
-	_terrain_material.set_shader_parameter("grass_albedo", load("res://assets/textures/terrain/leafy_grass/albedo.jpg"))
-	_terrain_material.set_shader_parameter("dirt_albedo", load("res://assets/textures/terrain/mud_forest/albedo.jpg"))
-	_terrain_material.set_shader_parameter("rock_albedo", load("res://assets/textures/terrain/rock_albedo.png"))
-	_terrain_material.set_shader_parameter("grass_normal", load("res://assets/textures/terrain/leafy_grass/normal_gl.jpg"))
-	_terrain_material.set_shader_parameter("dirt_normal", load("res://assets/textures/terrain/mud_forest/normal_gl.jpg"))
+	_terrain_material.set_shader_parameter("kit_albedo", load("res://assets/look/kit/kit_albedo.png"))
+	_terrain_material.set_shader_parameter("kit_normal", load("res://assets/look/kit/kit_normal.png"))
 	_terrain_material.set_shader_parameter("macro_noise", macro)
+	_terrain_material.set_shader_parameter("brush", load("res://assets/look/brush.png"))
 	_water_material = ShaderMaterial.new()
 	_water_material.shader = preload("res://assets/shaders/look_water.gdshader")
 	_water_material.set_shader_parameter("water_normal", load("res://assets/look/water_normal.png"))
@@ -173,11 +184,13 @@ func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 			tangents[i * 4 + 1] = tangent.y
 			tangents[i * 4 + 2] = tangent.z
 			tangents[i * 4 + 3] = -1.0
-			colors[i] = _terrain_color(h)
-			if biomeWidth > 0 and biomeHeight > 0 and biomeIds.size() == biomeWidth * biomeHeight and h > surfaceLevel + 0.35:
+			# Vertex COLOR = sim biome as splat weights: R forest, G wetland, B alpine
+			# (plains is the remainder). The terrain shader picks ground layers from it.
+			colors[i] = Color(0.0, 0.0, 0.0, 1.0)
+			if biomeWidth > 0 and biomeHeight > 0 and biomeIds.size() == biomeWidth * biomeHeight:
 				var bx: int = clampi(int(float(x) * cell_size / biomeCell), 0, biomeWidth - 1)
 				var bz: int = clampi(int(float(z) * cell_size / biomeCell), 0, biomeHeight - 1)
-				colors[i] = colors[i].lerp(BIOME_COLORS[clampi(biomeIds[bz*biomeWidth+bx], 0, BIOME_COLORS.size()-1)], 0.45)
+				colors[i] = BIOME_WEIGHTS[clampi(biomeIds[bz * biomeWidth + bx], 0, BIOME_WEIGHTS.size() - 1)]
 
 	for z in range(height - 1):
 		for x in range(width - 1):
@@ -200,90 +213,12 @@ func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _build_skirt(heights, width, height, cell_size))
 	terrain_instance.mesh = mesh
 	_terrain_signature = signature
 	# The island's cut faces: vegetation shaders clip anything hanging past them.
 	var extent := Vector2(float(width - 1), float(height - 1)) * cell_size
 	RenderingServer.global_shader_parameter_set(&"look_world_bounds", Vector4(0.0, 0.0, extent.x, extent.y))
 	_frame_camera(camera, width, height, cell_size)
-
-## Island underside: the terrain border drops as a strata cliff into a tapered
-## rock keel, so the world reads as a floating specimen instead of a cut slab.
-## Purely presentational; the keel shape is a fixed function of the edge position.
-func _build_skirt(heights: PackedFloat32Array, width: int, height: int, cell_size: float) -> Array:
-	var ring: Array[Vector2i] = []
-	for x in range(width - 1):
-		ring.append(Vector2i(x, 0))
-	for z in range(height - 1):
-		ring.append(Vector2i(width - 1, z))
-	for x in range(width - 1, 0, -1):
-		ring.append(Vector2i(x, height - 1))
-	for z in range(height - 1, 0, -1):
-		ring.append(Vector2i(0, z))
-	var low := INF
-	var high := -INF
-	for h in heights:
-		low = minf(low, h)
-		high = maxf(high, h)
-	skirtTop = low
-	var center := Vector2(float(width - 1), float(height - 1)) * cell_size * 0.5
-	var span := maxf(float(width - 1), float(height - 1)) * cell_size
-	var drops := [0.0, 2.2, 7.0, 16.0, 30.0, 40.0, 45.0]
-	var insets := [0.0, 0.02, 0.07, 0.2, 0.42, 0.68, 0.88]
-	var rings := drops.size()
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var uv2 := PackedVector2Array()
-	var indices := PackedInt32Array()
-	var count := ring.size()
-	for i in count:
-		var cell := ring[i]
-		var top := Vector3(float(cell.x) * cell_size, heights[cell.y * width + cell.x], float(cell.y) * cell_size)
-		var planar := Vector2(top.x, top.z) - center
-		var angle := atan2(planar.y, planar.x)
-		var lumps := 0.5 + 0.25 * sin(angle * 5.0 + 1.3) + 0.15 * sin(angle * 11.0 + 0.4) + 0.1 * sin(angle * 23.0 + 2.1)
-		for r in rings:
-			var inset: float = insets[r] * (0.7 + 0.6 * lumps)
-			var p2 := center + planar * (1.0 - inset)
-			var y: float = top.y if r == 0 else low - drops[r] * (0.75 + 0.5 * lumps) * span / 64.0
-			vertices.append(Vector3(p2.x, y, p2.y))
-			uv2.append(Vector2(1.0, 0.0))
-	# Normals from the actual ring geometry: the keel tapers inward, so its faces
-	# lean outward-and-down and fall into shade instead of catching the sun.
-	normals.resize(vertices.size())
-	for i in count:
-		var prev := ((i - 1 + count) % count) * rings
-		var next := ((i + 1) % count) * rings
-		for r in rings:
-			var along := vertices[next + r] - vertices[prev + r]
-			var down := vertices[i * rings + mini(r + 1, rings - 1)] - vertices[i * rings + maxi(r - 1, 0)]
-			var n := down.cross(along).normalized()
-			var outward := Vector3(vertices[i * rings + r].x - center.x, 0.0, vertices[i * rings + r].z - center.y)
-			if n.dot(outward) < 0.0:
-				n = -n
-			normals[i * rings + r] = n
-	for i in count:
-		var j := (i + 1) % count
-		for r in rings - 1:
-			var a := i * rings + r
-			var b := j * rings + r
-			indices.append_array(PackedInt32Array([a, b, a + 1, b, b + 1, a + 1]))
-	# Close the keel tip.
-	var tip := vertices.size()
-	vertices.append(Vector3(center.x, low - drops[rings - 1] * 1.12 * span / 64.0, center.y))
-	normals.append(Vector3.DOWN)
-	uv2.append(Vector2(1.0, 0.0))
-	for i in count:
-		var j := (i + 1) % count
-		indices.append_array(PackedInt32Array([i * rings + rings - 1, j * rings + rings - 1, tip]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV2] = uv2
-	arrays[Mesh.ARRAY_INDEX] = indices
-	return arrays
 
 func _rebuild_water(water: Dictionary) -> void:
 	var width := int(water.get("width", 0))
@@ -363,17 +298,7 @@ func _frame_camera(camera: Camera3D, width: int, height: int, cell_size: float) 
 	# inside the fog band and made the viewer appear empty blue.
 	camera.fov = 52.0
 	camera.near = 0.05
-	camera.far = maxf(500.0, span * 4.0)
+	# Far enough to reach the cloud sea's horizon fade (reversed-Z keeps depth precision).
+	camera.far = maxf(3000.0, span * 40.0)
 	camera.global_position = center + Vector3(0.0, maxf(18.0, span * 0.42), maxf(24.0, span * 0.58))
 	camera.look_at(center, Vector3.UP)
-
-func _terrain_color(height: float) -> Color:
-	if height < surfaceLevel - 0.2:
-		return Color(0.035, 0.13, 0.16, 1.0)
-	if height < surfaceLevel + 0.35:
-		return Color(0.38, 0.34, 0.22, 1.0)
-	if height < surfaceLevel + 4.5:
-		return Color(0.32, 0.38, 0.17, 1.0)
-	if height < surfaceLevel + 10.0:
-		return Color(0.39, 0.38, 0.24, 1.0)
-	return Color(0.46, 0.44, 0.35, 1.0)

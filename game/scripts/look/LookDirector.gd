@@ -11,6 +11,10 @@ const SKY_SHADER := preload("res://assets/shaders/look_sky.gdshader")
 const DEFAULT_PRESET := preload("res://assets/look/specimen_isle.tres")
 const CLOUD_TEXTURE := preload("res://assets/look/clouds.png")
 const STAR_TEXTURE := preload("res://assets/look/stars.png")
+const CLOUD_SEA_SHADER := preload("res://assets/shaders/look_cloud_sea.gdshader")
+const CUMULUS_TEXTURE := preload("res://assets/look/cumulus.png")
+## Cloud sea lid size (m): far beyond the fade distance so its edge is never seen.
+const CLOUD_SEA_SIZE := 4000.0
 ## Sky uniforms re-bake radiance when they change; push them at most this often (sim s).
 const SKY_PUSH_INTERVAL := 0.1
 
@@ -26,6 +30,8 @@ var environment := Environment.new()
 var world_environment := WorldEnvironment.new()
 var sky := Sky.new()
 var sky_material := ShaderMaterial.new()
+var cloud_sea := MeshInstance3D.new()
+var cloud_sea_material := ShaderMaterial.new()
 ## LOOK-DEV TOOL ONLY: unlit black world with creatures in flat white, for the
 ## readability metric. Built once; swapped in by set_mask_pass().
 var _mask_environment := Environment.new()
@@ -53,6 +59,7 @@ func setup(look: LookPreset = null, tier: LookQuality = null) -> void:
 	sky_material.shader = SKY_SHADER
 	sky_material.set_shader_parameter("cloud_tex", CLOUD_TEXTURE)
 	sky_material.set_shader_parameter("star_tex", STAR_TEXTURE)
+	sky_material.set_shader_parameter("cumulus_tex", CUMULUS_TEXTURE)
 	sky.sky_material = sky_material
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	environment.background_mode = Environment.BG_SKY
@@ -71,6 +78,7 @@ func setup(look: LookPreset = null, tier: LookQuality = null) -> void:
 		light.shadow_bias = preset.shadow_bias
 		light.light_angular_distance = preset.sun_angular_size_deg
 		add_child(light)
+	_build_cloud_sea()
 	sun.name = "Sun"
 	moon.name = "Moon"
 	moon.light_color = preset.moon_color
@@ -90,7 +98,7 @@ func set_mask_pass(on: bool) -> void:
 	if on:
 		sun.visible = false
 		moon.visible = false
-		for global_name in [&"look_rim_color", &"look_sky_horizon", &"look_sky_zenith"]:
+		for global_name in [&"look_rim_color", &"look_sky_horizon", &"look_sky_zenith", &"look_shadow_tint", &"look_cloud_lit", &"look_cloud_shade", &"look_sun_color"]:
 			RenderingServer.global_shader_parameter_set(global_name, Vector3.ZERO)
 	else:
 		_sky_pushed_phase = -1.0
@@ -100,6 +108,7 @@ func set_mask_pass(on: bool) -> void:
 func _apply_preset() -> void:
 	environment.tonemap_mode = preset.tonemapper
 	environment.tonemap_exposure = preset.exposure
+	environment.tonemap_white = preset.tonemap_white
 	environment.adjustment_enabled = true
 	environment.adjustment_saturation = preset.saturation
 	environment.adjustment_contrast = preset.contrast
@@ -148,9 +157,29 @@ func _apply_quality() -> void:
 	environment.sdfgi_enabled = quality.sdfgi
 	environment.glow_enabled = quality.glow
 
-## The island's lowest rim; height fog pools below it so the underside dissolves.
+## The island's lowest point; the cloud sea and height fog sit below it.
 func set_world_floor(y: float) -> void:
 	environment.fog_height = y + preset.fog_height_offset
+	var top := y - preset.cloud_sea_gap
+	cloud_sea.position.y = top
+	cloud_sea_material.set_shader_parameter("layer_base", top - preset.cloud_sea_thickness)
+	cloud_sea_material.set_shader_parameter("layer_height", preset.cloud_sea_thickness)
+
+func _build_cloud_sea() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(CLOUD_SEA_SIZE, CLOUD_SEA_SIZE)
+	cloud_sea.mesh = plane
+	cloud_sea.name = "CloudSea"
+	cloud_sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cloud_sea_material.shader = CLOUD_SEA_SHADER
+	cloud_sea_material.set_shader_parameter("cumulus", CUMULUS_TEXTURE)
+	cloud_sea_material.set_shader_parameter("tile_metres", preset.cloud_sea_tile)
+	cloud_sea_material.set_shader_parameter("fade_distance", preset.cloud_sea_fade)
+	cloud_sea_material.set_shader_parameter("march_steps", quality.cloud_steps)
+	cloud_sea.material_override = cloud_sea_material
+	# Centred under the island; LookDirector is at the origin, the island spans ~64 m.
+	cloud_sea.position = Vector3(32.0, -60.0, 32.0)
+	add_child(cloud_sea)
 
 ## Called once per consumed snapshot with the HUD dictionary.
 func apply_hud(hud: Dictionary) -> void:
@@ -221,12 +250,20 @@ func _evaluate() -> void:
 	var rim_strength := lerpf(preset.rim_strength_day, preset.rim_strength_night, night)
 	var rim_color := horizon.lerp(preset.moon_color, night * 0.6) * rim_strength
 	RenderingServer.global_shader_parameter_set(&"world_time", presentation_time)
+	var yaw := deg_to_rad(preset.wind_yaw_deg)
+	RenderingServer.global_shader_parameter_set(&"look_wind", Vector4(cos(yaw), sin(yaw), preset.wind_strength, preset.wind_gust_speed))
 	RenderingServer.global_shader_parameter_set(&"solar_phase", solar_phase)
 	RenderingServer.global_shader_parameter_set(&"daylight", daylight)
 	RenderingServer.global_shader_parameter_set(&"sun_direction", sun_dir)
 	RenderingServer.global_shader_parameter_set(&"look_sky_horizon", Vector3(horizon.r, horizon.g, horizon.b))
 	RenderingServer.global_shader_parameter_set(&"look_sky_zenith", Vector3(zenith.r, zenith.g, zenith.b))
 	RenderingServer.global_shader_parameter_set(&"look_rim_color", Vector3(rim_color.r, rim_color.g, rim_color.b))
+	RenderingServer.global_shader_parameter_set(&"look_shadow_tint", Vector3(ambient.r, ambient.g, ambient.b))
+	var cloud_lit := _script(preset.cloud_lit_colors, height)
+	var cloud_shade := _script(preset.cloud_shade_colors, height)
+	RenderingServer.global_shader_parameter_set(&"look_cloud_lit", Vector3(cloud_lit.r, cloud_lit.g, cloud_lit.b) * lerpf(0.5, 1.0, light_level))
+	RenderingServer.global_shader_parameter_set(&"look_cloud_shade", Vector3(cloud_shade.r, cloud_shade.g, cloud_shade.b))
+	RenderingServer.global_shader_parameter_set(&"look_sun_color", Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b) * sun_share)
 	if absf(presentation_time - _sky_pushed_time) < SKY_PUSH_INTERVAL and solar_phase == _sky_pushed_phase:
 		return
 	_sky_pushed_time = presentation_time
@@ -245,7 +282,6 @@ func _evaluate() -> void:
 	sky_material.set_shader_parameter("sun_glow", preset.sun_glow)
 	sky_material.set_shader_parameter("high_cloud_opacity", preset.high_cloud_opacity)
 	sky_material.set_shader_parameter("star_intensity", preset.star_intensity)
-	sky_material.set_shader_parameter("cloud_sea_scale", preset.cloud_sea_scale)
 	sky_material.set_shader_parameter("world_time", presentation_time)
 
 func _aim(light: DirectionalLight3D, toward_light: Vector3) -> void:
