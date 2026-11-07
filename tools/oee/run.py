@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,7 +71,7 @@ def run_seed(batch, run_id, seed, steps, persistence_seconds, worker_count, para
         if parallel and windows_build_running():
             raise RuntimeError("Windows MSVC build is running; parallel seeds are forbidden")
         with (directory / "sim.log").open("w") as log:
-            process = subprocess.Popen([str(ROOT / "build/linux-release/bin/sim_app")],
+            process = subprocess.Popen([str(batch / "sim_app")],
                                        cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
             next_build_check = time.monotonic() + 5
             while process.poll() is None:
@@ -126,16 +127,21 @@ def main():
     args = parser.parse_args()
     if args.seeds < 1 or args.minutes <= 0 or args.parallel < 1 or args.persistence_seconds <= 0:
         parser.error("seeds, minutes, parallel and persistence-seconds must be positive")
-    if not (ROOT / "build/linux-release/bin/sim_app").is_file():
+    binary = Path(os.environ.get("OEE_SIM_BINARY", ROOT / "build/linux-release/bin/sim_app")).resolve()
+    if not binary.is_file():
         parser.error("Build sim_app first: cmake --build build/linux-release -j8")
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     os.environ["MPLCONFIGDIR"] = str(OUTPUT_ROOT / "matplotlib")
     batch = OUTPUT_ROOT / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     batch.mkdir()
+    pinned_binary = batch / "sim_app"
+    shutil.copy2(binary, pinned_binary)
+    binary_sha256 = hashlib.sha256(pinned_binary.read_bytes()).hexdigest()
     baseline = shutil.disk_usage(OUTPUT_ROOT)
     started = time.monotonic()
     summary = {"output_directory": str(batch), "minutes": args.minutes, "replicates": args.seeds,
                "parallel": args.parallel, "disk_used_before_bytes": baseline.used, "runs": [],
+               "sim_binary_sha256": binary_sha256,
                "telemetry_limitations": [
                    "Feeding events are suppressed to keep telemetry below 2 GB. "
                    "Snapshot payload_json.diet must provide diet mix; "
@@ -178,6 +184,7 @@ def main():
         summary.update(status="failed", error=str(exc))
         print(str(exc), file=sys.stderr)
     finally:
+        pinned_binary.unlink(missing_ok=True)
         summary.update(wall_seconds=time.monotonic() - started,
                        disk_used_after_bytes=shutil.disk_usage(OUTPUT_ROOT).used,
                        retained_output_bytes=sum(p.stat().st_size for p in batch.rglob("*") if p.is_file()))
