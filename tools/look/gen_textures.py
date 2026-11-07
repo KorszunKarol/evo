@@ -275,6 +275,32 @@ def gust_texture(rng: np.random.Generator) -> Image.Image:
     return Image.fromarray(np.dstack([to_u8(fronts), to_u8(flutter), to_u8(np.zeros_like(fronts))]), "RGB")
 
 
+def blade_texture(rng: np.random.Generator) -> Image.Image:
+    """Painted shading for one grass blade, sampled as (across, along) = (u, v).
+
+    R: across-blade form: a lit midrib ridge, darker margins (a folded leaf).
+    G: lengthwise brush strokes (veins), varying per column.
+    B: soft mottling along the blade (sun flecks, wear).
+    v = 0 is the root, v = 1 the tip. Not tileable across u.
+    """
+    w, h = 64, 256
+    u = (np.arange(w, dtype=np.float32) + 0.5) / w * 2.0 - 1.0
+    ridge = 1.0 - np.abs(u) ** 1.6
+    margin = 1.0 - 0.55 * np.clip((np.abs(u) - 0.72) / 0.28, 0.0, 1.0)
+    form = np.clip(0.35 + 0.65 * ridge * margin, 0.0, 1.0)[None, :].repeat(h, 0)
+    veins = np.zeros((h, w), np.float32)
+    for _ in range(9):
+        x = rng.uniform(0.15, 0.85) * w
+        width = rng.uniform(0.8, 2.2)
+        strength = rng.uniform(0.25, 0.6)
+        veins += strength * np.exp(-((np.arange(w) - x) ** 2) / (2 * width ** 2))[None, :]
+    along = spectral_field(256, rng, 1.0, 40.0, 1.2)[:, :w]
+    veins = np.clip(veins * (0.7 + 0.3 * contrast(along, 1.0)), 0.0, 1.0)
+    mottle = contrast(spectral_field(256, rng, 2.0, 18.0, 1.6)[:, :w], 1.4)
+    rgb = np.stack([form, veins, mottle], -1)
+    return Image.fromarray(to_u8(rgb))
+
+
 def main() -> int:
     root = Path(__file__).resolve().parents[2]
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "game" / "assets" / "look"
@@ -290,6 +316,7 @@ def main() -> int:
     brush_texture(np.random.default_rng(SEED + 3)).save(out / "brush.png")
     clump_texture(np.random.default_rng(SEED + 4)).save(out / "clumps.png")
     gust_texture(np.random.default_rng(SEED + 5)).save(out / "gust.png")
+    blade_texture(np.random.default_rng(SEED + 6)).save(out / "blade.png")
     print(f"wrote look textures to {out}")
     return 0
 

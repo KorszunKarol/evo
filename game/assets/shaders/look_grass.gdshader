@@ -26,6 +26,12 @@ uniform float cell_size = 1.0;
 uniform float clump_metres = 16.0;
 uniform float fade_distance = 38.0;
 uniform float water_level = -1e6;   // static pond level (m), as look_terrain
+// Painted blade shading (gen_textures.blade_texture): R form, G veins, B mottling.
+uniform sampler2D blade_tex : filter_linear_mipmap, repeat_disable;
+// Unlit ground colour baked from look_terrain (GrassField._bake_ground); roots take it
+// so the carpet grows out of the painted ground instead of sitting on it.
+uniform sampler2D ground_albedo : source_color, filter_linear, repeat_disable;
+uniform vec4 ground_rect = vec4(0.0, 0.0, 64.0, 0.0);  // x0, z0, size, baked (0/1)
 
 global uniform vec4 look_world_bounds;
 global uniform float look_mask_pass;
@@ -44,6 +50,7 @@ varying flat int v_kind;
 varying vec3 v_tint;      // x hue jitter, y drought, z clump value
 varying vec4 v_community; // plains, forest, wetland, alpine
 varying vec3 v_light_n;   // world-space shading normal, shared by both blade faces
+varying vec3 v_ground;    // baked ground colour under the root
 
 // Share of each kind that survives, per community, relative to its share of the
 // mesh (fine .50, tussock .14, forb .14, flower .08, sedge .14).
@@ -150,6 +157,7 @@ void vertex() {
 	v_kind = kind;
 	v_tint = vec3(hue, tf.b, clump.r);
 	v_community = community;
+	v_ground = texture(ground_albedo, (root.xz - ground_rect.xy) / ground_rect.z).rgb;
 }
 
 vec3 flower_color(float r, vec4 c) {
@@ -191,6 +199,14 @@ void fragment() {
 	// Root occlusion inside the carpet; flat forb leaves sit in the light.
 	// Seen from above the lower blade dominates, so keep it lit, not near-black.
 	col *= v_kind == FORB ? 0.9 : mix(0.7, 1.0, pow(v_t, 0.6));
+	vec3 stroke = texture(blade_tex, vec2(v_side * 0.5 + 0.5, v_t)).rgb;
+	if (!(v_kind == FLOWER && v_t > 0.88)) {
+		col *= mix(0.72, 1.12, stroke.r) * mix(0.9, 1.1, stroke.g) * mix(0.92, 1.06, stroke.b);
+	}
+	if (ground_rect.w > 0.5) {
+		// Roots are the ground's own colour, greening up the blade.
+		col = mix(v_ground * 0.85, col, smoothstep(0.0, 0.45, v_t));
+	}
 	// Painted-meadow shading: every blade lights like the ground it grows from,
 	// whichever way it faces. Per-face normals turned back faces near-black
 	// under plain Lambert (half the carpet read as dark quills in the live view).

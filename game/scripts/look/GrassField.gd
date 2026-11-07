@@ -16,6 +16,11 @@ extends Node3D
 
 const SHADER := preload("res://assets/shaders/look_grass.gdshader")
 const CLUMPS := preload("res://assets/look/clumps.png")
+const BLADE := preload("res://assets/look/blade.png")
+## Visual layer (1-based) reserved for the one-frame ground bake; the main camera
+## excludes it.
+const BAKE_LAYER := 20
+const BAKE_SIZE := 512
 const TILE := 4.0
 ## Blade kinds and their share of the mesh; look_grass.gdshader's kind_keep()
 ## is written against these shares.
@@ -57,6 +62,7 @@ func build(terrain: Dictionary, water: Dictionary, biomes: Dictionary, quality: 
 	material.set_shader_parameter("biome", ImageTexture.create_from_image(biome_image))
 	material.set_shader_parameter("height_map", ImageTexture.create_from_image(height_image))
 	material.set_shader_parameter("clumps", CLUMPS)
+	material.set_shader_parameter("blade_tex", BLADE)
 	material.set_shader_parameter("grid_size", Vector2(_width, _height))
 	material.set_shader_parameter("cell_size", _cell)
 	material.set_shader_parameter("water_level", _water_level if is_finite(_water_level) else -1e6)
@@ -229,3 +235,57 @@ func _place_tiles(lod0: ArrayMesh, lod1: ArrayMesh, distance: float) -> void:
 				tile.visibility_range_begin = 0.0 if lod == 0 else handover
 				tile.visibility_range_end = handover if lod == 0 else distance + TILE
 				add_child(tile)
+
+## Bake the terrain's unlit ground colour once, top-down, into a map the blades
+## read at their roots. A proxy of the terrain with look_terrain's albedo_bake
+## switch renders on BAKE_LAYER through an orthographic camera with a neutral
+## environment (linear tonemap, no fog or AO), so the map is the painted albedo.
+func bake_ground(terrain: MeshInstance3D, view_camera: Camera3D) -> void:
+	if terrain == null or terrain.mesh == null or not (terrain.material_override is ShaderMaterial):
+		return
+	var size := maxf(_width, _height) * _cell
+	var bake_bit := 1 << (BAKE_LAYER - 1)
+	if view_camera != null:
+		view_camera.cull_mask &= ~bake_bit
+	var proxy := MeshInstance3D.new()
+	proxy.top_level = true
+	proxy.mesh = terrain.mesh
+	var bake_material: ShaderMaterial = terrain.material_override.duplicate()
+	bake_material.set_shader_parameter("albedo_bake", true)
+	proxy.material_override = bake_material
+	proxy.layers = bake_bit
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(proxy)
+	proxy.global_transform = terrain.global_transform
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(BAKE_SIZE, BAKE_SIZE)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(viewport)
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color.BLACK
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var bake_camera := Camera3D.new()
+	bake_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	bake_camera.size = size
+	bake_camera.cull_mask = bake_bit
+	bake_camera.environment = environment
+	bake_camera.near = 1.0
+	bake_camera.far = 2000.0
+	viewport.add_child(bake_camera)
+	# Looking straight down: image right = +x, image down = +z.
+	bake_camera.global_transform = Transform3D(Basis.from_euler(Vector3(-PI * 0.5, 0.0, 0.0)), Vector3(size * 0.5, 800.0, size * 0.5))
+	bake_camera.current = true
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var image := viewport.get_texture().get_image()
+	viewport.queue_free()
+	proxy.queue_free()
+	if image == null or image.is_empty():
+		return
+	var capture_plan := OS.get_environment("EVOL_VIEWER_CAPTURE")
+	if not capture_plan.is_empty():
+		image.save_png(capture_plan.get_base_dir().path_join("ground_bake.png"))
+	material.set_shader_parameter("ground_albedo", ImageTexture.create_from_image(image))
+	material.set_shader_parameter("ground_rect", Vector4(0.0, 0.0, size, 1.0))

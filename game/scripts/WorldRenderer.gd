@@ -84,6 +84,7 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 		grass = GrassField.new()
 		add_child(grass)
 		grass.build(terrain, water, {"ids": biomeIds, "width": biomeWidth, "height": biomeHeight, "cell_size": biomeCell}, LookQuality.from_environment())
+		grass.bake_ground(terrain_instance, camera)
 	if dressing_renderer != null:
 		dressing_renderer.call("build", terrain, water)
 	return terrain_instance.mesh != null

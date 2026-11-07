@@ -16,6 +16,8 @@ uniform sampler2DArray kit_normal : hint_normal, filter_linear_mipmap_anisotropi
 uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D brush : filter_linear_mipmap, repeat_enable;
 uniform float water_level = 0.0;
+// GrassField bakes the ground colour once (top-down, unlit) so blade roots match it.
+uniform bool albedo_bake = false;
 /// Metres covered by one texture tile.
 uniform float tile_metres = 5.0;
 
@@ -151,4 +153,9 @@ void fragment() {
 	// Faint sky rim on silhouettes keeps distant ridges off the air.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
 	EMISSION = look_rim_color * fres * 0.25;
+	if (albedo_bake) {
+		EMISSION = albedo;
+		ALBEDO = vec3(0.0);
+		SPECULAR = 0.0;
+	}
 }
