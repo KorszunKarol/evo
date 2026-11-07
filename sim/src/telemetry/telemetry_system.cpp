@@ -1155,6 +1155,8 @@ std::string_view to_string(TelemetryEventType type) noexcept {
     return "patch_event";
   case TelemetryEventType::ANOMALY:
     return "anomaly";
+  case TelemetryEventType::FORAGING_VISIT:
+    return "foraging_visit";
   }
   return "unknown";
 }
@@ -1328,6 +1330,84 @@ TelemetrySystem::~TelemetrySystem() {
   impl_ = nullptr;
 }
 
+// Patch visits for foraging analysis (marginal value theorem): a visit opens when a
+// creature is first sampled inside an eco patch and closes when it is sampled in another
+// one. Intake is cumulative ingested energy (plants + prey) from the fitness ledger, so the
+// exit window gives the gain rate at the moment of leaving. Visits cut short by death or by
+// the end of the run are not emitted.
+void TelemetrySystem::RecordForagingVisits(SimulationContext &context) {
+  if (config_.event_mode == TelemetryCaptureMode::Off ||
+      context.tick_count() % kForagingSampleTicks != 0) {
+    return;
+  }
+  const auto *grid = context.world().eco_patch_grid();
+  if (grid == nullptr || !grid->enabled()) {
+    return;
+  }
+  constexpr auto kAllPlantGuilds = std::numeric_limits<std::uint8_t>::max();
+  const std::uint64_t tick = context.tick_count();
+  const double dt = context.fixed_dt();
+  const auto *species_index = context.world().species_index_system();
+  auto &registry = context.registry();
+  auto view = registry.view<TransformComponent, EcologicalFitnessLedgerComponent, DietComponent>();
+  for (auto entity : view) {
+    const auto id = static_cast<std::uint32_t>(entt::to_integral(entity));
+    const auto &ledger = view.get<EcologicalFitnessLedgerComponent>(entity);
+    double intake = ledger.prey_energy_gained;
+    for (const double gross : ledger.gross_resource_energy) {
+      intake += gross;
+    }
+    const EcoPatchId patch = grid->patch_at(view.get<TransformComponent>(entity).position);
+    auto [it, opened] = foraging_visits_.try_emplace(id);
+    ForagingVisit &visit = it->second;
+    // An entity id reused after a death must not continue the dead creature's visit.
+    const bool stale = !opened && visit.seen_tick + kForagingSampleTicks != tick;
+    if (!opened && !stale && patch != visit.patch_id && visit.samples > 0) {
+      const std::size_t window = std::min<std::size_t>(visit.samples, kForagingExitWindow);
+      const double window_start =
+          visit.intake_ring[(visit.samples - window) % kForagingExitWindow];
+      const double window_s = static_cast<double>(window * kForagingSampleTicks) * dt;
+      const double residence_s = static_cast<double>(tick - visit.entry_tick) * dt;
+      const auto *genome = registry.try_get<GenomeHandleComponent>(entity);
+      const genetics::GenomeId genome_id = genome != nullptr ? genome->id : 0;
+      const auto *metabolism = registry.try_get<MetabolismComponent>(entity);
+      const double energy_frac =
+          metabolism != nullptr ? metabolism->energy / std::max(1e-6, metabolism->max_energy) : 0.0;
+      Json payload{{"patch_id", visit.patch_id == kInvalidEcoPatchId ? -1 : static_cast<std::int64_t>(visit.patch_id)},
+                   {"next_patch_id", patch == kInvalidEcoPatchId ? -1 : static_cast<std::int64_t>(patch)},
+                   {"residence_s", residence_s},
+                   {"intake", intake - visit.entry_intake},
+                   {"exit_rate", window_s > 0.0 ? (intake - window_start) / window_s : 0.0},
+                   {"entry_biomass", visit.entry_biomass},
+                   {"exit_biomass", visit.patch_id == kInvalidEcoPatchId
+                                        ? 0.0
+                                        : grid->sample(visit.patch_id, kAllPlantGuilds).total_biomass},
+                   {"energy_frac", energy_frac},
+                   {"herbivore", view.get<DietComponent>(entity).type == DietType::Herbivore}};
+      record_event(TelemetryEventType::FORAGING_VISIT, tick, context.simulation_time(), id, 0,
+                   genome_id,
+                   species_index != nullptr ? species_index->get_species(genome_id) : 0,
+                   "info", payload.dump());
+    }
+    if (opened || stale || patch != visit.patch_id) {
+      visit = ForagingVisit{};
+      visit.patch_id = patch;
+      visit.entry_tick = tick;
+      visit.entry_intake = intake;
+      visit.entry_biomass =
+          patch == kInvalidEcoPatchId ? 0.0 : grid->sample(patch, kAllPlantGuilds).total_biomass;
+    }
+    visit.intake_ring[visit.samples % kForagingExitWindow] = intake;
+    ++visit.samples;
+    visit.seen_tick = tick;
+  }
+  if (tick % (kForagingSampleTicks * 200) == 0) {
+    std::erase_if(foraging_visits_, [&](const auto &entry) {
+      return entry.second.seen_tick != tick;
+    });
+  }
+}
+
 void TelemetrySystem::tick(SimulationContext &context) {
   if (!config_.enabled || impl_ == nullptr) {
     return;
@@ -1344,6 +1424,7 @@ void TelemetrySystem::tick(SimulationContext &context) {
   RecordSystemTimings(context);
   RecordRuntimeMetrics(context);
   RecordReproductionFunnel(context);
+  RecordForagingVisits(context);
   if (auto *grid = context.world().eco_patch_grid();
       grid != nullptr && grid->enabled()) {
     const auto& patch_config = grid->config();
@@ -1732,9 +1813,10 @@ void TelemetrySystem::emit_brain_output(double sim_time,
                {"water_bearing_rel", d.water_bearing_rel},
                {"water_dist_norm", d.water_dist_norm},
                {"water_confidence", d.water_confidence}};
+  // Already sampled by brain_trace_sample_rate; do not sample it again as debug.
   record_event(TelemetryEventType::BRAIN_OUTPUT, tick_counter_, sim_time,
                d.entity_id, 0, d.genome_id, d.species_id, "debug",
-               payload.dump());
+               payload.dump(), true);
 
   if (impl_ == nullptr) {
     return;
@@ -1799,9 +1881,10 @@ void TelemetrySystem::emit_brain_prediction_sample(
       {"empowerment_estimate", d.empowerment_estimate},
       {"information_gain_proxy", d.information_gain_proxy},
       {"homeostatic_deviation", d.homeostatic_deviation}};
+  // Already sampled by brain_trace_sample_rate; do not sample it again as debug.
   record_event(TelemetryEventType::BRAIN_OUTPUT, tick_counter_, sim_time,
                d.entity_id, 0, d.genome_id, d.species_id, "debug",
-               payload.dump());
+               payload.dump(), true);
 
   // Specialized tables are reserved for forensic capture; normal profiles use the
   // bounded asynchronous event queue above so the simulation thread never waits on SQLite.

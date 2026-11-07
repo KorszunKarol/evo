@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <array>
+#include <unordered_map>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -61,6 +63,7 @@ enum class TelemetryEventType : std::uint8_t {
   DRINK_EVENT,
   PATCH_EVENT,
   ANOMALY,
+  FORAGING_VISIT,
 };
 
 enum class DeathCause : std::uint8_t {
@@ -543,6 +546,7 @@ private:
   void MaybeRecordEntitySnapshots(SimulationContext &context,
                                   std::string_view reason);
   void DetectAnomalies(SimulationContext &context);
+  void RecordForagingVisits(SimulationContext &context);
   void HandleError(std::string_view operation, std::string_view message);
   [[nodiscard]] bool
   ShouldCaptureSample(double rate, std::uint32_t entity_id) const noexcept;
@@ -568,6 +572,21 @@ private:
   std::string forced_snapshot_reason_{};
   std::vector<std::size_t> recent_populations_{};
   std::vector<double> recent_tick_wall_ms_{};
+
+  // One open patch visit per creature, sampled every kForagingSampleTicks. Telemetry-only
+  // state: nothing in the simulation reads it.
+  static constexpr std::uint64_t kForagingSampleTicks = 30;
+  static constexpr std::size_t kForagingExitWindow = 20;  // samples: 10 s at 60 Hz
+  struct ForagingVisit {
+    std::uint32_t patch_id{0};
+    std::uint64_t entry_tick{0};
+    double entry_intake{0.0};
+    double entry_biomass{0.0};
+    std::array<double, kForagingExitWindow> intake_ring{};
+    std::uint32_t samples{0};
+    std::uint64_t seen_tick{0};
+  };
+  std::unordered_map<std::uint32_t, ForagingVisit> foraging_visits_{};
 };
 
 } // namespace evolution::sim
