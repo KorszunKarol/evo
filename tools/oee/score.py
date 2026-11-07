@@ -1,0 +1,349 @@
+"""Offline persistence-filtered OEE measurements; no simulation state is changed."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import itertools
+import json
+import math
+import os
+from pathlib import Path
+import random
+import sqlite3
+import struct
+
+
+def lagged_cross_correlation(leading, following, max_lag=None):
+    """Positive lag means `following` trails `leading`; Pearson on overlapping samples."""
+    n = len(leading)
+    if n != len(following):
+        raise ValueError('population series lengths differ')
+    limit = min(n - 3, max_lag if max_lag is not None else n // 4)
+    points = []
+    for lag in range(-max(0, limit), max(0, limit) + 1):
+        x = leading[max(0, -lag):min(n, n - lag)]
+        y = following[max(0, lag):min(n, n + lag)]
+        if len(x) < 3:
+            continue
+        mx, my = sum(x) / len(x), sum(y) / len(y)
+        vx, vy = sum((v - mx) ** 2 for v in x), sum((v - my) ** 2 for v in y)
+        value = sum((a - mx) * (b - my) for a, b in zip(x, y)) / math.sqrt(vx * vy) if vx and vy else None
+        points.append({'lag_samples': lag, 'correlation': value, 'overlap': len(x)})
+    valid = [p for p in points if p['correlation'] is not None]
+    peak = max(valid, key=lambda p: (p['correlation'], -abs(p['lag_samples']))) if valid else None
+    return {'peak': peak, 'series': points, 'convention': 'positive lag: second series follows first; maximum positive Pearson correlation'}
+
+
+class _FlatTable:
+    # Field indices follow proto/genome.fbs. Bounds are checked by struct/unpack and slicing checks.
+    def __init__(self, data, pos):
+        self.data, self.pos = data, pos
+
+    def field(self, index):
+        vtable = self.pos - struct.unpack_from('<i', self.data, self.pos)[0]
+        size = struct.unpack_from('<H', self.data, vtable)[0]
+        offset = struct.unpack_from('<H', self.data, vtable + 4 + index * 2)[0] if 4 + index * 2 < size else 0
+        return self.pos + offset if offset else None
+
+    def scalar(self, index, fmt='I', default=0):
+        p = self.field(index)
+        return struct.unpack_from('<' + fmt, self.data, p)[0] if p is not None else default
+
+    def table(self, index):
+        p = self.field(index)
+        return _FlatTable(self.data, p + struct.unpack_from('<I', self.data, p)[0]) if p is not None else None
+
+    def vector(self, index, tables=False):
+        p = self.field(index)
+        if p is None:
+            return []
+        start = p + struct.unpack_from('<I', self.data, p)[0]
+        length = struct.unpack_from('<I', self.data, start)[0]
+        if start + 4 + length * 4 > len(self.data):
+            raise ValueError('truncated FlatBuffer vector')
+        if tables:
+            return [_FlatTable(self.data, start + 4 + i * 4 + struct.unpack_from('<I', self.data, start + 4 + i * 4)[0]) for i in range(length)]
+        return list(struct.unpack_from('<' + 'I' * length, self.data, start + 4))
+
+
+def _brain_counts(kind, mlp, neat, rnn):
+    if kind == 0 and mlp:
+        return mlp.scalar(0) + mlp.scalar(1) + sum(mlp.vector(2)), len(mlp.vector(3))
+    if kind == 1 and neat:
+        return len(neat.vector(2, True)), len(neat.vector(3, True))
+    if kind == 2 and rnn:
+        return rnn.scalar(0) + rnn.scalar(1) + rnn.scalar(2, default=16), sum(len(rnn.vector(i)) for i in (3, 4, 5, 6, 9))
+    raise ValueError('missing brain table in cohort genome')
+
+
+def cohort_complexity(path, persistent_genomes):
+    if path is None:
+        return None
+    data = Path(path).read_bytes()
+    if data[:8] != b'EVOGCOH1' or len(data) < 20 or struct.unpack_from('<I', data, 8)[0] != 1:
+        raise ValueError('invalid genome cohort header (expected EVOGCOH1 version 1)')
+    count = struct.unpack_from('<Q', data, 12)[0]
+    offset, records = 20, []
+    for _ in range(count):
+        genome_id, size = struct.unpack_from('<QQ', data, offset)
+        offset += 16
+        genome_data = data[offset:offset + size]
+        if len(genome_data) != size:
+            raise ValueError('truncated genome cohort')
+        offset += size
+        if genome_id not in persistent_genomes:
+            continue
+        genome = _FlatTable(genome_data, struct.unpack_from('<I', genome_data, 0)[0])
+        modules = genome.vector(11, True)
+        brains = [_brain_counts(m.scalar(0, 'B'), m.table(1), m.table(2), m.table(3)) for m in modules]
+        if not modules:
+            brains = [_brain_counts(genome.scalar(7, 'B'), genome.table(8), genome.table(9), genome.table(10))]
+        for field in (12, 13):
+            auxiliary = genome.table(field)
+            if auxiliary and auxiliary.table(2 if field == 12 else 0):
+                brains.append(_brain_counts(0, auxiliary.table(2 if field == 12 else 0), None, None))
+        body = genome.table(5)
+        plan = body.table(4) if body else None
+        segments = plan.vector(0, True) if plan else None
+        records.append({'genome_id': genome_id, 'brain_nodes': sum(b[0] for b in brains),
+                        'brain_connections': sum(b[1] for b in brains),
+                        'body_segments': len(segments) if segments is not None else None,
+                        'legs': sum(2 for s in segments if s.scalar(2, '?')) if segments is not None else None})
+    if offset != len(data):
+        raise ValueError('unexpected trailing bytes in genome cohort')
+    return {'scope': 'end-of-run cohort intersected with genomes of persistent lineages alive at last snapshot; excludes unobserved final snapshot interval; modules plus gating/preference networks; NEAT includes disabled edges; EvoRnn counts all gate matrices',
+            'cohort_genomes': count, 'persistent_genomes': len(records), 'genomes': records,
+            'means': {key: sum(values) / len(values) if values else None for key in ('brain_nodes', 'brain_connections', 'body_segments', 'legs')
+                      for values in [[r[key] for r in records if r[key] is not None]]}}
+
+
+def _diet(payload):
+    signature = payload.get('ecology_signature', {})
+    if 'prey_energy' not in signature:
+        return None
+    plants = [max(0, signature.get(k, 0)) for k in ('grass_energy', 'toxic_energy', 'hard_plant_energy', 'shoreline_energy', 'aquatic_energy')]
+    prey = max(0, signature['prey_energy'])
+    total = sum(plants) + prey
+    if not total:
+        return 'unfed', (0,) * 6
+    fraction = prey / total
+    category = 'herbivore' if fraction <= 0.1 else 'carnivore' if fraction >= 0.9 else 'omnivore'
+    return category, tuple(min(9, int(v / total * 10)) for v in plants + [prey])
+
+
+def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
+    if persistence_seconds <= 0:
+        raise ValueError('persistence_seconds must be positive')
+    window_ticks = round(persistence_seconds * 60)
+    connection = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=ro', uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        schema = {table: [row['name'] for row in connection.execute(f'PRAGMA table_info({table})')]
+                  for table in ('ticks', 'events', 'entity_snapshots')}
+        required = {'ticks': {'tick', 'plant_count'}, 'events': {'id', 'tick', 'type', 'entity_id', 'genome_id', 'payload_json'},
+                    'entity_snapshots': {'tick', 'entity_id', 'kind', 'genome_id', 'species_id', 'age', 'alive', 'payload_json'}}
+        for table, columns in required.items():
+            if columns - set(schema[table]):
+                raise ValueError(f'{table} missing columns: {sorted(columns - set(schema[table]))}')
+        tick_rows = list(connection.execute('SELECT tick,plant_count FROM ticks ORDER BY tick'))
+        if not tick_rows:
+            raise ValueError('telemetry has no ticks')
+        end_tick = tick_rows[-1]['tick']
+        event_types = dict(connection.execute('SELECT type,count(*) FROM events GROUP BY type'))
+        events = connection.execute("SELECT tick,type,entity_id,genome_id,payload_json FROM events WHERE type IN ('entity_spawn','entity_death') ORDER BY tick,id")
+        event_iter = iter(events)
+        next_event = next(event_iter, None)
+        snapshots = connection.execute("SELECT tick,entity_id,genome_id,species_id,age,alive,payload_json FROM entity_snapshots WHERE kind='creature' ORDER BY tick,entity_id")
+        first_seen, lineage_by_entity = {}, {}
+        founders, seen_genomes, seen_bins, qualified, ever_counted = set(), set(), set(), set(), set()
+        activity, shadow_activity, living = Counter(), Counter(), {}
+        rng = random.Random(shadow_seed)
+        windows = []
+        n_windows = math.ceil((end_tick + 1) / window_ticks)
+        for index in range(n_windows):
+            windows.append({'index': index, 'start_tick': index * window_ticks, 'end_tick': min((index + 1) * window_ticks - 1, end_tick),
+                            'partial': (index + 1) * window_ticks > end_tick + 1,
+                            'change': 0, 'novelty_genomes': 0, 'novelty_phenotype_bins': 0,
+                            'persistent_lineages': 0, 'species_shannon': None, 'trophic_counts': None,
+                            'activity': None, 'complexity': None})
+        series_h, series_c, series_p, sample_ticks = [], [], [], []
+        missing_diet = False
+        last_plant = tick_rows[0]['plant_count']
+        plant_iter = iter(tick_rows)
+        next_plant = next(plant_iter, None)
+        birth_events, missing_shadow_parents = 0, 0
+        initial_tick = None
+        for tick, group in itertools.groupby(snapshots, key=lambda row: row['tick']):
+            rows = [(dict(row), json.loads(row['payload_json'])) for row in group if row['alive']]
+            for row, _ in rows:
+                # SQLite stores the C++ uint64 genome handle through signed int64.
+                row['genome_id'] &= (1 << 64) - 1
+            if initial_tick is None:
+                initial_tick = tick
+                for row, payload in rows:
+                    lineage = payload.get('lineage', {}).get('lineage_id')
+                    if lineage is None:
+                        raise ValueError('entity_snapshots.payload_json.lineage.lineage_id is required')
+                    founders.add(lineage)
+                    seen_genomes.add(row['genome_id'])
+                    diet = _diet(payload)
+                    if diet:
+                        seen_bins.add((row['species_id'], diet[1]))
+                    living[row['entity_id']] = row['genome_id']
+                    first_seen[lineage] = tick
+            while next_event is not None and next_event['tick'] <= tick:
+                event = next_event
+                payload = json.loads(event['payload_json'])
+                if event['type'] == 'entity_spawn':
+                    birth_events += 1
+                    lineage = payload.get('lineage_id')
+                    if lineage is not None:
+                        first_seen.setdefault(lineage, event['tick'])
+                    if living:
+                        living[event['entity_id']] = rng.choice(list(living.values()))
+                    else:
+                        missing_shadow_parents += 1
+                elif event['type'] == 'entity_death':
+                    living.pop(event['entity_id'], None)
+                next_event = next(event_iter, None)
+            if any(_diet(payload) is None for _, payload in rows):
+                missing_diet = True
+            current_lineages = set()
+            for row, payload in rows:
+                lineage = payload.get('lineage', {}).get('lineage_id')
+                if lineage is None:
+                    raise ValueError('entity_snapshots.payload_json.lineage.lineage_id is required')
+                lineage_by_entity[row['entity_id']] = lineage
+                first_seen.setdefault(lineage, tick)
+                current_lineages.add(lineage)
+                if tick - first_seen[lineage] >= window_ticks:
+                    qualified.add(lineage)
+            index = min(tick // window_ticks, max(0, n_windows - 1))
+            if not windows:
+                continue
+            window = windows[index]
+            persistent_rows = [(row, payload) for row, payload in rows if lineage_by_entity[row['entity_id']] in qualified]
+            persistent = current_lineages & qualified
+            new = persistent - ever_counted
+            ever_counted.update(persistent)
+            window['change'] += len(new - founders)
+            genomes = {r['genome_id'] for r, _ in persistent_rows}
+            new_genomes = genomes - seen_genomes
+            window['novelty_genomes'] += len(new_genomes)
+            seen_genomes.update(genomes)
+            diet_rows = [(row, _diet(payload)) for row, payload in persistent_rows]
+            if any(diet is None for _, diet in diet_rows):
+                missing_diet = True
+            bins = {(row['species_id'], diet[1]) for row, diet in diet_rows if diet}
+            window['novelty_phenotype_bins'] += len(bins - seen_bins)
+            seen_bins.update(bins)
+            counts = Counter(row['species_id'] for row, _ in persistent_rows)
+            total = sum(counts.values())
+            entropy = -sum((v / total) * math.log(v / total) for v in counts.values()) if total else 0
+            trophic = Counter(diet[0] for _, diet in diet_rows if diet)
+            activity.update(genomes)
+            shadow_genomes = {living[row['entity_id']] for row, _ in persistent_rows if row['entity_id'] in living}
+            shadow_activity.update(shadow_genomes)
+            real_total, shadow_total = sum(activity.values()), sum(shadow_activity.values())
+            real_mean = real_total / len(activity) if activity else 0
+            shadow_mean = shadow_total / len(shadow_activity) if shadow_activity else 0
+            window.update({'persistent_lineages': len(persistent), 'species_shannon': entropy,
+                           'trophic_counts': dict(trophic) if not missing_diet else None,
+                           'activity': {'real_total': real_total, 'real_mean': real_mean,
+                                        'shadow_total': shadow_total, 'shadow_mean': shadow_mean,
+                                        'excess_total': real_total - shadow_total, 'excess_mean': real_mean - shadow_mean,
+                                        'real_by_genome': dict(activity), 'shadow_by_genome': dict(shadow_activity)}})
+            while next_plant is not None and next_plant['tick'] <= tick:
+                last_plant = next_plant['plant_count']
+                next_plant = next(plant_iter, None)
+            series_h.append(trophic['herbivore'])
+            series_c.append(trophic['carnivore'])
+            series_p.append(last_plant)
+            sample_ticks.append(tick)
+        limitations = [
+            {'metric': 'per-window complexity', 'missing_field': 'entity_snapshots.payload_json.complexity.{brain_nodes,brain_connections,body_segments,legs}',
+             'where': 'sim/src/telemetry/telemetry_system.cpp creature_payload; values derived from genome at snapshot time', 'status': 'undefined'},
+        ]
+        if missing_diet or not sample_ticks:
+            for window in windows:
+                window['novelty_phenotype_bins'] = None
+                window['trophic_counts'] = None
+            limitations.append({'metric': 'diet phenotype novelty, trophic counts and predator/prey/plant correlations',
+                                'missing_field': 'entity_snapshots.payload_json.ecology_signature.prey_energy',
+                                'where': 'sim/src/telemetry/telemetry_system.cpp creature_payload ecology_signature; add cumulative prey energy alongside the five plant energy fields',
+                                'status': 'skipped; sampled feeding_event is actor-sampled and rare-event biased, so cannot reconstruct population diet'})
+        persistent_genomes = genomes if sample_ticks else set()
+        complexity = cohort_complexity(cohort_path, persistent_genomes)
+        if cohort_path is None:
+            limitations.append({'metric': 'end-of-run complexity', 'missing_field': 'EVOL_EXPORT_ALIVE_GENOME_COHORT output', 'where': 'runner environment', 'status': 'skipped'})
+        intervals = [b - a for a, b in zip(sample_ticks, sample_ticks[1:])]
+        regular = len(set(intervals)) <= 1
+        correlations = None
+        if not missing_diet and regular and sample_ticks:
+            correlations = {'herbivore_to_carnivore': lagged_cross_correlation(series_h, series_c),
+                            'plant_to_herbivore': lagged_cross_correlation(series_p, series_h),
+                            'sample_interval_ticks': intervals[0] if intervals else None}
+        return {'format_version': 1, 'source': str(db_path), 'persistence_seconds': persistence_seconds,
+                'end_tick': end_tick, 'last_creature_snapshot_tick': sample_ticks[-1] if sample_ticks else None, 'schema': schema, 'event_types': event_types,
+                'definitions': {'baseline': 'initial cohort genomes and diet bins are already seen; initial lineages do not count as change',
+                                'persistence': 'lineage_id alive for >= window duration; birth events/initial snapshot establish start; qualification only at observed alive snapshots; no lookahead',
+                                'windows': 'change/novelty sum within window; diversity/trophic counts at final available snapshot; partial final window marked',
+                                'activity': 'cumulative one presence per genome per creature snapshot, restricted to lineages qualified at that snapshot; extinct genome activity retained; mean over all previously active genomes',
+                                'shadow': 'offline clone inheritance null: exact observed birth/death entity schedule; birth inherits genome of a uniformly random living shadow creature; identical observed lineage persistence mask for real and shadow; fixed world/demography, no mutation; not a neutral simulation or canonical selection-free mutation model',
+                                'diet': 'cumulative realized energy fractions in decile bins x species_id; <=10% prey herbivore, >=90% carnivore, otherwise omnivore; no feeding=unfed',
+                                'species_shannon': 'natural logarithms, creature abundance weighted'},
+                'windows': windows, 'complexity_end': complexity, 'correlations': correlations,
+                'population_series': {'ticks': sample_ticks, 'herbivore': None if missing_diet else series_h,
+                                      'carnivore': None if missing_diet else series_c, 'plants': series_p},
+                'activity_by_genome': dict(activity), 'shadow_activity_by_genome': dict(shadow_activity),
+                'shadow_seed': shadow_seed, 'birth_events_replayed': birth_events,
+                'shadow_births_without_living_parent': missing_shadow_parents, 'limitations': limitations}
+    finally:
+        connection.close()
+
+
+def write_scoreboard(report, output_dir):
+    output = Path(output_dir).resolve()
+    allowed = Path(__file__).resolve().parents[2] / '.local/oee'
+    if not output.is_relative_to(allowed):
+        raise ValueError('scoreboard output must be inside .local/oee')
+    output.mkdir(parents=True, exist_ok=True)
+    (output / 'scoreboard.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    os.environ['MPLCONFIGDIR'] = str(output / 'matplotlib')
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    runs = report.get('runs', [report])
+    fig, axes = plt.subplots(3, 1, figsize=(10, 10), constrained_layout=True)
+    for index, run in enumerate(runs):
+        windows = run['windows']
+        x = [w['end_tick'] / 3600 for w in windows]
+        axes[0].plot(x, [w['change'] for w in windows], label=f'run {index + 1} change')
+        axes[0].plot(x, [w['novelty_genomes'] for w in windows], '--', label=f'run {index + 1} genome novelty')
+        axes[1].plot(x, [w['species_shannon'] for w in windows], label=f'run {index + 1}')
+        axes[2].plot(x, [w['activity']['excess_total'] if w['activity'] else None for w in windows], label=f'run {index + 1}')
+    for ax, title in zip(axes, ('Persistent change and novelty', 'Persistent species Shannon diversity (nats)', 'Cumulative presence activity: real minus offline clone shadow')):
+        ax.set_title(title)
+        ax.set_xlabel('sim minutes')
+        ax.legend()
+        ax.grid(alpha=.2)
+    fig.savefig(output / 'scoreboard.png', dpi=140)
+    plt.close(fig)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('databases', nargs='+', type=Path)
+    parser.add_argument('--cohort', type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--persistence-seconds', type=float, default=60)
+    parser.add_argument('--shadow-seed', type=int, default=0)
+    args = parser.parse_args()
+    if args.cohort and len(args.databases) > 1:
+        parser.error('--cohort requires exactly one database')
+    runs = [score_run(db, args.cohort, args.persistence_seconds, args.shadow_seed) for db in args.databases]
+    write_scoreboard(runs[0] if len(runs) == 1 else {'runs': runs}, args.output)
+
+
+if __name__ == '__main__':
+    main()
