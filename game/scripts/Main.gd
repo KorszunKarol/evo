@@ -105,6 +105,7 @@ func _build_static_world_once() -> void:
 	var mapWidth: float = float(terrain.get("width", 96)) * float(terrain.get("cell_size", 1.25))
 	var mapHeight: float = float(terrain.get("height", 96)) * float(terrain.get("cell_size", 1.25))
 	var mapCenter := Vector3(mapWidth * 0.5, 0.0, mapHeight * 0.5)
+	look.set_island(Vector2(mapCenter.x, mapCenter.z), maxf(mapWidth, mapHeight))
 	camera.global_position = mapCenter + Vector3(0.0, 34.0, 42.0)
 	camera.look_at(mapCenter, Vector3.UP)
 

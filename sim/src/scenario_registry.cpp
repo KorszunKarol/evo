@@ -17,28 +17,33 @@ namespace {
 
 [[nodiscard]] SimulationScenario make_product_viewer_scenario() {
     SimulationScenario scenario = make_default_scenario();
-    // Keep the interactive product world compact enough for close camera work.
-    scenario.environment.terrain.width_cells = 64;
-    scenario.environment.terrain.height_cells = 64;
+    // Interactive product world: big enough to roam, forage between patchy food,
+    // flee and hold territory (was 64 m: ~60 body lengths for up to 180 bodies,
+    // a plant every 0.27 m, so nothing had a reason to move); small enough for
+    // the viewer's close camera and a 60 fps frame.
+    scenario.environment.terrain.width_cells = 160;
+    scenario.environment.terrain.height_cells = 160;
     scenario.environment.terrain.cell_size = 1.0;
-    scenario.environment.terrain.elevation_scale = 9.0;
-    scenario.environment.terrain.octaves = 4;
-    scenario.environment.terrain.base_frequency = 0.035;
-    // Preserve landscape variation after reducing the default kilometre world.
-    scenario.environment.biome.base_frequency = 0.04;
-    scenario.environment.soil.width_cells = 32;
-    scenario.environment.soil.height_cells = 32;
+    scenario.environment.terrain.elevation_scale = 11.0;
+    scenario.environment.terrain.octaves = 5;
+    scenario.environment.terrain.base_frequency = 0.022;
+    scenario.environment.biome.base_frequency = 0.022;
+    scenario.environment.soil.width_cells = 80;
+    scenario.environment.soil.height_cells = 80;
     scenario.environment.soil.cell_size = 2.0;
-    scenario.environment.plants.patch_count = 10;
-    scenario.environment.plants.patch_radius = 8.0;
-    scenario.initial_population = 36;
-    scenario.environment.plants.initial_count = 1680;
-    scenario.population.min_viable_population = 12;
-    scenario.population.max_carry_capacity = 120;
-    scenario.population.target_cap = 96;
-    scenario.population.hard_cap = 180;
-    scenario.population.plant_soft_capacity = 800;
-    scenario.population.plant_high_pressure_capacity = 1200;
+    // Patchy food: dense stands separated by open ground to cross.
+    scenario.environment.plants.patch_count = 28;
+    scenario.environment.plants.patch_radius = 10.0;
+    scenario.initial_population = 60;
+    scenario.environment.plants.initial_count = 4200;
+    scenario.population.min_viable_population = 16;
+    scenario.population.max_carry_capacity = 360;
+    scenario.population.target_cap = 280;
+    scenario.population.hard_cap = 520;
+    // Capacity above the seeded stand so plants reproduce, spread and compete
+    // (800 < 1680 seeded froze the plant layer at its initial count).
+    scenario.population.plant_soft_capacity = 6000;
+    scenario.population.plant_high_pressure_capacity = 8000;
     scenario.stats_interval_s = 99999.0;
     scenario.telemetry.enabled = false;
     scenario.telemetry.profile = TelemetryProfile::Off;

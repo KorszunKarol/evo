@@ -16,7 +16,8 @@ const ATTEMPTS := 8
 
 var material := ShaderMaterial.new()
 
-func build(preset: LookPreset, centre: Vector2) -> void:
+## inner_radius: clear ring around the island centre (m); <= 0 uses the preset.
+func build(preset: LookPreset, centre: Vector2, inner_radius := -1.0) -> void:
 	name = "CumulusField"
 	material.shader = SHADER
 	material.set_shader_parameter("fade_distance", preset.cloud_sea_fade)
@@ -31,7 +32,7 @@ func build(preset: LookPreset, centre: Vector2) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED
 	var placed: Array[Vector3] = []  # x, z, footprint radius
-	var inner := preset.cumulus_inner_radius
+	var inner := inner_radius if inner_radius > 0.0 else preset.cumulus_inner_radius
 	var outer := preset.cumulus_outer_radius
 	for _cloud in preset.cumulus_count:
 		for _attempt in ATTEMPTS:

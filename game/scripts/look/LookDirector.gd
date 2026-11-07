@@ -195,12 +195,20 @@ func _build_cloud_sea() -> void:
 	cloud_sea_material.set_shader_parameter("fade_distance", preset.cloud_sea_fade * 0.7)
 	cloud_sea_material.set_shader_parameter("march_steps", quality.cloud_steps)
 	cloud_sea.material_override = cloud_sea_material
-	# Centred under the island; LookDirector is at the origin, the island spans ~64 m.
-	cloud_sea.position = Vector3(32.0, -60.0, 32.0)
+	# Placed under the island by set_island() once the static world is known.
+	cloud_sea.position = Vector3(0.0, -60.0, 0.0)
 	add_child(cloud_sea)
-	cumulus.build(preset, Vector2(32.0, 32.0))
 	cumulus.position.y = -60.0
 	add_child(cumulus)
+
+## Centre the cloud sea on the island and ring the cumulus heads around it at a
+## radius that scales with the island, so any world size floats in open air.
+func set_island(center: Vector2, span: float) -> void:
+	cloud_sea.position.x = center.x
+	cloud_sea.position.z = center.y
+	for child in cumulus.get_children():
+		child.free()
+	cumulus.build(preset, center, maxf(preset.cumulus_inner_radius, span * 0.62 + 40.0))
 
 ## Called once per consumed snapshot with the HUD dictionary.
 func apply_hud(hud: Dictionary) -> void:
