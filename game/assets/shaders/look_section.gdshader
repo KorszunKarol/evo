@@ -43,10 +43,10 @@ vec3 strata(float y, float along) {
 	float wobble = (texture(macro_noise, vec2(along * 0.013, 0.37)).r - 0.5) * 1.8;
 	float b = texture(macro_noise, vec2(0.11, (y + wobble) * 0.045)).g;
 	// Linear palette: warm painted earth, like the target cross-sections.
-	vec3 umber = vec3(0.14, 0.065, 0.03);
-	vec3 ochre = vec3(0.50, 0.24, 0.07);
-	vec3 sienna = vec3(0.32, 0.12, 0.04);
-	vec3 clay = vec3(0.46, 0.32, 0.18);
+	vec3 umber = vec3(0.12, 0.065, 0.035);
+	vec3 ochre = vec3(0.30, 0.17, 0.08);
+	vec3 sienna = vec3(0.22, 0.10, 0.045);
+	vec3 clay = vec3(0.30, 0.22, 0.14);
 	vec3 col = mix(umber, ochre, smoothstep(0.25, 0.55, b));
 	col = mix(col, sienna, smoothstep(0.55, 0.7, b) * (1.0 - smoothstep(0.7, 0.85, b)));
 	col = mix(col, clay, smoothstep(0.82, 0.95, b));
@@ -121,6 +121,9 @@ void fragment() {
 		// Last metre blends into the keel rock.
 		float to_rock = smoothstep(cut_bottom + 1.4, cut_bottom, y);
 		albedo = mix(albedo, vec3(0.20, 0.15, 0.11), to_rock);
+		// Painted value gradient: the face falls into shadow away from the turf lip,
+		// so the cut recedes under the island instead of competing with the land.
+		albedo *= mix(1.0, 0.45, smoothstep(0.6, 7.0, depth));
 	}
 	ALBEDO = albedo;
 	ROUGHNESS = roughness;

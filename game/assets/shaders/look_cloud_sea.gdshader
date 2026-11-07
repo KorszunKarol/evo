@@ -16,10 +16,13 @@ uniform float layer_height = 24.0;    // tallest heads rise this far above the f
 uniform float tile_metres = 640.0;
 uniform float fade_distance = 900.0;  // air reaches the horizon colour by here
 uniform int march_steps = 40;
+// Heightfield values below this are open air: gaps through which the deep void shows.
+uniform float coverage_cut = 0.46;
 
 global uniform float world_time;
 global uniform vec3 sun_direction;
 global uniform vec3 look_sky_horizon;
+global uniform vec3 look_sky_zenith;
 global uniform vec3 look_cloud_lit;
 global uniform vec3 look_cloud_shade;
 global uniform vec3 look_sun_color;
@@ -29,7 +32,9 @@ varying vec3 world_point;
 
 float height_at(vec2 xz) {
 	vec2 uv = xz / tile_metres + vec2(world_time * 0.0004, world_time * 0.00017);
-	return layer_base + layer_height * texture(cumulus, uv).r;
+	float c = texture(cumulus, uv).r;
+	// Below the cut the floor drops away, so gaps read as holes, not low cloud.
+	return layer_base + layer_height * (c - coverage_cut) / (1.0 - coverage_cut);
 }
 
 void vertex() {
@@ -66,37 +71,46 @@ void fragment() {
 		if (q.y <= height_at(q.xz)) { t1 = tm; } else { t0 = tm; }
 	}
 	vec3 h = pos + dir * t1;
-	float e = 2.5;
-	float hx = height_at(h.xz + vec2(e, 0.0)) - height_at(h.xz - vec2(e, 0.0));
-	float hz = height_at(h.xz + vec2(0.0, e)) - height_at(h.xz - vec2(0.0, e));
-	vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
-	float rel = (h.y - layer_base) / layer_height;
-
 	vec3 sun = normalize(sun_direction);
-	float sun_up = smoothstep(-0.12, 0.06, sun.y);
-	// Soft self-shadow: a few taps toward the sun across the heightfield.
-	float shade = 0.0;
-	vec3 to_sun = normalize(vec3(sun.x, max(sun.y, 0.08), sun.z));
-	for (int i = 1; i <= 4; i++) {
-		vec3 s = h + to_sun * (6.0 * float(i));
-		shade = max(shade, clamp((height_at(s.xz) - s.y) / 6.0, 0.0, 1.0));
-	}
-	float wrap = smoothstep(0.35, 0.95, dot(n, to_sun) * 0.5 + 0.5) * (1.0 - shade * 0.85);
-	// Painted form: heads lit, flanks and valleys fall into the cool shade colour.
-	float form = wrap * smoothstep(0.15, 0.75, rel) * mix(0.55, 1.0, n.y);
-	vec3 col = mix(look_cloud_shade, look_cloud_lit, clamp(form * 1.15, 0.0, 1.0));
-	col *= mix(0.78, 1.0, smoothstep(0.0, 0.4, rel));
-	// Silver lining: billow rims facing away from us glow toward the sun.
-	vec3 v = -dir;
-	float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
-	float forward = pow(clamp(dot(dir, sun) * 0.5 + 0.5, 0.0, 1.0), 4.0);
-	col += look_sun_color * rim * forward * 0.6 * sun_up;
-	// Air perspective: dissolve into exactly the sky horizon colour.
 	float dist = length(h - cam);
-	float air = 1.0 - exp(-dist / fade_distance * 2.2);
-	col = mix(col, look_sky_horizon, clamp(air, 0.0, 1.0));
+	float air = clamp(1.0 - exp(-dist / fade_distance * 2.2), 0.0, 1.0);
+	vec3 col;
 	if (!hit) {
-		col = look_sky_horizon;
+		// Open gap: deep sky below the island, bluest straight down, hazing toward
+		// the horizon colour with distance like everything else.
+		float down = clamp(-dir.y, 0.0, 1.0);
+		col = mix(look_sky_horizon, look_sky_zenith, 0.75 + 0.25 * down) * 0.55;
+		col = mix(col, look_sky_horizon, air * air);
+	} else {
+		float e = 2.5;
+		float hx = height_at(h.xz + vec2(e, 0.0)) - height_at(h.xz - vec2(e, 0.0));
+		float hz = height_at(h.xz + vec2(0.0, e)) - height_at(h.xz - vec2(0.0, e));
+		vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
+		float rel = (h.y - layer_base) / layer_height;
+
+		float sun_up = smoothstep(-0.12, 0.06, sun.y);
+		// Soft self-shadow: a few taps toward the sun across the heightfield.
+		float shade = 0.0;
+		vec3 to_sun = normalize(vec3(sun.x, max(sun.y, 0.08), sun.z));
+		for (int i = 1; i <= 4; i++) {
+			vec3 s = h + to_sun * (6.0 * float(i));
+			shade = max(shade, clamp((height_at(s.xz) - s.y) / 6.0, 0.0, 1.0));
+		}
+		float wrap = smoothstep(0.35, 0.95, dot(n, to_sun) * 0.5 + 0.5) * (1.0 - shade * 0.85);
+		// Painted form: heads lit, flanks and valleys fall into the cool shade colour.
+		float form = wrap * smoothstep(0.15, 0.75, rel) * mix(0.55, 1.0, n.y);
+		col = mix(look_cloud_shade, look_cloud_lit, smoothstep(0.12, 0.8, form));
+		col *= mix(0.78, 1.0, smoothstep(0.0, 0.4, rel));
+		// Silver lining: billow rims facing away from us glow toward the sun.
+		vec3 v = -dir;
+		float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
+		float forward = pow(clamp(dot(dir, sun) * 0.5 + 0.5, 0.0, 1.0), 4.0);
+		col += look_sun_color * rim * forward * 0.6 * sun_up;
+		// The carpet is the under-layer, below the cumulus: keep it a step darker
+		// so the heads standing on it carry the value contrast.
+		col *= 0.78;
+		// Air perspective: dissolve into exactly the sky horizon colour.
+		col = mix(col, look_sky_horizon, air);
 	}
 	ALBEDO = col;
 	if (look_mask_pass > 0.5) {

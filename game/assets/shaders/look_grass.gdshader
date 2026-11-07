@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
+render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
 #include "res://assets/shaders/look_wind.gdshaderinc"
 // Ground-cover carpet: procedural blades instanced per 4 m tile (GrassField.gd).
 //
@@ -117,9 +117,14 @@ void vertex() {
 		vec3 p = vec3(root.x + bend.x + across.x * w * UV.x, ground + y, root.z + bend.y + across.y * w * UV.x);
 		// Tiles are translation-only (GrassField), so world -> local is a subtraction.
 		VERTEX = p - MODEL_MATRIX[3].xyz;
-		// Rounded, mostly-up normals: blades shade like the meadow they make up.
+		// Rounded normals bent around the ground's: the carpet shades with the hill
+		// it covers, so slopes turn from light into shadow instead of reading flat.
+		vec2 texel = 1.0 / grid_size;
+		float hx = texture(height_map, cell_uv + vec2(texel.x, 0.0)).r - texture(height_map, cell_uv - vec2(texel.x, 0.0)).r;
+		float hz = texture(height_map, cell_uv + vec2(0.0, texel.y)).r - texture(height_map, cell_uv - vec2(0.0, texel.y)).r;
+		vec3 ground_n = normalize(vec3(-hx, 2.0 * cell_size, -hz));
 		vec3 blade_n = normalize(vec3(face.x, 0.0, face.y) + vec3(across.x, 0.0, across.y) * UV.x * 0.6);
-		NORMAL = normalize(mix(vec3(0.0, 1.0, 0.0), blade_n, 0.4));
+		NORMAL = normalize(mix(ground_n, blade_n, 0.3));
 	}
 	v_t = t;
 	v_side = UV.x;

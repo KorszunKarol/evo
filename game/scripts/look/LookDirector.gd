@@ -32,6 +32,7 @@ var sky := Sky.new()
 var sky_material := ShaderMaterial.new()
 var cloud_sea := MeshInstance3D.new()
 var cloud_sea_material := ShaderMaterial.new()
+var cumulus := CumulusField.new()
 ## LOOK-DEV TOOL ONLY: unlit black world with creatures in flat white, for the
 ## readability metric. Built once; swapped in by set_mask_pass().
 var _mask_environment := Environment.new()
@@ -161,8 +162,9 @@ func _apply_quality() -> void:
 func set_world_floor(y: float) -> void:
 	environment.fog_height = y + preset.fog_height_offset
 	var top := y - preset.cloud_sea_gap
-	cloud_sea.position.y = top
-	cloud_sea_material.set_shader_parameter("layer_base", top - preset.cloud_sea_thickness)
+	cloud_sea.position.y = top - preset.cloud_floor_drop
+	cumulus.position.y = top
+	cloud_sea_material.set_shader_parameter("layer_base", top - preset.cloud_floor_drop - preset.cloud_sea_thickness)
 	cloud_sea_material.set_shader_parameter("layer_height", preset.cloud_sea_thickness)
 
 func _build_cloud_sea() -> void:
@@ -174,12 +176,16 @@ func _build_cloud_sea() -> void:
 	cloud_sea_material.shader = CLOUD_SEA_SHADER
 	cloud_sea_material.set_shader_parameter("cumulus", CUMULUS_TEXTURE)
 	cloud_sea_material.set_shader_parameter("tile_metres", preset.cloud_sea_tile)
-	cloud_sea_material.set_shader_parameter("fade_distance", preset.cloud_sea_fade)
+	# The carpet is the far under-layer: it hazes out faster than the cumulus.
+	cloud_sea_material.set_shader_parameter("fade_distance", preset.cloud_sea_fade * 0.7)
 	cloud_sea_material.set_shader_parameter("march_steps", quality.cloud_steps)
 	cloud_sea.material_override = cloud_sea_material
 	# Centred under the island; LookDirector is at the origin, the island spans ~64 m.
 	cloud_sea.position = Vector3(32.0, -60.0, 32.0)
 	add_child(cloud_sea)
+	cumulus.build(preset, Vector2(32.0, 32.0))
+	cumulus.position.y = -60.0
+	add_child(cumulus)
 
 ## Called once per consumed snapshot with the HUD dictionary.
 func apply_hud(hud: Dictionary) -> void:
@@ -261,7 +267,7 @@ func _evaluate() -> void:
 	RenderingServer.global_shader_parameter_set(&"look_shadow_tint", Vector3(ambient.r, ambient.g, ambient.b))
 	var cloud_lit := _script(preset.cloud_lit_colors, height)
 	var cloud_shade := _script(preset.cloud_shade_colors, height)
-	RenderingServer.global_shader_parameter_set(&"look_cloud_lit", Vector3(cloud_lit.r, cloud_lit.g, cloud_lit.b) * lerpf(0.5, 1.0, light_level))
+	RenderingServer.global_shader_parameter_set(&"look_cloud_lit", Vector3(cloud_lit.r, cloud_lit.g, cloud_lit.b))
 	RenderingServer.global_shader_parameter_set(&"look_cloud_shade", Vector3(cloud_shade.r, cloud_shade.g, cloud_shade.b))
 	RenderingServer.global_shader_parameter_set(&"look_sun_color", Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b) * sun_share)
 	if absf(presentation_time - _sky_pushed_time) < SKY_PUSH_INTERVAL and solar_phase == _sky_pushed_phase:

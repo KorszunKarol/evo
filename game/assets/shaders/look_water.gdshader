@@ -17,8 +17,8 @@ global uniform float daylight;
 varying vec3 world_point;
 
 // Linear palette: turquoise over pale sand, teal-blue in the deeps.
-const vec3 SHALLOW = vec3(0.10, 0.42, 0.38);
-const vec3 MID = vec3(0.02, 0.20, 0.22);
+const vec3 SHALLOW = vec3(0.07, 0.30, 0.27);
+const vec3 MID = vec3(0.02, 0.15, 0.16);
 const vec3 DEEP = vec3(0.004, 0.05, 0.09);
 
 void vertex() {
@@ -57,5 +57,5 @@ void fragment() {
 	ROUGHNESS = mix(0.05, 0.7, foam);
 	SPECULAR = 0.55;
 	METALLIC = 0.0;
-	ALPHA = clamp(mix(0.62, 0.97, smoothstep(0.0, 0.45, depth)) + foam * 0.3 + fres * 0.2, 0.0, 1.0);
+	ALPHA = clamp(mix(0.74, 0.97, smoothstep(0.0, 0.4, depth)) + foam * 0.3 + fres * 0.2, 0.0, 1.0);
 }

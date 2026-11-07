@@ -10,9 +10,9 @@ extends Resource
 
 @export_group("Solar arc")
 ## Tilt of the sun's daily circle; noon elevation is 90° minus this.
-@export var arc_latitude_deg := 28.0
+@export var arc_latitude_deg := 42.0
 ## Yaw of the arc so the setting sun sits behind the default wide framing.
-@export var arc_azimuth_deg := 60.0
+@export var arc_azimuth_deg := 15.0
 ## Moon direction = -sun + this offset; keeps night shadows off the vertical.
 @export var moon_offset := Vector3(0.45, 0.0, 0.3)
 
@@ -21,32 +21,32 @@ extends Resource
 @export var key_heights := PackedFloat32Array([-0.6, -0.12, 0.0, 0.14, 0.38, 0.9])
 @export var sun_colors := PackedColorArray([
 	Color(1.00, 0.45, 0.28), Color(1.00, 0.42, 0.24), Color(1.00, 0.52, 0.30),
-	Color(1.00, 0.74, 0.50), Color(1.00, 0.90, 0.74), Color(1.00, 0.95, 0.84)])
+	Color(1.00, 0.84, 0.60), Color(1.00, 0.92, 0.76), Color(1.00, 0.95, 0.84)])
 @export var zenith_colors := PackedColorArray([
-	Color(0.025, 0.05, 0.13), Color(0.07, 0.08, 0.20), Color(0.17, 0.24, 0.46),
-	Color(0.18, 0.34, 0.66), Color(0.20, 0.45, 0.70), Color(0.18, 0.46, 0.70)])
+	Color(0.025, 0.05, 0.13), Color(0.07, 0.08, 0.20), Color(0.14, 0.24, 0.40),
+	Color(0.16, 0.36, 0.54), Color(0.13, 0.40, 0.54), Color(0.12, 0.40, 0.53)])
 ## Also the fog colour: the world dissolves into exactly this air.
 @export var horizon_colors := PackedColorArray([
-	Color(0.07, 0.11, 0.21), Color(0.55, 0.40, 0.36), Color(0.95, 0.72, 0.52),
-	Color(0.93, 0.76, 0.58), Color(0.78, 0.88, 0.88), Color(0.76, 0.88, 0.89)])
+	Color(0.07, 0.11, 0.21), Color(0.55, 0.40, 0.36), Color(0.90, 0.76, 0.60),
+	Color(0.82, 0.83, 0.74), Color(0.68, 0.81, 0.80), Color(0.66, 0.80, 0.80)])
 @export var ambient_colors := PackedColorArray([
 	Color(0.24, 0.33, 0.62), Color(0.36, 0.30, 0.48), Color(0.46, 0.40, 0.54),
 	Color(0.50, 0.54, 0.64), Color(0.54, 0.62, 0.74), Color(0.55, 0.64, 0.77)])
 @export var cloud_lit_colors := PackedColorArray([
-	Color(0.17, 0.23, 0.36), Color(0.75, 0.53, 0.42), Color(0.85, 0.68, 0.51),
-	Color(0.85, 0.75, 0.63), Color(0.85, 0.82, 0.73), Color(0.85, 0.82, 0.75)])
+	Color(0.17, 0.23, 0.36), Color(0.75, 0.53, 0.42), Color(1.00, 0.80, 0.56),
+	Color(1.00, 0.92, 0.70), Color(0.96, 0.94, 0.78), Color(0.94, 0.93, 0.79)])
 @export var cloud_shade_colors := PackedColorArray([
-	Color(0.03, 0.04, 0.08), Color(0.14, 0.14, 0.21), Color(0.23, 0.22, 0.30),
-	Color(0.24, 0.26, 0.33), Color(0.17, 0.28, 0.33), Color(0.17, 0.29, 0.34)])
+	Color(0.03, 0.04, 0.08), Color(0.10, 0.10, 0.16), Color(0.14, 0.18, 0.24),
+	Color(0.14, 0.22, 0.28), Color(0.12, 0.23, 0.29), Color(0.12, 0.23, 0.29)])
 
 @export_group("Energy (monotonic in simulation daylight)")
 ## Simulation daylight that maps to the darkest look; product_viewer's minimum.
 @export var daylight_floor := 0.15
 @export var key_energy_night := 1.15
-@export var key_energy_noon := 2.1
-@export var key_energy_gamma := 1.25
+@export var key_energy_noon := 2.5
+@export var key_energy_gamma := 0.6
 @export var ambient_energy_night := 1.1
-@export var ambient_energy_noon := 0.62
+@export var ambient_energy_noon := 0.38
 @export var moon_color := Color(0.62, 0.72, 1.0)
 ## The sun hands the key over to the moon across this sun-height window.
 @export var sun_handover := Vector2(-0.08, 0.06)
@@ -77,9 +77,17 @@ extends Resource
 @export_group("Cloud sea")
 ## Gap between the keel tip and the cloud tops (m).
 @export var cloud_sea_gap := 26.0
+## The raymarched carpet sits this far below the cumulus tops: a hazy under-layer.
+@export var cloud_floor_drop := 110.0
 @export var cloud_sea_thickness := 110.0
 @export var cloud_sea_tile := 800.0
-@export var cloud_sea_fade := 3200.0
+@export var cloud_sea_fade := 5200.0
+## Cumulus heads standing on the sea (CumulusField): count, the ring they fill
+## around the island centre (m), and cloud width near .. far (m).
+@export var cumulus_count := 55
+@export var cumulus_inner_radius := 80.0
+@export var cumulus_outer_radius := 1600.0
+@export var cumulus_width := Vector2(60.0, 340.0)
 
 @export_group("Post")
 @export var tonemapper: Environment.ToneMapper = Environment.TONE_MAPPER_FILMIC
