@@ -154,7 +154,18 @@ func _apply_quality() -> void:
 	if viewport != null:
 		viewport.msaa_3d = quality.msaa_3d
 		viewport.screen_space_aa = quality.screen_space_aa
-		viewport.use_taa = quality.use_taa
+		# FSR 2 is Forward+ only and does its own temporal AA; Compatibility keeps
+		# native resolution with the plain AA settings.
+		var fsr := quality.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2
+		if fsr and RenderingServer.get_current_rendering_method() != "forward_plus":
+			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			viewport.scaling_3d_scale = 1.0
+		else:
+			viewport.scaling_3d_mode = quality.scaling_3d_mode
+			viewport.scaling_3d_scale = quality.scaling_3d_scale
+		viewport.use_taa = quality.use_taa and not fsr
+		if fsr:
+			viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	environment.ssao_enabled = quality.ssao
 	environment.ssao_intensity = preset.ssao_intensity
 	environment.ssao_radius = 1.2

@@ -83,6 +83,15 @@ func frame_world(center: Vector3, span: float) -> void:
 	topographic = false
 	_apply_orbit()
 
+## Place the orbit directly (LiveCapture, future camera bookmarks).
+func set_orbit(target: Vector3, orbit_distance: float, orbit_yaw: float, orbit_pitch: float) -> void:
+	orbit_target = target
+	distance = clampf(orbit_distance, 2.0, 160.0)
+	yaw = orbit_yaw
+	pitch = clampf(orbit_pitch, -1.45, 0.2)
+	topographic = false
+	_apply_orbit()
+
 func set_orbit_mode() -> void:
 	topographic = false
 	_apply_orbit()

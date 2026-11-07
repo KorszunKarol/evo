@@ -51,6 +51,13 @@ func _ready() -> void:
 	_create_hud()
 	sim_controller.call("reset_product_sim")
 	_build_static_world_once()
+	# LOOK-DEV TOOL ONLY: tools/look/live_capture.py drives the real viewer.
+	var capture_plan := OS.get_environment("EVOL_VIEWER_CAPTURE")
+	if not capture_plan.is_empty():
+		var capture: Node = load("res://tools/lookdev/LiveCapture.gd").new()
+		capture.name = "LiveCapture"
+		add_child(capture)
+		capture.call_deferred("run", self, capture_plan)
 
 func _process(delta: float) -> void:
 	_record_frame_time(delta)

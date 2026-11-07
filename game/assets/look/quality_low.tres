@@ -18,3 +18,5 @@ ripple_resolution = 0
 water_refraction = false
 trail_resolution = 256
 use_taa = false
+scaling_3d_mode = 0
+scaling_3d_scale = 1.0

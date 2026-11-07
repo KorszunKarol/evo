@@ -16,6 +16,10 @@ const ASSETS := [
 const WIND_SHADER := preload("res://assets/shaders/live_foliage.gdshader")
 const LILY_SHADER := preload("res://assets/shaders/lily_pad.gdshader")
 const MACRO_NOISE := preload("res://assets/look/macro_noise.png")
+## ASSETS indices whose cast shadows read on screen (shrubs; ferns ground the sand). Grass and reeds
+## are grounded by SSAO and contact shadows instead: casting from all 1680 plants
+## cost 10.75 ms GPU at 1440p (live_capture.py interleaved A/B, run costs1).
+const SHADOW_SPECIES := [3, 5, 6, 7]
 ## ASSETS index of the floating-leaf species; it gets the waxy pad material.
 const LILY_SPECIES := 2
 const Tuning := preload("res://scripts/VisualTuning.gd")
@@ -44,6 +48,8 @@ func setup() -> void:
 			mm.use_custom_data = true
 			mm.mesh = _load_mesh(ASSETS[species][variant], species)
 			batch.instance.multimesh = mm
+			if species not in SHADOW_SPECIES:
+				batch.instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(batch.instance)
 			batches.append(batch)
 			keys.append(Vector2i(species, variant))

@@ -17,6 +17,11 @@ extends Resource
 @export var shadow_max_distance := 50.0
 
 @export_group("Antialiasing")
+## 3D resolution relative to the window, upscaled by scaling_3d_mode. Native by
+## default: Godot 4.4 FSR 2 at 0.75 saved only 25% GPU and made 13-17% of pixels
+## flicker on a still frame (tools/look/live_capture.py, run fsr075).
+@export var scaling_3d_mode := Viewport.SCALING_3D_MODE_BILINEAR
+@export var scaling_3d_scale := 1.0
 ## Off by default: Godot 4.4 Forward+ MSAA resolves sub-pixel grass blades to
 ## black pixels (verified with look_grass; 705 specks per frame with 2x, 0 without).
 @export var msaa_3d := Viewport.MSAA_DISABLED
@@ -57,4 +62,13 @@ static func from_environment() -> LookQuality:
 	if not ResourceLoader.exists(path):
 		push_warning("Unknown EVOL_VIEWER_QUALITY '%s'; using high" % name)
 		path = "res://assets/look/quality_high.tres"
-	return load(path)
+	var tier: LookQuality = load(path)
+	# Perf sweeps (tools/look/live_capture.py --set): "ssao=false;grass_tile_blades=0".
+	var overrides := OS.get_environment("EVOL_VIEWER_QUALITY_SET")
+	if not overrides.is_empty():
+		tier = tier.duplicate()
+		for pair in overrides.split(";", false):
+			var kv := pair.split("=", false, 1)
+			if kv.size() == 2 and kv[0].strip_edges() in tier:
+				tier.set(kv[0].strip_edges(), str_to_var(kv[1].strip_edges()))
+	return tier
