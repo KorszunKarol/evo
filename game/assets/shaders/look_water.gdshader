@@ -17,7 +17,7 @@ global uniform float daylight;
 varying vec3 world_point;
 
 // Linear palette: turquoise over pale sand, teal-blue in the deeps.
-const vec3 SHALLOW = vec3(0.07, 0.30, 0.27);
+const vec3 SHALLOW = vec3(0.05, 0.25, 0.22);
 const vec3 MID = vec3(0.02, 0.15, 0.16);
 const vec3 DEEP = vec3(0.004, 0.05, 0.09);
 
@@ -45,6 +45,7 @@ void fragment() {
 
 	float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
 	vec3 sky = mix(look_sky_horizon, look_sky_zenith, 0.4);
+	// Jewel teal, not pool cyan: the sky only tints the surface at grazing angles.
 
 	// Shoreline: a thin bright lip breaking up along the macro field.
 	float breakup = texture(macro_noise, p * 0.06 + vec2(t * 0.002, 0.0)).b;
@@ -53,9 +54,10 @@ void fragment() {
 	ALBEDO = mix(body, vec3(0.75, 0.80, 0.74), foam);
 	// The water reads as lit from within: a little of its own body colour emits so
 	// it stays jewel-like in shade, scaled by daylight so night stays dark.
-	EMISSION = sky * fres * 0.45 * (1.0 - foam) + body * 0.18 * daylight * (1.0 - foam);
-	ROUGHNESS = mix(0.05, 0.7, foam);
-	SPECULAR = 0.55;
+	EMISSION = sky * fres * 0.28 * (1.0 - foam) + body * 0.18 * daylight * (1.0 - foam);
+	// Broad soft glints instead of pixel sparkle (which also aliased in motion).
+	ROUGHNESS = mix(0.14, 0.7, foam);
+	SPECULAR = 0.4;
 	METALLIC = 0.0;
-	ALPHA = clamp(mix(0.74, 0.97, smoothstep(0.0, 0.4, depth)) + foam * 0.3 + fres * 0.2, 0.0, 1.0);
+	ALPHA = clamp(mix(0.8, 0.97, smoothstep(0.0, 0.4, depth)) + foam * 0.3 + fres * 0.2, 0.0, 1.0);
 }

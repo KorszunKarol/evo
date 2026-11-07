@@ -120,6 +120,39 @@ float value_noise(vec2 p) {
 	return mix(mix(lattice(cell),lattice(cell+vec2(1,0)),t.x),
 		mix(lattice(cell+vec2(0,1)),lattice(cell+vec2(1,1)),t.x),t.y);
 }
+vec3 rgb_to_hsv(vec3 c) {
+	vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+	vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));
+	vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+	float d = q.x - min(q.w, q.y);
+	return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+
+// Painted coat markings, decided by the inherited pigment (COLOR, genome-driven)
+// rather than assigned: hue picks the family (stripes / spots / dorsal saddle),
+// saturation the scale. Kin share pigment, so kin share markings; lineages drift
+// apart as pigment mutates. Body-space coordinates keep marks on the body as it
+// walks. Returns 0 (base coat) .. 1 (mark).
+float coat_marks(vec3 hsv, vec3 q, vec3 n) {
+	float family = fract(hsv.x * 3.0 + 0.17) * 3.0;
+	float scale = mix(5.0, 13.0, hsv.y);
+	float wobble = value_noise(q.yz * 3.0 + q.x) - 0.5;
+	float marks;
+	if (family < 1.0) {
+		// Transverse stripes along the body axis, wavy like painted bands.
+		float band = sin(q.x * scale * 2.2 + wobble * 3.5);
+		marks = smoothstep(0.35, 0.65, band) * smoothstep(-0.6, 0.2, n.y);
+	} else if (family < 2.0) {
+		// Rosette spots: thresholded noise, denser on the back.
+		float spot = value_noise(q.xz * scale + q.y * 2.0) * 0.6 + value_noise(q.xy * scale * 1.7) * 0.4;
+		marks = smoothstep(0.62, 0.7, spot) * smoothstep(-0.4, 0.3, n.y);
+	} else {
+		// Dark dorsal saddle with a ragged painted edge.
+		marks = smoothstep(0.15, 0.4, n.y + wobble * 0.5) * smoothstep(-0.35, 0.05, q.x + wobble * 0.3);
+	}
+	return marks;
+}
+
 global uniform vec3 look_rim_color;
 // LookBench readability mask (look-dev only): flat white under an unlit world.
 global uniform float look_mask_pass;
@@ -142,9 +175,17 @@ void fragment() {
 	vec3 coat=COLOR.rgb*((0.30+0.58*clamp((coat_value-0.13)/0.47,0.0,1.0))/coat_value);
 	vec3 linear_coat=mix(coat/12.92,pow((coat+vec3(0.055))/1.055,vec3(2.4)),step(vec3(0.04045),coat));
 	vec3 pigment=linear_coat*countershade*mix(0.87,1.06,mottle)*extremity*keratin;
+	if (region_id < 0.5) {
+		vec3 hsv = rgb_to_hsv(coat);
+		float marks = coat_marks(hsv, object_point * 6.0, normalize(object_normal));
+		// Marks are a deeper, warmer shade of the coat (a painter's darker mix, not black).
+		vec3 mark_colour = linear_coat * vec3(0.30, 0.26, 0.24);
+		pigment = mix(pigment, mark_colour * countershade, marks * mix(0.75, 0.95, hsv.y));
+	}
 	ALBEDO=eye ? vec3(0.012,0.016,0.013) : pigment;
-	ROUGHNESS=eye ? 0.22 : mix(mix(0.72,0.85,mottle),mix(0.35,0.50,mottle),shell);
-	SPECULAR=eye ? 0.5 : mix(0.25,0.38,shell);
+	// Matte painted hide; only shells and eyes keep a sheen (soft skin read as plastic).
+	ROUGHNESS=eye ? 0.22 : mix(mix(0.85,0.95,mottle),mix(0.45,0.60,mottle),shell);
+	SPECULAR=eye ? 0.5 : mix(0.12,0.3,shell);
 	BACKLIGHT=eye ? vec3(0.0) : pigment*0.12*(1.0-shell);
 	SSS_STRENGTH=eye ? 0.0 : 0.06*(1.0-shell);
 	// Sky-coloured rim separates bodies from ground; colour-neutral and identical
