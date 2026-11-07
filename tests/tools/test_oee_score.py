@@ -209,3 +209,23 @@ def test_clone_shadow_limitation_disallows_sign_interpretation(tmp_path):
     limitation = next(item for item in report['limitations'] if item['metric'] == 'Bedau-Packard excess activity')
     assert 'not a neutral-selection model' in limitation['status']
     assert 'signs are not interpretable' in limitation['status']
+
+
+def test_correlations_ignore_extra_anomaly_snapshots_without_interpolation():
+    ticks = sorted(list(range(0, 40000, 100)) + [452, 1234, 21871])
+    series = {'ticks': ticks,
+              'herbivore': [math.sin(tick / 100 * 0.09) if tick % 100 == 0 else 999 for tick in ticks],
+              'carnivore': [math.sin((tick / 100 - 7) * 0.09) if tick % 100 == 0 else -999 for tick in ticks],
+              'plants': [math.sin((tick / 100 + 3) * 0.09) if tick % 100 == 0 else 555 for tick in ticks]}
+    result = score.population_correlations(series)
+    assert result['sample_interval_ticks'] == 100
+    assert result['selected_ticks'] == list(range(0, 40000, 100))
+    assert result['excluded_snapshot_ticks'] == [452, 1234, 21871]
+    assert result['herbivore_to_carnivore']['peak']['lag_samples'] == 7
+    assert result['plant_to_herbivore']['peak']['lag_samples'] == 3
+    assert result['herbivore_to_carnivore']['peak']['correlation'] == pytest.approx(1)
+
+
+def test_correlations_do_not_fill_missing_regular_snapshots():
+    ticks = [tick for tick in range(0, 40000, 100) if tick != 500]
+    assert score.population_correlations({'ticks': ticks, 'herbivore': ticks, 'carnivore': ticks, 'plants': ticks}) is None

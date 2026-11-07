@@ -34,6 +34,32 @@ def lagged_cross_correlation(leading, following, max_lag=None):
     return {'peak': peak, 'series': points, 'convention': 'positive lag: second series follows first; maximum positive Pearson correlation'}
 
 
+def population_correlations(population_series):
+    """Use the dominant observed snapshot grid; anomaly snapshots do not set cadence."""
+    ticks = population_series['ticks']
+    fields = ('herbivore', 'carnivore', 'plants')
+    if len(ticks) < 3 or any(population_series[field] is None for field in fields):
+        return None
+    if any(len(population_series[field]) != len(ticks) for field in fields):
+        raise ValueError('population series lengths differ')
+    intervals = Counter(b - a for a, b in zip(ticks, ticks[1:]) if b > a)
+    if not intervals:
+        return None
+    cadence = max(intervals, key=lambda interval: (intervals[interval], interval))
+    phases = Counter(tick % cadence for tick in ticks)
+    phase = max(phases, key=lambda offset: (phases[offset], -offset))
+    indices = [index for index, tick in enumerate(ticks) if tick % cadence == phase]
+    selected_ticks = [ticks[index] for index in indices]
+    if len(selected_ticks) < 3 or any(b - a != cadence for a, b in zip(selected_ticks, selected_ticks[1:])):
+        return None
+    series = {field: [population_series[field][index] for index in indices] for field in fields}
+    return {'herbivore_to_carnivore': lagged_cross_correlation(series['herbivore'], series['carnivore']),
+            'plant_to_herbivore': lagged_cross_correlation(series['plants'], series['herbivore']),
+            'sample_interval_ticks': cadence, 'selected_ticks': selected_ticks,
+            'excluded_snapshot_ticks': [tick for tick in ticks if tick % cadence != phase],
+            'cadence_selection': 'most frequent positive adjacent tick interval, modal phase; recorded contiguous grid only, no interpolation'}
+
+
 class _FlatTable:
     # Field indices follow proto/genome.fbs. Bounds are checked by struct/unpack and slicing checks.
     def __init__(self, data, pos):
@@ -322,13 +348,9 @@ def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
         complexity = cohort_complexity(cohort_path, persistent_genomes)
         if cohort_path is None:
             limitations.append({'metric': 'end-of-run complexity', 'missing_field': 'EVOL_EXPORT_ALIVE_GENOME_COHORT output', 'where': 'runner environment', 'status': 'skipped'})
-        intervals = [b - a for a, b in zip(sample_ticks, sample_ticks[1:])]
-        regular = len(set(intervals)) <= 1
-        correlations = None
-        if not missing_diet and regular and sample_ticks:
-            correlations = {'herbivore_to_carnivore': lagged_cross_correlation(series_h, series_c),
-                            'plant_to_herbivore': lagged_cross_correlation(series_p, series_h),
-                            'sample_interval_ticks': intervals[0] if intervals else None}
+        population_series = {'ticks': sample_ticks, 'herbivore': None if missing_diet else series_h,
+                             'carnivore': None if missing_diet else series_c, 'plants': series_p}
+        correlations = population_correlations(population_series)
         return {'format_version': 2, 'source': str(db_path), 'persistence_seconds': persistence_seconds,
                 'end_tick': end_tick, 'last_creature_snapshot_tick': sample_ticks[-1] if sample_ticks else None, 'schema': schema, 'event_types': event_types,
                 'definitions': {'baseline': 'initial cohort genomes and phenotype bins are already seen; initial lineages do not count as change',
@@ -344,8 +366,7 @@ def score_run(db_path, cohort_path=None, persistence_seconds=60, shadow_seed=0):
                                 'species_shannon': 'natural logarithms, creature abundance weighted; species 0 excluded from count and Shannon denominator'},
                 'windows': windows, 'complexity_end': complexity, 'complexity_trend': complexity_trend,
                 'species_trend': species_trend, 'correlations': correlations,
-                'population_series': {'ticks': sample_ticks, 'herbivore': None if missing_diet else series_h,
-                                      'carnivore': None if missing_diet else series_c, 'plants': series_p},
+                'population_series': population_series,
                 'activity_by_genome': dict(activity), 'shadow_activity_by_genome': dict(shadow_activity),
                 'shadow_seed': shadow_seed, 'birth_events_replayed': birth_events,
                 'shadow_births_without_living_parent': missing_shadow_parents, 'limitations': limitations}
