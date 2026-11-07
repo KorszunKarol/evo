@@ -81,16 +81,24 @@ constexpr std::size_t kCurrentFounderInputCount = 156U;
 }
 
 void ConfigureCollider(sim::ColliderComponent& collider, const DerivedMorphology& body) {
-    collider.material.friction = 0.8;
+    // Traction lives in the motor (drive and braking are grip-limited there); contact
+    // friction under a walking body only fought the drive like a puck on a mat.
+    collider.material.friction = 0.05;
     collider.material.restitution = 0.05;
     collider.filter = sim::CollisionFilter{};
-    // Heading-invariant square footprint around trunk and head; legs, neck and
-    // tail stay inside the vertical extent so contacts follow the developed body.
+    // Heading-invariant round footprint around trunk and head (a vertical capsule);
+    // legs, neck and tail stay inside the vertical extent so contacts follow the
+    // developed body. Was an axis-aligned box: every creature-creature contact
+    // pushed along x or z, so crowds ejected bodies along grid lines at 6-11 m/s.
     const double footprint = 0.5 * std::max(body.trunk_length + 0.7 * body.max_girth, body.width);
-    collider.type = sim::ShapeType::Aabb;
-    collider.aabb.half_extents.x = std::max(0.1, footprint);
-    collider.aabb.half_extents.y = std::max(0.1, 0.5 * body.height);
-    collider.aabb.half_extents.z = std::max(0.1, footprint);
+    const double radius = std::max(0.1, footprint);
+    const double half_height = std::max(0.1, 0.5 * body.height);
+    collider.type = sim::ShapeType::CapsuleY;
+    collider.capsule.radius = radius;
+    collider.capsule.half_height = std::max(0.0, half_height - radius);
+    // Flat wide bodies get a capsule taller than the body: lift it so the bottom
+    // stays at the body's bottom (support clearance = half the body height).
+    collider.offset.y = (collider.capsule.half_height + radius) - half_height;
 }
 
 void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome::Genome& genome) {
@@ -273,6 +281,8 @@ void ConfigureLocomotionTraits(sim::LocomotionTraitsComponent& locomotion,
     locomotion.lateral_power = std::clamp(0.25 + efficiency * 0.12 - mass_norm * 0.08, 0.12, 0.55);
     locomotion.max_speed = physics.max_speed;
     locomotion.acceleration = physics.acceleration;
+    // Braking from the same muscles and grip as acceleration.
+    locomotion.braking = 1.5 * physics.acceleration;
     locomotion.turn_rate = physics.turn_rate;
     locomotion.traction = physics.traction;
     locomotion.slope_penalty = physics.slope_penalty;

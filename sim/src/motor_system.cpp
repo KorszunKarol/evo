@@ -381,7 +381,15 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     locomotion_mode = static_cast<std::uint8_t>(state.mode);
 
     heading.forward = normalize_xz(heading.forward);
-    const double max_turn = std::max(0.0, locomotion.turn_rate) * fixed_dt;
+    // Turning is limited by grip: lateral acceleration v*omega cannot exceed what
+    // the feet hold (~0.6 g x traction), so fast bodies arc instead of snapping
+    // round on the spot. Slow bodies keep their full turn rate.
+    const double speed_now = std::sqrt(result.linear_velocity.x * result.linear_velocity.x +
+                                       result.linear_velocity.z * result.linear_velocity.z);
+    constexpr double kGravityAcceleration = 9.81;
+    const double grip_turn = 0.6 * kGravityAcceleration * std::max(0.05, locomotion.traction) /
+                             std::max(speed_now, 0.5);
+    const double max_turn = std::min(std::max(0.0, locomotion.turn_rate), grip_turn) * fixed_dt;
     heading.forward = rotate_xz(
         heading.forward, std::clamp(turn * max_turn, -max_turn, max_turn));
 
@@ -423,7 +431,15 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
         locomotion.max_speed * water_factor * slope_factor,
         0.1,
         kMaximumPlanarSpeed);
-    const double target_speed = max_speed * desired_speed;
+    // Brake into corners: the requested turn rate is only reachable below the speed
+    // grip allows for it (v = a_grip / omega). A body-level reflex, like a
+    // runner slowing for a bend; without it grip-limited bodies orbited targets.
+    const double requested_turn = std::abs(turn) * std::max(0.0, locomotion.turn_rate);
+    const double corner_speed =
+        requested_turn > 1e-3
+            ? 0.6 * kGravityAcceleration * std::max(0.05, locomotion.traction) / requested_turn
+            : max_speed;
+    const double target_speed = std::min(max_speed * desired_speed, std::max(0.3, corner_speed));
     const Vec3 planar_velocity{result.linear_velocity.x, 0.0,
                                result.linear_velocity.z};
     const double current_forward_speed = dot_xz(planar_velocity, wish_dir);
@@ -434,6 +450,20 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
                                     -locomotion.braking, accel) *
                          traction;
     planar_force += wish_dir * (drive * mass);
+    // Standing feet hold the body on a slope: cancel the downhill pull of gravity
+    // (g_t = g sin theta) while grounded, up to what grip holds (mu ~ traction).
+    // Contact friction under walking bodies is low (traction lives here), so
+    // without this bodies slid downhill at several m/s.
+    if (grounded && terrain != nullptr) {
+      const Vec3 n = terrain->normal(item.transform.position.x, item.transform.position.z);
+      const double ny = std::clamp(n.y, 0.0, 1.0);
+      // Downhill component of gravity along the surface: g_t = -g * (up - n * n.y).
+      const Vec3 downhill{n.x * ny * kGravityAcceleration, 0.0, n.z * ny * kGravityAcceleration};
+      const double pull = std::sqrt(downhill.x * downhill.x + downhill.z * downhill.z);
+      const double hold_limit = std::max(0.05, locomotion.traction) * ny * kGravityAcceleration;
+      const double hold = pull > 1e-9 ? std::min(1.0, hold_limit / pull) : 0.0;
+      planar_force += downhill * (-hold * mass);
+    }
     if (brake > 1e-6) {
       planar_force += planar_velocity * (-std::clamp(brake, 0.0, 1.0) *
                                          locomotion.braking * mass);
@@ -452,7 +482,16 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
         swimming
             ? 1.35 - 0.35 * std::clamp(locomotion.aquatic_mobility, 0.0, 1.55)
             : 1.0;
-    const double move_cost = effort * kLocomotionEnergyPerEffortSecond *
+    // Holding speed costs energy, not only changing it: about the basal rate at a
+    // cruising pace (~45 % of top speed, the trot range) and rising steeply above
+    // it (~12x basal at a full sprint). Without this term steady running was free
+    // once reached, and creatures sprinted everywhere.
+    const double cruise_speed = std::max(0.2, 0.45 * locomotion.max_speed);
+    const double pace = speed / cruise_speed;
+    const double sprint = std::max(0.0, pace - 1.0);
+    const double sustained_power = std::max(0.0, item.metabolism.basal_rate) * pace *
+                                   (1.0 + 3.0 * sprint * sprint);
+    const double move_cost = (effort * kLocomotionEnergyPerEffortSecond + sustained_power) *
                              water_cost * locomotion.transport_cost_scale /
                              efficiency;
     total_cost = move_cost * fixed_dt;

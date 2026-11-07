@@ -33,7 +33,9 @@ constexpr float kMinMouth = 0.10f;
 constexpr double kReferenceHip = 0.27;
 constexpr double kReferenceSpeed = 11.5;
 constexpr double kReferenceStrengthToWeight = 0.00664;
-constexpr double kReferenceAcceleration = 30.0;
+// ~1.2 g for the reference body: small runners reach about 1-1.5 g (was 3 g,
+// which read as instant dashes).
+constexpr double kReferenceAcceleration = 12.0;
 constexpr double kReferenceMass = 1.573;
 constexpr double kReferenceTrunk = 0.57;
 constexpr double kReferenceTurnRate = 3.2;
@@ -295,7 +297,7 @@ MorphologyConsequences ComputeConsequences(const DerivedMorphology& m) noexcept 
     c.max_speed = std::clamp(kReferenceSpeed * froude_speed / reference_froude_speed / (1.0 + 0.06 * extra_pairs),
                              1.5, kMaximumPlanarSpeed);
     c.acceleration = std::clamp(kReferenceAcceleration * StrengthToWeight(m) / kReferenceStrengthToWeight,
-                                8.0, 42.0);
+                                3.0, 20.0);
     c.turn_rate = std::clamp(kReferenceTurnRate * std::sqrt(kReferenceTrunk / std::max(0.15, m.trunk_length)), 1.2, 4.8);
     c.traction = m.leg_pairs == 0 ? 0.9 : std::clamp(0.7 + 0.15 * std::min<int>(m.leg_pairs, 4), 0.5, 1.45);
     // Static tipping ratio: higher centre of mass over a narrower stance handles slopes worse.

@@ -503,34 +503,33 @@ void SimplePhysicsBackend::solve_velocity_constraints_compact(int iterations,
         relative = updated_vel_b - updated_vel_a;
         const double max_friction = manifold.mixed_friction * cp.normal_impulse;
 
+        // Isotropic Coulomb friction: both tangent directions are solved together
+        // and the accumulated impulse is clamped to a circle (the friction cone).
+        // Clamping each axis separately (box friction) cancelled the smaller
+        // velocity component first and snapped sliding bodies onto the tangent
+        // axes: 75 % of fast creature motion ran exactly N-S / E-W.
         const double vt1 = dot(relative, tangent1);
-        double jt1 = -vt1 / inv_mass_sum;
-        const double old_tangent1 = cp.tangent_impulse[0];
-        cp.tangent_impulse[0] =
-            std::clamp(old_tangent1 + jt1, -max_friction, max_friction);
-        jt1 = cp.tangent_impulse[0] - old_tangent1;
-
-        const Vec3 friction_impulse1 = tangent1 * jt1;
-        if (is_dynamic(body_a) && vel_a_ptr) {
-          *vel_a_ptr -= friction_impulse1 * inv_mass_a;
-        }
-        if (is_dynamic(body_b) && vel_b_ptr) {
-          *vel_b_ptr += friction_impulse1 * inv_mass_b;
-        }
-
         const double vt2 = dot(relative, tangent2);
-        double jt2 = -vt2 / inv_mass_sum;
+        const double old_tangent1 = cp.tangent_impulse[0];
         const double old_tangent2 = cp.tangent_impulse[1];
-        cp.tangent_impulse[1] =
-            std::clamp(old_tangent2 + jt2, -max_friction, max_friction);
-        jt2 = cp.tangent_impulse[1] - old_tangent2;
-
-        const Vec3 friction_impulse2 = tangent2 * jt2;
+        double new_tangent1 = old_tangent1 - vt1 / inv_mass_sum;
+        double new_tangent2 = old_tangent2 - vt2 / inv_mass_sum;
+        const double tangent_len = std::sqrt(new_tangent1 * new_tangent1 +
+                                             new_tangent2 * new_tangent2);
+        if (tangent_len > max_friction) {
+          const double scale = max_friction / std::max(tangent_len, kEpsilon);
+          new_tangent1 *= scale;
+          new_tangent2 *= scale;
+        }
+        cp.tangent_impulse[0] = new_tangent1;
+        cp.tangent_impulse[1] = new_tangent2;
+        const Vec3 friction_impulse = tangent1 * (new_tangent1 - old_tangent1) +
+                                      tangent2 * (new_tangent2 - old_tangent2);
         if (is_dynamic(body_a) && vel_a_ptr) {
-          *vel_a_ptr -= friction_impulse2 * inv_mass_a;
+          *vel_a_ptr -= friction_impulse * inv_mass_a;
         }
         if (is_dynamic(body_b) && vel_b_ptr) {
-          *vel_b_ptr += friction_impulse2 * inv_mass_b;
+          *vel_b_ptr += friction_impulse * inv_mass_b;
         }
       }
     }

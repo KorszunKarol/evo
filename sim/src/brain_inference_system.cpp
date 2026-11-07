@@ -827,15 +827,16 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         const double explore_drive = positive_option_drive(explore_option);
 
         if (heading != nullptr) {
-            if (patch_summary.best_patch_id != PlantComponent::kNoPatch && hunger_signal > 0.12) {
+            // Travel targets a remembered patch other than the current one; pulling
+            // toward the current patch while "leave" pushed away made bodies dither.
+            const bool best_is_elsewhere =
+                patch_memory == nullptr || patch_summary.best_patch_id != patch_memory->current_patch_id;
+            if (patch_summary.best_patch_id != PlantComponent::kNoPatch && hunger_signal > 0.12 &&
+                best_is_elsewhere) {
                 const double travel_strength = 0.22 * travel_drive * hunger_signal *
                                                (1.0 - 0.65 * patch_summary.best_distance_norm);
-                impulse_x = std::clamp(impulse_x + patch_summary.best_dir.x * travel_strength,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
-                impulse_z = std::clamp(impulse_z + patch_summary.best_dir.z * travel_strength,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
+                impulse_x += patch_summary.best_dir.x * travel_strength;
+                impulse_z += patch_summary.best_dir.z * travel_strength;
                 if (travel_strength > 1e-9) {
                     move_source = ActionSource::MotorBlend;
                 }
@@ -845,30 +846,26 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                 (patch_summary.features[5] > 0.18 || patch_summary.features[4] < 0.08)) {
                 const double leave_strength =
                     0.20 * leave_drive * std::max(hunger_signal, patch_summary.features[5]);
-                impulse_x = std::clamp(impulse_x - patch_summary.current_dir.x * leave_strength,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
-                impulse_z = std::clamp(impulse_z - patch_summary.current_dir.z * leave_strength,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
+                impulse_x -= patch_summary.current_dir.x * leave_strength;
+                impulse_z -= patch_summary.current_dir.z * leave_strength;
                 if (leave_strength > 1e-9) {
                     move_source = ActionSource::MotorBlend;
                 }
             }
             if (explore_drive > 0.10) {
-                const double phase = static_cast<double>(
-                    (static_cast<std::uint32_t>(entity) * 747796405U +
-                     context.tick_count() * 2891336453U) & 0xFFFFU) *
-                                     (2.0 * std::numbers::pi_v<double> / 65536.0);
-                const double lateral = std::sin(phase);
+                // Smooth wander: a per-entity phase drifting slowly with sim time (two
+                // incommensurate rates, so the path meanders without repeating). Was a hash
+                // of (entity, tick): white noise that flipped the sideways push every tick.
+                const double offset = static_cast<double>(
+                    (static_cast<std::uint32_t>(entity) * 747796405U) & 0xFFFFU) *
+                                      (2.0 * std::numbers::pi_v<double> / 65536.0);
+                const double seconds = static_cast<double>(context.tick_count()) * context.fixed_dt();
+                const double lateral = 0.65 * std::sin(offset + 0.55 * seconds) +
+                                       0.35 * std::sin(1.7 * offset + 1.37 * seconds);
                 const Vec3 right{heading->forward.z, 0.0, -heading->forward.x};
                 const double explore_strength = 0.10 * explore_drive * (0.35 + hunger_signal);
-                impulse_x = std::clamp(impulse_x + right.x * lateral * explore_strength,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
-                impulse_z = std::clamp(impulse_z + right.z * lateral * explore_strength,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
+                impulse_x += right.x * lateral * explore_strength;
+                impulse_z += right.z * lateral * explore_strength;
                 if (explore_strength > 1e-9) {
                     move_source = ActionSource::MotorBlend;
                 }
@@ -912,12 +909,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                         const Vec3 toward_danger =
                             HeadingRelativeDirection(heading->forward,
                                                      perception_snap->memory_nearest_danger_bearing_rel);
-                        impulse_x = std::clamp(impulse_x - toward_danger.x * danger_strength,
-                                               -kImpulseClamp,
-                                               kImpulseClamp);
-                        impulse_z = std::clamp(impulse_z - toward_danger.z * danger_strength,
-                                               -kImpulseClamp,
-                                               kImpulseClamp);
+                        impulse_x -= toward_danger.x * danger_strength;
+                        impulse_z -= toward_danger.z * danger_strength;
                         move_source = ActionSource::MotorBlend;
                     }
 
@@ -938,12 +931,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             const Vec3 toward_grazed =
                                 HeadingRelativeDirection(heading->forward,
                                                          perception_snap->memory_nearest_grazing_bearing_rel);
-                            impulse_x = std::clamp(impulse_x - toward_grazed.x * grazing_strength,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
-                            impulse_z = std::clamp(impulse_z - toward_grazed.z * grazing_strength,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
+                            impulse_x -= toward_grazed.x * grazing_strength;
+                            impulse_z -= toward_grazed.z * grazing_strength;
                             move_source = ActionSource::MotorBlend;
                         }
                         const double corpse_proximity =
@@ -962,12 +951,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                             const Vec3 toward_corpse =
                                 HeadingRelativeDirection(heading->forward,
                                                          perception_snap->memory_nearest_corpse_bearing_rel);
-                            impulse_x = std::clamp(impulse_x + toward_corpse.x * corpse_strength,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
-                            impulse_z = std::clamp(impulse_z + toward_corpse.z * corpse_strength,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
+                            impulse_x += toward_corpse.x * corpse_strength;
+                            impulse_z += toward_corpse.z * corpse_strength;
                             move_source = ActionSource::MotorBlend;
                         }
 
@@ -984,12 +969,8 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                                  context.tick_count() * 2654435761U) & 0xFFFFU) *
                                                            (2.0 * std::numbers::pi_v<double> / 65536.0));
                             const Vec3 right{heading->forward.z, 0.0, -heading->forward.x};
-                            impulse_x = std::clamp(impulse_x + right.x * lateral * explore_strength,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
-                            impulse_z = std::clamp(impulse_z + right.z * lateral * explore_strength,
-                                                   -kImpulseClamp,
-                                                   kImpulseClamp);
+                            impulse_x += right.x * lateral * explore_strength;
+                            impulse_z += right.z * lateral * explore_strength;
                             move_source = ActionSource::MotorBlend;
                         }
                     }
@@ -997,6 +978,16 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
+        // Option and memory drives are summed as a vector, then limited by length:
+        // clamping x and z separately biased headings toward the 8 compass
+        // directions and saturated speed whenever drives stacked.
+        {
+            const double impulse_len = std::sqrt(impulse_x * impulse_x + impulse_z * impulse_z);
+            if (impulse_len > kImpulseClamp) {
+                impulse_x *= kImpulseClamp / impulse_len;
+                impulse_z *= kImpulseClamp / impulse_len;
+            }
+        }
         if (const auto* heading_for_command = registry.try_get<HeadingComponent>(entity)) {
             final_locomotion = CommandFromWorldImpulse(heading_for_command->forward, impulse_x, impulse_z);
         }

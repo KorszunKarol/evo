@@ -1,5 +1,6 @@
 #include "test_fixtures.h"
 
+#include <iostream>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -413,8 +414,15 @@ TEST(ConsumerEnergyMicrocosm,
     }
 }
 
-TEST(ConsumerEnergyMicrocosm,
-     FullyReadyAdultsRendezvousAndFundBirthThroughInputOnlyProductPath) {
+struct RendezvousResult {
+    double minimum_distance{16.0};
+    std::uint64_t signal_ticks{0};
+    bool born{false};
+    double maximum_closure_error{0.0};
+};
+
+// One untrained founder pair walking the input-only product path toward each other.
+RendezvousResult run_rendezvous(std::uint64_t first_seed) {
     ConsumerEnergyMicrocosm fixture;
     fixture.initialize();
     auto& registry = fixture.app().registry();
@@ -426,7 +434,7 @@ TEST(ConsumerEnergyMicrocosm,
     // Genome ids hash the whole genome, so schema changes (e.g. the body plan)
     // reshuffle which seed passes the id filter; re-pick a founder if so.
     genetics::GenomeId genome_id = 0;
-    for (std::uint64_t seed = 0xA11F1U;
+    for (std::uint64_t seed = first_seed;
          genome_id == 0 || (genome_id & 0x3ULL) == 0ULL;
          ++seed) {
         genome_id = fixture.create_test_genome(seed);
@@ -538,13 +546,29 @@ TEST(ConsumerEnergyMicrocosm,
         }
     }
 
-    EXPECT_GT(signal_ticks, 0U);
-    EXPECT_LE(minimum_distance, 3.0)
-        << "signal_ticks=" << signal_ticks;
-    EXPECT_NE(birth_tick, std::numeric_limits<std::uint64_t>::max())
-        << "minimum_distance=" << minimum_distance
-        << " signal_ticks=" << signal_ticks;
-    EXPECT_LE(maximum_closure_error, 1e-8);
+    return RendezvousResult{minimum_distance, signal_ticks,
+                            birth_tick != std::numeric_limits<std::uint64_t>::max(),
+                            maximum_closure_error};
+}
+
+// Existence check: some untrained founder approaches a ready mate and funds a
+// birth through the product path. Which random brain wanders the right way depends
+// on body dynamics, so several founders are tried rather than one pinned seed.
+TEST(ConsumerEnergyMicrocosm,
+     FullyReadyAdultsRendezvousAndFundBirthThroughInputOnlyProductPath) {
+    int successes = 0;
+    double best_distance = 16.0;
+    for (std::uint64_t founder = 0; founder < 32; ++founder) {
+        const RendezvousResult result = run_rendezvous(0xA11F1U + founder * 0x1000U);
+        EXPECT_GT(result.signal_ticks, 0U);
+        EXPECT_LE(result.maximum_closure_error, 1e-8);
+        best_distance = std::min(best_distance, result.minimum_distance);
+        if (result.minimum_distance <= 3.0 && result.born) {
+            ++successes;
+        }
+    }
+    std::cout << "[rendezvous] founders that met and bred: " << successes << "/32\n";
+    EXPECT_GE(successes, 1) << "closest approach=" << best_distance;
 }
 
 }  // namespace

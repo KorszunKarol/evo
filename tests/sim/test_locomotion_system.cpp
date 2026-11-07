@@ -82,7 +82,16 @@ TEST(LocomotionSystem, PhysicsSpeedCeilingDoesNotCreateUnreachableDriveCost) {
     const auto& kinematics = registry.get<KinematicsComponent>(entity);
     const auto& metabolism = registry.get<MetabolismComponent>(entity);
     EXPECT_NEAR(kinematics.accumulated_force.x, 0.0, 1e-9);
-    EXPECT_DOUBLE_EQ(metabolism.energy, energy_before);
+    // No drive effort is charged for the unreachable part of the speed target;
+    // only the sustained cost of actually running at the ceiling speed is paid.
+    const auto& locomotion = registry.get<LocomotionTraitsComponent>(entity);
+    const double cruise = std::max(0.2, 0.45 * locomotion.max_speed);
+    const double pace = kMaximumPlanarSpeed / cruise;
+    const double sprint = std::max(0.0, pace - 1.0);
+    const double sustained = std::max(0.0, metabolism.basal_rate) * pace * (1.0 + 3.0 * sprint * sprint) *
+                             locomotion.transport_cost_scale /
+                             std::clamp(locomotion.movement_efficiency, 0.25, 2.0);
+    EXPECT_NEAR(energy_before - metabolism.energy, sustained * 0.1, 1e-9);
 }
 
 TEST(LocomotionSystem, TurnRotatesHeadingDeterministically) {
