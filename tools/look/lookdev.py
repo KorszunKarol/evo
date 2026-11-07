@@ -38,6 +38,8 @@ ROOT = bench.ROOT
 BASE = ROOT / '.local/look'
 STAGE = Path('/mnt/c/dev/evolution-look')
 EXCLUDED = {'.godot', '.git'}
+# Changes the running server cannot hot-reload (scripts, scenes, native code, meshes).
+RESTART_SUFFIXES = ('.gd', '.tscn', '.tres', '.gdextension', '.dll', '.glb', '.gltf', '.obj')
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -143,14 +145,17 @@ class Server:
             if release.exists() and (initial or release.name in [Path(p).name for p in changed]):
                 shutil.copy2(release, debug)
             (STAGE / 'look_server.bat').write_bytes((ROOT / 'tools/windows/look_server.bat').read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
-            if initial or any(p.endswith('.gd') for p in changed):
+            # Scripts and imported assets (anything with a .import sidecar) need
+            # Godot's import pass; shaders and presets reload live.
+            reimport = any(p.endswith('.gd') or (ROOT / 'game' / (p + '.import')).exists() for p in changed)
+            if initial or reimport:
                 with (STAGE / 'import.log').open('w') as log:
                     subprocess.run(['cmd.exe', '/d', '/c', r'C:\dev\evolution-look\look_server.bat', 'import'],
                                    cwd='/mnt/c', stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
             state['staged'] = True
         state['sources'] = hashes
         write_json(self.state_path, state)
-        return changed, bool(removed or any(p.endswith(('.gd', '.tscn', '.gdextension', '.dll')) for p in changed))
+        return changed, bool(removed or any(p.endswith(RESTART_SUFFIXES) for p in changed))
 
     def start(self, world: Path, hashes: dict) -> list[str]:
         was_ready = self.ready()
@@ -158,7 +163,7 @@ class Server:
         world_hash = hashlib.sha256(world.read_bytes()).hexdigest()
         previous = state.get('sources', {})
         restart = bool(set(previous) - set(hashes)) or any(
-            previous.get(p) != digest and p.endswith(('.gd', '.tscn', '.gdextension', '.dll'))
+            previous.get(p) != digest and p.endswith(RESTART_SUFFIXES)
             for p, digest in hashes.items())
         if was_ready and (restart or state.get('world_hash') != world_hash):
             self.stop()
