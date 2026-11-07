@@ -423,7 +423,7 @@ TEST(SystemStateDigest, RetainsWaterCacheAndCadenceWithoutPointerAddresses) {
 }
 
 TEST(SystemStateDigest, DetectsSystemSpecificConfiguration) {
-    EXPECT_NE(environment_digest(MotorSystem(35.0)), environment_digest(MotorSystem(36.0)));
+    EXPECT_NE(environment_digest(MotorSystem(90.0)), environment_digest(MotorSystem(91.0)));
     EXPECT_NE(environment_digest(FitnessUpdateSystem(FitnessWeights{.age_weight = 0.2})),
               environment_digest(FitnessUpdateSystem(FitnessWeights{.age_weight = 0.3})));
     EXPECT_NE(environment_digest(MetabolismSystem(true)), environment_digest(MetabolismSystem(false)));

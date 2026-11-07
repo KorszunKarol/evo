@@ -409,7 +409,8 @@ TEST(AdvancedPredation, ScaffoldedPursuitPropagatesAttackIntent) {
 
     refresh_spatial_state(registry, &world);
 
-    MotorSystem motor{35.0, 90.0, 0.0};
+    // Full pursuit assist: the motor-level chase that propagates attack intent.
+    MotorSystem motor{90.0, 1.0};
     FeedingSystem feeding;
     SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
 

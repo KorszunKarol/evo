@@ -27,7 +27,6 @@ class MotorSystem final : public ISystem {
 public:
     /**
      * @brief Configure scaling coefficients for planar and jump thrust.
-     * @param impulse_scale Baseline Newton force applied for unit actuation.
      * @param jump_impulse Vertical impulse magnitude for jump command.
      * @return None.
      * @throws None.
@@ -36,10 +35,7 @@ public:
      * @warning Excessive magnitudes may destabilize physics integration.
      * @threadsafe @notthreadsafe.
      */
-    explicit MotorSystem(double impulse_scale = 35.0,
-                         double jump_impulse = 90.0,
-                         double brain_blend = 0.0,
-                         MovementModel movement_model = MovementModel::LegacyImpulse,
+    explicit MotorSystem(double jump_impulse = 90.0,
                          double predation_pursuit_blend = 0.0) noexcept;
 
     /**
@@ -69,10 +65,7 @@ public:
 
 private:
     static constexpr std::string_view name_ = "motor";
-    double impulse_scale_{35.0};
     double jump_impulse_{90.0};
-    double brain_blend_{0.0};
-    MovementModel movement_model_{MovementModel::LegacyImpulse};
     double predation_pursuit_blend_{0.0};
 };
 

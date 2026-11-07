@@ -202,11 +202,9 @@ TEST(ScenarioPresetTests, MemoryPatchScenarioUsesExplicitResourcePatches) {
     EXPECT_GT(inputs_only.ecological_memory.perception_influence, 0.0);
     EXPECT_EQ(inputs_only.ecological_memory.behavior_influence, 0.0);
     EXPECT_EQ(inputs_only.ecological_memory.plant_growth_influence, 0.0);
-    EXPECT_EQ(inputs_only.motor_blend, 1.0);
     EXPECT_TRUE(heritable.ecological_memory.enabled);
     EXPECT_TRUE(heritable.ecological_memory.heritable_behavior_influence);
     EXPECT_GT(heritable.ecological_memory.behavior_influence, 0.0);
-    EXPECT_GT(heritable.motor_blend, 0.5);
 }
 
 TEST(ScenarioPresetTests, BrainMicrocosmsEncodeRequiredPatchRegimes) {
@@ -259,7 +257,6 @@ TEST(ScenarioPresetTests, WaterFoodTradeoffEncodesEcologicalPressure) {
     EXPECT_TRUE(tradeoff.water_ecology.enabled);
     EXPECT_TRUE(tradeoff.water_ecology.creature_hydration.enabled);
     EXPECT_TRUE(tradeoff.water_ecology.plant_water.enabled);
-    EXPECT_EQ(tradeoff.movement_model, MovementModel::LocomotionV1);
     EXPECT_EQ(tradeoff.initial_population, 64U);
     EXPECT_EQ(tradeoff.environment.plants.patch_count, 4U);
     EXPECT_LT(tradeoff.environment.plants.initial_count, make_water_ecology_scenario().environment.plants.initial_count);
@@ -292,13 +289,11 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_EQ(default_scenario.energy_economy_mode,
               EnergyEconomyMode::V2Active);
     EXPECT_EQ(default_scenario.telemetry.profile, TelemetryProfile::Lean);
-    EXPECT_DOUBLE_EQ(default_scenario.motor_blend, 1.0);
     EXPECT_EQ(default_scenario.ecological_selection.mode,
               EcologicalSelectionMode::Shadow);
     EXPECT_DOUBLE_EQ(default_scenario.basal_rate_scale, 0.75);
     EXPECT_DOUBLE_EQ(default_scenario.asexual_offspring_start_energy_fraction, 0.35);
     EXPECT_DOUBLE_EQ(default_scenario.sexual_offspring_start_energy_fraction, 0.40);
-    EXPECT_EQ(default_scenario.movement_model, MovementModel::LocomotionV1);
     EXPECT_EQ(default_scenario.min_successful_feeds_for_reproduction, 3U);
     EXPECT_EQ(default_scenario.min_recent_successful_feeds_for_reproduction, 1U);
     EXPECT_EQ(default_scenario.successful_feed_window_ticks, 1200U);
@@ -327,8 +322,6 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_EQ(autonomous.initial_brain_kind, InitialBrainKind::EvoRnn);
     EXPECT_EQ(autonomous.initial_population, 64U);
     EXPECT_EQ(autonomous.environment.plants.initial_count, 900U);
-    EXPECT_EQ(autonomous.movement_model, MovementModel::LocomotionV1);
-    EXPECT_DOUBLE_EQ(autonomous.motor_blend, 1.0);
     EXPECT_TRUE(autonomous.enable_patch_sensors);
     EXPECT_TRUE(autonomous.enable_patch_food_gradient_sensors);
     EXPECT_TRUE(autonomous.enable_food_payoff_sensors);
@@ -347,8 +340,6 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_DOUBLE_EQ(autonomous.predation_locomotion_pursuit_blend, 0.70);
 
     EXPECT_TRUE(autonomous_no_scaffold.patch_ecology.enabled);
-    EXPECT_EQ(autonomous_no_scaffold.movement_model, MovementModel::LocomotionV1);
-    EXPECT_DOUBLE_EQ(autonomous_no_scaffold.motor_blend, 1.0);
     EXPECT_TRUE(autonomous_no_scaffold.enable_patch_sensors);
     EXPECT_TRUE(autonomous_no_scaffold.enable_patch_food_gradient_sensors);
     EXPECT_TRUE(autonomous_no_scaffold.enable_food_payoff_sensors);
@@ -865,7 +856,6 @@ TEST(EcologyViability, BirthsOccurInPilotBand) {
     scenario.initial_population = 32;
     scenario.genome_seed = 1000;
     scenario.reproduction_seed = 1001;
-    scenario.motor_blend = 1.0;
     scenario.max_age_seconds = 500.0;
     scenario.min_successful_feeds_for_reproduction = 0;
     scenario.min_recent_successful_feeds_for_reproduction = 0;
@@ -921,7 +911,6 @@ TEST(EcologyViability, ResourceFreeEnvironmentCannotFundBirths) {
     scenario.initial_population = 32;
     scenario.genome_seed = 1000;
     scenario.reproduction_seed = 1001;
-    scenario.motor_blend = 1.0;
     scenario.max_age_seconds = 500.0;
     scenario.min_successful_feeds_for_reproduction = 100000;
     scenario.min_recent_successful_feeds_for_reproduction = 100000;

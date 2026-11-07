@@ -155,9 +155,7 @@ void warm_motor_component_pools(entt::registry &registry) {
 [[nodiscard]] MotorWorkResult
 compute_motor_item(entt::registry &registry, const SimulationWorld &world,
                    const MotorWorkItem &item, double fixed_dt,
-                   double impulse_scale, double jump_impulse,
-                   double brain_blend, MovementModel movement_model,
-                   double predation_pursuit_blend) {
+                   double jump_impulse, double predation_pursuit_blend) {
   MotorWorkResult result{
       .entity = item.entity,
       .force_delta = Vec3{0.0, 0.0, 0.0},
@@ -167,8 +165,6 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
           ActuationData{.entity_id = static_cast<std::uint32_t>(item.entity)},
   };
 
-  double impulse_x = item.has_decision ? item.decision.impulse_x : 0.0;
-  double impulse_z = item.has_decision ? item.decision.impulse_z : 0.0;
   double turn = item.has_decision ? item.decision.turn : 0.0;
   double throttle = item.has_decision ? item.decision.throttle : 0.0;
   double brake = item.has_decision ? item.decision.brake : 0.0;
@@ -177,101 +173,6 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
   const bool want_jump = item.has_decision ? item.decision.jump : false;
   bool want_eat = item.has_decision ? item.decision.eat : false;
   bool want_attack = item.has_decision ? item.decision.attack : false;
-
-  if (movement_model == MovementModel::LegacyImpulse && item.has_diet) {
-    if (item.diet.type == DietType::Herbivore) {
-      if (brain_blend < 1.0 - 1e-9 && item.has_feeding &&
-          item.metabolism.energy + 1e-6 < item.metabolism.max_energy) {
-        if (const auto *plant_index = world.plant_spatial_index();
-            plant_index != nullptr) {
-          entt::entity nearest_plant = entt::null;
-          double nearest_dist_sq = std::numeric_limits<double>::max();
-          constexpr double kForageRadius = 96.0;
-          if (item.feeding.target_hint != 0) {
-            plant_index->for_each_in_radius(
-                registry, item.transform.position, kForageRadius,
-                [&](entt::entity plant_entity, double dist_sq) {
-                  const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
-                  const auto* plant = registry.try_get<PlantComponent>(plant_entity);
-                  if (stable != nullptr && plant != nullptr && plant->alive &&
-                      plant->energy > 1e-9 && stable->id == item.feeding.target_hint) {
-                    nearest_plant = plant_entity;
-                    nearest_dist_sq = dist_sq;
-                  }
-                });
-          }
-          plant_index->for_each_in_radius(
-              registry, item.transform.position, kForageRadius,
-              [&](entt::entity plant_entity, double dist_sq) {
-                const auto *plant =
-                    registry.try_get<PlantComponent>(plant_entity);
-                if (plant == nullptr || !plant->alive || plant->energy <= 1e-9) {
-                  return;
-                }
-                if (nearest_plant == entt::null || dist_sq < nearest_dist_sq) {
-                  nearest_dist_sq = dist_sq;
-                  nearest_plant = plant_entity;
-                }
-              });
-
-          if (nearest_plant != entt::null) {
-            const auto *plant_transform =
-                registry.try_get<TransformComponent>(nearest_plant);
-            const auto *plant = registry.try_get<PlantComponent>(nearest_plant);
-            if (plant_transform != nullptr && plant != nullptr) {
-              const Vec3 delta =
-                  plant_transform->position - item.transform.position;
-              const double len_sq = planar_length_sq(delta);
-              const double len = std::sqrt(std::max(0.0, len_sq));
-              const double contact_distance =
-                  item.feeding.reach + plant->radius + 0.2;
-              if (len <= contact_distance) {
-                impulse_x = 0.0;
-                impulse_z = 0.0;
-                result.linear_velocity.x *= 0.55;
-                result.linear_velocity.z *= 0.55;
-              } else if (len_sq > 1e-9) {
-                const double inv_len = 1.0 / std::sqrt(len_sq);
-                const double forage_x = delta.x * inv_len;
-                const double forage_z = delta.z * inv_len;
-                impulse_x =
-                    impulse_x * brain_blend + forage_x * (1.0 - brain_blend);
-                impulse_z =
-                    impulse_z * brain_blend + forage_z * (1.0 - brain_blend);
-              }
-              want_eat = true;
-            }
-          }
-        }
-      }
-    } else if (item.diet.type == DietType::Carnivore &&
-               brain_blend < 1.0 - 1e-9 &&
-               item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
-               item.has_pursuit && item.has_combat &&
-               item.pursuit.target_entity != entt::null &&
-               registry.valid(item.pursuit.target_entity)) {
-      if (const auto *target_transform = registry.try_get<TransformComponent>(
-              item.pursuit.target_entity)) {
-        const Vec3 delta = target_transform->position - item.transform.position;
-        const double len_sq = planar_length_sq(delta);
-        const double len = std::sqrt(std::max(0.0, len_sq));
-        const double attack_dist = std::max(0.1, item.combat.attack_reach);
-        if (len <= attack_dist) {
-          impulse_x = 0.0;
-          impulse_z = 0.0;
-          result.linear_velocity.x *= 0.55;
-          result.linear_velocity.z *= 0.55;
-        } else if (len_sq > 1e-9) {
-          const double inv_len = 1.0 / std::sqrt(len_sq);
-          const double prey_x = delta.x * inv_len;
-          const double prey_z = delta.z * inv_len;
-          impulse_x = impulse_x * brain_blend + prey_x * (1.0 - brain_blend);
-          impulse_z = impulse_z * brain_blend + prey_z * (1.0 - brain_blend);
-        }
-        want_attack = true;
-      }
-    }
-  }
 
   const double inverse_mass = item.kinematics.inverse_mass;
   const double mass = (inverse_mass > 1e-8) ? 1.0 / inverse_mass : 0.0;
@@ -292,7 +193,7 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
   const bool grounded = item.transform.position.y - item.support_clearance - ground_y <=
                         kGroundContactTolerance;
 
-  if (movement_model == MovementModel::LocomotionV1) {
+  {
     HeadingComponent heading =
         item.has_heading ? item.heading : HeadingComponent{};
     LocomotionIntentComponent intent = item.has_locomotion_intent
@@ -528,12 +429,6 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     result.locomotion_intent = intent;
     result.apply_locomotion_state = true;
     result.locomotion_state = state;
-  } else {
-    planar_force = Vec3{impulse_x * impulse_scale * mass, 0.0,
-                        impulse_z * impulse_scale * mass};
-    const double planar_magnitude = std::sqrt(planar_force.x * planar_force.x +
-                                              planar_force.z * planar_force.z);
-    total_cost = planar_magnitude * 0.01 * fixed_dt;
   }
 
   result.force_delta += planar_force;
@@ -573,8 +468,8 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
           ? static_cast<float>(result.locomotion_state.stuck_time_s)
           : 0.0F;
   result.actuation.water_alignment = water_alignment;
-  result.actuation.movement_model =
-      movement_model == MovementModel::LocomotionV1 ? 1U : 0U;
+  // Telemetry schema field; 1 = brain-driven locomotion (the only model now).
+  result.actuation.movement_model = 1U;
   result.actuation.locomotion_mode = locomotion_mode;
   result.actuation.movement_cost = static_cast<float>(total_cost);
   result.actuation.jumped = jump_applied;
@@ -586,13 +481,8 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
 
 } // namespace
 
-MotorSystem::MotorSystem(double impulse_scale, double jump_impulse,
-                         double brain_blend,
-                         MovementModel movement_model,
-                         double predation_pursuit_blend) noexcept
-    : impulse_scale_(impulse_scale), jump_impulse_(jump_impulse),
-      brain_blend_(std::clamp(brain_blend, 0.0, 1.0)),
-      movement_model_(movement_model),
+MotorSystem::MotorSystem(double jump_impulse, double predation_pursuit_blend) noexcept
+    : jump_impulse_(jump_impulse),
       predation_pursuit_blend_(std::clamp(predation_pursuit_blend, 0.0, 1.0)) {}
 
 void MotorSystem::tick(SimulationContext &context) {
@@ -649,7 +539,7 @@ void MotorSystem::tick(SimulationContext &context) {
     if (const auto *collider = registry.try_get<ColliderComponent>(entity)) {
       item.support_clearance = SupportClearance(*collider);
     }
-    if (movement_model_ == MovementModel::LocomotionV1) {
+    {
       item.has_heading = true;
       item.heading = registry.get_or_emplace<HeadingComponent>(entity);
       item.has_locomotion_intent = true;
@@ -687,8 +577,7 @@ void MotorSystem::tick(SimulationContext &context) {
   std::vector<MotorWorkResult> results(items.size());
   auto compute = [&](std::size_t i) {
     results[i] = compute_motor_item(
-        registry, world, items[i], context.fixed_dt(), impulse_scale_,
-        jump_impulse_, brain_blend_, movement_model_, predation_pursuit_blend_);
+        registry, world, items[i], context.fixed_dt(), jump_impulse_, predation_pursuit_blend_);
   };
 
   JobSystem *jobs = context.jobs();

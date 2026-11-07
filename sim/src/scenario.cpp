@@ -629,12 +629,9 @@ void setup_scenario(SimulationApp& app,
                                         .bucket_salt = 0xB0A17U,
                                         .max_perception_age_s = scenario.max_perception_age_s,
                                     },
-                                    scenario.movement_model == MovementModel::LocomotionV1));
+                                    true));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
-                               std::make_unique<MotorSystem>(35.0,
-                                                             90.0,
-                                                             scenario.motor_blend,
-                                                             scenario.movement_model,
+                               std::make_unique<MotorSystem>(90.0,
                                                              scenario.predation_locomotion_pursuit_blend));
     if (scenario.feeding_mode != FeedingMode::ProbabilisticInteraction) {
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
@@ -779,8 +776,6 @@ SimulationScenario make_default_scenario() {
     s.starting_energy_fraction = 0.70;
     s.asexual_offspring_start_energy_fraction = 0.35;
     s.sexual_offspring_start_energy_fraction = 0.40;
-    s.movement_model = MovementModel::LocomotionV1;
-    s.motor_blend = 1.0;
     s.asexual_fallback = false;
     s.enable_reproduction_density_gate = false;
     s.energy_economy_mode = EnergyEconomyMode::V2Active;
@@ -807,7 +802,11 @@ SimulationScenario make_default_scenario() {
 }
 
 SimulationScenario make_benchmark_scenario() {
-    SimulationScenario s{};
+    // Built on the product rules (V2 energy economy, brain-driven locomotion,
+    // patch and water ecology); only size, tuning and telemetry differ. It used
+    // to start from bare struct defaults, which silently meant the legacy energy
+    // model and scripted movement for the whole research family.
+    SimulationScenario s = make_default_scenario();
     s.environment.terrain.width_cells = 144;
     s.environment.terrain.height_cells = 144;
     s.environment.terrain.cell_size = 1.5f;
@@ -838,7 +837,6 @@ SimulationScenario make_benchmark_scenario() {
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.25;
 
-    // Callers must set motor_blend after this preset.
     return s;
 }
 
@@ -850,7 +848,6 @@ SimulationScenario make_profile_scenario() {
     s.plant_growth_scale = 0.12;
     s.max_age_seconds = 80.0;
     s.starting_energy_fraction = 0.70;
-    s.motor_blend = 1.0;
     s.vision_interval_ticks = 6;
     s.brain_interval_ticks = 6;
     return s;
@@ -930,7 +927,6 @@ SimulationScenario make_memory_microcosm_ablation_scenario() {
     s.starting_energy_fraction = 0.68;
     s.forage_radius = 72.0;
     s.niche_competition_alpha = 0.12;
-    s.motor_blend = 0.0;
     s.asexual_fallback = true;
     s.predation_damage_scale = 0.85;
     s.predation_conversion_efficiency_scale = 1.0;
@@ -1008,7 +1004,6 @@ SimulationScenario make_memory_patch_inputs_only_scenario() {
     s.telemetry.run_id = "memory_patch_inputs_only";
     s.ecological_memory.behavior_influence = 0.0;
     s.ecological_memory.plant_growth_influence = 0.0;
-    s.motor_blend = 1.0;
     return s;
 }
 
@@ -1016,7 +1011,6 @@ SimulationScenario make_memory_patch_heritable_scenario() {
     SimulationScenario s = make_memory_patch_showcase_scenario();
     s.telemetry.run_id = "memory_patch_heritable";
     s.ecological_memory.heritable_behavior_influence = true;
-    s.motor_blend = 0.70;
     return s;
 }
 
@@ -1110,8 +1104,6 @@ SimulationScenario make_water_food_tradeoff_scenario() {
     s.max_age_seconds = 180.0;
     s.forage_radius = 72.0;
     s.niche_competition_alpha = 0.10;
-    s.movement_model = MovementModel::LocomotionV1;
-    s.motor_blend = 1.0;
     s.asexual_fallback = true;
     s.vision_interval_ticks = 6;
     s.brain_interval_ticks = 3;
@@ -1212,7 +1204,6 @@ void configure_patch_validation_base(SimulationScenario& s, std::string run_id) 
     s.pursuit_timeout_scale = 1.15;
     s.attack_cooldown_scale = 1.0;
     s.predation_locomotion_pursuit_blend = 0.65;
-    s.motor_blend = 0.0;
     s.asexual_fallback = true;
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
@@ -1275,11 +1266,9 @@ SimulationScenario make_patch_mosaic_validation_scenario() {
 SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
     SimulationScenario s = make_patch_mosaic_validation_scenario();
     s.telemetry.run_id = "patch_autonomous_strategy_validation";
-    s.movement_model = MovementModel::LocomotionV1;
     s.initial_brain_kind = InitialBrainKind::EvoRnn;
     s.initial_population = 64;
     s.environment.plants.initial_count = 900;
-    s.motor_blend = 1.0;
     s.enable_patch_sensors = true;
     s.enable_food_payoff_sensors = true;
     s.enable_personal_patch_memory = true;
@@ -1307,7 +1296,6 @@ SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
 SimulationScenario make_patch_autonomous_strategy_no_scaffold_scenario() {
     SimulationScenario s = make_patch_autonomous_strategy_validation_scenario();
     s.telemetry.run_id = "patch_autonomous_strategy_no_scaffold";
-    s.motor_blend = 1.0;
     return s;
 }
 
@@ -1408,7 +1396,6 @@ namespace {
     s.max_age_seconds = 210.0;
     s.starting_energy_fraction = 0.68;
     s.niche_competition_alpha = 0.12;
-    s.motor_blend = 1.0;
     s.ecological_memory.enabled = true;
     s.ecological_memory.width_cells = 0;
     s.ecological_memory.height_cells = 0;

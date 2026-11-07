@@ -128,17 +128,6 @@ void apply_raw_override(SimulationScenario& scenario,
         record(applied, r);
     } else if (n == "EVOL_FORAGE_RADIUS") {
         parse_double(r, warnings, [&](double v) { scenario.forage_radius = v; record(applied, r); });
-    } else if (n == "EVOL_MOVEMENT_MODEL") {
-        const std::string mode = lower(r.value);
-        if (mode == "legacy" || mode == "impulse" || mode == "legacy_impulse") {
-            scenario.movement_model = MovementModel::LegacyImpulse;
-            record(applied, r);
-        } else if (mode == "locomotion_v1" || mode == "locomotion" || mode == "v1") {
-            scenario.movement_model = MovementModel::LocomotionV1;
-            record(applied, r);
-        } else {
-            warn(warnings, n, r.value, "expected legacy|locomotion_v1");
-        }
     } else if (n == "EVOL_ENERGY_ECONOMY_MODE") {
         if (const auto mode = parse_energy_economy_mode(r.value)) {
             scenario.energy_economy_mode = *mode;
@@ -146,8 +135,6 @@ void apply_raw_override(SimulationScenario& scenario,
         } else {
             warn(warnings, n, r.value, "expected legacy|v2_shadow|v2_active");
         }
-    } else if (n == "EVOL_MOTOR_BLEND") {
-        parse_double(r, warnings, [&](double v) { scenario.motor_blend = std::clamp(v, 0.0, 1.0); record(applied, r); });
     } else if (n == "EVOL_INITIAL_BRAIN_KIND") {
         const std::string kind = lower(r.value);
         if (kind == "any" || kind == "mixed") {
@@ -547,13 +534,6 @@ void apply_raw_override(SimulationScenario& scenario,
     return "any";
 }
 
-[[nodiscard]] std::string_view to_string(MovementModel model) noexcept {
-    switch (model) {
-        case MovementModel::LegacyImpulse: return "legacy_impulse";
-        case MovementModel::LocomotionV1: return "locomotion_v1";
-    }
-    return "legacy_impulse";
-}
 
 
 [[nodiscard]] std::string_view to_string(EcologicalSelectionMode mode) noexcept {
@@ -578,7 +558,7 @@ void apply_raw_override(SimulationScenario& scenario,
         {"evolution", {{"freeze_evolution", s.freeze_evolution}, {"imported_genome_cohort", s.imported_genome_cohort.string()}, {"energy_economy_mode", to_string(s.energy_economy_mode)}}},
         {"primary_production", {{"model", "npp"}, {"solar_day_length_s", s.primary_production.solar_day_length_s}, {"minimum_light_fraction", s.primary_production.minimum_light_fraction}, {"nitrogen_per_energy", s.primary_production.nitrogen_per_energy}, {"nitrogen_half_saturation", s.primary_production.nitrogen_half_saturation}, {"plant_development_enabled", s.primary_production.plant_development_enabled}}},
         {"tuning", {{"basal_rate_scale", s.basal_rate_scale}, {"plant_growth_scale", s.plant_growth_scale}, {"max_age_seconds", s.max_age_seconds}, {"starting_energy_fraction", s.starting_energy_fraction}, {"feeding_rate_scale", s.feeding_rate_scale}, {"reproduction_energy_threshold_scale", s.reproduction_energy_threshold_scale}, {"asexual_offspring_start_energy_fraction", s.asexual_offspring_start_energy_fraction}, {"sexual_offspring_start_energy_fraction", s.sexual_offspring_start_energy_fraction}, {"heritable_diet", s.heritable_diet}, {"morphology_neutral", s.morphology_neutral}, {"forage_radius", s.forage_radius}, {"niche_competition_alpha", s.niche_competition_alpha}, {"predation_damage_scale", s.predation_damage_scale}, {"predation_conversion_efficiency_scale", s.predation_conversion_efficiency_scale}, {"pursuit_timeout_scale", s.pursuit_timeout_scale}, {"attack_cooldown_scale", s.attack_cooldown_scale}, {"predation_locomotion_pursuit_blend", s.predation_locomotion_pursuit_blend}}},
-        {"brain_and_movement", {{"initial_brain_kind", to_string(s.initial_brain_kind)}, {"movement_model", to_string(s.movement_model)}, {"motor_blend", s.motor_blend}, {"vision_interval_ticks", s.vision_interval_ticks}, {"brain_interval_ticks", s.brain_interval_ticks}, {"max_perception_age_s", s.max_perception_age_s}, {"enable_personal_patch_memory", s.enable_personal_patch_memory}, {"enable_option_persistence", s.enable_option_persistence}, {"enable_patch_sensors", s.enable_patch_sensors}, {"enable_patch_food_gradient_sensors", s.enable_patch_food_gradient_sensors}, {"enable_food_payoff_sensors", s.enable_food_payoff_sensors}}},
+        {"brain_and_movement", {{"initial_brain_kind", to_string(s.initial_brain_kind)}, {"vision_interval_ticks", s.vision_interval_ticks}, {"brain_interval_ticks", s.brain_interval_ticks}, {"max_perception_age_s", s.max_perception_age_s}, {"enable_personal_patch_memory", s.enable_personal_patch_memory}, {"enable_option_persistence", s.enable_option_persistence}, {"enable_patch_sensors", s.enable_patch_sensors}, {"enable_patch_food_gradient_sensors", s.enable_patch_food_gradient_sensors}, {"enable_food_payoff_sensors", s.enable_food_payoff_sensors}}},
         {"ecological_selection", {{"mode", to_string(s.ecological_selection.mode)}, {"alpha", s.ecological_selection.alpha}, {"rarity_beta", s.ecological_selection.rarity_beta}, {"common_niche_penalty", s.ecological_selection.common_niche_penalty}, {"alignment_gamma", s.ecological_selection.alignment_gamma}, {"damage_to_energy_weight", s.ecological_selection.damage_to_energy_weight}, {"min_selection_age_s", s.ecological_selection.min_selection_age_s}, {"min_feeding_events_for_score", s.ecological_selection.min_feeding_events_for_score}, {"offspring_credit_age_s", s.ecological_selection.offspring_credit_age_s}}},
         {"ecological_memory", {{"enabled", s.ecological_memory.enabled}, {"width_cells", s.ecological_memory.width_cells}, {"height_cells", s.ecological_memory.height_cells}, {"cell_size", s.ecological_memory.cell_size}, {"perception_influence", s.ecological_memory.perception_influence}, {"plant_growth_influence", s.ecological_memory.plant_growth_influence}, {"behavior_influence", s.ecological_memory.behavior_influence}, {"randomize_perception_samples", s.ecological_memory.randomize_perception_samples}, {"random_field_seed", s.ecological_memory.random_field_seed}, {"telemetry_interval_ticks", s.ecological_memory.telemetry_interval_ticks}}},
         {"patch_ecology", {{"enabled", s.patch_ecology.enabled}, {"enable_canopy_competition", s.patch_ecology.enable_canopy_competition}, {"affect_plant_growth", s.patch_ecology.affect_plant_growth}, {"affect_plant_seeding", s.patch_ecology.affect_plant_seeding}, {"enable_depletion", s.patch_ecology.enable_depletion}, {"enable_recovery_lag", s.patch_ecology.enable_recovery_lag}, {"enable_succession_stage", s.patch_ecology.enable_succession_stage}, {"enable_corpse_nutrients", s.patch_ecology.enable_corpse_nutrients}, {"enable_plant_defense_costs", s.enable_plant_defense_costs}, {"enable_reproduction_density_gate", s.enable_reproduction_density_gate}, {"width_cells", s.patch_ecology.width_cells}, {"height_cells", s.patch_ecology.height_cells}, {"cell_size", s.patch_ecology.cell_size}, {"carrying_capacity_per_patch", s.patch_ecology.carrying_capacity_per_patch}, {"telemetry_interval_ticks", s.patch_ecology.telemetry_interval_ticks}, {"telemetry_top_patch_count", s.patch_ecology.telemetry_top_patch_count}}},
@@ -598,7 +578,7 @@ ScenarioRequest ScenarioRequest::from_environment() {
     constexpr std::string_view kEnvNames[] = {
         "EVOL_BASAL_SCALE", "EVOL_PLANT_GROWTH_SCALE", "EVOL_MAX_AGE", "EVOL_STARTING_ENERGY_FRAC",
         "EVOL_ENERGY_ECONOMY_MODE",
-        "EVOL_HERITABLE_DIET", "EVOL_FORAGE_RADIUS", "EVOL_MOVEMENT_MODEL", "EVOL_MOTOR_BLEND",
+        "EVOL_HERITABLE_DIET", "EVOL_FORAGE_RADIUS",
         "EVOL_INITIAL_BRAIN_KIND", "SIM_TERRAIN_SIZE", "SIM_TERRAIN_WIDTH",
         "EVOL_MUTATE_RATE_STRUCT", "EVOL_MUTATE_RATE_PARAM", "EVOL_MUTATE_WEIGHT_SIGMA",
         "EVOL_MUTATION_RATE_SCALE", "EVOL_MUTATION_SIGMA_SCALE",

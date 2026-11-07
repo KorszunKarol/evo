@@ -26,11 +26,6 @@ enum class InitialBrainKind : std::uint8_t {
     EvoRnn,
 };
 
-enum class MovementModel : std::uint8_t {
-    LegacyImpulse,
-    LocomotionV1,
-};
-
 struct CreatureHydrationConfig {
     bool enabled{false};
     double max_water{100.0};
@@ -126,8 +121,6 @@ struct SimulationScenario {
     bool enable_food_payoff_sensors{false}; ///< Expose reachable plant payoff gradients to brain inputs.
     bool enable_plant_defense_costs{true}; ///< Apply plant hardness/toxin/thorn costs in feeding.
     bool enable_reproduction_density_gate{true}; ///< Enforce local/global density reproduction gates.
-    double motor_blend{0.0}; ///< 0.0 = full hardcoded foraging, 1.0 = full brain control.
-    MovementModel movement_model{MovementModel::LegacyImpulse}; ///< Movement/action execution contract.
     bool asexual_fallback{true}; ///< When true, creatures clone themselves if no mate is found.
     std::uint32_t min_successful_feeds_for_reproduction{0}; ///< Lifetime successful feeds required before reproduction.
     std::uint32_t min_recent_successful_feeds_for_reproduction{0}; ///< Recent successful feeds required before reproduction.
@@ -196,7 +189,6 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
  * @brief Preset: evolutionary benchmark scenario.
  *
  * 144x144 terrain, 300 plants, 150 creatures, no telemetry, no species index.
- * Callers should set motor_blend after this preset.
  */
 [[nodiscard]] SimulationScenario make_benchmark_scenario();
 

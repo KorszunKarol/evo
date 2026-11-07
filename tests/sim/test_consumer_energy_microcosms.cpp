@@ -271,7 +271,7 @@ struct ConsumerResult {
             .bucket_salt = 0xB0A17U,
             .max_perception_age_s = 0.25},
         true);
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1, 0.0);
+    MotorSystem motor(90.0, 0.0);
     FeedingSystem feeding(FeedingSystem::Tuning{.enable_debug = false});
     DigestionSystem digestion;
     MetabolismSystem metabolism(false);
@@ -467,7 +467,7 @@ RendezvousResult run_rendezvous(std::uint64_t first_seed) {
             .bucket_salt = 0xB0A17U,
             .max_perception_age_s = 0.25},
         true);
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1, 0.0);
+    MotorSystem motor(90.0, 0.0);
     MetabolismSystem metabolism(false);
     SimplePhysicsConfig physics_config{};
     physics_config.enable_heightfield = true;

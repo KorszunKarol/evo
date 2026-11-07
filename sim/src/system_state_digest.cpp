@@ -104,8 +104,8 @@ StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& diges
 // Keep diagnostic template instantiation out of the motor kernel translation
 // unit: it can change GCC's contraction choices in otherwise unchanged math.
 StateDigestCoverage MotorSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [impulse, jump, blend, model, pursuit] = *this;
-    digest.fields(impulse, jump, blend, model, pursuit);
+    const auto& [jump, pursuit] = *this;
+    digest.fields(jump, pursuit);
     return StateDigestCoverage::Covered;
 }
 

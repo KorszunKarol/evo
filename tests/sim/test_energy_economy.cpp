@@ -768,7 +768,7 @@ TEST(EnergyEconomy, ReachableFoodSupportsCanonicalAdultConsumerBudgetWithoutBrea
     world.plant_spatial_index()->rebuild(registry);
 
     RuntimeAiState ai;
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1, 0.0);
+    MotorSystem motor(90.0, 0.0);
     FeedingSystem feeding(FeedingSystem::Tuning{.enable_debug = false});
     DigestionSystem digestion;
     MetabolismSystem metabolism_system(false);

@@ -48,7 +48,7 @@ TEST(LocomotionSystem, ThrottleAppliesForwardForceAndCost) {
     decision.throttle = 1.0;
     decision.desired_speed = 1.0;
 
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
 
@@ -74,7 +74,7 @@ TEST(LocomotionSystem, PhysicsSpeedCeilingDoesNotCreateUnreachableDriveCost) {
     decision.desired_speed = 1.0;
 
     const double energy_before = registry.get<MetabolismComponent>(entity).energy;
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.1, 0.0, 0,
                               FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
@@ -103,7 +103,7 @@ TEST(LocomotionSystem, TurnRotatesHeadingDeterministically) {
     decision.turn = 1.0;
     decision.throttle = 0.0;
 
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.25, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
 
@@ -122,7 +122,7 @@ TEST(LocomotionSystem, BrakingOpposesExistingVelocity) {
     decision.valid = true;
     decision.brake = 1.0;
 
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     const double energy_before = registry.get<MetabolismComponent>(entity).energy;
     motor.tick(context);
@@ -140,7 +140,7 @@ TEST(LocomotionSystem, BrakingAtRestDoesNotChargeForNonexistentForce) {
     decision.brake = 1.0;
 
     const double energy_before = registry.get<MetabolismComponent>(entity).energy;
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.1, 0.0, 0,
                               FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
@@ -163,7 +163,7 @@ TEST(LocomotionSystem, InputOnlyDoesNotApplyHiddenPlantSteeringInLocomotionV1) {
     decision.throttle = 0.0;
     decision.desired_speed = 0.0;
 
-    MotorSystem motor(35.0, 90.0, 0.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
 
@@ -193,7 +193,7 @@ TEST(LocomotionSystem, EatingReachableFoodBracesWithoutHiddenSteering) {
     perception.reachable_food_strength = 1.0;
     perception.reachable_food_dist_norm = 0.05;
 
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
 
@@ -228,7 +228,7 @@ TEST(LocomotionSystem, LocomotionV1PursuitAssistSteersCarnivoreTowardPrey) {
     decision.throttle = 0.0;
     decision.desired_speed = 0.0;
 
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1, 0.75);
+    MotorSystem motor(90.0, 0.75);
     SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
 
@@ -239,53 +239,6 @@ TEST(LocomotionSystem, LocomotionV1PursuitAssistSteersCarnivoreTowardPrey) {
     EXPECT_GT(registry.get<LocomotionIntentComponent>(predator).throttle, 0.0);
 }
 
-TEST(LocomotionSystem, FullBrainControlDisablesLegacyPredatorAssist) {
-    entt::registry registry;
-    RuntimeAiState ai;
-    const entt::entity predator = make_creature(registry);
-    registry.emplace<DietComponent>(predator,
-                                    DietComponent{.type = DietType::Carnivore});
-    registry.emplace<FeedingIntent>(predator);
-    registry.get<MetabolismComponent>(predator).energy = 40.0;
-    registry.emplace<CombatComponent>(predator,
-                                      CombatComponent{.attack_reach = 1.5});
-
-    const entt::entity prey = registry.create();
-    registry.emplace<TransformComponent>(
-        prey, TransformComponent{.position = Vec3{0.0, 0.0, 8.0}});
-    registry.emplace<MetabolismComponent>(prey);
-    registry.emplace<HealthComponent>(prey);
-    registry.emplace<DietComponent>(
-        prey, DietComponent{.type = DietType::Herbivore});
-    registry.emplace<PursuitComponent>(
-        predator,
-        PursuitComponent{.target_entity = prey, .engage_distance = 16.0});
-
-    auto& decision = ai.decisions.get_or_create(predator);
-    decision.valid = true;
-    decision.attack = false;
-    decision.impulse_x = 0.0;
-    decision.impulse_z = 0.0;
-
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LegacyImpulse);
-    SimulationContext context(registry,
-                              0.1,
-                              0.0,
-                              0,
-                              FramePhase::ResolveEcology,
-                              nullptr,
-                              nullptr,
-                              &ai);
-    motor.tick(context);
-
-    const auto* out = context.decisions().try_get(predator);
-    ASSERT_NE(out, nullptr);
-    EXPECT_FALSE(out->attack);
-    const auto& force = registry.get<KinematicsComponent>(predator).accumulated_force;
-    EXPECT_NEAR(force.x, 0.0, 1e-9);
-    EXPECT_NEAR(force.z, 0.0, 1e-9);
-}
-
 TEST(LocomotionSystem, SpeedFractionPreservesHistoricalRounding) {
     entt::registry registry;
     RuntimeAiState ai;
@@ -293,7 +246,7 @@ TEST(LocomotionSystem, SpeedFractionPreservesHistoricalRounding) {
     registry.get<KinematicsComponent>(entity).linear_velocity =
         Vec3{0x1.896a57fa90fecp-2, 0.0, 0x1.4b104e1c08475p+1};
     ai.decisions.get_or_create(entity).valid = true;
-    MotorSystem motor(35.0, 90.0, 1.0, MovementModel::LocomotionV1);
+    MotorSystem motor(90.0);
     SimulationContext context(registry, 0.1, 0.0, 0,
                               FramePhase::ResolveEcology, nullptr, nullptr, &ai);
     motor.tick(context);
