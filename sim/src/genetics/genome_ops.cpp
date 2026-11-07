@@ -416,29 +416,17 @@ namespace {
 
 }  // namespace
 
-CrossoverParentOrder crossover_parent_order(float fitness_a, float fitness_b) noexcept {
-    // When both fitness values are zero (unknown), fall back to random choice
-    // to avoid biasing toward older genomes.
-    if (!(fitness_a > 0.0f || fitness_b > 0.0f)) {
-        return CrossoverParentOrder::Random;
-    }
-    return fitness_a >= fitness_b ? CrossoverParentOrder::AFitter : CrossoverParentOrder::BFitter;
-}
-
 evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                                      const evolution::genome::GenomeT& b,
                                      const ReproConfig& config,
-                                     std::uint64_t seed,
-                                     float fitness_a,
-                                     float fitness_b) noexcept {
+                                     std::uint64_t seed) noexcept {
     Pcg32 rng(seed ^ 0xC6BC279692B5CC83ULL);
 
-    const CrossoverParentOrder order = crossover_parent_order(fitness_a, fitness_b);
-    const bool a_is_fitter = order == CrossoverParentOrder::Random
-                                 ? (rng.next_unit() < 0.5)
-                                 : order == CrossoverParentOrder::AFitter;
-    const evolution::genome::GenomeT& fitter = a_is_fitter ? a : b;
-    const evolution::genome::GenomeT& other = a_is_fitter ? b : a;
+    // Seeded coin, never a fitness score: the primary parent supplies the body
+    // plan base, brain kind and NEAT topology.
+    const bool a_is_primary = rng.next_unit() < 0.5;
+    const evolution::genome::GenomeT& primary = a_is_primary ? a : b;
+    const evolution::genome::GenomeT& other = a_is_primary ? b : a;
 
     evolution::genome::GenomeT child{};
     child.version = std::max(a.version, b.version);
@@ -447,49 +435,49 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
     child.rng_seed = seed;
     child.parents = {a.id, b.id};
 
-    // Body: choose fitter parent
-    child.body = CloneBody(fitter.body);
+    // Body: primary parent
+    child.body = CloneBody(primary.body);
     if (!child.body) {
         child.body = CloneBody(other.body);
     } else if (other.body) {
         // The donor fixes the segment count; aligned segments and head/limb genes recombine.
         Pcg32 plan_rng(seed ^ 0xBB67AE8584CAA73BULL);
         child.body->plan = MakeBodyPlanT(
-            CrossBodyPlans(PlanGenes(*fitter.body), PlanGenes(*other.body), plan_rng));
+            CrossBodyPlans(PlanGenes(*primary.body), PlanGenes(*other.body), plan_rng));
     }
 
-    // Brain kind: prefer fitter, fallback to other
-    child.brain_kind = fitter.brain_kind;
+    // Brain kind: primary parent, fallback to other
+    child.brain_kind = primary.brain_kind;
     if (child.brain_kind == evolution::genome::BrainKind::MLP) {
-        child.mlp = BlendMlp(fitter.mlp.get(), other.mlp.get(), rng);
+        child.mlp = BlendMlp(primary.mlp.get(), other.mlp.get(), rng);
         child.neat = nullptr;
         child.evornn = nullptr;
     } else if (child.brain_kind == evolution::genome::BrainKind::NEAT) {
-        // NEAT: innovation-based alignment (simplified - take fitter for now)
-        child.neat = CloneNeat(fitter.neat);
+        // NEAT: innovation-based alignment (topology from the primary parent)
+        child.neat = CloneNeat(primary.neat);
         if (!child.neat) {
             child.neat = CloneNeat(other.neat);
         }
         child.mlp = nullptr;
         child.evornn = nullptr;
     } else {
-        child.evornn = BlendEvoRnn(fitter.evornn.get(), other.evornn.get(), rng);
+        child.evornn = BlendEvoRnn(primary.evornn.get(), other.evornn.get(), rng);
         child.mlp = nullptr;
         child.neat = nullptr;
     }
 
     // Module crossover: per-module selection
-    if (!fitter.modules.empty() || !other.modules.empty()) {
-        const std::size_t max_modules = std::max(fitter.modules.size(), other.modules.size());
+    if (!primary.modules.empty() || !other.modules.empty()) {
+        const std::size_t max_modules = std::max(primary.modules.size(), other.modules.size());
         child.modules.reserve(max_modules);
 
         for (std::size_t i = 0; i < max_modules; ++i) {
-            const bool has_a = i < fitter.modules.size() && fitter.modules[i];
+            const bool has_a = i < primary.modules.size() && primary.modules[i];
             const bool has_b = i < other.modules.size() && other.modules[i];
 
             if (has_a && has_b) {
                 // Choose parent based on energy/lifespan proxy
-                const auto& chosen = rng.next_unit() < 0.6 ? fitter.modules[i] : other.modules[i];
+                const auto& chosen = rng.next_unit() < 0.6 ? primary.modules[i] : other.modules[i];
                 auto module = std::make_unique<evolution::genome::BrainModuleT>(*chosen);
                 if (module->mlp) {
                     module->mlp = std::make_unique<evolution::genome::MLPT>(*module->mlp);
@@ -502,7 +490,7 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                 }
                 child.modules.push_back(std::move(module));
             } else if (has_a) {
-                auto module = std::make_unique<evolution::genome::BrainModuleT>(*fitter.modules[i]);
+                auto module = std::make_unique<evolution::genome::BrainModuleT>(*primary.modules[i]);
                 if (module->mlp) {
                     module->mlp = std::make_unique<evolution::genome::MLPT>(*module->mlp);
                 }
@@ -530,42 +518,42 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
     }
 
     // Gating: blend from both parents
-    if (fitter.gating && other.gating && fitter.gating->mlp && other.gating->mlp) {
-        auto blended_mlp = BlendMlp(fitter.gating->mlp.get(), other.gating->mlp.get(), rng);
+    if (primary.gating && other.gating && primary.gating->mlp && other.gating->mlp) {
+        auto blended_mlp = BlendMlp(primary.gating->mlp.get(), other.gating->mlp.get(), rng);
         if (blended_mlp) {
-            child.gating = std::make_unique<evolution::genome::BrainGatingT>(*fitter.gating);
+            child.gating = std::make_unique<evolution::genome::BrainGatingT>(*primary.gating);
             child.gating->mlp = std::move(blended_mlp);
         } else {
-            child.gating = std::make_unique<evolution::genome::BrainGatingT>(*fitter.gating);
+            child.gating = std::make_unique<evolution::genome::BrainGatingT>(*primary.gating);
         }
     } else {
-        child.gating = fitter.gating ? std::make_unique<evolution::genome::BrainGatingT>(*fitter.gating) :
+        child.gating = primary.gating ? std::make_unique<evolution::genome::BrainGatingT>(*primary.gating) :
             (other.gating ? std::make_unique<evolution::genome::BrainGatingT>(*other.gating) : nullptr);
     }
 
     // Preference: blend
-    if (fitter.preference && other.preference && fitter.preference->mlp && other.preference->mlp) {
-        auto blended_mlp = BlendMlp(fitter.preference->mlp.get(), other.preference->mlp.get(), rng);
+    if (primary.preference && other.preference && primary.preference->mlp && other.preference->mlp) {
+        auto blended_mlp = BlendMlp(primary.preference->mlp.get(), other.preference->mlp.get(), rng);
         if (blended_mlp) {
-            child.preference = std::make_unique<evolution::genome::PreferenceNetT>(*fitter.preference);
+            child.preference = std::make_unique<evolution::genome::PreferenceNetT>(*primary.preference);
             child.preference->mlp = std::move(blended_mlp);
         } else {
-            child.preference = std::make_unique<evolution::genome::PreferenceNetT>(*fitter.preference);
+            child.preference = std::make_unique<evolution::genome::PreferenceNetT>(*primary.preference);
         }
     } else {
-        child.preference = fitter.preference ?
-            std::make_unique<evolution::genome::PreferenceNetT>(*fitter.preference) :
+        child.preference = primary.preference ?
+            std::make_unique<evolution::genome::PreferenceNetT>(*primary.preference) :
             (other.preference ? std::make_unique<evolution::genome::PreferenceNetT>(*other.preference) : nullptr);
     }
 
-    // Mutator: inherit from fitter
-    child.mutator = fitter.mutator ? std::make_unique<evolution::genome::MutatorT>(*fitter.mutator) :
+    // Mutator: inherit from the primary parent
+    child.mutator = primary.mutator ? std::make_unique<evolution::genome::MutatorT>(*primary.mutator) :
         (other.mutator ? std::make_unique<evolution::genome::MutatorT>(*other.mutator) : nullptr);
 
     // Hotspots: merge from both parents (up to limit)
-    if (!fitter.hotspots.empty() || !other.hotspots.empty()) {
-        child.hotspots.reserve(std::min(fitter.hotspots.size() + other.hotspots.size(), static_cast<size_t>(5)));
-        for (const auto h : fitter.hotspots) {
+    if (!primary.hotspots.empty() || !other.hotspots.empty()) {
+        child.hotspots.reserve(std::min(primary.hotspots.size() + other.hotspots.size(), static_cast<size_t>(5)));
+        for (const auto h : primary.hotspots) {
             child.hotspots.push_back(h);
         }
         for (const auto h : other.hotspots) {
@@ -578,9 +566,9 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
         }
     }
 
-    // Life stages: inherit from fitter
-    if (!fitter.life_stages.empty()) {
-        for (const auto& stage : fitter.life_stages) {
+    // Life stages: inherit from the primary parent
+    if (!primary.life_stages.empty()) {
+        for (const auto& stage : primary.life_stages) {
             if (stage) {
                 auto cloned = std::make_unique<evolution::genome::LifeStageT>(*stage);
                 child.life_stages.push_back(std::move(cloned));

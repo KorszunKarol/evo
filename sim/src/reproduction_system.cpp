@@ -331,32 +331,6 @@ struct ParentSeedState {
     return std::accumulate(values.begin(), values.end(), 0.0);
 }
 
-[[nodiscard]] double ReproductiveFitnessFor(entt::registry& registry, entt::entity entity) noexcept {
-    const double baseline = [&]() {
-        if (const auto* fitness = registry.try_get<FitnessComponent>(entity); fitness != nullptr) {
-            return std::max(0.0, fitness->last_fitness);
-        }
-        return 0.0;
-    }();
-    const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
-    const auto* experience = registry.try_get<FeedingExperienceComponent>(entity);
-    if (ledger == nullptr || experience == nullptr ||
-        experience->successful_feeds == 0) {
-        return baseline;
-    }
-
-    const double energy_return =
-        SumResourceEnergy(ledger->net_resource_energy) + ledger->prey_energy_gained - ledger->movement_cost;
-    const double brain_feed_fraction = BrainAttributedFeedFraction(experience);
-    const double brain_feed_term =
-        static_cast<double>(experience->brain_attributed_successful_feeds) *
-        (1.0 + brain_feed_fraction);
-    const double ecological_multiplier =
-        std::clamp(1.0 + 0.35 * ledger->ecological_score, 0.25, 2.5);
-    const double ecological_score =
-        std::max(0.0, energy_return) + 2.0 * brain_feed_term + 25.0 * ledger->offspring_survival_credit;
-    return std::max(baseline, ecological_score * ecological_multiplier);
-}
 
 [[nodiscard]] double NearestPlantDistance(entt::registry& registry,
                                           const SimulationWorld* world,
@@ -995,12 +969,6 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
             metabolism_candidate.energy / std::max(1.0, readiness->required_energy);
         acceptance *= std::min(energy_factor, 1.5);
 
-        // Fitness weighting: higher lifetime fitness = higher acceptance
-        double fitness_factor = 1.0;
-        if (const auto* fitness = registry.try_get<FitnessComponent>(candidate_entity)) {
-            fitness_factor = 1.0 + std::log1p(std::max(0.0, fitness->last_fitness)) * 0.05;
-        }
-        acceptance *= fitness_factor;
         acceptance = std::clamp(acceptance, 0.0, 1.0);
 
         candidates.push_back(CandidateMate{
@@ -1042,7 +1010,7 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
 
 std::size_t ReproductionSystem::ChildEnergyKeyHash::operator()(const ChildEnergyKey& key) const noexcept {
     const std::uint64_t hash = genetics::derive_seed(
-        key.event_seed, key.genome_a, static_cast<std::uint32_t>(key.parent_order), 0);
+        key.event_seed, key.genome_a, 0, 0);
     return static_cast<std::size_t>(genetics::derive_seed(hash, key.genome_b, 0, 0));
 }
 
@@ -1142,15 +1110,12 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         return ReproductionAttemptResult::Failed;
     }
 
-    const float fitness_a_val = static_cast<float>(ReproductiveFitnessFor(registry, parent_a));
-    const float fitness_b_val = static_cast<float>(ReproductiveFitnessFor(registry, parent_b));
     const std::uint64_t event_seed =
         DeriveSexualEventSeed(registry, parent_a, repro_a, parent_b, repro_b, global_seed_);
     const ChildEnergyKey child_key{
         .genome_a = handle_a.id,
         .genome_b = handle_b.id,
         .event_seed = event_seed,
-        .parent_order = genetics::crossover_parent_order(fitness_a_val, fitness_b_val),
     };
 
     const Vec3 midpoint = (transform_a.position + view.get<TransformComponent>(parent_b).position) * 0.5;
@@ -1192,7 +1157,8 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
     evolution::genome::GenomeT child_genome;
 
     if (freeze_evolution_) {
-        const bool choose_a = fitness_a_val >= fitness_b_val;
+        // Exact-clone control: a seeded coin picks which parent is cloned.
+        const bool choose_a = (genetics::derive_seed(event_seed, 0, kCrossoverSeedTag, 1) & 1U) == 0U;
         child_genome = choose_a ? std::move(*genome_a_obj) : std::move(*genome_b_obj);
     } else {
         const std::uint64_t crossover_seed =
@@ -1200,9 +1166,7 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         const std::uint64_t mutation_seed =
             genetics::derive_seed(event_seed, 0, kMutationSeedTag, 0);
 
-        // Pass parent fitness so the fitter parent contributes more traits.
-        auto offspring = genetics::crossover(
-            *genome_a_obj, *genome_b_obj, config_, crossover_seed, fitness_a_val, fitness_b_val);
+        auto offspring = genetics::crossover(*genome_a_obj, *genome_b_obj, config_, crossover_seed);
         child_genome = genetics::mutate(std::move(offspring), config_, mutation_seed);
     }
 

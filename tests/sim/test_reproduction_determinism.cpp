@@ -491,55 +491,6 @@ TEST(ReproductionDeterminism, FreezeEvolutionClonesOneParentGenome) {
     EXPECT_TRUE(found_child);
 }
 
-TEST(ReproductionDeterminism, FreezeEvolutionPrefersEcologicallyCompetentParent) {
-    SimulationFixture fixture;
-    auto& registry = fixture.app().registry();
-
-    const GenomeId high_generic_id = fixture.create_test_genome(11111);
-    const GenomeId brain_fed_id = fixture.create_test_genome(22222);
-
-    const entt::entity high_generic = fixture.spawn_herbivore(Vec3{0, 0, 0}, high_generic_id);
-    const entt::entity brain_fed = fixture.spawn_herbivore(Vec3{1, 0, 0}, brain_fed_id);
-    mark_reproductively_mature(registry, high_generic);
-    mark_reproductively_mature(registry, brain_fed);
-
-    for (entt::entity parent : {high_generic, brain_fed}) {
-        auto& repro = registry.get<ReproductionComponent>(parent);
-        repro.timer = 0.0;
-        repro.energy_threshold = 50.0;
-        registry.get<MetabolismComponent>(parent).energy = 1000.0;
-    }
-
-    registry.get<FitnessComponent>(high_generic).last_fitness = 100.0;
-    registry.get<FitnessComponent>(brain_fed).last_fitness = 1.0;
-
-    auto& experience = registry.get_or_emplace<FeedingExperienceComponent>(brain_fed);
-    for (std::uint64_t tick = 1; tick <= 64; ++tick) {
-        experience.record_successful_feed(tick, ActionSource::Brain);
-    }
-    auto& ledger = registry.get_or_emplace<EcologicalFitnessLedgerComponent>(brain_fed);
-    ledger.net_resource_energy[0] = 80.0;
-    ledger.movement_cost = 4.0;
-    ledger.ecological_score = 1.5;
-
-    ReproductionSystem repro_system(fixture.storage(), ReproConfig{}, 12345);
-    repro_system.set_freeze_evolution(true);
-
-    SimulationContext context(registry, 0.016, 0.0);
-    repro_system.tick(context);
-
-    bool found_child = false;
-    auto view = registry.view<GenomeHandleComponent>();
-    for (auto entity : view) {
-        if (entity == high_generic || entity == brain_fed) {
-            continue;
-        }
-        found_child = true;
-        EXPECT_EQ(view.get<GenomeHandleComponent>(entity).id, brain_fed_id);
-    }
-    EXPECT_TRUE(found_child);
-}
-
 TEST(ReproductionDeterminism, RealizedChildIsFundedAtomicallyFromUsableParentalEnergy) {
     SimulationFixture fixture;
     auto& registry = fixture.app().registry();

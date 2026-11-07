@@ -51,34 +51,24 @@ struct ReproConfig {
                                                 const ReproConfig& config,
                                                 std::uint64_t seed) noexcept;
 
-/// Which parent crossover treats as fitter. This is the only way parental
-/// fitness influences the child, so callers may key reuse on it.
-enum class CrossoverParentOrder : std::uint8_t { Random, AFitter, BFitter };
-
-[[nodiscard]] CrossoverParentOrder crossover_parent_order(float fitness_a, float fitness_b) noexcept;
-
 /**
  * @brief Combine two parent genomes using deterministic crossover.
  * @param a First parent genome.
  * @param b Second parent genome.
  * @param config Reproduction configuration.
  * @param seed Deterministic RNG seed.
- * @param fitness_a Optional fitness proxy for parent a (default 0 = unknown).
- * @param fitness_b Optional fitness proxy for parent b (default 0 = unknown).
  * @return Offspring genome with id cleared.
  * @throws None.
  * @complexity O(N) with N = max(a.metric, b.metric).
- * @note Fitter parent (by fitness proxy) contributes more traits. Falls back to
- *       random choice when both fitness values are zero.
- * @warning Revisit after NEAT innovation table is implemented.
+ * @note A seeded coin picks the primary parent (body plan base, brain kind, NEAT
+ *       topology). No fitness score is consulted: selection acts only through
+ *       who survives and breeds.
  * @threadsafe @notthreadsafe.
  */
 [[nodiscard]] evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
                                                    const evolution::genome::GenomeT& b,
                                                    const ReproConfig& config,
-                                                   std::uint64_t seed,
-                                                   float fitness_a = 0.0f,
-                                                   float fitness_b = 0.0f) noexcept;
+                                                   std::uint64_t seed) noexcept;
 
 /**
  * @brief Compute compatibility distance between two genomes for speciation.

@@ -136,7 +136,6 @@ private:
         genetics::GenomeId genome_a{0};
         genetics::GenomeId genome_b{0};
         std::uint64_t event_seed{0};
-        genetics::CrossoverParentOrder parent_order{genetics::CrossoverParentOrder::Random};
         bool operator==(const ChildEnergyKey&) const noexcept = default;
     };
     struct ChildEnergyKeyHash {

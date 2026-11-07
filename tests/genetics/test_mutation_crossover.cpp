@@ -245,28 +245,12 @@ TEST(EvoRnnGenome, GeneratedMutatedAndCrossedAsFirstClassBrainKind) {
     EXPECT_EQ(mutated.evornn->output_count, 16U);
 
     auto obj_b = genome_b->UnPack();
-    auto child = crossover(*obj_a, *obj_b, ReproConfig{}, 7654321, 10.0f, 5.0f);
+    auto child = crossover(*obj_a, *obj_b, ReproConfig{}, 7654321);
     EXPECT_EQ(child.brain_kind, evolution::genome::BrainKind::EvoRnn);
     ASSERT_NE(child.evornn, nullptr);
-    EXPECT_EQ(child.evornn->hidden_count, obj_a->evornn->hidden_count);
-    EXPECT_EQ(child.evornn->output_weights.size(), obj_a->evornn->output_weights.size());
-}
-
-TEST(Crossover, ParentalFitnessActsOnlyThroughParentOrder) {
-    EXPECT_EQ(crossover_parent_order(0.0f, 0.0f), CrossoverParentOrder::Random);
-    EXPECT_EQ(crossover_parent_order(0.3f, 0.1f), CrossoverParentOrder::AFitter);
-    EXPECT_EQ(crossover_parent_order(0.2f, 0.2f), CrossoverParentOrder::AFitter);
-    EXPECT_EQ(crossover_parent_order(0.0f, 4.0f), CrossoverParentOrder::BFitter);
-
-    // Reproduction reuses child estimates keyed on parent order, so different
-    // fitness values with the same order must yield the same child.
-    GenomeStorage storage;
-    auto obj_a = storage.get(storage.create_random(0xA11CE))->UnPack();
-    auto obj_b = storage.get(storage.create_random(0xB0B))->UnPack();
-    const auto child_id = [&](float fitness_a, float fitness_b) {
-        return storage.insert(crossover(*obj_a, *obj_b, ReproConfig{}, 424242, fitness_a, fitness_b));
-    };
-    EXPECT_EQ(child_id(0.3f, 0.1f), child_id(9.0f, 2.0f));
-    EXPECT_EQ(child_id(0.1f, 0.3f), child_id(2.0f, 9.0f));
-    EXPECT_EQ(child_id(0.0f, 0.0f), child_id(-1.0f, 0.0f));
+    // The primary parent is a seeded coin flip, so the child matches one parent's shape.
+    const auto& shape_parent =
+        child.evornn->hidden_count == obj_a->evornn->hidden_count ? *obj_a->evornn : *obj_b->evornn;
+    EXPECT_EQ(child.evornn->hidden_count, shape_parent.hidden_count);
+    EXPECT_EQ(child.evornn->output_weights.size(), shape_parent.output_weights.size());
 }
