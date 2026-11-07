@@ -216,7 +216,7 @@ DIGEST_FIELDS(PatchMemoryComponent,
     slots, current_patch_id, previous_patch_id, current_patch_entry_tick, last_patch_switch_tick)
 DIGEST_FIELDS(BrainComponent,
     kind, input_count, output_count, update_interval, accumulator,
-    storage_index)
+    storage_index, modules, hidden_units, connections)
 DIGEST_FIELDS(LifecycleComponent,
     age, base_max_energy, base_basal_rate, energy_scale, size_scale,
     max_stage_age, stage_index, reproduction_allowed, gate_multipliers)

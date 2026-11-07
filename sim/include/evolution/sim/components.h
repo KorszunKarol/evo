@@ -1118,6 +1118,12 @@ struct BrainComponent {
     double accumulator{0.0};
     /// @brief Index into backend-specific storage buffers (future batching).
     std::uint32_t storage_index{std::numeric_limits<std::uint32_t>::max()};
+    /// @brief Structural size summed over brain modules, set at phenotype build
+    /// (telemetry complexity: hidden units = MLP hidden layers + NEAT nodes +
+    /// recurrent units; connections = weights / NEAT connections).
+    std::uint32_t modules{0};
+    std::uint32_t hidden_units{0};
+    std::uint32_t connections{0};
 };
 
 /**

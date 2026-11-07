@@ -2833,6 +2833,8 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     std::optional<PatchLifeHistoryComponent> life_history;
     std::optional<LineageComponent> lineage;
     std::optional<PatchSnapshotValues> patch;
+    std::optional<BrainComponent> brain;
+    std::optional<MorphologyComponent> morphology;
   };
   struct PlantPayloadValues {
     double seed_timer;
@@ -2941,6 +2943,24 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
            signature->local_competition_accum / event_count},
           {"mean_access", signature->feeding_access_accum / event_count},
           {"feeding_events", signature->feeding_events},
+      };
+    }
+    // Open-endedness telemetry (tools/oee): diet from realised energy and
+    // structural complexity of brain and body, per snapshot.
+    if (ledger.has_value()) {
+      payload["diet"] = {
+          {"plant_energy", std::accumulate(ledger->net_resource_energy.begin(),
+                                           ledger->net_resource_energy.end(), 0.0)},
+          {"prey_energy", ledger->prey_energy_gained},
+      };
+    }
+    if (data.brain.has_value() || data.morphology.has_value()) {
+      payload["complexity"] = {
+          {"brain_modules", data.brain ? data.brain->modules : 0U},
+          {"brain_hidden_units", data.brain ? data.brain->hidden_units : 0U},
+          {"brain_connections", data.brain ? data.brain->connections : 0U},
+          {"body_segments", data.morphology ? static_cast<unsigned>(data.morphology->segment_count) : 0U},
+          {"legs", data.morphology ? 2U * data.morphology->leg_pairs : 0U},
       };
     }
     if (ledger.has_value()) {
@@ -3241,7 +3261,9 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           copy_component.operator()<PatchMemoryComponent>(entity),
           copy_component.operator()<PatchLifeHistoryComponent>(entity),
           copy_component.operator()<LineageComponent>(entity),
-          copy_patch(transform.position, 0)};
+          copy_patch(transform.position, 0),
+          copy_component.operator()<BrainComponent>(entity),
+          copy_component.operator()<MorphologyComponent>(entity)};
       // Species from the live species index (was a literal 0, so every creature
       // snapshot reported one species and snapshot-based diversity read zero).
       const auto* species_index = context.world().species_index_system();

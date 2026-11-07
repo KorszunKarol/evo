@@ -132,6 +132,44 @@ void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome
     }
     brain.accumulator = brain.update_interval;
     brain.storage_index = 0;
+    // Structural size for complexity telemetry: every module the genome carries
+    // (the top-level brain when it has no module table).
+    const auto count_mlp = [&](const evolution::genome::MLP* mlp) {
+        if (mlp == nullptr) return;
+        if (const auto* layers = mlp->hidden_layers()) {
+            for (const auto units : *layers) brain.hidden_units += units;
+        }
+        if (const auto* weights = mlp->weights()) brain.connections += weights->size();
+    };
+    const auto count_neat = [&](const evolution::genome::NEAT* neat) {
+        if (neat == nullptr) return;
+        if (const auto* nodes = neat->nodes()) brain.hidden_units += nodes->size();
+        if (const auto* conns = neat->conns()) brain.connections += conns->size();
+    };
+    const auto count_rnn = [&](const evolution::genome::EvoRnn* rnn) {
+        if (rnn == nullptr) return;
+        brain.hidden_units += rnn->hidden_count();
+        for (const auto* weights : {rnn->input_weights(), rnn->recurrent_weights(), rnn->gate_input_weights(),
+                                    rnn->gate_hidden_weights(), rnn->output_weights()}) {
+            if (weights != nullptr) brain.connections += weights->size();
+        }
+    };
+    brain.modules = 0;
+    brain.hidden_units = 0;
+    brain.connections = 0;
+    if (const auto* modules = genome.modules(); modules != nullptr && modules->size() > 0) {
+        for (const auto* module : *modules) {
+            ++brain.modules;
+            count_mlp(module->mlp());
+            count_neat(module->neat());
+            count_rnn(module->evornn());
+        }
+    } else {
+        brain.modules = 1;
+        count_mlp(genome.mlp());
+        count_neat(genome.neat());
+        count_rnn(genome.evornn());
+    }
 }
 
 void ConfigureMetabolism(sim::MetabolismComponent& metabolism, const DerivedTraits& traits) {
