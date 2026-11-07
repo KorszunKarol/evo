@@ -341,7 +341,7 @@ TEST(IntegrationSystemOrdering, PlantCleanupAfterDepletion) {
         << "Dead plants should be cleaned up";
 }
 
-TEST(IntegrationSystemOrdering, DepletedPlantsCanRegrowBeforeCleanup) {
+TEST(IntegrationSystemOrdering, GrazedLivingPlantsCanRegrowBeforeCleanup) {
     SimulationFixture fixture;
     auto config = create_test_env_config(2025);
     initialize_environment(fixture.app().registry(), fixture.app().world(), config);
@@ -349,7 +349,7 @@ TEST(IntegrationSystemOrdering, DepletedPlantsCanRegrowBeforeCleanup) {
     auto& registry = fixture.app().registry();
     const entt::entity plant = fixture.spawn_plant(Vec3{10, 0, 10}, 0, 0.0);
     auto& plant_comp = registry.get<PlantComponent>(plant);
-    plant_comp.alive = false;
+    plant_comp.alive = true;
     plant_comp.energy = 0.0;
     plant_comp.max_energy = 20.0;
     plant_comp.growth_rate = 4.0;
@@ -363,7 +363,7 @@ TEST(IntegrationSystemOrdering, DepletedPlantsCanRegrowBeforeCleanup) {
     voxel.nitrogen = 10.0F;
 
     PlantGrowthSystem growth_system(1.0);
-    for (std::uint64_t tick = 0; tick < 5 && !plant_comp.alive; ++tick) {
+    for (std::uint64_t tick = 0; tick < 5 && plant_comp.energy == 0.0; ++tick) {
         SimulationContext context(
             registry, 1.0, static_cast<double>(tick), tick, FramePhase::WorldUpdate, nullptr, &fixture.app().world());
         growth_system.tick(context);

@@ -148,7 +148,7 @@ TEST(TelemetrySystem, WritesUnsampledEnergyAccountingRows) {
   const SqliteDb db(temp_dir / "energy_accounting" / "telemetry.sqlite");
   EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM energy_accounting;"), 1);
   EXPECT_EQ(db.scalar_text("SELECT mode FROM energy_accounting LIMIT 1;"),
-            "v2_shadow");
+            "v2_active");
   EXPECT_DOUBLE_EQ(
       db.scalar_real("SELECT metabolic_dissipation FROM energy_accounting LIMIT 1;"),
       -1.0);

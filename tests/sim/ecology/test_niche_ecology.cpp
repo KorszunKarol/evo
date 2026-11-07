@@ -312,47 +312,50 @@ TEST(NicheEcologyLive, SameNicheCompetitionReducesFeedingMoreThanDissimilarNeigh
 }
 
 TEST(NicheEcologyLive, V2ActiveAccessLimitsPlantDebitAndTransfersRawEnergyToGut) {
-    NicheEcologyFixture legacy_fixture;
+    NicheEcologyFixture better_fixture;
     NicheEcologyFixture active_fixture;
-    legacy_fixture.Initialize();
+    better_fixture.Initialize();
     active_fixture.Initialize();
 
-    const auto legacy_genome = legacy_fixture.create_test_genome(7771);
+    const auto better_genome = better_fixture.create_test_genome(7771);
     const auto active_genome = active_fixture.create_test_genome(7771);
-    auto& legacy_registry = legacy_fixture.app().registry();
+    auto& better_registry = better_fixture.app().registry();
     auto& active_registry = active_fixture.app().registry();
-    const auto legacy_eater =
-        legacy_fixture.spawn_herbivore({20.0, 0.0, 20.0}, legacy_genome);
+    const auto better_eater =
+        better_fixture.spawn_herbivore({20.0, 0.0, 20.0}, better_genome);
     const auto active_eater =
         active_fixture.spawn_herbivore({20.0, 0.0, 20.0}, active_genome);
-    DisableBrainControl(legacy_fixture, legacy_eater);
+    DisableBrainControl(better_fixture, better_eater);
     DisableBrainControl(active_fixture, active_eater);
 
     EcologicalTraitComponent poor_access = Grazer();
     poor_access.reach = 0.2;
     poor_access.bite_force = 0.1;
-    legacy_registry.get<EcologicalTraitComponent>(legacy_eater) = poor_access;
+    auto better_access = poor_access;
+    better_access.reach = 2.2;
+    better_access.bite_force = 1.8;
+    better_registry.get<EcologicalTraitComponent>(better_eater) = better_access;
     active_registry.get<EcologicalTraitComponent>(active_eater) = poor_access;
-    legacy_registry.get<MetabolismComponent>(legacy_eater).energy = 20.0;
+    better_registry.get<MetabolismComponent>(better_eater).energy = 20.0;
     active_registry.get<MetabolismComponent>(active_eater).energy = 20.0;
 
-    const auto legacy_plant =
-        legacy_fixture.spawn_plant({20.5, 0.0, 20.0}, 5, 10.0);
+    const auto better_plant =
+        better_fixture.spawn_plant({20.5, 0.0, 20.0}, 5, 10.0);
     const auto active_plant =
         active_fixture.spawn_plant({20.5, 0.0, 20.0}, 5, 10.0);
-    const double legacy_gain = FeedOnce(legacy_fixture, legacy_eater);
+    const double better_gain = FeedOnce(better_fixture, better_eater);
     const double active_gain = FeedOnce(active_fixture, active_eater);
-    const double legacy_debit =
-        10.0 - legacy_registry.get<PlantComponent>(legacy_plant).energy;
+    const double better_debit =
+        10.0 - better_registry.get<PlantComponent>(better_plant).energy;
     const double active_debit =
         10.0 - active_registry.get<PlantComponent>(active_plant).energy;
     const auto& active_digestion =
         active_registry.get<DigestionComponent>(active_eater);
 
-    EXPECT_GT(legacy_debit, 0.0);
+    EXPECT_GT(better_debit, 0.0);
     EXPECT_GT(active_debit, 0.0);
-    EXPECT_GE(legacy_gain, 0.0);
-    EXPECT_LT(active_debit, legacy_debit);
+    EXPECT_NEAR(better_gain, better_debit, 1e-9);
+    EXPECT_LT(active_debit, better_debit);
     EXPECT_NEAR(active_digestion.substrate_by_plant_species[5],
                 active_debit,
                 1e-9);
@@ -367,7 +370,7 @@ TEST(NicheEcologyLive, V2ActiveAccessLimitsPlantDebitAndTransfersRawEnergyToGut)
     EXPECT_DOUBLE_EQ(
         active_ledger.net_resource_energy[resource_bucket],
         0.0);
-    EXPECT_LE(active_gain, 0.0);
+    EXPECT_NEAR(active_gain, active_debit, 1e-9);
 }
 
 TEST(NicheEcologyLive, RareDetoxSpecialistHasOpportunityNearUnderusedToxicPlants) {

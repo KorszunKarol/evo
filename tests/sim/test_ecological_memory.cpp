@@ -165,38 +165,32 @@ TEST(EcologicalMemorySystems, BehaviorInfluenceSteersAwayFromDanger) {
     EXPECT_LT(decision->impulse_z, -0.1);
 }
 
-TEST(EcologicalMemorySystems, PlantGrowthBoostedAndSuppressedWithinBounds) {
-    entt::registry registry;
-    SimulationWorld world(registry);
-    auto memory = std::make_unique<EcologicalMemoryField>(test_config());
-    memory->deposit(EcologicalMemoryTrace::CorpseNutrients, Vec3{1.0, 0.0, 1.0}, 4.0);
-    memory->deposit(EcologicalMemoryTrace::Grazing, Vec3{3.0, 0.0, 1.0}, 4.0);
-    world.set_ecological_memory(std::move(memory));
-    SoilConfig soil_config{};
-    soil_config.width_cells = 8;
-    soil_config.height_cells = 8;
-    soil_config.cell_size = 1.0;
-    auto soil = std::make_unique<SoilGrid>(soil_config);
-    for (int z = 0; z < soil->height(); ++z) {
-        for (int x = 0; x < soil->width(); ++x) {
-            soil->at(x, z) = 10.0F;
-        }
-    }
-    world.set_soil_grid(std::move(soil));
-
-    const auto boosted = registry.create();
-    registry.emplace<TransformComponent>(boosted, TransformComponent{Vec3{1.0, 0.0, 1.0}});
-    registry.emplace<PlantComponent>(boosted).energy = 1.0;
-    const auto suppressed = registry.create();
-    registry.emplace<TransformComponent>(suppressed, TransformComponent{Vec3{3.0, 0.0, 1.0}});
-    registry.emplace<PlantComponent>(suppressed).energy = 1.0;
-
-    SimulationContext context(registry, 1.0, 0.0, 0, FramePhase::WorldUpdate, nullptr, &world);
-    PlantGrowthSystem growth(1.0);
-    growth.tick(context);
-
-    EXPECT_GT(registry.get<PlantComponent>(boosted).energy, registry.get<PlantComponent>(suppressed).energy);
-    EXPECT_LE(registry.get<PlantComponent>(boosted).energy, registry.get<PlantComponent>(boosted).max_energy);
+TEST(EcologicalMemorySystems, PlantGrowthDependsOnDaylightAndSoilNitrogen) {
+    auto grow = [](float nitrogen, double time) {
+        entt::registry registry;
+        SimulationWorld world(registry);
+        SoilConfig soil_config{};
+        soil_config.width_cells = 1;
+        soil_config.height_cells = 1;
+        soil_config.cell_size = 4.0;
+        auto soil = std::make_unique<SoilGrid>(soil_config);
+        soil->at(0, 0) = nitrogen;
+        world.set_soil_grid(std::move(soil));
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity, TransformComponent{Vec3{0.0, 0.0, 0.0}});
+        auto& plant = registry.emplace<PlantComponent>(entity);
+        plant.energy = 1.0;
+        SimulationContext context(registry, 1.0, time, 0, FramePhase::WorldUpdate, nullptr, &world);
+        PlantGrowthSystem growth(1.0);
+        growth.tick(context);
+        EXPECT_LE(plant.energy, plant.max_energy);
+        return plant.energy;
+    };
+    const double noon = grow(10.0F, 0.0);
+    const double night = grow(10.0F, 300.0);
+    EXPECT_GT(noon, night);
+    EXPECT_GT(night, 1.0);
+    EXPECT_DOUBLE_EQ(grow(0.0F, 0.0), 1.0);
 }
 
 TEST(EcologicalMemorySystems, ToxicPlantFeedingDepositsDanger) {

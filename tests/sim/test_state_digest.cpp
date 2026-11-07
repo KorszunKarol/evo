@@ -605,9 +605,10 @@ TEST(WorldControlStateDigest, RetainsEnergyAndNitrogenAccountingHistory) {
     entt::registry registry;
     SimulationWorld world(registry);
     auto& economy = world.energy_economy();
-    const auto legacy = digest_world_control_state(world);
-    EXPECT_NE(legacy, digest_world_control_state(world));
+    const auto initial = digest_world_control_state(world);
+    EXPECT_EQ(initial, digest_world_control_state(world));
     economy.begin_tick(0, {.creature_metabolic = 10.0}, {.soil_mineral = 5.0});
+    EXPECT_NE(initial, digest_world_control_state(world));
     const auto opening = environment_digest(economy);
     economy.record_assimilation(2.0, 0.5);
     EXPECT_NE(opening, environment_digest(economy));

@@ -799,7 +799,8 @@ TEST(RuntimeContracts, ParallelPlantGrowthCannotOversubscribeSharedSoilCell) {
     for (const auto entity : registry.view<PlantComponent>()) {
         total_plant_energy += registry.get<PlantComponent>(entity).energy;
     }
-    EXPECT_NEAR(total_plant_energy, 1.0, 1e-6);
+    constexpr double nitrogen_per_energy = 0.02;
+    EXPECT_NEAR(total_plant_energy * nitrogen_per_energy, 1.0, 1e-6);
     ASSERT_NE(world.soil_grid(), nullptr);
     EXPECT_NEAR(world.soil_grid()->at(0, 0), 0.0, 1e-6);
 }

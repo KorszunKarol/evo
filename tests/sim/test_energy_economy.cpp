@@ -77,10 +77,11 @@ TEST(EnergyEconomy, ShadowLedgerReportsTrackedDeltaAndClosureError) {
     EXPECT_DOUBLE_EQ(frame->closure_error, 0.0);
 }
 
-TEST(EnergyEconomy, LegacyModeDoesNotCreateAuditFrames) {
+TEST(EnergyEconomy, ActiveEconomyCreatesAuditFrames) {
     EnergyEconomyState state;
     state.begin_tick(1, EnergyStockSnapshot{.creature_metabolic = 10.0});
-    EXPECT_EQ(state.frame(), nullptr);
+    ASSERT_NE(state.frame(), nullptr);
+    EXPECT_EQ(state.frame()->tick, 1U);
 }
 
 TEST(EnergyEconomy, V2HerbivoryNeverCreditsMoreThanPlantDebit) {
