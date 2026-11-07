@@ -233,33 +233,6 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_u32(r, warnings, [&](std::uint32_t v) { scenario.environment.water.seed = v; record(applied, r); });
     } else if (n == "SIM_PLANT_SEED") {
         parse_u32(r, warnings, [&](std::uint32_t v) { scenario.environment.plants.seed = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_MODE") {
-        const std::string mode = lower(r.value);
-        if (mode == "off") {
-            scenario.ecological_selection.mode = EcologicalSelectionMode::Off;
-            record(applied, r);
-        } else if (mode == "shadow") {
-            scenario.ecological_selection.mode = EcologicalSelectionMode::Shadow;
-            record(applied, r);
-        } else {
-            warn(warnings, n, r.value, "expected off|shadow");
-        }
-    } else if (n == "EVOL_SELECTION_ALPHA") {
-        parse_double(r, warnings, [&](double v) { scenario.ecological_selection.alpha = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_RARITY_BETA") {
-        parse_double(r, warnings, [&](double v) { scenario.ecological_selection.rarity_beta = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_COMMON_NICHE_PENALTY") {
-        parse_double(r, warnings, [&](double v) { scenario.ecological_selection.common_niche_penalty = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_ALIGNMENT_GAMMA") {
-        parse_double(r, warnings, [&](double v) { scenario.ecological_selection.alignment_gamma = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_DAMAGE_TO_ENERGY") {
-        parse_double(r, warnings, [&](double v) { scenario.ecological_selection.damage_to_energy_weight = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_MIN_AGE") {
-        parse_double(r, warnings, [&](double v) { scenario.ecological_selection.min_selection_age_s = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_MIN_FEEDING_EVENTS") {
-        parse_u32(r, warnings, [&](std::uint32_t v) { scenario.ecological_selection.min_feeding_events_for_score = v; record(applied, r); });
-    } else if (n == "EVOL_SELECTION_OFFSPRING_CREDIT_AGE") {
-        parse_double(r, warnings, [&](double v) { scenario.ecological_selection.offspring_credit_age_s = v; record(applied, r); });
     } else if (n == "SIM_PLANT_SOFT_CAPACITY") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.population.plant_soft_capacity = static_cast<std::size_t>(v); record(applied, r); });
     } else if (n == "SIM_PLANT_HIGH_PRESSURE_CAPACITY") {
@@ -529,13 +502,6 @@ void apply_raw_override(SimulationScenario& scenario,
 
 
 
-[[nodiscard]] std::string_view to_string(EcologicalSelectionMode mode) noexcept {
-    switch (mode) {
-        case EcologicalSelectionMode::Off: return "off";
-        case EcologicalSelectionMode::Shadow: return "shadow";
-    }
-    return "shadow";
-}
 
 [[nodiscard]] Json scenario_summary_json(const SimulationScenario& s) {
     return Json{
@@ -552,7 +518,6 @@ void apply_raw_override(SimulationScenario& scenario,
         {"primary_production", {{"model", "npp"}, {"solar_day_length_s", s.primary_production.solar_day_length_s}, {"minimum_light_fraction", s.primary_production.minimum_light_fraction}, {"nitrogen_per_energy", s.primary_production.nitrogen_per_energy}, {"nitrogen_half_saturation", s.primary_production.nitrogen_half_saturation}, {"plant_development_enabled", s.primary_production.plant_development_enabled}}},
         {"tuning", {{"basal_rate_scale", s.basal_rate_scale}, {"plant_growth_scale", s.plant_growth_scale}, {"max_age_seconds", s.max_age_seconds}, {"starting_energy_fraction", s.starting_energy_fraction}, {"feeding_rate_scale", s.feeding_rate_scale}, {"reproduction_energy_threshold_scale", s.reproduction_energy_threshold_scale}, {"asexual_offspring_start_energy_fraction", s.asexual_offspring_start_energy_fraction}, {"sexual_offspring_start_energy_fraction", s.sexual_offspring_start_energy_fraction}, {"heritable_diet", s.heritable_diet}, {"morphology_neutral", s.morphology_neutral}, {"forage_radius", s.forage_radius}, {"niche_competition_alpha", s.niche_competition_alpha}, {"predation_damage_scale", s.predation_damage_scale}, {"predation_conversion_efficiency_scale", s.predation_conversion_efficiency_scale}, {"pursuit_timeout_scale", s.pursuit_timeout_scale}, {"attack_cooldown_scale", s.attack_cooldown_scale}, {"predation_locomotion_pursuit_blend", s.predation_locomotion_pursuit_blend}}},
         {"brain_and_movement", {{"initial_brain_kind", to_string(s.initial_brain_kind)}, {"vision_interval_ticks", s.vision_interval_ticks}, {"brain_interval_ticks", s.brain_interval_ticks}, {"max_perception_age_s", s.max_perception_age_s}, {"enable_personal_patch_memory", s.enable_personal_patch_memory}, {"enable_option_persistence", s.enable_option_persistence}, {"enable_patch_sensors", s.enable_patch_sensors}, {"enable_patch_food_gradient_sensors", s.enable_patch_food_gradient_sensors}, {"enable_food_payoff_sensors", s.enable_food_payoff_sensors}}},
-        {"ecological_selection", {{"mode", to_string(s.ecological_selection.mode)}, {"alpha", s.ecological_selection.alpha}, {"rarity_beta", s.ecological_selection.rarity_beta}, {"common_niche_penalty", s.ecological_selection.common_niche_penalty}, {"alignment_gamma", s.ecological_selection.alignment_gamma}, {"damage_to_energy_weight", s.ecological_selection.damage_to_energy_weight}, {"min_selection_age_s", s.ecological_selection.min_selection_age_s}, {"min_feeding_events_for_score", s.ecological_selection.min_feeding_events_for_score}, {"offspring_credit_age_s", s.ecological_selection.offspring_credit_age_s}}},
         {"ecological_memory", {{"enabled", s.ecological_memory.enabled}, {"width_cells", s.ecological_memory.width_cells}, {"height_cells", s.ecological_memory.height_cells}, {"cell_size", s.ecological_memory.cell_size}, {"perception_influence", s.ecological_memory.perception_influence}, {"plant_growth_influence", s.ecological_memory.plant_growth_influence}, {"behavior_influence", s.ecological_memory.behavior_influence}, {"randomize_perception_samples", s.ecological_memory.randomize_perception_samples}, {"random_field_seed", s.ecological_memory.random_field_seed}, {"telemetry_interval_ticks", s.ecological_memory.telemetry_interval_ticks}}},
         {"patch_ecology", {{"enabled", s.patch_ecology.enabled}, {"enable_canopy_competition", s.patch_ecology.enable_canopy_competition}, {"affect_plant_growth", s.patch_ecology.affect_plant_growth}, {"affect_plant_seeding", s.patch_ecology.affect_plant_seeding}, {"enable_depletion", s.patch_ecology.enable_depletion}, {"enable_recovery_lag", s.patch_ecology.enable_recovery_lag}, {"enable_succession_stage", s.patch_ecology.enable_succession_stage}, {"enable_corpse_nutrients", s.patch_ecology.enable_corpse_nutrients}, {"enable_plant_defense_costs", s.enable_plant_defense_costs}, {"enable_reproduction_density_gate", s.enable_reproduction_density_gate}, {"width_cells", s.patch_ecology.width_cells}, {"height_cells", s.patch_ecology.height_cells}, {"cell_size", s.patch_ecology.cell_size}, {"carrying_capacity_per_patch", s.patch_ecology.carrying_capacity_per_patch}, {"telemetry_interval_ticks", s.patch_ecology.telemetry_interval_ticks}, {"telemetry_top_patch_count", s.patch_ecology.telemetry_top_patch_count}}},
         {"water_ecology", {{"enabled", s.water_ecology.enabled}, {"telemetry_interval_ticks", s.water_ecology.telemetry_interval_ticks}, {"creature_hydration", {{"enabled", s.water_ecology.creature_hydration.enabled}, {"max_water", s.water_ecology.creature_hydration.max_water}, {"basal_thirst_rate", s.water_ecology.creature_hydration.basal_thirst_rate}, {"movement_thirst_scale", s.water_ecology.creature_hydration.movement_thirst_scale}, {"drink_reach", s.water_ecology.creature_hydration.drink_reach}, {"drink_rate", s.water_ecology.creature_hydration.drink_rate}, {"drink_threshold", s.water_ecology.creature_hydration.drink_threshold}, {"critical_threshold", s.water_ecology.creature_hydration.critical_threshold}, {"dehydration_energy_drain", s.water_ecology.creature_hydration.dehydration_energy_drain}, {"dehydration_damage_rate", s.water_ecology.creature_hydration.dehydration_damage_rate}, {"lethal_dry_time_s", s.water_ecology.creature_hydration.lethal_dry_time_s}}}, {"plant_water", {{"enabled", s.water_ecology.plant_water.enabled}, {"soil_water_max", s.water_ecology.plant_water.soil_water_max}, {"shore_recharge_radius", s.water_ecology.plant_water.shore_recharge_radius}, {"rain_regen_rate", s.water_ecology.plant_water.rain_regen_rate}, {"evaporation_rate", s.water_ecology.plant_water.evaporation_rate}, {"soil_update_interval_ticks", s.water_ecology.plant_water.soil_update_interval_ticks}, {"plant_uptake_per_growth", s.water_ecology.plant_water.plant_uptake_per_growth}, {"min_growth_multiplier", s.water_ecology.plant_water.min_growth_multiplier}, {"max_growth_multiplier", s.water_ecology.plant_water.max_growth_multiplier}, {"drought_stress_threshold", s.water_ecology.plant_water.drought_stress_threshold}, {"lethal_stress_time_s", s.water_ecology.plant_water.lethal_stress_time_s}}}}},
@@ -581,11 +546,8 @@ ScenarioRequest ScenarioRequest::from_environment() {
         "SIM_TERRAIN_SEED", "SIM_BIOME_SEED", "SIM_WATER_SEED", "SIM_PLANT_SEED", "EVOL_FEEDING_RATE_SCALE",
         "EVOL_REPRODUCTION_ENERGY_THRESHOLD_SCALE", "EVOL_ASEXUAL_OFFSPRING_START_ENERGY_FRAC",
         "EVOL_SEXUAL_OFFSPRING_START_ENERGY_FRAC",
-        "EVOL_SELECTION_MODE", "EVOL_FEEDING_MODE",
-        "EVOL_SELECTION_ALPHA", 
-        "EVOL_SELECTION_RARITY_BETA", "EVOL_SELECTION_COMMON_NICHE_PENALTY", "EVOL_SELECTION_ALIGNMENT_GAMMA",
-        "EVOL_SELECTION_DAMAGE_TO_ENERGY", "EVOL_SELECTION_MIN_AGE", "EVOL_SELECTION_MIN_FEEDING_EVENTS",
-        "EVOL_SELECTION_OFFSPRING_CREDIT_AGE", "SIM_PLANT_SOFT_CAPACITY", "SIM_PLANT_HIGH_PRESSURE_CAPACITY",
+        "EVOL_FEEDING_MODE",
+        "SIM_PLANT_SOFT_CAPACITY", "SIM_PLANT_HIGH_PRESSURE_CAPACITY",
         "SIM_OUTPUT_DIR", "SIM_RUN_ID", "SIM_TELEMETRY_BRAIN_SAMPLE_RATE", "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE", "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD",

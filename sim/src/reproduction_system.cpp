@@ -14,7 +14,6 @@
 #include "genome_generated.h"
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/genetics/trait_extraction.h"
-#include "evolution/sim/evolution_pressure_system.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/patch_ecology.h"

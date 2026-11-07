@@ -58,37 +58,6 @@ enum class FeedingMode : std::uint8_t {
     ProbabilisticInteraction,
 };
 
-enum class EcologicalSelectionMode : std::uint8_t {
-    Off,
-    Shadow,
-};
-
-struct EcologicalSelectionConfig {
-    // Shadow is the scientific default: observe the proposed score without
-    // directly engineering mate choice or founder/niche diversity.
-    EcologicalSelectionMode mode{EcologicalSelectionMode::Shadow};
-
-    double alpha{0.30};
-    double rarity_beta{0.40};
-    double common_niche_penalty{0.35};
-    double alignment_gamma{0.25};
-    double damage_to_energy_weight{0.25};
-
-    double min_selection_age_s{20.0};
-    std::uint32_t min_feeding_events_for_score{5};
-
-    double min_net_return_for_rarity{1.0};
-    double max_rarity_score{0.5};
-
-    double min_multiplier{0.65};
-    double max_multiplier{1.35};
-
-    double offspring_survival_credit_value{1.0};
-    double max_offspring_survival_credit{10.0};
-    double offspring_credit_decay_per_second{0.001};
-    double offspring_credit_age_s{20.0};
-};
-
 ///
 /// @brief Stores spatial information for an entity within the simulation world.
 ///
@@ -575,10 +544,7 @@ struct EcologicalFitnessLedgerComponent {
     double competition_integral{0.0};
     double access_integral{0.0};
 
-    double offspring_survival_credit{0.0};
-    double ecological_score{0.0};
-    double selection_multiplier{1.0};
-
+    std::uint32_t matured_offspring{0};  ///< Offspring that reached maturity (MaturityTrackingSystem).
     std::uint32_t feeding_events{0};
     std::uint32_t drink_events{0};
 };

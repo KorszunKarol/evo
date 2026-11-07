@@ -95,7 +95,6 @@ struct SimulationScenario {
     bool enable_feeding_debug{false};      ///< Enables periodic feeding diagnostic logs.
     double feeding_debug_interval_s{5.0};  ///< Feeding debug log interval in seconds.
     bool enable_species_info_logs{false};  ///< Enables species index info-level clustering logs.
-    EcologicalSelectionConfig ecological_selection{}; ///< Shadow/active ecological selection tuning.
     double predation_damage_scale{1.0}; ///< Scalar for carnivore damage application.
     double predation_conversion_efficiency_scale{1.0}; ///< Scalar for carnivore harvest efficiency.
     double pursuit_timeout_scale{1.0}; ///< Scalar for pursuit timeout windows.

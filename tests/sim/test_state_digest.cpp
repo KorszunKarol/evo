@@ -233,7 +233,6 @@ TEST(LineageStateDigest, IgnoresMapInsertionOrderButDetectsHistory) {
     second.record_maturity(17);
     EXPECT_EQ(environment_digest(first), environment_digest(second));
     EcologicalFitnessLedgerComponent ledger{};
-    ledger.ecological_score = std::nextafter(0.0, 1.0);
     first.record_death(17, ledger);
     EXPECT_NE(environment_digest(first), environment_digest(second));
 }
@@ -273,10 +272,6 @@ TEST(WorldControlStateDigest, DetectsConfigurationAndPresence) {
     world.evolution_tuning()->enable_option_persistence = false;
     EXPECT_NE(digest_world_control_state(world), configured);
     world.evolution_tuning()->enable_option_persistence = true;
-    auto selection = world.ecological_selection_config();
-    selection.alpha = std::nextafter(selection.alpha, 1.0);
-    world.set_ecological_selection_config(selection);
-    EXPECT_NE(digest_world_control_state(world), configured);
 }
 
 TEST(WorldControlStateDigest, PreservesAllocatorWithoutInitializingIt) {

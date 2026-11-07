@@ -23,9 +23,9 @@ void LineageRegistry::append_state_digest(StateDigestBuilder& digest) const {
     digest.add(ids);
     for (const auto id : ids) {
         const auto& [lineage, founder, parent_a, parent_b, genome, generation,
-                     births, deaths, maturities, survival, score, multiplier] = summaries.at(id);
+                     births, deaths, maturities, survival] = summaries.at(id);
         digest.fields(lineage, founder, parent_a, parent_b, genome, generation,
-                      births, deaths, maturities, survival, score, multiplier);
+                      births, deaths, maturities, survival);
     }
 }
 
@@ -85,8 +85,6 @@ void LineageRegistry::record_death(LineageId lineage_id, const EcologicalFitness
     auto& summary = summaries_[lineage_id];
     summary.lineage_id = lineage_id;
     ++summary.deaths;
-    summary.last_ecological_score = ledger.ecological_score;
-    summary.last_selection_multiplier = ledger.selection_multiplier;
 }
 
 void LineageRegistry::record_maturity(LineageId lineage_id) {

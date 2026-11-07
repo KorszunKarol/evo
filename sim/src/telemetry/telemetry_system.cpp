@@ -1143,8 +1143,6 @@ std::string_view to_string(TelemetryEventType type) noexcept {
     return "overpopulation_cull";
   case TelemetryEventType::REPRODUCTION_FUNNEL:
     return "reproduction_funnel";
-  case TelemetryEventType::SELECTION_SUMMARY:
-    return "selection_summary";
   case TelemetryEventType::OFFSPRING_MATURED:
     return "offspring_matured";
   case TelemetryEventType::OFFSPRING_COLD_START:
@@ -2977,8 +2975,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           std::max_element(ledger->net_resource_energy.begin(),
                            ledger->net_resource_energy.end());
       payload["selection"] = {
-          {"ecological_score", ledger->ecological_score},
-          {"selection_multiplier", ledger->selection_multiplier},
           {"dominant_resource_bucket",
            static_cast<int>(std::distance(ledger->net_resource_energy.begin(),
                                           dominant_it))},
@@ -2997,7 +2993,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
                      tick, 500)
                : 0U},
           {"mean_competition", ledger->competition_integral / event_count},
-          {"offspring_survival_credit", ledger->offspring_survival_credit},
+          {"matured_offspring", ledger->matured_offspring},
       };
     }
     if (const auto& option_state = data.option_state) {
@@ -3151,7 +3147,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       payload["patch_window_metrics"]["movement_cost_per_food_300"] =
           movement_cost / std::max(1e-6, food_gain);
       payload["patch_window_metrics"]["mature_offspring_count"] =
-          ledger->offspring_survival_credit;
+          ledger->matured_offspring;
     }
     if (const auto& life_history = data.life_history) {
       payload["patch_life_history"] = {

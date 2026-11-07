@@ -260,7 +260,7 @@ add_library(sim_ecology
     sim/src/motor_system.cpp
     sim/src/system_state_digest.cpp
     sim/src/fitness_update_system.cpp
-    sim/src/evolution_pressure_system.cpp
+    sim/src/maturity_tracking_system.cpp
     sim/src/population_monitor.cpp
     sim/src/species_index_system.cpp
     sim/src/reproduction_system.cpp
@@ -481,7 +481,7 @@ add_executable(sim_tests
     tests/genetics/test_mutation_crossover.cpp
     tests/genetics/test_body_plan.cpp
     tests/sim/test_fitness_update.cpp
-    tests/sim/test_evolution_pressure.cpp
+    tests/sim/test_maturity_tracking.cpp
     tests/sim/test_job_system.cpp
     tests/sim/test_scheduler_stages.cpp
     tests/sim/test_runtime_contracts.cpp

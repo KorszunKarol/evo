@@ -20,8 +20,6 @@ struct LineageSummary {
     std::uint64_t deaths{0};
     std::uint64_t maturities{0};
     std::uint64_t offspring_survival_events{0};
-    double last_ecological_score{0.0};
-    double last_selection_multiplier{1.0};
 };
 
 class LineageRegistry {

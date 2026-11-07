@@ -73,11 +73,6 @@ DIGEST_FIELDS(EvolutionTuning,
 DIGEST_FIELDS(Vec3, x, y, z)
 DIGEST_FIELDS(EntityStableIdComponent,
     id)
-DIGEST_FIELDS(EcologicalSelectionConfig,
-    mode, alpha,
-    rarity_beta, common_niche_penalty, alignment_gamma, damage_to_energy_weight, min_selection_age_s,
-    min_feeding_events_for_score, min_net_return_for_rarity, max_rarity_score, min_multiplier, max_multiplier,
-    offspring_survival_credit_value, max_offspring_survival_credit, offspring_credit_decay_per_second, offspring_credit_age_s)
 DIGEST_FIELDS(TransformComponent,
     position)
 DIGEST_FIELDS(KinematicsComponent,
@@ -135,8 +130,7 @@ DIGEST_FIELDS(FeedingExperienceComponent,
 DIGEST_FIELDS(EcologicalFitnessLedgerComponent,
     gross_resource_energy, net_resource_energy, resource_attempts, prey_energy_gained, toxin_damage,
     thorn_damage, predation_damage_taken, movement_cost, starvation_time, dehydration_time,
-    water_intake, competition_integral, access_integral, offspring_survival_credit, ecological_score,
-    selection_multiplier, feeding_events, drink_events)
+    water_intake, competition_integral, access_integral, matured_offspring, feeding_events, drink_events)
 DIGEST_FIELDS(DietComponent,
     type)
 DIGEST_FIELDS(CombatComponent,
@@ -316,7 +310,6 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     std::unordered_set<entt::id_type> covered;
 #define DIGEST_POOL(Type) digest_pool<Type>(registry, entities, #Type, result, covered)
     DIGEST_POOL(EntityStableIdComponent);
-    DIGEST_POOL(EcologicalSelectionConfig);
     DIGEST_POOL(TransformComponent);
     DIGEST_POOL(KinematicsComponent);
     DIGEST_POOL(PhysicsMaterial);
@@ -424,7 +417,6 @@ std::vector<NamedStateDigest> digest_world_control_state(const SimulationWorld& 
     append("population_monitor", world.population_monitor());
     append("population_events", world.population_event_counters());
     append("evolution_tuning", world.evolution_tuning());
-    append("ecological_selection", &world.ecological_selection_config());
     StateDigestBuilder energy;
     world.energy_economy().append_state_digest(energy);
     result.push_back({"energy_economy", energy.finish()});

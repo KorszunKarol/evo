@@ -143,12 +143,6 @@ public:
     void ensure_lineage_registry();
     [[nodiscard]] LineageRegistry* lineage_registry() noexcept;
     [[nodiscard]] const LineageRegistry* lineage_registry() const noexcept;
-    void set_ecological_selection_config(EcologicalSelectionConfig config) noexcept {
-        ecological_selection_config_ = config;
-    }
-    [[nodiscard]] const EcologicalSelectionConfig& ecological_selection_config() const noexcept {
-        return ecological_selection_config_;
-    }
     [[nodiscard]] EnergyEconomyState& energy_economy() noexcept {
         return energy_economy_;
     }
@@ -191,7 +185,6 @@ private:
     std::unique_ptr<PopulationMonitor> population_monitor_{};
     std::unique_ptr<PopulationEventCounters> population_event_counters_{};
     std::unique_ptr<LineageRegistry> lineage_registry_{};
-    EcologicalSelectionConfig ecological_selection_config_{};
     EnergyEconomyState energy_economy_{};
     DeathObservationRing death_observations_{};
 };

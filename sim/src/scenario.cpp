@@ -27,7 +27,7 @@
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/environment/water_ecology_system.h"
-#include "evolution/sim/evolution_pressure_system.h"
+#include "evolution/sim/maturity_tracking_system.h"
 #include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/lifecycle_update_system.h"
 #include "evolution/sim/lineage_registry.h"
@@ -468,7 +468,6 @@ void setup_scenario(SimulationApp& app,
     spdlog::info("Initializing environment");
     initialize_environment(app.registry(), app.world(), scenario.environment);
     app.world().ensure_lineage_registry();
-    app.world().set_ecological_selection_config(scenario.ecological_selection);
     {
         EvolutionTuning tuning{};
         tuning.basal_rate_scale = scenario.basal_rate_scale;
@@ -684,7 +683,7 @@ void setup_scenario(SimulationApp& app,
     }
     app.scheduler().add_system(Scheduler::SystemStage::Accounting, std::make_unique<FitnessUpdateSystem>());
     app.scheduler().add_system(Scheduler::SystemStage::Accounting,
-                               std::make_unique<EvolutionPressureSystem>(scenario.ecological_selection));
+                               std::make_unique<MaturityTrackingSystem>());
     app.scheduler().add_system(Scheduler::SystemStage::Accounting,
                                std::make_unique<StatsSystem>(scenario.stats_interval_s));
 
@@ -924,9 +923,6 @@ SimulationScenario make_memory_microcosm_ablation_scenario() {
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.20;
-    s.ecological_selection.min_selection_age_s = 8.0;
-    s.ecological_selection.min_feeding_events_for_score = 2;
-    s.ecological_selection.offspring_credit_age_s = 8.0;
     s.ecological_memory.enabled = false;
     return s;
 }

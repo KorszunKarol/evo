@@ -288,8 +288,6 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_FALSE(default_scenario.enable_reproduction_density_gate);
     EXPECT_FALSE(default_scenario.asexual_fallback);
     EXPECT_EQ(default_scenario.telemetry.profile, TelemetryProfile::Lean);
-    EXPECT_EQ(default_scenario.ecological_selection.mode,
-              EcologicalSelectionMode::Shadow);
     EXPECT_DOUBLE_EQ(default_scenario.basal_rate_scale, 0.75);
     EXPECT_DOUBLE_EQ(default_scenario.asexual_offspring_start_energy_fraction, 0.35);
     EXPECT_DOUBLE_EQ(default_scenario.sexual_offspring_start_energy_fraction, 0.40);
