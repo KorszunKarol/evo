@@ -3,15 +3,16 @@ extends Node3D
 
 # Authored detail is presentation; identity, size, cover, condition, and placement
 # come exclusively from simulation snapshots. Every source surface is retained.
+# Painted World kit (tools/look/flora_textures.py + blender/flora_kit.py); index = sim species.
 const ASSETS := [
-	["forest/grass_medium_01_mid_a_lod0", "forest/grass_medium_01_mid_b_lod0"],
-	["wetland/reeds_a"],
+	["look/flora/grass_clump"],
+	["look/flora/reeds"],
 	["wetland/water_lily"],
-	["forest/shoreline_shrub"],
-	["forest/grass_medium_01_mid_b_lod0"],
-	["wetland/bush_b"],
-	["forest/fern_02_b_lod0", "forest/fern_02_c_lod0"],
-	["forest/shoreline_shrub"]
+	["look/flora/shrub"],
+	["look/flora/grass_clump"],
+	["look/flora/bush"],
+	["look/flora/fern"],
+	["look/flora/shrub"]
 ]
 const WIND_SHADER := preload("res://assets/shaders/live_foliage.gdshader")
 const LILY_SHADER := preload("res://assets/shaders/lily_pad.gdshader")
