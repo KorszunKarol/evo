@@ -21,7 +21,6 @@
 #include "evolution/sim/environment/water_ecology_system.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/motor_system.h"
-#include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/stats_system.h"
 #include "evolution/sim/digestion_system.h"
@@ -419,8 +418,6 @@ TEST(SystemStateDigest, RetainsWaterCacheAndCadenceWithoutPointerAddresses) {
 
 TEST(SystemStateDigest, DetectsSystemSpecificConfiguration) {
     EXPECT_NE(environment_digest(MotorSystem(90.0)), environment_digest(MotorSystem(91.0)));
-    EXPECT_NE(environment_digest(FitnessUpdateSystem(FitnessWeights{.age_weight = 0.2})),
-              environment_digest(FitnessUpdateSystem(FitnessWeights{.age_weight = 0.3})));
     EXPECT_NE(environment_digest(MetabolismSystem(true)), environment_digest(MetabolismSystem(false)));
     EXPECT_NE(environment_digest(DerivedStateRefreshSystem(DerivedStateRefreshSystem::Mode::SpatialOnly, {}, 1, 1)),
               environment_digest(DerivedStateRefreshSystem(DerivedStateRefreshSystem::Mode::SpatialOnly, {}, 2, 1)));

@@ -6,7 +6,6 @@
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/soil_system.h"
-#include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/physics/simple_backend.h"
 #include "evolution/sim/physics_system.h"
@@ -27,8 +26,6 @@ void register_pipeline_baseline(Scheduler& scheduler) {
                          std::make_unique<DerivedStateRefreshSystem>());
     scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
     scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MetabolismSystem>());
-    scheduler.add_system(Scheduler::SystemStage::Accounting,
-                         std::make_unique<FitnessUpdateSystem>(FitnessWeights{1.0, 1.0, 1.0}));
 }
 
 void refresh_derived_state(entt::registry& registry, SimulationWorld* world = nullptr) {
@@ -56,8 +53,6 @@ void register_world_accounting(Scheduler& scheduler) {
     scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<SoilSystem>());
     scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<PlantGrowthSystem>());
     scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MetabolismSystem>());
-    scheduler.add_system(Scheduler::SystemStage::Accounting,
-                         std::make_unique<FitnessUpdateSystem>(FitnessWeights{1.0, 1.0, 1.0}));
 }
 
 }  // namespace
@@ -247,57 +242,6 @@ TEST(IntegrationSystemOrdering, BrainControlledHerbivoreRequiresEatDecisionToFee
 
     EXPECT_EQ(registry.get<EcologicalFitnessLedgerComponent>(herbivore).feeding_events, 0U);
     EXPECT_DOUBLE_EQ(registry.get<PlantComponent>(plant).energy, 20.0);
-}
-
-TEST(IntegrationSystemOrdering, FitnessAfterFeeding) {
-    SimulationFixture fixture;
-    auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
-
-    auto& registry = fixture.app().registry();
-
-    const GenomeId genome_id = fixture.create_test_genome(12345);
-    const entt::entity herbivore = fixture.spawn_herbivore(Vec3{10, 0, 10}, genome_id);
-
-    auto& metab = registry.get<MetabolismComponent>(herbivore);
-    metab.energy = 50.0;
-
-    auto& fitness = registry.get<FitnessComponent>(herbivore);
-    const double initial_energy_int = fitness.energy_int_accum;
-
-    FitnessUpdateSystem fitness_system(FitnessWeights{0.0, 1.0, 0.0});  // Only energy weight
-
-    SimulationContext context(
-        registry, 0.016, 0.0, 0, FramePhase::Accounting, nullptr, &fixture.app().world());
-    fitness_system.tick(context);
-
-    EXPECT_GT(fitness.energy_int_accum, initial_energy_int)
-        << "Fitness should accumulate energy integral";
-}
-
-TEST(IntegrationSystemOrdering, MetabolismAfterFitness) {
-    SimulationFixture fixture;
-    auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
-
-    auto& registry = fixture.app().registry();
-
-    const GenomeId genome_id = fixture.create_test_genome(12345);
-    const entt::entity herbivore = fixture.spawn_herbivore(Vec3{10, 0, 10}, genome_id);
-
-    auto& metab = registry.get<MetabolismComponent>(herbivore);
-    metab.energy = 100.0;
-    metab.basal_rate = 1.0;
-
-    FitnessUpdateSystem fitness_system(FitnessWeights{1.0, 1.0, 1.0});
-    MetabolismSystem metabolism_system(false);  // Don't destroy on zero
-
-    SimulationContext context(
-        registry, 0.016, 0.0, 0, FramePhase::ResolveEcology, nullptr, &fixture.app().world());
-    fitness_system.tick(context);
-    metabolism_system.tick(context);
-
-    EXPECT_LT(metab.energy, 100.0) << "Metabolism should consume energy";
 }
 
 TEST(IntegrationSystemOrdering, MetabolismConsumesOnlyUsableReserve) {

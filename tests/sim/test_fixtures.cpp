@@ -132,10 +132,7 @@ entt::entity SimulationFixture::spawn_herbivore(const Vec3& position,
 
     // PhenotypeBuilder already inserts FitnessComponent; normalize to test defaults.
     auto& fitness = registry.emplace_or_replace<FitnessComponent>(entity);
-    fitness.age_seconds = 0.0;
-    fitness.energy_int_accum = 0.0;
     fitness.offspring_count = 0;
-    fitness.last_fitness = 0.0;
     registry.emplace_or_replace<DietComponent>(entity, DietComponent{DietType::Herbivore});
     registry.emplace_or_replace<HerbivoreTag>(entity);
     registry.remove<CarnivoreTag>(entity);
@@ -288,8 +285,7 @@ std::string hash_entity_state(entt::registry& registry) {
     for (auto entity : fitness_view) {
         const auto& fit = fitness_view.get<FitnessComponent>(entity);
         fitness.emplace_back(entity,
-                              fit.age_seconds * 0.1 + fit.energy_int_accum * 0.001 +
-                              static_cast<double>(fit.offspring_count) * 10.0);
+                              static_cast<double>(fit.offspring_count));
     }
     std::sort(fitness.begin(), fitness.end());
     oss << "FITNESS:";

@@ -1541,7 +1541,6 @@ void TelemetrySystem::emit_death(double sim_time, const DeathEventData &d) {
                {"brain_attributed_successful_feeds", d.brain_attributed_successful_feeds},
                {"net_resource_energy", d.net_resource_energy},
                {"movement_cost", d.movement_cost},
-               {"fitness", d.fitness},
                {"x", d.x},
                {"z", d.z}};
   record_event(TelemetryEventType::ENTITY_DEATH, tick_counter_, sim_time,
@@ -2874,7 +2873,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     }
     if (fitness.has_value()) {
       payload["offspring_count"] = fitness->offspring_count;
-      payload["fitness"] = fitness->last_fitness;
     }
     if (const auto& hydration = data.hydration) {
       payload["hydration"] = {

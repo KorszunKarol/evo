@@ -172,7 +172,7 @@ DIGEST_FIELDS(ThreatComponent,
 DIGEST_FIELDS(MemoryComponent,
     last_feed_bearing, ticks_since_feed, last_threat_bearing)
 DIGEST_FIELDS(FitnessComponent,
-    age_seconds, energy_int_accum, offspring_count, last_fitness)
+    offspring_count)
 DIGEST_FIELDS(GenomeHandleComponent,
     id)
 DIGEST_FIELDS(LineageComponent,

@@ -34,7 +34,7 @@ void MaturityTrackingSystem::tick(SimulationContext& context) {
 
     auto lineage_view = registry.view<GenomeHandleComponent, MetabolismComponent>();
     for (auto entity : lineage_view) {
-        registry.get_or_emplace<EcologicalFitnessLedgerComponent>(entity);
+        (void)registry.get_or_emplace<EcologicalFitnessLedgerComponent>(entity);
         if (registry.all_of<LineageComponent>(entity)) {
             continue;
         }

@@ -28,7 +28,6 @@
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/environment/water_ecology_system.h"
 #include "evolution/sim/maturity_tracking_system.h"
-#include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/lifecycle_update_system.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/metabolism_system.h"
@@ -376,7 +375,6 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
         genetics::GenomeId genome_id{0};
         EntityStableId stable_id{0};
         double age{0.0};
-        double fitness{0.0};
         std::uint32_t generation{0};
         std::uint32_t successful_feeds{0};
         std::uint32_t brain_feeds{0};
@@ -403,7 +401,6 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
         if (stable == nullptr || stable->id == 0) {
             continue;
         }
-        const auto* fitness = registry.try_get<FitnessComponent>(entity);
         const auto* lineage = registry.try_get<LineageComponent>(entity);
         const auto* experience = registry.try_get<FeedingExperienceComponent>(entity);
         const auto* lifecycle = registry.try_get<LifecycleComponent>(entity);
@@ -411,7 +408,6 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
             .genome_id = handle.id,
             .stable_id = stable->id,
             .age = metabolism.age,
-            .fitness = fitness != nullptr ? fitness->last_fitness : 0.0,
             .generation = lineage != nullptr ? lineage->generation : 0U,
             .successful_feeds = experience != nullptr ? experience->successful_feeds : 0U,
             .brain_feeds = experience != nullptr
@@ -436,9 +432,6 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
         }
         if (std::abs(a.age - b.age) > 1e-9) {
             return a.age > b.age;
-        }
-        if (std::abs(a.fitness - b.fitness) > 1e-9) {
-            return a.fitness > b.fitness;
         }
         if (a.genome_id != b.genome_id) {
             return a.genome_id < b.genome_id;
@@ -681,7 +674,6 @@ void setup_scenario(SimulationApp& app,
     if (species_index) {
         app.scheduler().add_system(Scheduler::SystemStage::Accounting, std::move(species_index));
     }
-    app.scheduler().add_system(Scheduler::SystemStage::Accounting, std::make_unique<FitnessUpdateSystem>());
     app.scheduler().add_system(Scheduler::SystemStage::Accounting,
                                std::make_unique<MaturityTrackingSystem>());
     app.scheduler().add_system(Scheduler::SystemStage::Accounting,

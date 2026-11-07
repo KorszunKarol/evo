@@ -861,14 +861,8 @@ struct MemoryComponent {
  * @threadsafe @notthreadsafe Updates occur on the simulation thread without external synchronization.
  */
 struct FitnessComponent {
-    /// @brief Simulation age expressed in seconds.
-    double age_seconds{0.0};
-    /// @brief Time integral of available energy (energy-seconds).
-    double energy_int_accum{0.0};
     /// @brief Number of offspring spawned via reproduction systems.
     std::uint32_t offspring_count{0};
-    /// @brief Latest scalar fitness value computed from accumulated metrics.
-    double last_fitness{0.0};
 };
 
 ///

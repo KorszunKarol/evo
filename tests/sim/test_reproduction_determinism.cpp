@@ -470,8 +470,6 @@ TEST(ReproductionDeterminism, FreezeEvolutionClonesOneParentGenome) {
 
     registry.get<MetabolismComponent>(parent_a).energy = 1000.0;
     registry.get<MetabolismComponent>(parent_b).energy = 1000.0;
-    registry.get<FitnessComponent>(parent_a).last_fitness = 10.0;
-    registry.get<FitnessComponent>(parent_b).last_fitness = 1.0;
 
     ReproductionSystem repro_system(fixture.storage(), config, global_seed);
     repro_system.set_freeze_evolution(true);
@@ -521,8 +519,6 @@ TEST(ReproductionDeterminism, RealizedChildIsFundedAtomicallyFromUsableParentalE
         const double max_energy = registry.get<MetabolismComponent>(parent).max_energy;
         registry.get<MetabolismComponent>(parent).energy = 0.31 * max_energy;
     }
-    registry.get<FitnessComponent>(smaller).last_fitness = 1.0;
-    registry.get<FitnessComponent>(larger).last_fitness = 100.0;
 
     const double opening_parent_storage = 0.31 * (smaller_max + larger_max);
     const double realized_target = 0.40 * larger_max;

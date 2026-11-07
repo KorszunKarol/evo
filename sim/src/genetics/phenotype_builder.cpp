@@ -576,10 +576,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
 
     auto& fitness = registry.emplace_or_replace<sim::FitnessComponent>(entity);
-    fitness.age_seconds = 0.0;
-    fitness.energy_int_accum = 0.0;
     fitness.offspring_count = 0;
-    fitness.last_fitness = 0.0;
 
     const bool is_carnivore = [&]() {
         if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;

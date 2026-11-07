@@ -182,9 +182,9 @@ TEST_F(IntegrationInvariantsTest, OffspringGenomesDerivedFromParents) {
     
     bool found_offspring = false;
     bool found_invalid_genome = false;
-    auto view = registry.view<FitnessComponent, GenomeHandleComponent>();
-    view.each([&](const FitnessComponent& fitness, const GenomeHandleComponent& genome) {
-        if (fitness.age_seconds < 10.0) {
+    auto view = registry.view<MetabolismComponent, GenomeHandleComponent>();
+    view.each([&](const MetabolismComponent& metabolism, const GenomeHandleComponent& genome) {
+        if (metabolism.age < 10.0) {
             found_offspring = true;
             if (genome.id == 0) {
                 found_invalid_genome = true;

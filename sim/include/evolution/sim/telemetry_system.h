@@ -225,7 +225,6 @@ struct DeathEventData {
   std::uint32_t brain_attributed_successful_feeds{0};
   double net_resource_energy{0.0};
   double movement_cost{0.0};
-  double fitness{0.0};
 };
 
 struct FeedingEventData {

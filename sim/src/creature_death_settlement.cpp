@@ -53,7 +53,6 @@ void emit_death_telemetry(entt::registry& registry,
     }
     if (const auto* fitness = registry.try_get<FitnessComponent>(entity)) {
         death.offspring_count = fitness->offspring_count;
-        death.fitness = fitness->last_fitness;
     }
     if (const auto* lineage = registry.try_get<LineageComponent>(entity)) {
         death.lineage_id = lineage->lineage_id;

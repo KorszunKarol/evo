@@ -6,7 +6,6 @@
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
-#include "evolution/sim/fitness_update_system.h"
 #include "evolution/sim/lifecycle_update_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/reproduction_system.h"
@@ -32,8 +31,6 @@ public:
                              std::make_unique<DerivedStateRefreshSystem>());
         scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
         scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MetabolismSystem>());
-        scheduler.add_system(Scheduler::SystemStage::Accounting,
-                             std::make_unique<FitnessUpdateSystem>(FitnessWeights{1.0, 1.0, 1.0}));
     }
 
     [[nodiscard]] entt::entity spawn_herbivore(const Vec3& position,
