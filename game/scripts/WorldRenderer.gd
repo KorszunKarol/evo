@@ -134,6 +134,7 @@ func _create_materials() -> void:
 	_terrain_material.set_shader_parameter("kit_normal", load("res://assets/look/kit/kit_normal.png"))
 	_terrain_material.set_shader_parameter("macro_noise", macro)
 	_terrain_material.set_shader_parameter("brush", load("res://assets/look/brush.png"))
+	_terrain_material.set_shader_parameter("ground_detail", load("res://assets/look/ground_detail.png"))
 	_water_material = ShaderMaterial.new()
 	_water_material.shader = preload("res://assets/shaders/look_water.gdshader")
 	_water_material.set_shader_parameter("water_normal", load("res://assets/look/water_normal.png"))

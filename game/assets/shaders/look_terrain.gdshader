@@ -15,6 +15,11 @@ uniform sampler2DArray kit_albedo : source_color, filter_linear_mipmap_anisotrop
 uniform sampler2DArray kit_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D brush : filter_linear_mipmap, repeat_enable;
+// Close-range painted detail (tools/look/ground_detail.py): 2x2 atlas of neutral
+// modulation maps, sand | soil / litter | mud, multiplied in near the camera.
+uniform sampler2D ground_detail : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float detail_metres = 1.6;
+uniform float detail_fade = 16.0;
 uniform float water_level = 0.0;
 // GrassField bakes the ground colour once (top-down, unlit) so blade roots match it.
 uniform bool albedo_bake = false;
@@ -142,6 +147,28 @@ void fragment() {
 	albedo *= mix(vec3(1.0), vec3(1.12, 1.06, 0.88), warm * 0.5 * (1.0 - shore));
 	albedo *= mix(vec3(1.0), vec3(0.86, 0.96, 1.04), cool * 0.4);
 	albedo *= 1.0 + (strokes_far.g - 0.5) * 0.25;
+	// Foreground detail: ripples and pebbles, clods and stubble, leaf litter, wet
+	// mud. Explicit gradients from the unwrapped coordinate keep atlas mips seamless.
+	float near_detail = 1.0 - smoothstep(detail_fade * 0.4, detail_fade, dist);
+	if (near_detail > 0.0) {
+		vec2 duv = p / detail_metres;
+		vec2 dx = dFdx(duv) * 0.5;
+		vec2 dy = dFdy(duv) * 0.5;
+		vec2 cell = fract(duv) * 0.5;
+		vec4 cls = vec4(w[SAND],
+			w[MEADOW] + w[MEADOW_DRY] + w[MEADOW_LUSH] + w[ALPINE] + w[WETLAND] * 0.5,
+			w[FOREST_LEAF] + w[FOREST_MOSS],
+			w[MUD] + w[LAKEBED] + w[WETLAND] * 0.5);
+		vec3 detail = vec3(0.0);
+		detail += cls.x * textureGrad(ground_detail, cell, dx, dy).rgb;
+		detail += cls.y * textureGrad(ground_detail, cell + vec2(0.5, 0.0), dx, dy).rgb;
+		detail += cls.z * textureGrad(ground_detail, cell + vec2(0.0, 0.5), dx, dy).rgb;
+		detail += cls.w * textureGrad(ground_detail, cell + vec2(0.5, 0.5), dx, dy).rgb;
+		float total = dot(cls, vec4(1.0));
+		// Contrast 1.5x around neutral so pebbles and ripples read over the kit's own blotches.
+		vec3 modulate = total > 0.001 ? 1.0 + (detail / total * 2.0 - 1.0) * 1.5 : vec3(1.0);
+		albedo *= mix(vec3(1.0), max(modulate, vec3(0.2)), near_detail * clamp(total, 0.0, 1.0));
+	}
 	// Deep lakebed darkens toward the pond centre.
 	albedo *= mix(1.0, 0.55, smoothstep(-0.2, -2.5, above));
 
