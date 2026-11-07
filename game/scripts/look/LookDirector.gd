@@ -74,6 +74,10 @@ func setup(look: LookPreset = null, tier: LookQuality = null) -> void:
 	for light in [sun, moon]:
 		light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		light.directional_shadow_blend_splits = true
+		# Cascades weighted toward the orbit distance (fractions of max distance).
+		light.directional_shadow_split_1 = 0.08
+		light.directional_shadow_split_2 = 0.22
+		light.directional_shadow_split_3 = 0.5
 		light.directional_shadow_max_distance = quality.shadow_max_distance
 		light.shadow_normal_bias = preset.shadow_normal_bias
 		light.shadow_bias = preset.shadow_bias

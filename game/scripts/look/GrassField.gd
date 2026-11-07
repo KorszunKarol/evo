@@ -59,6 +59,7 @@ func build(terrain: Dictionary, water: Dictionary, biomes: Dictionary, quality: 
 	material.set_shader_parameter("clumps", CLUMPS)
 	material.set_shader_parameter("grid_size", Vector2(_width, _height))
 	material.set_shader_parameter("cell_size", _cell)
+	material.set_shader_parameter("water_level", _water_level if is_finite(_water_level) else -1e6)
 	material.set_shader_parameter("fade_distance", quality.grass_distance)
 	var lod0 := _blade_mesh(quality.grass_tile_blades, 1.0)
 	var lod1 := _blade_mesh(quality.grass_tile_blades, 0.25)

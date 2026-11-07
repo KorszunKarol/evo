@@ -17,3 +17,4 @@ grass_distance = 24.0
 ripple_resolution = 0
 water_refraction = false
 trail_resolution = 256
+use_taa = false

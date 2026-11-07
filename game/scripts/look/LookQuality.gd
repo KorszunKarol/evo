@@ -12,14 +12,17 @@ extends Resource
 @export var shadow_atlas_size := 4096
 ## RenderingServer.ShadowQuality: 0 hard .. 5 ultra. Soft PCSS cost scales fast.
 @export var soft_shadow_quality := 2
-@export var shadow_max_distance := 80.0
+## Short on purpose: the default orbit sees ground at 20-30 m, which an 80 m
+## range put in the third cascade (~2 cm texels, visibly stair-stepped).
+@export var shadow_max_distance := 50.0
 
 @export_group("Antialiasing")
 ## Off by default: Godot 4.4 Forward+ MSAA resolves sub-pixel grass blades to
 ## black pixels (verified with look_grass; 705 specks per frame with 2x, 0 without).
 @export var msaa_3d := Viewport.MSAA_DISABLED
 @export var screen_space_aa := Viewport.SCREEN_SPACE_AA_FXAA
-@export var use_taa := false
+## TAA resolves sub-pixel grass and foliage that FXAA cannot (MSAA is off, see above).
+@export var use_taa := true
 
 @export_group("Forward+ lighting")
 @export var ssao := true

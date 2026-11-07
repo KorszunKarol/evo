@@ -3,7 +3,8 @@ extends Node3D
 const DEFAULT_PERF_LOG_INTERVAL := 1.0
 const MAX_VISIBLE_PLANTS := 30000
 const MAX_VISIBLE_CREATURES := 12000
-const SCREENSHOT_DELAY := 3.0
+## EVOL_VIEWER_SCREENSHOT is captured after this many seconds (EVOL_VIEWER_SCREENSHOT_DELAY).
+var screenshot_delay := 3.0
 const WorldRendererScript := preload("res://scripts/WorldRenderer.gd")
 const LookDirectorScript := preload("res://scripts/look/LookDirector.gd")
 
@@ -323,6 +324,9 @@ func _configure_perf_probe() -> void:
 	if duration_text.length() > 0 and duration_text.is_valid_float():
 		perf_duration = maxf(0.0, duration_text.to_float())
 	screenshot_path = OS.get_environment("EVOL_VIEWER_SCREENSHOT")
+	var delay_text := OS.get_environment("EVOL_VIEWER_SCREENSHOT_DELAY")
+	if delay_text.is_valid_float():
+		screenshot_delay = maxf(0.0, delay_text.to_float())
 	if screenshot_path.begins_with("res://"):
 		screenshot_path = ProjectSettings.globalize_path(screenshot_path)
 
@@ -360,7 +364,7 @@ func _record_frame_time(delta: float) -> void:
 		get_tree().quit()
 
 func _maybe_schedule_screenshot() -> void:
-	if screenshot_path.is_empty() or screenshot_armed or screenshot_captured or perf_elapsed < SCREENSHOT_DELAY:
+	if screenshot_path.is_empty() or screenshot_armed or screenshot_captured or perf_elapsed < screenshot_delay:
 		return
 	screenshot_armed = true
 	RenderingServer.frame_post_draw.connect(_capture_screenshot, CONNECT_ONE_SHOT)

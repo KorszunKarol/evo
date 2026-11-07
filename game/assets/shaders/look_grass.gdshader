@@ -23,9 +23,12 @@ uniform vec2 grid_size = vec2(64.0);     // terrain cells
 uniform float cell_size = 1.0;
 uniform float clump_metres = 16.0;
 uniform float fade_distance = 38.0;
+uniform float water_level = -1e6;   // static pond level (m), as look_terrain
 
 global uniform vec4 look_world_bounds;
 global uniform float look_mask_pass;
+global uniform vec3 look_shadow_tint;
+global uniform float daylight;
 
 const int FINE = 0;
 const int TUSSOCK = 1;
@@ -38,6 +41,7 @@ varying float v_side;
 varying flat int v_kind;
 varying vec3 v_tint;      // x hue jitter, y drought, z clump value
 varying vec4 v_community; // plains, forest, wetland, alpine
+varying vec3 v_light_n;   // world-space shading normal, shared by both blade faces
 
 // Share of each kind that survives, per community, relative to its share of the
 // mesh (fine .50, tussock .14, forb .14, flower .08, sedge .14).
@@ -88,18 +92,27 @@ void vertex() {
 	bool inside = all(greaterThan(root.xz, look_world_bounds.xy)) && all(lessThan(root.xz, look_world_bounds.zw));
 	// A meadow stays closed until the soil is genuinely poor: cover saturates early,
 	// so sim density reads as lush vs thin rather than as uniform sparseness.
+	// Per blade, the terrain's own sand test (look_terrain shore bands), so no blade
+	// stands on painted sand; wetland sedge still reaches the waterline.
+	float above = texture(height_map, cell_uv).r - water_level;
+	float dry_land = mix(smoothstep(0.55, 1.1, above), smoothstep(0.02, 0.3, above), community.z);
+	density *= dry_land;
 	float cover = smoothstep(0.0, 0.55, density);
 	bool keep = inside && keep_rand < kind_keep(kind, community, tf.g) * cover && lod_rand < lod_keep;
 
+	v_light_n = vec3(0.0, 1.0, 0.0);
 	if (!keep) {
 		// Culled: collapse to a point at the root (zero area, never rasterised).
 		VERTEX = vec3(VERTEX.x, 0.0, VERTEX.z);
 	} else {
 		// Height: kind range x vigour x clump x community stature.
-		vec2 range = kind == TUSSOCK ? vec2(0.45, 0.8) : kind == FORB ? vec2(0.10, 0.18)
-			: kind == FLOWER ? vec2(0.30, 0.55) : kind == SEDGE ? vec2(0.55, 0.95) : vec2(0.22, 0.42);
+		// Ankle-to-shin height at creature scale (bodies are ~0.5-1 m).
+		vec2 range = kind == TUSSOCK ? vec2(0.26, 0.48) : kind == FORB ? vec2(0.08, 0.15)
+			: kind == FLOWER ? vec2(0.20, 0.38) : kind == SEDGE ? vec2(0.32, 0.58) : vec2(0.14, 0.30);
 		float stature = dot(community, vec4(1.0, 0.8, 1.0, 0.5));
 		float h = mix(range.x, range.y, size_rand) * mix(0.55, 1.15, tf.g) * mix(0.7, 1.3, clump.r) * stature;
+		// Thin fringes are stubble, not lone full-height blades.
+		h *= mix(0.35, 1.0, smoothstep(0.0, 0.6, density));
 		// Arch: blades curl along their facing; tussocks arch hard, sedge stays upright.
 		float arch = kind == TUSSOCK ? 0.55 : kind == FORB ? 0.9 : kind == SEDGE ? 0.12 : kind == FLOWER ? 0.1 : 0.3;
 		vec2 face = vec2(cos(facing), sin(facing));
@@ -114,6 +127,9 @@ void vertex() {
 		vec2 across = vec2(-face.y, face.x);
 		// Thinned blades widen so distant coverage holds.
 		float w = blade_width(kind, t) * mix(0.8, 1.2, size_rand) / sqrt(max(lod_keep, 0.25));
+		// Never thinner than ~0.7 px: sub-pixel blades alias into dark crawling lines.
+		float pixel = dist * 2.0 / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
+		w = max(w, pixel * 0.7 * (1.0 - t * 0.6));
 		vec3 p = vec3(root.x + bend.x + across.x * w * UV.x, ground + y, root.z + bend.y + across.y * w * UV.x);
 		// Tiles are translation-only (GrassField), so world -> local is a subtraction.
 		VERTEX = p - MODEL_MATRIX[3].xyz;
@@ -125,6 +141,7 @@ void vertex() {
 		vec3 ground_n = normalize(vec3(-hx, 2.0 * cell_size, -hz));
 		vec3 blade_n = normalize(vec3(face.x, 0.0, face.y) + vec3(across.x, 0.0, across.y) * UV.x * 0.6);
 		NORMAL = normalize(mix(ground_n, blade_n, 0.3));
+		v_light_n = normalize(mix(ground_n, blade_n, 0.15));
 	}
 	v_t = t;
 	v_side = UV.x;
@@ -170,15 +187,25 @@ void fragment() {
 		col = flower_color(v_tint.x, c);
 	}
 	// Root occlusion inside the carpet; flat forb leaves sit in the light.
-	col *= v_kind == FORB ? 0.9 : mix(0.45, 1.0, pow(v_t, 0.6));
+	// Seen from above the lower blade dominates, so keep it lit, not near-black.
+	col *= v_kind == FORB ? 0.9 : mix(0.7, 1.0, pow(v_t, 0.6));
+	// Painted-meadow shading: every blade lights like the ground it grows from,
+	// whichever way it faces. Per-face normals turned back faces near-black
+	// under plain Lambert (half the carpet read as dark quills in the live view).
+	NORMAL = normalize((VIEW_MATRIX * vec4(v_light_n, 0.0)).xyz);
 	ALBEDO = col;
-	ROUGHNESS = 0.7;
-	SPECULAR = 0.3;
+	// Sky fill inside the carpet: light scattered through the blades keeps shaded
+	// grass dark green rather than black (ambient alone is too weak on thin leaves).
+	EMISSION = col * look_shadow_tint * 0.35 * daylight;
+	ROUGHNESS = 0.85;
+	// Low: with the ground normal, a strong sheen greys every blade toward the sky.
+	SPECULAR = 0.08;
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY
 	BACKLIGHT = col * 0.6;
 #endif
 	if (look_mask_pass > 0.5) {
 		ALBEDO = vec3(0.0);
+		EMISSION = vec3(0.0);
 		SPECULAR = 0.0;
 	}
 }
