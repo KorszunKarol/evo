@@ -140,13 +140,13 @@ TEST(PlantCommunity, ProductBootstrapUsesGridIdentityAndExplicitGrowthForms) {
     for (auto entity : app.registry().view<PlantComponent, TransformComponent>()) {
         const auto& p = app.registry().get<PlantComponent>(entity);
         EXPECT_EQ(p.patch_id, grid->patch_at(app.registry().get<TransformComponent>(entity).position));
-        EXPECT_LT(p.establishment_cluster, 10U);
+        EXPECT_LT(p.establishment_cluster, resolved.scenario.environment.plants.patch_count);
         EXPECT_GT(p.development, 0.0);
         EXPECT_LT(p.development, 1.0);
         EXPECT_GT(app.registry().get<PlantSeedParams>(entity).minimum_development, 0.0);
         ++count;
     }
-    EXPECT_EQ(count, 1680U);
+    EXPECT_EQ(count, resolved.scenario.environment.plants.initial_count);
     EXPECT_EQ(app.world().plant_species_registry()->get(1).growth_form, PlantGrowthForm::Reed);
     EXPECT_EQ(app.world().plant_species_registry()->get(3).growth_form, PlantGrowthForm::Shrub);
 }
