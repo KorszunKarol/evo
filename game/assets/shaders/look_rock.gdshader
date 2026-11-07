@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://assets/shaders/look_light.gdshaderinc"
 // The island keel: AMBIENT geology sculpted offline in Blender
 // (tools/look/blender/island_keel.py). Vertex COLOR carries the bake:
 //   R ambient occlusion, G convexity (0.5 flat, >0.5 ridge, <0.5 crevice), B up-facing ledge.

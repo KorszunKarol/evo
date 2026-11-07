@@ -8,6 +8,8 @@ render_mode cull_disabled;
 #else
 render_mode cull_disabled, alpha_to_coverage;
 #endif
+#define LOOK_FOLIAGE
+#include "res://assets/shaders/look_light.gdshaderinc"
 uniform sampler2D albedo_texture : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 // Colour with transparent texels pre-filled (PlantRenderer.bled_texture); coverage
 // comes from the untouched source alpha.

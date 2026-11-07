@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode diffuse_lambert, specular_schlick_ggx;
+#include "res://assets/shaders/look_light.gdshaderinc"
 // Island ground, Painted World style: a splat of painted ground layers
 // (tools/look/texture_kit.py builds the Texture2DArray; layer order below).
 // The cut faces and keel are IslandSection's (look_section / look_rock).

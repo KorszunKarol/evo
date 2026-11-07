@@ -43,7 +43,7 @@ extends Resource
 ## Simulation daylight that maps to the darkest look; product_viewer's minimum.
 @export var daylight_floor := 0.15
 @export var key_energy_night := 1.15
-@export var key_energy_noon := 2.5
+@export var key_energy_noon := 1.9
 @export var key_energy_gamma := 0.6
 @export var ambient_energy_night := 1.1
 @export var ambient_energy_noon := 0.38

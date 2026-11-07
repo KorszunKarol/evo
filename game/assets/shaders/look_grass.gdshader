@@ -1,5 +1,7 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
+render_mode cull_disabled;
+#define LOOK_FOLIAGE
+#include "res://assets/shaders/look_light.gdshaderinc"
 #include "res://assets/shaders/look_wind.gdshaderinc"
 // Ground-cover carpet: procedural blades instanced per 4 m tile (GrassField.gd).
 //
@@ -200,9 +202,6 @@ void fragment() {
 	ROUGHNESS = 0.85;
 	// Low: with the ground normal, a strong sheen greys every blade toward the sky.
 	SPECULAR = 0.08;
-#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
-	BACKLIGHT = col * 0.6;
-#endif
 	if (look_mask_pass > 0.5) {
 		ALBEDO = vec3(0.0);
 		EMISSION = vec3(0.0);

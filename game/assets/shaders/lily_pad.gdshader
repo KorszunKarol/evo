@@ -1,5 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
+#define LOOK_FOLIAGE
+#include "res://assets/shaders/look_light.gdshaderinc"
 // Simulated water lilies. Same truth channels as live_foliage: INSTANCE_CUSTOM.R
 // foliage_fraction erodes the pad from its rim, .G stress applies the shared dry tint.
 // Everything else is surface response: a waxy, slightly domed leaf with radial

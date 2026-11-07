@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://assets/shaders/look_light.gdshaderinc"
 // Instance layout unchanged: phase radians, stride 0..1, density D, B*.999+2*diet.
 // COLOR = inherited CPU pigment plus separate energy dulling; ARRAY_COLOR is white.
 // CUSTOM0 = bone0, bone1, weight0, plate contribution; weight1=1-weight0.

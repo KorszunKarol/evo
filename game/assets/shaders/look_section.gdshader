@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_back;
+#include "res://assets/shaders/look_light.gdshaderinc"
 // The island's cut faces: a cross-section through the living soil.
 //
 // TRUTH channels (from the snapshot, via IslandSection's perimeter texture):
