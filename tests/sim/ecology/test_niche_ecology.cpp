@@ -109,8 +109,8 @@ void RefreshSpatial(SimulationFixture& fixture) {
 
 double FeedOnce(SimulationFixture& fixture, entt::entity eater) {
     auto& registry = fixture.app().registry();
-    auto& metabolism = registry.get<MetabolismComponent>(eater);
-    const double before = metabolism.energy;
+    auto& digestion = registry.get<DigestionComponent>(eater);
+    const double before = digestion.total_substrate();
     RefreshSpatial(fixture);
     FeedingSystem feeding(FeedingSystem::Tuning{.enable_debug = false});
     SimulationContext context(registry,
@@ -121,7 +121,7 @@ double FeedOnce(SimulationFixture& fixture, entt::entity eater) {
                               nullptr,
                               &fixture.app().world());
     feeding.tick(context);
-    return metabolism.energy - before;
+    return digestion.total_substrate() - before;
 }
 
 void DisableBrainControl(SimulationFixture& fixture, entt::entity entity) {
@@ -183,7 +183,8 @@ TEST(NicheEcologyTraits, TraitEffectsMoveFeedingInExpectedDirections) {
     auto low_reach = Grazer();
     auto high_reach = low_reach;
     high_reach.reach = 2.2;
-    EXPECT_GT(NetGain(high_reach, registry.get(3)), NetGain(low_reach, registry.get(3)));
+    EXPECT_GT(compute_v2_trait_mediated_feeding(high_reach, registry.get(3).traits, 100.0, 10.0, 1.0).net_gain,
+              compute_v2_trait_mediated_feeding(low_reach, registry.get(3).traits, 100.0, 10.0, 1.0).net_gain);
 
     auto low_bite = Grazer();
     auto high_bite = low_bite;

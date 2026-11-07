@@ -150,7 +150,7 @@ TEST(IntegrationSystemOrdering, FeedingAfterPlantGrowth) {
     // Phenotype builder sets energy to max_energy, so set it lower to allow feeding
     metab.energy = metab.max_energy * 0.5;
     const double initial_plant_energy = plant_comp.energy;
-    const double initial_herb_energy = metab.energy;
+    const double initial_gut_energy = registry.get<DigestionComponent>(herbivore).total_substrate();
     
     // Ensure plant is alive and has energy
     EXPECT_TRUE(plant_comp.alive);
@@ -170,7 +170,8 @@ TEST(IntegrationSystemOrdering, FeedingAfterPlantGrowth) {
     feeding_system.tick(context);
 
     EXPECT_LT(plant_comp.energy, initial_plant_energy) << "Plant should lose energy";
-    EXPECT_GT(metab.energy, initial_herb_energy) << "Herbivore should gain energy";
+    EXPECT_GT(registry.get<DigestionComponent>(herbivore).total_substrate(), initial_gut_energy)
+        << "Herbivore should ingest plant energy";
 }
 
 TEST(IntegrationSystemOrdering, SuccessfulFeedsRequireMeaningfulNetGain) {

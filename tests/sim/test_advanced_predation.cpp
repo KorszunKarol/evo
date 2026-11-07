@@ -295,6 +295,9 @@ TEST(AdvancedPredation, LethalPlantHazardQueuesBiologicalDeath) {
     registry.emplace<HealthComponent>(
         herbivore,
         HealthComponent{.health = 0.01, .max_health = 1.0});
+    auto& digestion = registry.emplace<DigestionComponent>(herbivore);
+    digestion.capacity = std::max(8.0, registry.get<MetabolismComponent>(herbivore).max_energy * 0.35);
+    digestion.digestion_rate = std::max(1.0, 20.0 * (0.38 + 0.22 * std::clamp((1.0 - 0.45) / 1.0, 0.0, 1.0)));
 
     const entt::entity toxic_plant = registry.create();
     registry.emplace<TransformComponent>(

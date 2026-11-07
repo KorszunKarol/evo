@@ -2,6 +2,7 @@
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/derived_state_refresh_system.h"
+#include "evolution/sim/digestion_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
@@ -623,6 +624,7 @@ TEST(ScenarioPresetTests, AliveGenomeCohortExportSkipsDeadGenomeHandles) {
 TEST_F(ScenarioTests, PredationDynamics) {
     fixture.Initialize();
     
+    fixture.app().scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<DigestionSystem>());
     auto genome = fixture.create_test_genome(2001);
     auto herbivore = fixture.spawn_herbivore({0.0, 0.0, 0.0}, genome);
     
@@ -638,12 +640,17 @@ TEST_F(ScenarioTests, PredationDynamics) {
     
     auto& registry = fixture.app().registry();
     auto& metab = registry.get<MetabolismComponent>(herbivore);
+    metab.max_energy = 200.0;
     metab.energy = 100.0;
     metab.basal_rate = 2.0;
     auto& intent = registry.get<FeedingIntent>(herbivore);
     intent.request_eat = true;
     intent.rate = 8.0;
     intent.reach = 3.0;
+    auto& gut = registry.get<DigestionComponent>(herbivore);
+    gut.capacity = std::max(8.0, metab.max_energy * 0.35);
+    gut.digestion_rate = std::max(1.0, intent.rate * (0.38 + 0.22 * std::clamp(
+        (registry.get<EcologicalTraitComponent>(herbivore).gut_efficiency - 0.45), 0.0, 1.0)));
     set_cached_brain_eat_decision(fixture.app(), herbivore);
     const double initial_plant_energy = live_plant_energy(registry);
     
@@ -656,6 +663,7 @@ TEST_F(ScenarioTests, PredationDynamics) {
     
     ScenarioFixture fixture2;
     fixture2.Initialize();
+    fixture2.app().scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<DigestionSystem>());
     auto genome2 = fixture2.create_test_genome(2001);
     auto herbivore2 = fixture2.spawn_herbivore({0.0, 0.0, 0.0}, genome2);
     for (int i = 0; i < 5; ++i) {
@@ -669,12 +677,17 @@ TEST_F(ScenarioTests, PredationDynamics) {
     }
     auto& registry2 = fixture2.app().registry();
     auto& metab2 = registry2.get<MetabolismComponent>(herbivore2);
+    metab2.max_energy = 200.0;
     metab2.energy = 100.0;
     metab2.basal_rate = 2.0;
     auto& intent2 = registry2.get<FeedingIntent>(herbivore2);
     intent2.request_eat = true;
     intent2.rate = 8.0;
     intent2.reach = 3.0;
+    auto& gut2 = registry2.get<DigestionComponent>(herbivore2);
+    gut2.capacity = std::max(8.0, metab2.max_energy * 0.35);
+    gut2.digestion_rate = std::max(1.0, intent2.rate * (0.38 + 0.22 * std::clamp(
+        (registry2.get<EcologicalTraitComponent>(herbivore2).gut_efficiency - 0.45), 0.0, 1.0)));
     set_cached_brain_eat_decision(fixture2.app(), herbivore2);
     fixture2.run_steps(10);
     auto snap2 = fixture2.take_snapshot();

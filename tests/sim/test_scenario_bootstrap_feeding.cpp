@@ -233,6 +233,9 @@ TEST(ScenarioBootstrapFeeding, ParallelGeometryPreservesPerResourceAlignmentAndA
             registry.emplace<MetabolismComponent>(entity, MetabolismComponent{.energy = 20.0, .max_energy = 100.0});
             registry.emplace<DietComponent>(entity, DietComponent{DietType::Herbivore});
             registry.emplace<FeedingIntent>(entity, FeedingIntent{.request_eat = i != 127, .reach = 2.0, .rate = 1.0});
+            auto& digestion = registry.emplace<DigestionComponent>(entity);
+            digestion.capacity = std::max(8.0, registry.get<MetabolismComponent>(entity).max_energy * 0.35);
+            digestion.digestion_rate = std::max(1.0, 1.0 * (0.38 + 0.22 * std::clamp((1.0 - 0.45) / 1.0, 0.0, 1.0)));
             registry.emplace<KinematicsComponent>(entity).linear_velocity = Vec3{1.0, 0.0, 0.0};
             registry.emplace<ForagingState>(entity).target = 1001;
         }

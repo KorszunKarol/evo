@@ -232,6 +232,9 @@ TEST(EcologicalMemorySystems, ToxicPlantFeedingDepositsDanger) {
     registry.emplace<HerbivoreTag>(creature);
     registry.emplace<EcologicalTraitComponent>(creature);
     registry.emplace<HealthComponent>(creature);
+    auto& digestion = registry.emplace<DigestionComponent>(creature);
+    digestion.capacity = std::max(8.0, registry.get<MetabolismComponent>(creature).max_energy * 0.35);
+    digestion.digestion_rate = std::max(1.0, 8.0 * (0.38 + 0.22 * std::clamp((1.0 - 0.45) / 1.0, 0.0, 1.0)));
     registry.emplace<PatchMemoryComponent>(creature);
 
     SimulationContext refresh_context(registry, 1.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &world);
