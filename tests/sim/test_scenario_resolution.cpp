@@ -99,7 +99,7 @@ TEST(ScenarioResolution, EnvOverridesApplyInCompatibilityOrder) {
 TEST(ScenarioResolution, InvalidEnvOverridesWarnAndFallBackSafely) {
     ScopedEnv preset("SIM_PRESET", "missing_scenario");
     ScopedEnv terrain_size("SIM_TERRAIN_SIZE", "wide");
-    ScopedEnv economy("EVOL_ENERGY_ECONOMY_MODE", "hovercraft");
+    ScopedEnv feeding("EVOL_FEEDING_MODE", "hovercraft");
 
     const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
 

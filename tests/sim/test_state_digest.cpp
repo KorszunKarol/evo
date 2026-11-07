@@ -606,7 +606,6 @@ TEST(WorldControlStateDigest, RetainsEnergyAndNitrogenAccountingHistory) {
     SimulationWorld world(registry);
     auto& economy = world.energy_economy();
     const auto legacy = digest_world_control_state(world);
-    economy.set_mode(EnergyEconomyMode::V2Shadow);
     EXPECT_NE(legacy, digest_world_control_state(world));
     economy.begin_tick(0, {.creature_metabolic = 10.0}, {.soil_mineral = 5.0});
     const auto opening = environment_digest(economy);
@@ -620,7 +619,6 @@ TEST(WorldControlStateDigest, RetainsEnergyAndNitrogenAccountingHistory) {
     economy.begin_tick(1, {.creature_metabolic = 12.0}, {.soil_mineral = 5.5});
     EXPECT_NE(closing, environment_digest(economy));
     EnergyEconomyState fresh;
-    fresh.set_mode(EnergyEconomyMode::V2Shadow);
     fresh.begin_tick(1, {.creature_metabolic = 12.0}, {.soil_mineral = 5.5});
     EXPECT_NE(environment_digest(fresh), environment_digest(economy));
 }

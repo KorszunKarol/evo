@@ -34,7 +34,7 @@ DIGEST_FIELDS(EnergyStockSnapshot,
 DIGEST_FIELDS(NitrogenStockSnapshot,
     soil_mineral, plant_stored, creature_gut)
 DIGEST_FIELDS(EnergyAccountingFrame,
-    tick, mode, opening, closing, tracked_storage_effects, opening_discontinuity,
+    tick, opening, closing, tracked_storage_effects, opening_discontinuity,
     observed_storage_delta, tracked_storage_delta, closure_error, primary_production,
     consumer_demand, edible_biomass_local_demand_ratio, assimilated_energy,
     metabolic_movement_expenditure, reproductive_investment, nutrient_uptake, nutrient_return,
@@ -405,10 +405,10 @@ std::vector<NamedStateDigest> digest_live_ai_state(
 }
 
 void EnergyEconomyState::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [mode, frame, previous_energy, has_energy, previous_nitrogen,
+    const auto& [frame, previous_energy, has_energy, previous_nitrogen,
                  has_nitrogen, assimilation, reproduction, recovering, reference_biomass,
                  recovery_start, sustained, last_recovery] = *this;
-    digest.fields(mode, frame, previous_energy, has_energy, previous_nitrogen,
+    digest.fields(frame, previous_energy, has_energy, previous_nitrogen,
                   has_nitrogen, assimilation, reproduction, recovering, reference_biomass,
                   recovery_start, sustained, last_recovery);
 }

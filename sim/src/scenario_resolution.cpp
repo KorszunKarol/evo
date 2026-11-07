@@ -128,13 +128,6 @@ void apply_raw_override(SimulationScenario& scenario,
         record(applied, r);
     } else if (n == "EVOL_FORAGE_RADIUS") {
         parse_double(r, warnings, [&](double v) { scenario.forage_radius = v; record(applied, r); });
-    } else if (n == "EVOL_ENERGY_ECONOMY_MODE") {
-        if (const auto mode = parse_energy_economy_mode(r.value)) {
-            scenario.energy_economy_mode = *mode;
-            record(applied, r);
-        } else {
-            warn(warnings, n, r.value, "expected legacy|v2_shadow|v2_active");
-        }
     } else if (n == "EVOL_INITIAL_BRAIN_KIND") {
         const std::string kind = lower(r.value);
         if (kind == "any" || kind == "mixed") {
@@ -555,7 +548,7 @@ void apply_raw_override(SimulationScenario& scenario,
         }},
         {"population", {{"initial_population", s.initial_population}, {"monitoring_enabled", s.enable_population_system}, {"min_viable_population", s.population.min_viable_population}, {"max_carry_capacity", s.population.max_carry_capacity}, {"hard_cap", s.population.hard_cap}, {"target_cap", s.population.target_cap}, {"plant_soft_capacity", s.population.plant_soft_capacity}, {"plant_high_pressure_capacity", s.population.plant_high_pressure_capacity}}},
         {"seeds", {{"genome_seed", s.genome_seed}, {"reproduction_seed", s.reproduction_seed}, {"terrain_seed", s.environment.terrain.seed}, {"biome_seed", s.environment.biome.seed}, {"water_seed", s.environment.water.seed}, {"plant_seed", s.environment.plants.seed}}},
-        {"evolution", {{"freeze_evolution", s.freeze_evolution}, {"imported_genome_cohort", s.imported_genome_cohort.string()}, {"energy_economy_mode", to_string(s.energy_economy_mode)}}},
+        {"evolution", {{"freeze_evolution", s.freeze_evolution}, {"imported_genome_cohort", s.imported_genome_cohort.string()}}},
         {"primary_production", {{"model", "npp"}, {"solar_day_length_s", s.primary_production.solar_day_length_s}, {"minimum_light_fraction", s.primary_production.minimum_light_fraction}, {"nitrogen_per_energy", s.primary_production.nitrogen_per_energy}, {"nitrogen_half_saturation", s.primary_production.nitrogen_half_saturation}, {"plant_development_enabled", s.primary_production.plant_development_enabled}}},
         {"tuning", {{"basal_rate_scale", s.basal_rate_scale}, {"plant_growth_scale", s.plant_growth_scale}, {"max_age_seconds", s.max_age_seconds}, {"starting_energy_fraction", s.starting_energy_fraction}, {"feeding_rate_scale", s.feeding_rate_scale}, {"reproduction_energy_threshold_scale", s.reproduction_energy_threshold_scale}, {"asexual_offspring_start_energy_fraction", s.asexual_offspring_start_energy_fraction}, {"sexual_offspring_start_energy_fraction", s.sexual_offspring_start_energy_fraction}, {"heritable_diet", s.heritable_diet}, {"morphology_neutral", s.morphology_neutral}, {"forage_radius", s.forage_radius}, {"niche_competition_alpha", s.niche_competition_alpha}, {"predation_damage_scale", s.predation_damage_scale}, {"predation_conversion_efficiency_scale", s.predation_conversion_efficiency_scale}, {"pursuit_timeout_scale", s.pursuit_timeout_scale}, {"attack_cooldown_scale", s.attack_cooldown_scale}, {"predation_locomotion_pursuit_blend", s.predation_locomotion_pursuit_blend}}},
         {"brain_and_movement", {{"initial_brain_kind", to_string(s.initial_brain_kind)}, {"vision_interval_ticks", s.vision_interval_ticks}, {"brain_interval_ticks", s.brain_interval_ticks}, {"max_perception_age_s", s.max_perception_age_s}, {"enable_personal_patch_memory", s.enable_personal_patch_memory}, {"enable_option_persistence", s.enable_option_persistence}, {"enable_patch_sensors", s.enable_patch_sensors}, {"enable_patch_food_gradient_sensors", s.enable_patch_food_gradient_sensors}, {"enable_food_payoff_sensors", s.enable_food_payoff_sensors}}},
@@ -577,7 +570,7 @@ ScenarioRequest ScenarioRequest::from_environment() {
     }
     constexpr std::string_view kEnvNames[] = {
         "EVOL_BASAL_SCALE", "EVOL_PLANT_GROWTH_SCALE", "EVOL_MAX_AGE", "EVOL_STARTING_ENERGY_FRAC",
-        "EVOL_ENERGY_ECONOMY_MODE",
+        
         "EVOL_HERITABLE_DIET", "EVOL_FORAGE_RADIUS",
         "EVOL_INITIAL_BRAIN_KIND", "SIM_TERRAIN_SIZE", "SIM_TERRAIN_WIDTH",
         "EVOL_MUTATE_RATE_STRUCT", "EVOL_MUTATE_RATE_PARAM", "EVOL_MUTATE_WEIGHT_SIGMA",

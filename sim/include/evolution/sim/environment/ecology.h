@@ -108,57 +108,6 @@ struct FeedingCompatibility {
         0.95);
 }
 
-[[nodiscard]] inline FeedingCompatibility compute_trait_mediated_feeding(
-    const EcologicalTraitComponent& creature,
-    const PlantSpeciesTraits& plant,
-    double plant_energy,
-    double feeding_rate,
-    double dt) noexcept {
-    FeedingCompatibility out{};
-    out.access = compute_access_score(creature, plant);
-    const double defense_pressure =
-        std::clamp(0.50 * std::max(0.0, plant.hardness) +
-                       0.55 * std::max(0.0, plant.toxicity) +
-                       0.35 * std::max(0.0, plant.thorn_damage),
-                   0.0,
-                   2.5);
-    const double soft_pressure =
-        std::clamp(1.0 - defense_pressure + std::max(0.0, plant.digestibility - 1.0) * 0.35,
-                   0.0,
-                   1.5);
-    const double specialization = std::clamp(creature.resource_specialization, -1.0, 1.0);
-    const double soft_efficiency =
-        std::clamp(1.0 - std::max(0.0, specialization) * soft_pressure * 0.36 +
-                       std::max(0.0, -specialization) * soft_pressure * 0.16,
-                   0.55,
-                   1.20);
-    const double defended_efficiency =
-        std::clamp(1.0 + std::max(0.0, specialization) * std::min(1.0, defense_pressure) * 0.22 -
-                       std::max(0.0, -specialization) * std::min(1.0, defense_pressure) * 0.34,
-                   0.55,
-                   1.22);
-    const double specialization_efficiency =
-        std::clamp(soft_efficiency * defended_efficiency, 0.45, 1.30);
-    out.base_transfer = std::clamp(std::min(plant_energy, feeding_rate * dt), 0.0, plant_energy);
-    out.gross_gain = out.base_transfer *
-                     std::max(0.0, plant.energy_density) *
-                     std::clamp(plant.digestibility, 0.0, 2.0) *
-                     out.access *
-                     std::max(0.0, creature.gut_efficiency) *
-                     specialization_efficiency;
-    out.handling_cost = std::max(0.0, plant.handling_time) *
-                        std::max(0.0, plant.hardness - creature.bite_force) *
-                        std::max(0.0, dt);
-    out.toxin_damage = std::max(0.0, plant.toxicity) *
-                       std::max(0.0, plant.toxicity - creature.detox_capacity) *
-                       out.base_transfer;
-    out.thorn_damage = std::max(0.0, plant.thorn_damage) *
-                       std::max(0.0, 1.0 - creature.armor) *
-                       out.base_transfer;
-    out.net_gain = std::max(0.0, out.gross_gain - out.handling_cost);
-    return out;
-}
-
 [[nodiscard]] inline FeedingCompatibility compute_v2_trait_mediated_feeding(
     const EcologicalTraitComponent& creature,
     const PlantSpeciesTraits& plant,

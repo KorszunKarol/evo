@@ -57,7 +57,6 @@ TEST(EnergyEconomy, CapturesAuthoritativeStoredEnergyCompartments) {
 
 TEST(EnergyEconomy, ShadowLedgerReportsTrackedDeltaAndClosureError) {
     EnergyEconomyState state;
-    state.set_mode(EnergyEconomyMode::V2Shadow);
     state.begin_tick(7, EnergyStockSnapshot{
                             .creature_metabolic = 40.0,
                             .plant_stored = 10.0,
@@ -82,23 +81,6 @@ TEST(EnergyEconomy, LegacyModeDoesNotCreateAuditFrames) {
     EnergyEconomyState state;
     state.begin_tick(1, EnergyStockSnapshot{.creature_metabolic = 10.0});
     EXPECT_EQ(state.frame(), nullptr);
-}
-
-TEST(EnergyEconomy, ScenarioOverrideSelectsModeAndPersistsProvenance) {
-    ScenarioRequest request{};
-    request.scenario_name = "default";
-    request.raw_overrides.push_back(
-        {"EVOL_ENERGY_ECONOMY_MODE", "v2_shadow", "test"});
-
-    const ResolvedScenario resolved = resolve_scenario(request);
-    const auto json = nlohmann::json::parse(resolved.provenance.json);
-    EXPECT_EQ(resolved.scenario.energy_economy_mode,
-              EnergyEconomyMode::V2Shadow);
-    EXPECT_EQ(json.at("scenario")
-                  .at("evolution")
-                  .at("energy_economy_mode")
-                  .get<std::string>(),
-              "v2_shadow");
 }
 
 TEST(EnergyEconomy, V2HerbivoryNeverCreditsMoreThanPlantDebit) {
@@ -150,7 +132,6 @@ TEST(EnergyEconomy, PrimaryProductionSeparatesSolarEnergyFromNitrogenTransfer) {
     soil_config.baseline_nutrient = 5.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
     const double soil_before = world.soil_volume()->at(0, 0, 0).nitrogen;
     const double plant_n_before = registry.get<PlantComponent>(plant_entity).nitrogen;
@@ -217,7 +198,6 @@ TEST(EnergyEconomy, DigestionReturnsHarvestedNitrogenWithoutRecyclingEnergy) {
     soil_config.baseline_nutrient = 0.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
     SimulationContext context(registry,
                               1.0,
@@ -308,7 +288,6 @@ TEST(EnergyEconomy, DigestionIsPowerLimitedAndConservesStoredEnergy) {
 
     SimulationWorld world(registry);
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     const double efficiency = compute_v2_assimilation_efficiency(
         ecology, world.plant_species_registry()->get(0).traits);
     world.energy_economy().begin_tick(0, capture_legacy_energy_stocks(registry));
@@ -357,7 +336,6 @@ TEST(EnergyEconomy, DigestionStopsAtReserveCapacityWithoutDiscardingSubstrate) {
 
     SimulationWorld world(registry);
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     const double efficiency = compute_v2_assimilation_efficiency(
         ecology, world.plant_species_registry()->get(7).traits);
     const double expected_raw_consumed = 0.25 / efficiency;
@@ -402,7 +380,6 @@ TEST(EnergyEconomy, SaturatedSoilExportsReleasedNitrogenWithoutStrandingGutMatte
     soil_config.baseline_nutrient = 1.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.energy_economy().begin_tick(
         0,
         capture_legacy_energy_stocks(registry),
@@ -448,7 +425,6 @@ TEST(EnergyEconomy, PlantCleanupDeclaresNitrogenThatCannotReturnToSaturatedSoil)
     soil_config.max_nutrient = 1.0F;
     soil_config.baseline_nutrient = 1.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.energy_economy().begin_tick(
         0,
         capture_legacy_energy_stocks(registry),
@@ -474,7 +450,6 @@ TEST(EnergyEconomy, PlantCleanupDeclaresNitrogenThatCannotReturnToSaturatedSoil)
 
 TEST(EnergyEconomy, ZeroProductionWithDemandStartsAndCompletesMeasuredRecovery) {
     EnergyEconomyState state;
-    state.set_mode(EnergyEconomyMode::V2Active);
     state.begin_tick(0, EnergyStockSnapshot{.plant_stored = 10.0});
     state.record_consumer_demand(1.0);
     state.finalize_tick(EnergyStockSnapshot{.plant_stored = 8.0});
@@ -523,7 +498,6 @@ TEST(EnergyEconomy, TemporaryHeavyGrazingPulseUsesRealFlowsAndRecoversDeterminis
         world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
         world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
         world.initialize_spatial_indexes(4.0, 1, 1, 4.0);
-        world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
         const entt::entity plant_entity = world.create_entity();
         registry.emplace<TransformComponent>(
@@ -696,7 +670,6 @@ TEST(EnergyEconomy, ReachableFoodSupportsCanonicalAdultConsumerBudgetWithoutBrea
 
     entt::registry registry;
     SimulationWorld world(registry);
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     auto tuning = std::make_unique<EvolutionTuning>();
     tuning->basal_rate_scale = 0.75;
     tuning->starting_energy_fraction = 0.20;
@@ -845,7 +818,6 @@ TEST(EnergyEconomy, ExpressedHerbivoreDemandIncludesFailedLocalFoodAccess) {
 
     entt::registry registry;
     SimulationWorld world(registry);
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
     world.initialize_spatial_indexes(4.0, 4, 4, 4.0);
 
@@ -949,7 +921,6 @@ TEST(EnergyEconomy, PlantOnlyPatchAtCapacityHasZeroPrimaryProduction) {
     patch_grid->resize_for_world(4.0, 4.0);
     patch_grid->refresh_plant_aggregates(registry);
     world.set_eco_patch_grid(std::move(patch_grid));
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.energy_economy().begin_tick(
         0,
         capture_legacy_energy_stocks(registry),
@@ -986,7 +957,6 @@ TEST(EnergyEconomy, PlantSeedingTransfersParentEnergyAndNitrogen) {
     initialize_environment(registry, world, environment);
     world.set_biome_map(std::unique_ptr<BiomeMap>{});
     world.set_water_map(std::unique_ptr<WaterMap>{});
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
     const entt::entity parent = world.create_entity();
     const double x = 8.0;
@@ -1095,7 +1065,6 @@ TEST(EnergyEconomy, FullResproutReserveTransfersInternallyWithoutPrimaryProducti
     soil_config.max_nutrient = 10.0F;
     soil_config.baseline_nutrient = 5.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
     const entt::entity plant_entity = registry.create();
     registry.emplace<TransformComponent>(
@@ -1150,7 +1119,6 @@ TEST(EnergyEconomy, GrazedToZeroShootWithPartialReserveSurvivesAndRegrows) {
     soil_config.max_nutrient = 10.0F;
     soil_config.baseline_nutrient = 5.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
     const entt::entity plant_entity = registry.create();
     registry.emplace<TransformComponent>(
@@ -1205,7 +1173,6 @@ TEST(EnergyEconomy, CleanupOfDeadPlantSettlesShootAndReserveStocks) {
     soil_config.max_nutrient = 1.0F;
     soil_config.baseline_nutrient = 1.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
     const entt::entity plant_entity = registry.create();
     registry.emplace<TransformComponent>(
@@ -1261,7 +1228,6 @@ TEST(EnergyEconomy, ReserveRefillUsesOnlyRealPrimaryProductionAfterShootPriority
     soil_config.baseline_nutrient = 5.0F;
     world.set_soil_volume(std::make_unique<SoilVolume>(soil_config));
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
 
     const entt::entity plant_entity = registry.create();
     registry.emplace<TransformComponent>(
@@ -1321,7 +1287,6 @@ TEST(EnergyEconomy, LeaflessPlantReserveCannotBeHarvested) {
     constexpr double kDt = 1.0 / 60.0;
     entt::registry registry;
     SimulationWorld world(registry);
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
     world.initialize_spatial_indexes(4.0, 1, 1, 4.0);
 

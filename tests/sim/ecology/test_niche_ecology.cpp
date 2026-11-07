@@ -92,7 +92,7 @@ EcologicalTraitComponent ArmoredHardPlantEater() {
 }
 
 double NetGain(const EcologicalTraitComponent& creature, const PlantSpecies& plant) {
-    return compute_trait_mediated_feeding(creature, plant.traits, 10.0, 10.0, 1.0).net_gain;
+    return compute_v2_trait_mediated_feeding(creature, plant.traits, 10.0, 10.0, 1.0).net_gain;
 }
 
 void RefreshSpatial(SimulationFixture& fixture) {
@@ -175,8 +175,8 @@ TEST(NicheEcologyTraits, TraitEffectsMoveFeedingInExpectedDirections) {
     auto low_detox = Grazer();
     auto high_detox = low_detox;
     high_detox.detox_capacity = 1.5;
-    const auto toxic_low = compute_trait_mediated_feeding(low_detox, registry.get(6).traits, 10.0, 10.0, 1.0);
-    const auto toxic_high = compute_trait_mediated_feeding(high_detox, registry.get(6).traits, 10.0, 10.0, 1.0);
+    const auto toxic_low = compute_v2_trait_mediated_feeding(low_detox, registry.get(6).traits, 10.0, 10.0, 1.0);
+    const auto toxic_high = compute_v2_trait_mediated_feeding(high_detox, registry.get(6).traits, 10.0, 10.0, 1.0);
     EXPECT_GT(toxic_high.net_gain, toxic_low.net_gain);
     EXPECT_LT(toxic_high.toxin_damage, toxic_low.toxin_damage);
 
@@ -193,8 +193,8 @@ TEST(NicheEcologyTraits, TraitEffectsMoveFeedingInExpectedDirections) {
     auto low_armor = Grazer();
     auto high_armor = low_armor;
     high_armor.armor = 1.2;
-    const auto thorn_low = compute_trait_mediated_feeding(low_armor, registry.get(7).traits, 10.0, 10.0, 1.0);
-    const auto thorn_high = compute_trait_mediated_feeding(high_armor, registry.get(7).traits, 10.0, 10.0, 1.0);
+    const auto thorn_low = compute_v2_trait_mediated_feeding(low_armor, registry.get(7).traits, 10.0, 10.0, 1.0);
+    const auto thorn_high = compute_v2_trait_mediated_feeding(high_armor, registry.get(7).traits, 10.0, 10.0, 1.0);
     EXPECT_LT(thorn_high.thorn_damage, thorn_low.thorn_damage);
 
     auto low_water = Grazer();
@@ -210,9 +210,9 @@ TEST(NicheEcologyTraits, ThornExposureScalesWithHarvestedEnergy) {
     const auto& thorns = registry.get(7).traits;
 
     const auto full_bite =
-        compute_trait_mediated_feeding(grazer, thorns, 100.0, 12.0, 1.0);
+        compute_v2_trait_mediated_feeding(grazer, thorns, 100.0, 12.0, 1.0);
     const auto half_bite =
-        compute_trait_mediated_feeding(grazer, thorns, 100.0, 6.0, 1.0);
+        compute_v2_trait_mediated_feeding(grazer, thorns, 100.0, 6.0, 1.0);
     EXPECT_NEAR(full_bite.thorn_damage,
                 2.0 * half_bite.thorn_damage,
                 1e-12);
@@ -315,8 +315,6 @@ TEST(NicheEcologyLive, V2ActiveAccessLimitsPlantDebitAndTransfersRawEnergyToGut)
     NicheEcologyFixture active_fixture;
     legacy_fixture.Initialize();
     active_fixture.Initialize();
-    active_fixture.app().world().set_energy_economy_mode(
-        EnergyEconomyMode::V2Active);
 
     const auto legacy_genome = legacy_fixture.create_test_genome(7771);
     const auto active_genome = active_fixture.create_test_genome(7771);

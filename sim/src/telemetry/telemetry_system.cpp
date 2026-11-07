@@ -2496,7 +2496,7 @@ void TelemetrySystem::RecordEnergyAccounting(SimulationContext &context) {
     };
     auto *stmt = impl.insert_energy_accounting.get();
     sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(frame->tick));
-    BindText(stmt, 2, to_string(frame->mode));
+    BindText(stmt, 2, "v2_active");  // schema column; V2 is the only energy model
     BindReal(stmt, 3, frame->opening.creature_metabolic);
     BindReal(stmt, 4, frame->opening.creature_gut_substrate);
     BindReal(stmt, 5, frame->opening.plant_stored);

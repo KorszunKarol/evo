@@ -466,10 +466,6 @@ void setup_scenario(SimulationApp& app,
                     genetics::GenomeStorage& storage,
                     const SimulationScenario& scenario) {
     spdlog::info("Initializing environment");
-    app.world().set_energy_economy_mode(scenario.energy_economy_mode);
-    if (scenario.energy_economy_mode == EnergyEconomyMode::V2Active) {
-        spdlog::warn("Energy Economy V2 active: double-backed energy/nitrogen stocks are authoritative and audited across the ecological pipeline");
-    }
     initialize_environment(app.registry(), app.world(), scenario.environment);
     app.world().ensure_lineage_registry();
     app.world().set_ecological_selection_config(scenario.ecological_selection);
@@ -562,11 +558,9 @@ void setup_scenario(SimulationApp& app,
 
     auto backend = std::make_unique<SimplePhysicsBackend>(physics_config);
 
-    if (scenario.energy_economy_mode != EnergyEconomyMode::Legacy) {
-        app.scheduler().add_system(
-            Scheduler::SystemStage::Bootstrap,
-            std::make_unique<EnergyAccountingSystem>(EnergyAccountingSystem::Pass::BeginTick));
-    }
+    app.scheduler().add_system(
+        Scheduler::SystemStage::Bootstrap,
+        std::make_unique<EnergyAccountingSystem>(EnergyAccountingSystem::Pass::BeginTick));
 
     auto soil_system = std::make_unique<SoilSystem>();
     soil_system->set_tick_interval(0.1);
@@ -637,10 +631,8 @@ void setup_scenario(SimulationApp& app,
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                    std::make_unique<FeedingSystem>(feeding_tuning));
     }
-    if (scenario.energy_economy_mode == EnergyEconomyMode::V2Active) {
-        app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
-                                   std::make_unique<DigestionSystem>());
-    }
+    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
+                               std::make_unique<DigestionSystem>());
     if (scenario.water_ecology.enabled && scenario.water_ecology.creature_hydration.enabled) {
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                    std::make_unique<HydrationSystem>(scenario.water_ecology.creature_hydration));
@@ -696,11 +688,9 @@ void setup_scenario(SimulationApp& app,
     app.scheduler().add_system(Scheduler::SystemStage::Accounting,
                                std::make_unique<StatsSystem>(scenario.stats_interval_s));
 
-    if (scenario.energy_economy_mode != EnergyEconomyMode::Legacy) {
-        app.scheduler().add_system(
-            Scheduler::SystemStage::Accounting,
-            std::make_unique<EnergyAccountingSystem>(EnergyAccountingSystem::Pass::FinalizeTick));
-    }
+    app.scheduler().add_system(
+        Scheduler::SystemStage::Accounting,
+        std::make_unique<EnergyAccountingSystem>(EnergyAccountingSystem::Pass::FinalizeTick));
 
     TelemetrySystem* telemetry_ptr = nullptr;
     if (scenario.telemetry.enabled || std::getenv("SIM_TELEMETRY_TIMING_ONLY") != nullptr) {
@@ -778,7 +768,6 @@ SimulationScenario make_default_scenario() {
     s.sexual_offspring_start_energy_fraction = 0.40;
     s.asexual_fallback = false;
     s.enable_reproduction_density_gate = false;
-    s.energy_economy_mode = EnergyEconomyMode::V2Active;
     s.enable_food_payoff_sensors = true;
     s.water_ecology.enabled = true;
     s.water_ecology.plant_water.enabled = true;

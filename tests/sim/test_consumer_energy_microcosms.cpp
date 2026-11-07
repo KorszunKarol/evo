@@ -205,7 +205,6 @@ struct ConsumerResult {
     fixture.initialize();
     auto& registry = fixture.app().registry();
     auto& world = fixture.app().world();
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.set_forage_radius(forage_radius);
     auto tuning = std::make_unique<EvolutionTuning>();
     tuning->enable_food_payoff_sensors = true;
@@ -427,7 +426,6 @@ RendezvousResult run_rendezvous(std::uint64_t first_seed) {
     fixture.initialize();
     auto& registry = fixture.app().registry();
     auto& world = fixture.app().world();
-    world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
     world.set_forage_radius(72.0);
 
     // Existence check: this founder's untrained brain approaches a ready mate.

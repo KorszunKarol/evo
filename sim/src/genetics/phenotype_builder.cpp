@@ -458,8 +458,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     registry.emplace_or_replace<sim::DrinkIntent>(entity);
     auto& ecology = registry.emplace_or_replace<sim::EcologicalTraitComponent>(entity);
     ConfigureEcologicalTraits(ecology, result.traits, physical_body, physics);
-    if (world != nullptr &&
-        world->energy_economy().mode() == sim::EnergyEconomyMode::V2Active) {
+    {
         auto& digestion =
             registry.emplace_or_replace<sim::DigestionComponent>(entity);
         digestion.capacity = std::max(8.0, metabolism.max_energy * 0.35);
@@ -467,8 +466,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
             std::clamp((ecology.gut_efficiency - 0.45) / 1.0, 0.0, 1.0);
         digestion.digestion_rate = std::max(
             1.0, feeding.rate * (0.38 + 0.22 * normalized_gut_efficiency));
-    } else {
-        registry.remove<sim::DigestionComponent>(entity);
     }
     auto& patch_strategy = registry.emplace_or_replace<sim::PatchStrategyTraitsComponent>(entity);
     ConfigurePatchStrategyTraits(patch_strategy, ecology, result.traits);

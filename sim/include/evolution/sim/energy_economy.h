@@ -13,15 +13,6 @@ namespace evolution::sim {
 class SoilVolume;
 class StateDigestBuilder;
 
-enum class EnergyEconomyMode : std::uint8_t {
-    Legacy,
-    V2Shadow,
-    V2Active,
-};
-
-[[nodiscard]] std::string_view to_string(EnergyEconomyMode mode) noexcept;
-[[nodiscard]] std::optional<EnergyEconomyMode>
-parse_energy_economy_mode(std::string_view value) noexcept;
 
 // Signed effects on the legacy stored-energy total. Positive values add stored
 // energy; negative values remove it. Internal transfers should net to zero.
@@ -70,7 +61,6 @@ struct NitrogenStockSnapshot {
 
 struct EnergyAccountingFrame {
     std::uint64_t tick{0};
-    EnergyEconomyMode mode{EnergyEconomyMode::Legacy};
     EnergyStockSnapshot opening{};
     EnergyStockSnapshot closing{};
     std::array<double, kEnergyFlowKindCount> tracked_storage_effects{};
@@ -110,11 +100,6 @@ capture_nitrogen_stocks(const entt::registry& registry,
 class EnergyEconomyState {
 public:
     void append_state_digest(StateDigestBuilder& digest) const;
-    void set_mode(EnergyEconomyMode mode) noexcept { mode_ = mode; }
-    [[nodiscard]] EnergyEconomyMode mode() const noexcept { return mode_; }
-    [[nodiscard]] bool auditing_enabled() const noexcept {
-        return mode_ != EnergyEconomyMode::Legacy;
-    }
 
     void begin_tick(std::uint64_t tick,
                     const EnergyStockSnapshot& opening,
@@ -136,7 +121,6 @@ public:
     }
 
 private:
-    EnergyEconomyMode mode_{EnergyEconomyMode::Legacy};
     EnergyAccountingFrame frame_{};
     double previous_closing_total_{0.0};
     bool has_previous_closing_{false};

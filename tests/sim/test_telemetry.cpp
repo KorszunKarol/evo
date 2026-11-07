@@ -122,8 +122,6 @@ TEST(TelemetrySystem, WritesUnsampledEnergyAccountingRows) {
 
   entt::registry registry;
   evolution::sim::SimulationWorld world(registry);
-  world.set_energy_economy_mode(
-      evolution::sim::EnergyEconomyMode::V2Shadow);
   world.energy_economy().begin_tick(
       0, evolution::sim::EnergyStockSnapshot{.creature_metabolic = 10.0});
   world.energy_economy().record_storage_effect(

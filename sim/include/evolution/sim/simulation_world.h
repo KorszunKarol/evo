@@ -149,9 +149,6 @@ public:
     [[nodiscard]] const EcologicalSelectionConfig& ecological_selection_config() const noexcept {
         return ecological_selection_config_;
     }
-    void set_energy_economy_mode(EnergyEconomyMode mode) noexcept {
-        energy_economy_.set_mode(mode);
-    }
     [[nodiscard]] EnergyEconomyState& energy_economy() noexcept {
         return energy_economy_;
     }

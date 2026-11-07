@@ -28,7 +28,6 @@ protected:
         soil.max_nutrient = 10.0F;
         world.set_soil_volume(std::make_unique<SoilVolume>(soil));
         world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
-        world.set_energy_economy_mode(EnergyEconomyMode::V2Active);
         plant = world.create_entity();
         registry.emplace<TransformComponent>(plant, TransformComponent{.position = {1, 0, 1}});
         registry.emplace<PlantComponent>(plant, PlantComponent{

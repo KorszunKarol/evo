@@ -88,7 +88,6 @@ struct SimulationScenario {
     bool enable_population_system{true};    ///< Run population monitoring/control system.
     PopulationConfig population{};          ///< Population dynamics and safety-net configuration.
     TelemetryConfig telemetry{};           ///< SQLite telemetry capture configuration.
-    EnergyEconomyMode energy_economy_mode{EnergyEconomyMode::Legacy}; ///< Energy model and accounting rollout mode.
     PrimaryProductionConfig primary_production{}; ///< NPP and stoichiometric mineral limitation.
     double species_index_interval_s{5.0};  ///< Cadence for expensive species clustering updates.
     std::size_t species_index_max_genomes_per_tick{16}; ///< Amortized clustering budget; 0 means full pass.

@@ -286,8 +286,6 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
     EXPECT_DOUBLE_EQ(default_scenario.environment.plants.patch_margin_fraction, 0.08);
     EXPECT_FALSE(default_scenario.enable_reproduction_density_gate);
     EXPECT_FALSE(default_scenario.asexual_fallback);
-    EXPECT_EQ(default_scenario.energy_economy_mode,
-              EnergyEconomyMode::V2Active);
     EXPECT_EQ(default_scenario.telemetry.profile, TelemetryProfile::Lean);
     EXPECT_EQ(default_scenario.ecological_selection.mode,
               EcologicalSelectionMode::Shadow);
@@ -433,7 +431,6 @@ TEST(ScenarioPresetTests, PhenotypeChargesCanonicalDerivedBasalRateOnce) {
     EXPECT_NEAR(metabolism.basal_rate, expected_stage_rate, 1e-12);
     metabolism.energy = std::max(10.0, metabolism.basal_rate * 2.0);
     const double reserve_before = metabolism.energy;
-    app.world().set_energy_economy_mode(EnergyEconomyMode::V2Active);
     app.world().energy_economy().begin_tick(
         0, capture_legacy_energy_stocks(app.registry()));
     MetabolismSystem metabolism_system(false);

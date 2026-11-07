@@ -69,14 +69,11 @@ public:
     StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
 
     void reseed(unsigned int seed) noexcept { rng_.seed(seed); }
-    [[nodiscard]] double debug_seeding_multiplier() const noexcept { return pressure_multiplier_; }
 
 private:
 
     static constexpr std::string_view name_ = "plant_seeding";
     Tuning tuning_{};
-    double pressure_multiplier_{1.0};
-    double pressure_accumulator_{0.0};
     std::vector<double> pending_patch_seed_energy_{};
     std::mt19937 rng_;
 };

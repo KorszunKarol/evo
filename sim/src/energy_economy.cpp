@@ -11,35 +11,6 @@
 
 namespace evolution::sim {
 
-std::string_view to_string(EnergyEconomyMode mode) noexcept {
-    switch (mode) {
-    case EnergyEconomyMode::Legacy:
-        return "legacy";
-    case EnergyEconomyMode::V2Shadow:
-        return "v2_shadow";
-    case EnergyEconomyMode::V2Active:
-        return "v2_active";
-    }
-    return "legacy";
-}
-
-std::optional<EnergyEconomyMode>
-parse_energy_economy_mode(std::string_view value) noexcept {
-    std::string normalized(value);
-    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (normalized == "legacy") {
-        return EnergyEconomyMode::Legacy;
-    }
-    if (normalized == "v2_shadow" || normalized == "shadow") {
-        return EnergyEconomyMode::V2Shadow;
-    }
-    if (normalized == "v2_active" || normalized == "active" || normalized == "v2") {
-        return EnergyEconomyMode::V2Active;
-    }
-    return std::nullopt;
-}
-
 EnergyStockSnapshot
 capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
     EnergyStockSnapshot snapshot{};
@@ -87,14 +58,8 @@ void EnergyEconomyState::begin_tick(
     std::uint64_t tick,
     const EnergyStockSnapshot& opening,
     NitrogenStockSnapshot opening_nitrogen) noexcept {
-    if (!auditing_enabled()) {
-        frame_ = {};
-        return;
-    }
-
     frame_ = {};
     frame_.tick = tick;
-    frame_.mode = mode_;
     frame_.opening = opening;
     frame_.opening_nitrogen = opening_nitrogen;
     frame_.opening_discontinuity = has_previous_closing_
@@ -111,7 +76,7 @@ void EnergyEconomyState::begin_tick(
 void EnergyEconomyState::record_storage_effect(
     EnergyFlowKind kind, double signed_amount) noexcept {
     const auto index = static_cast<std::size_t>(kind);
-    if (!auditing_enabled() || !frame_.started || frame_.finalized ||
+    if (!frame_.started || frame_.finalized ||
         index >= frame_.tracked_storage_effects.size() || !std::isfinite(signed_amount)) {
         return;
     }
@@ -126,7 +91,7 @@ void EnergyEconomyState::record_storage_effect(
 
 void EnergyEconomyState::record_primary_production(
     double energy, double nitrogen_uptake) noexcept {
-    if (!auditing_enabled() || !frame_.started || frame_.finalized) {
+    if (!frame_.started || frame_.finalized) {
         return;
     }
     frame_.primary_production += std::max(0.0, energy);
@@ -134,14 +99,14 @@ void EnergyEconomyState::record_primary_production(
 }
 
 void EnergyEconomyState::record_consumer_demand(double energy) noexcept {
-    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+    if (frame_.started && !frame_.finalized) {
         frame_.consumer_demand += std::max(0.0, energy);
     }
 }
 
 void EnergyEconomyState::set_edible_biomass_local_demand_ratio(
     double ratio) noexcept {
-    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+    if (frame_.started && !frame_.finalized) {
         frame_.edible_biomass_local_demand_ratio =
             std::isfinite(ratio) ? std::max(0.0, ratio) : 0.0;
     }
@@ -149,7 +114,7 @@ void EnergyEconomyState::set_edible_biomass_local_demand_ratio(
 
 void EnergyEconomyState::record_assimilation(
     double energy, double nitrogen_return) noexcept {
-    if (!auditing_enabled() || !frame_.started || frame_.finalized) {
+    if (!frame_.started || frame_.finalized) {
         return;
     }
     const double assimilated = std::max(0.0, energy);
@@ -159,26 +124,26 @@ void EnergyEconomyState::record_assimilation(
 }
 
 void EnergyEconomyState::record_nutrient_return(double nitrogen) noexcept {
-    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+    if (frame_.started && !frame_.finalized) {
         frame_.nutrient_return += std::max(0.0, nitrogen);
     }
 }
 
 void EnergyEconomyState::record_external_nitrogen_input(
     double nitrogen) noexcept {
-    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+    if (frame_.started && !frame_.finalized) {
         frame_.external_nitrogen_input += std::max(0.0, nitrogen);
     }
 }
 
 void EnergyEconomyState::record_nitrogen_export(double nitrogen) noexcept {
-    if (auditing_enabled() && frame_.started && !frame_.finalized) {
+    if (frame_.started && !frame_.finalized) {
         frame_.nitrogen_export += std::max(0.0, nitrogen);
     }
 }
 
 void EnergyEconomyState::record_reproductive_investment(double energy) noexcept {
-    if (!auditing_enabled() || !frame_.started || frame_.finalized) {
+    if (!frame_.started || frame_.finalized) {
         return;
     }
     const double investment = std::max(0.0, energy);
@@ -189,7 +154,7 @@ void EnergyEconomyState::record_reproductive_investment(double energy) noexcept 
 void EnergyEconomyState::finalize_tick(
     const EnergyStockSnapshot& closing,
     NitrogenStockSnapshot closing_nitrogen) noexcept {
-    if (!auditing_enabled() || !frame_.started) {
+    if (!frame_.started) {
         return;
     }
     frame_.closing = closing;

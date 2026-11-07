@@ -8,9 +8,6 @@ namespace evolution::sim {
 
 void EnergyAccountingSystem::tick(SimulationContext& context) {
     auto& economy = context.world().energy_economy();
-    if (!economy.auditing_enabled()) {
-        return;
-    }
     const EnergyStockSnapshot stocks = capture_legacy_energy_stocks(context.registry());
     const NitrogenStockSnapshot nitrogen = capture_nitrogen_stocks(
         context.registry(), context.world().soil_volume());
