@@ -34,6 +34,12 @@ func run(main_node: Node, plan_path: String) -> void:
 	var look: Node = _main.get("look")
 	var camera := _camera()
 	await _frames(10)
+	# The viewer frames its first shot once creatures exist (WorldRenderer.focused);
+	# capturing before that moved the camera mid-burst and read as 98 % flicker.
+	var waited := 0.0
+	while not bool(_main.get("world_renderer").get("focused")) and waited < 60.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
 	for tick in _plan.get("ticks", [600]):
 		controller.set("paused", false)
 		await _until_tick(int(tick))
