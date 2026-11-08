@@ -808,7 +808,7 @@ TEST(ReproductionDeterminism, BrainReadsPublishedReadinessInsteadOfLegacyThresho
     BrainInferenceSystem brain(
         fixture.storage(),
         BrainInferenceSystem::Timing{
-            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
+            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     brain.tick(context);
 
     const auto* decision = ai_state.decisions.try_get(creature);

@@ -249,7 +249,7 @@ TEST(RuntimeContracts, EvoRnnPhenotypeBuildsAndRunsBrainInference) {
     SimulationContext decide_context(registry, 0.1, 0.0, 0, FramePhase::Decide, nullptr, &world);
     BrainInferenceSystem brain_system(
         storage,
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     brain_system.tick(decide_context);
 
     const auto* decision = decide_context.decisions().try_get(entity);
@@ -338,8 +338,7 @@ TEST(RuntimeContracts, LiveFounderModulesCanApproachAndEatReachableDistantFood) 
     BrainInferenceSystem brain(
         storage,
         BrainInferenceSystem::Timing{
-            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        true);
+            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     brain.tick(context);
 
     std::size_t aligned = 0;
@@ -464,8 +463,7 @@ TEST(RuntimeContracts, LiveFounderModulesApproachPreviousTickReadyMates) {
     BrainInferenceSystem brain(
         storage,
         BrainInferenceSystem::Timing{
-            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        true);
+            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     brain.tick(context);
 
     std::size_t signaled = 0;
@@ -764,7 +762,7 @@ TEST(RuntimeContracts, BrainInferenceStaggeringKeepsCachedDecisionAndAgesIt) {
                                     .interval_ticks = kInterval,
                                     .bucket_salt = kSalt,
                                     .max_perception_age_s = 0.25,
-                                }, false);
+                                });
 
     SimulationContext due_context(registry,
                                   1.0 / 60.0,
@@ -831,7 +829,7 @@ TEST(RuntimeContracts, ModularBrainGatingDoesNotMakeModuleCountAnActuatorGain) {
     context.begin_ai_tick();
     BrainInferenceSystem system(
         fixture.storage(),
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     system.tick(context);
 
     const auto* one_decision = ai_state.decisions.try_get(one);
@@ -876,8 +874,7 @@ TEST(RuntimeContracts, SatiatedFounderCohortWithoutResourceOrMateCuesDoesNotCont
     BrainInferenceSystem brain(
         storage,
         BrainInferenceSystem::Timing{
-            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        true);
+            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     brain.tick(context);
 
     double desired_speed_sum = 0.0;
@@ -959,8 +956,7 @@ TEST(RuntimeContracts, FounderFoodLocomotionScalesWithHungerWithoutRuntimeOverri
     BrainInferenceSystem brain(
         storage,
         BrainInferenceSystem::Timing{
-            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25},
-        true);
+            .interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     brain.tick(context);
 
     const auto summarize = [&](const std::vector<entt::entity>& cohort) {
@@ -1030,7 +1026,7 @@ TEST(RuntimeContracts, ScaffoldOffKeepsConfiguredFoodSensorsVisibleToBrain) {
 
     BrainInferenceSystem system(
         fixture.storage(),
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
 
     SimulationContext decide_context(registry,
                                      1.0 / 60.0,
@@ -1104,7 +1100,7 @@ TEST(RuntimeContracts, BrainAttributedOffspringFirstFeedWorksWithScaffoldOff) {
 
     BrainInferenceSystem brain(
         fixture.storage(),
-        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25}, false);
+        BrainInferenceSystem::Timing{.interval_ticks = 1, .bucket_salt = 7, .max_perception_age_s = 0.25});
     context.set_phase(FramePhase::Decide);
     brain.tick(context);
     const auto* decision = ai_state.decisions.try_get(child);
@@ -1165,7 +1161,7 @@ TEST(RuntimeContracts, SelectedRecurrentModulesComposeStateInOrderAcrossTicks) {
     runtime.hidden.fill(0.0);
     runtime.hidden[0] = 0.125;
     runtime.hidden[1] = 0.75;
-    BrainInferenceSystem system(storage, BrainInferenceSystem::Timing{}, false);
+    BrainInferenceSystem system(storage, BrainInferenceSystem::Timing{});
     double expected = 0.125;
     for (std::uint64_t tick = 0; tick < 3; ++tick) {
         SimulationContext context(registry, 1.0 / 60.0, tick / 60.0, tick,

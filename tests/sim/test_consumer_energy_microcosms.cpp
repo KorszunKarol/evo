@@ -268,8 +268,7 @@ struct ConsumerResult {
         BrainInferenceSystem::Timing{
             .interval_ticks = 1,
             .bucket_salt = 0xB0A17U,
-            .max_perception_age_s = 0.25},
-        true);
+            .max_perception_age_s = 0.25});
     MotorSystem motor(90.0, 0.0);
     FeedingSystem feeding(FeedingSystem::Tuning{.enable_debug = false});
     DigestionSystem digestion;
@@ -463,8 +462,7 @@ RendezvousResult run_rendezvous(std::uint64_t first_seed) {
         BrainInferenceSystem::Timing{
             .interval_ticks = 1,
             .bucket_salt = 0xB0A17U,
-            .max_perception_age_s = 0.25},
-        true);
+            .max_perception_age_s = 0.25});
     MotorSystem motor(90.0, 0.0);
     MetabolismSystem metabolism(false);
     SimplePhysicsConfig physics_config{};

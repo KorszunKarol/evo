@@ -157,7 +157,7 @@ TEST(EcologicalMemorySystems, BehaviorInfluenceSteersAwayFromDanger) {
     VisionSystem vision;
     vision.tick(context);
 
-    BrainInferenceSystem brain_system(storage, BrainInferenceSystem::Timing{}, false);
+    BrainInferenceSystem brain_system(storage, BrainInferenceSystem::Timing{});
     brain_system.tick(context);
 
     const auto* decision = context.decisions().try_get(creature);

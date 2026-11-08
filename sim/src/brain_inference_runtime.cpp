@@ -6,19 +6,15 @@
 namespace evolution::sim {
 
 BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
-                                           Timing timing,
-                                           bool egocentric_locomotion_outputs) noexcept
-    : storage_(storage),
-      egocentric_locomotion_outputs_(egocentric_locomotion_outputs),
-      timing_(timing) {}
+                                           Timing timing) noexcept
+    : storage_(storage), timing_(timing) {}
 
 
 StateDigestCoverage BrainInferenceSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [storage, egocentric, timing, runtimes, input, output,
+    const auto& [storage, timing, runtimes, input, output,
                  context, gating, module_buffer, module_weights] = *this;
     const auto& [interval, salt, max_age] = timing;
-    digest.fields(egocentric,
-                  interval, salt, max_age);
+    digest.fields(interval, salt, max_age);
     std::vector<NeatRuntimeKey> keys;
     keys.reserve(runtimes.size());
     for (const auto& [key, runtime] : runtimes) keys.push_back(key);

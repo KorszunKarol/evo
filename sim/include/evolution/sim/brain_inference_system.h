@@ -41,12 +41,9 @@ public:
      * @brief Construct the system.
      * @param storage Genome source; must outlive the system.
      * @param timing Brain update cadence and perception staleness limit.
-     * @param egocentric_locomotion_outputs Interpret outputs as heading-relative locomotion (LocomotionV1).
      * @threadsafe @notthreadsafe.
      */
-    BrainInferenceSystem(genetics::GenomeStorage& storage,
-                         Timing timing,
-                         bool egocentric_locomotion_outputs) noexcept;
+    BrainInferenceSystem(genetics::GenomeStorage& storage, Timing timing) noexcept;
 
     /**
      * @brief Evaluate brains for entities whose update interval has elapsed.
@@ -94,7 +91,6 @@ private:
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
-    bool egocentric_locomotion_outputs_{false};
     Timing timing_{};
     std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};
     std::vector<double> input_buffer_{};

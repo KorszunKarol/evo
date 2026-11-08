@@ -708,18 +708,17 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         if (outputs.size() > 4) {
             attack = SafeFinite(outputs[4]) > 0.5;
         }
-        if (egocentric_locomotion_outputs_) {
-            if (const auto* heading_for_command = registry.try_get<HeadingComponent>(entity)) {
-                const Vec3 left{-heading_for_command->forward.z, 0.0, heading_for_command->forward.x};
-                const double local_forward = impulse_x;
-                const double local_lateral = impulse_z;
-                impulse_x = std::clamp(heading_for_command->forward.x * local_forward + left.x * local_lateral,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
-                impulse_z = std::clamp(heading_for_command->forward.z * local_forward + left.z * local_lateral,
-                                       -kImpulseClamp,
-                                       kImpulseClamp);
-            }
+        // Outputs 0/1 are heading-relative (forward, lateral); convert to world frame.
+        if (const auto* heading_for_command = registry.try_get<HeadingComponent>(entity)) {
+            const Vec3 left{-heading_for_command->forward.z, 0.0, heading_for_command->forward.x};
+            const double local_forward = impulse_x;
+            const double local_lateral = impulse_z;
+            impulse_x = std::clamp(heading_for_command->forward.x * local_forward + left.x * local_lateral,
+                                   -kImpulseClamp,
+                                   kImpulseClamp);
+            impulse_z = std::clamp(heading_for_command->forward.z * local_forward + left.z * local_lateral,
+                                   -kImpulseClamp,
+                                   kImpulseClamp);
         }
         raw_impulse_x = impulse_x;
         raw_impulse_z = impulse_z;
