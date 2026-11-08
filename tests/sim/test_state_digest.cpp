@@ -438,7 +438,6 @@ TEST(SystemStateDigest, VisionAndFeedingRetainScientificSettingsOnly) {
     EXPECT_NE(feeding, environment_digest(FeedingSystem({.predation_conversion_efficiency_scale = 2.0})));
     EXPECT_NE(feeding, environment_digest(FeedingSystem({.pursuit_timeout_scale = 2.0})));
     EXPECT_NE(feeding, environment_digest(FeedingSystem({.attack_cooldown_scale = 2.0})));
-    EXPECT_NE(feeding, environment_digest(FeedingSystem({.mode = FeedingMode::ProbabilisticInteraction})));
     EXPECT_EQ(feeding, environment_digest(FeedingSystem({.enable_debug = false, .debug_interval_s = 9.0})));
     StateDigestBuilder digest;
     EXPECT_EQ(VisionSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);

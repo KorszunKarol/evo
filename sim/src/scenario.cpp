@@ -604,7 +604,6 @@ void setup_scenario(SimulationApp& app,
     feeding_tuning.predation_conversion_efficiency_scale = scenario.predation_conversion_efficiency_scale;
     feeding_tuning.pursuit_timeout_scale = scenario.pursuit_timeout_scale;
     feeding_tuning.attack_cooldown_scale = scenario.attack_cooldown_scale;
-    feeding_tuning.mode = scenario.feeding_mode;
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
                                std::make_unique<LifecycleUpdateSystem>(storage));
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
@@ -619,10 +618,8 @@ void setup_scenario(SimulationApp& app,
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<MotorSystem>(90.0,
                                                              scenario.predation_locomotion_pursuit_blend));
-    if (scenario.feeding_mode != FeedingMode::ProbabilisticInteraction) {
-        app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
-                                   std::make_unique<FeedingSystem>(feeding_tuning));
-    }
+    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
+                               std::make_unique<FeedingSystem>(feeding_tuning));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<DigestionSystem>());
     if (scenario.water_ecology.enabled && scenario.water_ecology.creature_hydration.enabled) {
@@ -663,10 +660,6 @@ void setup_scenario(SimulationApp& app,
         species_index_ptr = species_index.get();
     }
     app.scheduler().add_system(Scheduler::SystemStage::Physics, std::make_unique<PhysicsSystem>(std::move(backend)));
-    if (scenario.feeding_mode == FeedingMode::ProbabilisticInteraction) {
-        app.scheduler().add_system(Scheduler::SystemStage::Physics,
-                                   std::make_unique<FeedingSystem>(feeding_tuning));
-    }
     app.scheduler().add_system(
         Scheduler::SystemStage::Accounting,
         std::make_unique<DerivedStateRefreshSystem>(DerivedStateRefreshSystem::Mode::SpatialAndPopulation,

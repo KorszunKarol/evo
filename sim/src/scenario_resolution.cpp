@@ -91,23 +91,6 @@ void apply_raw_override(SimulationScenario& scenario,
             scenario.feeding_rate_scale = std::clamp(v, 0.10, 8.0);
             record(applied, r);
         });
-    } else if (n == "EVOL_FEEDING_MODE") {
-        if (r.value == "legacy") {
-            scenario.feeding_mode = FeedingMode::Legacy;
-            record(applied, r);
-        } else if (r.value == "snapshot_parity") {
-            scenario.feeding_mode = FeedingMode::SnapshotParity;
-            record(applied, r);
-        } else if (r.value == "probabilistic") {
-            scenario.feeding_mode = FeedingMode::ProbabilisticInteraction;
-            record(applied, r);
-        } else {
-            warnings.push_back(ScenarioWarning{
-                .name = r.name,
-                .value = r.value,
-                .message = "expected legacy, snapshot_parity, or probabilistic",
-            });
-        }
     } else if (n == "EVOL_REPRODUCTION_ENERGY_THRESHOLD_SCALE") {
         parse_double(r, warnings, [&](double v) {
             scenario.reproduction_energy_threshold_scale = std::clamp(v, 0.10, 4.0);
@@ -546,7 +529,6 @@ ScenarioRequest ScenarioRequest::from_environment() {
         "SIM_TERRAIN_SEED", "SIM_BIOME_SEED", "SIM_WATER_SEED", "SIM_PLANT_SEED", "EVOL_FEEDING_RATE_SCALE",
         "EVOL_REPRODUCTION_ENERGY_THRESHOLD_SCALE", "EVOL_ASEXUAL_OFFSPRING_START_ENERGY_FRAC",
         "EVOL_SEXUAL_OFFSPRING_START_ENERGY_FRAC",
-        "EVOL_FEEDING_MODE",
         "SIM_PLANT_SOFT_CAPACITY", "SIM_PLANT_HIGH_PRESSURE_CAPACITY",
         "SIM_OUTPUT_DIR", "SIM_RUN_ID", "SIM_TELEMETRY_BRAIN_SAMPLE_RATE", "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",

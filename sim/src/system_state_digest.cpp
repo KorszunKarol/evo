@@ -90,14 +90,14 @@ StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& diges
     // against exact topology and query bounds; cache history is not authoritative.
     (void)queries;
     (void)scratch;
-    const auto& [tuning_debug, tuning_interval, damage, conversion, pursuit, cooldown, mode] = tuning;
+    const auto& [tuning_debug, tuning_interval, damage, conversion, pursuit, cooldown] = tuning;
     // Debug output and its reporting clock never drive feeding decisions.
     (void)debug;
     (void)debug_interval;
     (void)debug_elapsed;
     (void)tuning_debug;
     (void)tuning_interval;
-    digest.fields(damage, conversion, pursuit, cooldown, mode);
+    digest.fields(damage, conversion, pursuit, cooldown);
     return StateDigestCoverage::Covered;
 }
 

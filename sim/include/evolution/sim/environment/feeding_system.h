@@ -21,7 +21,6 @@ public:
         double predation_conversion_efficiency_scale{1.0};
         double pursuit_timeout_scale{1.0};
         double attack_cooldown_scale{1.0};
-        FeedingMode mode{FeedingMode::Legacy};
     };
 
     FeedingSystem() noexcept;

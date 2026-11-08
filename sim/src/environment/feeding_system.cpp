@@ -1,15 +1,12 @@
 #include "evolution/sim/environment/feeding_system.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <limits>
 #include <numbers>
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
-#include <thread>
 
 #include <spdlog/spdlog.h>
 
@@ -48,19 +45,6 @@ struct FeedingScopedTime {
             - (excluded_ms - excluded_begin);
     }
 };
-
-[[nodiscard]] double deterministic_attempt_roll(EntityStableId consumer,
-                                                EntityStableId resource,
-                                                std::uint64_t tick,
-                                                std::uint32_t sequence) noexcept {
-    std::uint64_t x = consumer ^ (resource + 0x9e3779b97f4a7c15ULL + (consumer << 6U) + (consumer >> 2U));
-    x ^= tick + 0x517cc1b727220a95ULL + (x << 7U) + (x >> 3U);
-    x ^= static_cast<std::uint64_t>(sequence) * 0x94d049bb133111ebULL;
-    x ^= x >> 30U; x *= 0xbf58476d1ce4e5b9ULL;
-    x ^= x >> 27U; x *= 0x94d049bb133111ebULL;
-    x ^= x >> 31U;
-    return static_cast<double>(x >> 11U) * (1.0 / 9007199254740992.0);
-}
 
 [[nodiscard]] EntityStableId StableIdOf(const entt::registry& registry, entt::entity entity) noexcept {
     const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
@@ -227,84 +211,7 @@ struct PlantFeedCandidate {
     std::uint8_t species_id{0};
     double distance_sq{0.0};
     double energy{0.0};
-    std::int32_t food_record_index{-1};
-    // Copied into the immutable proposal batch before worker execution.
-    PlantSpeciesTraits traits{};
-    float contact_alignment{1.0F};
 };
-
-struct FeedingGeometryInput {
-    entt::entity entity{entt::null};
-    EntityStableId stable_id{0};
-    Vec3 position{}, velocity{};
-    double reach{0.0};
-    float relative_speed{0.0F};
-};
-
-struct FeedingGeometryOutput {
-    std::vector<PlantFeedCandidate> candidates;
-    std::vector<FeedingContact> contacts;
-    std::size_t seen{0};
-    // Cache all rows in the query cells, not just currently in-range resources.
-    std::vector<std::uint32_t> search_rows;
-    PlantFrameCellBounds search_bounds;
-    entt::entity search_consumer{entt::null};
-    std::uint64_t search_topology{0}, search_tick{0};
-};
-
-// All inputs are snapshots; each dispatched item exclusively owns its output.
-void gather_feeding_geometry(const FeedingGeometryInput& input,
-                             const PlantFrameTable& plants,
-                             const std::vector<FoodRecord>& foods,
-                             const std::vector<std::int32_t>& food_by_row,
-                             double dt, std::uint64_t topology, std::uint64_t tick,
-                             FeedingGeometryOutput& output) {
-    const double search_radius = input.reach + 2.0;
-    const auto bounds = plant_frame_cell_bounds(plants, input.position, search_radius);
-    if (output.search_topology != topology || output.search_consumer != input.entity ||
-        output.search_bounds != bounds || tick < output.search_tick ||
-        tick - output.search_tick >= 30U) {
-        output.search_rows.clear();
-        for_each_frame_plant_cell_row(plants, bounds, [&](std::uint32_t row) {
-            output.search_rows.push_back(row);
-        });
-        output.search_topology = topology;
-        output.search_consumer = input.entity;
-        output.search_bounds = bounds;
-        output.search_tick = tick;
-    }
-    const double radius_sq = search_radius * search_radius;
-    for (const auto row : output.search_rows) {
-        const Vec3 delta = plants.query_position[row] - input.position;
-        const double distance_sq = std::fma(delta.x, delta.x, delta.z * delta.z);
-        if (!(distance_sq <= radius_sq)) continue;
-        ++output.seen;
-        const auto record_index = food_by_row[row];
-        const auto& food = foods[static_cast<std::size_t>(record_index)];
-        if (!food.alive || food.energy <= 1e-9F) continue;
-        const double reach_limit = input.reach + food.radius;
-        if (distance_sq > reach_limit * reach_limit) continue;
-        float alignment = 1.0F;
-        if (input.relative_speed > 1e-4F) {
-            const double dx = food.position.x - input.position.x;
-            const double dz = food.position.z - input.position.z;
-            const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
-            alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
-                (input.velocity.x * dx + input.velocity.z * dz) /
-                    (input.relative_speed * distance), -1.0, 1.0)));
-        }
-        output.contacts.push_back(FeedingContact{
-            .consumer = input.stable_id, .resource = food.stable_id,
-            .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
-            .relative_speed = input.relative_speed,
-            .contact_duration = static_cast<float>(dt), .alignment = alignment});
-        output.candidates.push_back(PlantFeedCandidate{
-            .plant = plants.entity[row], .stable_id = food.stable_id,
-            .species_id = static_cast<std::uint8_t>(food.species_id),
-            .distance_sq = distance_sq, .energy = food.energy,
-            .food_record_index = record_index, .contact_alignment = alignment});
-    }
-}
 
 struct HerbivoreFeedingClaim {
     FeedingClaim claim{};
@@ -314,156 +221,6 @@ struct HerbivoreFeedingClaim {
     double local_pressure{0.0};
     double local_competition_multiplier{1.0};
 };
-
-struct ProbabilisticFeedingBatch {
-    entt::entity entity{entt::null};
-    EntityStableId source_id{0};
-    Vec3 actor_position{};
-    EcologicalTraitComponent ecology{};
-    FeedingIntent intent{};
-    double remaining_capacity{0.0};
-    double remaining_transfer{0.0};
-    double local_pressure{0.0};
-    double local_competition_multiplier{1.0};
-    float relative_speed{0.0F};
-    std::size_t candidate_begin{0};
-    std::size_t candidate_count{0};
-    FeedingGeometryInput geometry;
-    EntityStableId preferred_target{0};
-};
-
-struct ForagingTargetUpdate {
-    entt::entity entity{entt::null};
-    EntityStableId target{0};
-    float expected_gain{0.0F};
-    float expected_risk{0.0F};
-};
-
-struct ProbabilisticWorkerBuffer {
-    double chunk_ms{0.0};
-    bool ran_on_caller{false};
-    std::vector<FeedingProposal> proposals{};
-    std::vector<HerbivoreFeedingClaim> claims{};
-    std::vector<ForagingTargetUpdate> target_updates{};
-};
-
-void limit_v2_feeding_transfer(FeedingCompatibility& feeding,
-                               double max_transfer) noexcept;
-
-// This function is deliberately value-only. It may run on any worker because
-// it reads a frozen consumer batch and candidate snapshot and emits into a
-// private buffer; ECS state is committed after deterministic merging.
-void generate_probabilistic_proposals(
-    const ProbabilisticFeedingBatch& batch,
-    const PlantFeedCandidate* candidates,
-    std::size_t candidate_count,
-    double dt,
-    std::uint64_t tick,
-    bool enable_plant_defense_costs,
-    std::vector<FeedingProposal>& proposals,
-    std::vector<HerbivoreFeedingClaim>& claims,
-    std::vector<ForagingTargetUpdate>& target_updates) {
-    double planned_remaining_capacity = batch.remaining_capacity;
-    double planned_remaining_transfer = batch.remaining_transfer;
-    std::uint32_t attempt_sequence = 0;
-    for (std::size_t i = 0; i < candidate_count; ++i) {
-        if (planned_remaining_transfer <= 0.0 || planned_remaining_capacity <= 0.0) {
-            break;
-        }
-        const PlantFeedCandidate& candidate = candidates[i];
-        if (candidate.energy <= 1e-9) {
-            continue;
-        }
-        PlantSpeciesTraits feeding_traits = candidate.traits;
-        if (!enable_plant_defense_costs) {
-            feeding_traits.hardness = 0.0;
-            feeding_traits.toxicity = 0.0;
-            feeding_traits.thorn_damage = 0.0;
-            feeding_traits.handling_time = 0.0;
-        }
-        const double strategy_scale =
-            std::clamp(batch.intent.interaction_rate, 0.1, 1.5) *
-            std::clamp(0.5 + 0.5 * batch.intent.bite_effort, 0.25, 1.0);
-        const double effective_feeding_rate =
-            batch.intent.rate * batch.local_competition_multiplier * strategy_scale;
-        FeedingCompatibility feeding = compute_v2_trait_mediated_feeding(
-            batch.ecology, feeding_traits, candidate.energy, effective_feeding_rate, dt);
-        const double transferable = std::min({
-            planned_remaining_transfer, planned_remaining_capacity, candidate.energy});
-        if (transferable <= 0.0) {
-            continue;
-        }
-        limit_v2_feeding_transfer(feeding, transferable);
-        const double requested_transfer = std::min(candidate.energy, feeding.base_transfer);
-        const double planned_capacity_use = requested_transfer;
-        if (requested_transfer <= 0.0 && planned_capacity_use <= 0.0) {
-            continue;
-        }
-        const double defense = std::clamp(
-            feeding_traits.toxicity * 0.35 + feeding_traits.hardness * 0.20 +
-                feeding_traits.thorn_damage * 0.10,
-            0.0, 1.0);
-        const double movement_stability =
-            1.0 / (1.0 + 0.15 * static_cast<double>(batch.relative_speed));
-        const double probability = std::clamp(
-            feeding.access * (1.0 - defense) * movement_stability *
-                std::clamp(static_cast<double>(candidate.contact_alignment), 0.0, 1.0) *
-                std::clamp(batch.local_competition_multiplier, 0.0, 1.0),
-            0.02, 0.98);
-        proposals.push_back(FeedingProposal{
-            .consumer = batch.source_id,
-            .resource = candidate.stable_id,
-            .requested_amount = static_cast<float>(requested_transfer),
-            .success_probability = static_cast<float>(probability),
-            .distance_sq = static_cast<float>(candidate.distance_sq),
-            .competition_pressure = static_cast<float>(batch.local_pressure),
-            .access = static_cast<float>(feeding.access),
-            .gross_gain = static_cast<float>(feeding.gross_gain),
-            .handling_cost = static_cast<float>(feeding.handling_cost),
-            .toxin_damage = static_cast<float>(feeding.toxin_damage),
-            .thorn_damage = static_cast<float>(feeding.thorn_damage),
-            .net_gain = static_cast<float>(feeding.net_gain),
-            .species_id = candidate.species_id,
-            .attempt_sequence = attempt_sequence,
-            .food_record_index = candidate.food_record_index >= 0
-                ? static_cast<std::uint32_t>(candidate.food_record_index)
-                : UINT32_MAX,
-        });
-        const bool success = deterministic_attempt_roll(
-                                 batch.source_id, candidate.stable_id, tick,
-                                 attempt_sequence) < probability;
-        if (!success) {
-            // Preserve the existing interaction semantics: a failed attempt
-            // advances its sequence but does not consume planned capacity.
-            ++attempt_sequence;
-            continue;
-        }
-        claims.push_back(HerbivoreFeedingClaim{
-            .claim = FeedingClaim{
-                .source = batch.entity,
-                .target = candidate.plant,
-                .source_id = batch.source_id,
-                .target_id = candidate.stable_id,
-                .amount = requested_transfer,
-            },
-            .actor_position = batch.actor_position,
-            .requested_transfer = requested_transfer,
-            .intent_rate = batch.intent.rate,
-            .local_pressure = batch.local_pressure,
-            .local_competition_multiplier = batch.local_competition_multiplier,
-        });
-        target_updates.push_back(ForagingTargetUpdate{
-            .entity = batch.entity,
-            .target = candidate.stable_id,
-            .expected_gain = static_cast<float>(feeding.net_gain),
-            .expected_risk = static_cast<float>(feeding.toxin_damage + feeding.thorn_damage),
-        });
-        ++attempt_sequence;
-        planned_remaining_transfer -= requested_transfer;
-        planned_remaining_capacity =
-            std::max(0.0, planned_remaining_capacity - planned_capacity_use);
-    }
-}
 
 void limit_v2_feeding_transfer(FeedingCompatibility& feeding,
                                double max_transfer) noexcept {
@@ -494,51 +251,6 @@ void sort_candidates_deterministic(std::vector<PlantFeedCandidate>& candidates) 
         }
         return a.stable_id < b.stable_id;
     });
-}
-
-void select_probabilistic_candidates(std::vector<PlantFeedCandidate>& plant_candidates,
-                                     const FeedingIntent& intent, EntityStableId source_id,
-                                     std::uint64_t tick, EntityStableId target,
-                                     const PlantFrameTable* geometry_plants,
-                                     const std::vector<std::int32_t>* food_by_row) {
-    sort_candidates_deterministic(plant_candidates);
-    if (plant_candidates.size() > 64U) plant_candidates.resize(64U);
-    if (plant_candidates.size() > 1U) {
-        const double temperature = 0.25 + std::clamp(intent.exploration, 0.0, 1.0) * 2.0;
-        double total_weight = 0.0;
-        for (const auto& candidate : plant_candidates) {
-            total_weight += std::exp(-candidate.distance_sq / std::max(1e-6, temperature));
-        }
-        double cursor = deterministic_attempt_roll(source_id, tick, tick, 0) * total_weight;
-        std::size_t selected = 0;
-        for (; selected + 1U < plant_candidates.size(); ++selected) {
-            cursor -= std::exp(-plant_candidates[selected].distance_sq /
-                               std::max(1e-6, temperature));
-            if (cursor <= 0.0) break;
-        }
-        if (selected != 0U) {
-            std::rotate(plant_candidates.begin(), plant_candidates.begin() + selected,
-                        plant_candidates.begin() + selected + 1U);
-        }
-    }
-    if (target != 0) {
-        std::int32_t target_record = -1;
-        bool unique_dense_target = false;
-        if (geometry_plants != nullptr) {
-            const auto& ids = geometry_plants->stable_id;
-            const auto row = std::lower_bound(ids.begin(), ids.end(), target);
-            if (row != ids.end() && *row == target &&
-                (row + 1 == ids.end() || *(row + 1) != target)) {
-                target_record = (*food_by_row)[static_cast<std::size_t>(row - ids.begin())];
-                unique_dense_target = target_record >= 0;
-            }
-        }
-        std::stable_partition(plant_candidates.begin(), plant_candidates.end(),
-            [=](const PlantFeedCandidate& candidate) {
-                return unique_dense_target ? candidate.food_record_index == target_record
-                                           : candidate.stable_id == target;
-            });
-    }
 }
 
 [[nodiscard]] PatchMemoryUpdate UpdatePatchMemory(PatchMemoryComponent& memory,
@@ -647,34 +359,8 @@ void select_probabilistic_candidates(std::vector<PlantFeedCandidate>& plant_cand
 // Capacity and validated spatial row lists persist. Decision inputs/outputs
 // are reset each tick; workers never resize these outer arrays.
 struct FeedingSystem::Scratch {
-    std::vector<PlantFeedCandidate> plant_candidates, probabilistic_candidates;
-    std::vector<ProbabilisticFeedingBatch> probabilistic_batches;
-    std::vector<std::int32_t> food_lookup, food_by_row;
-    std::vector<FeedingGeometryOutput> geometry_outputs;
-    std::vector<ProbabilisticWorkerBuffer> worker_buffers;
-    std::array<PlantSpeciesTraits, 256> plant_traits;
-    std::vector<entt::entity> plant_entities;
-    std::vector<std::uint32_t> plant_offsets, plant_rows;
-    int plant_dim_x{0}, plant_dim_z{0};
-    double plant_inverse_cell_size{0.0};
-    std::uint64_t plant_topology{0};
+    std::vector<PlantFeedCandidate> plant_candidates;
 
-    void refresh_plant_topology(const PlantFrameTable& plants) {
-        // Exact comparisons avoid hash collisions and invalidate row indices on
-        // births, deaths, generation reuse, cell moves or publication reordering.
-        if (plant_topology != 0 && plant_dim_x == plants.spatial_dim_x &&
-            plant_dim_z == plants.spatial_dim_z &&
-            plant_inverse_cell_size == plants.spatial_inverse_cell_size &&
-            plant_entities == plants.entity && plant_offsets == plants.spatial_offsets &&
-            plant_rows == plants.spatial_rows) return;
-        plant_entities = plants.entity;
-        plant_offsets = plants.spatial_offsets;
-        plant_rows = plants.spatial_rows;
-        plant_dim_x = plants.spatial_dim_x;
-        plant_dim_z = plants.spatial_dim_z;
-        plant_inverse_cell_size = plants.spatial_inverse_cell_size;
-        ++plant_topology;
-    }
 };
 
 FeedingSystem::FeedingSystem() noexcept : FeedingSystem(Tuning{}) {}
@@ -761,32 +447,12 @@ void FeedingSystem::tick(SimulationContext& context) {
     std::vector<HerbivoreFeedingClaim> herbivore_claims;
     if (!scratch_) scratch_ = std::make_unique<Scratch>();
     auto& plant_candidates = scratch_->plant_candidates;
-    auto& probabilistic_candidates = scratch_->probabilistic_candidates;
-    auto& probabilistic_batches = scratch_->probabilistic_batches;
     plant_candidates.clear();
-    probabilistic_candidates.clear();
-    probabilistic_batches.clear();
     const auto estimated_entities = static_cast<std::size_t>(registry.storage<entt::entity>().in_use());
     to_destroy.reserve(estimated_entities / 16U + 8U);
     hazard_deaths.reserve(estimated_entities / 16U + 8U);
     herbivore_claims.reserve(estimated_entities / 2U + 8U);
     plant_candidates.reserve(32U);
-    probabilistic_candidates.reserve(estimated_entities * 8U + 8U);
-    probabilistic_batches.reserve(estimated_entities / 2U + 8U);
-    const auto* feeding_state = tuning_.mode == FeedingMode::Legacy ? nullptr : context.ai_state();
-    auto* feeding_frame = context.ai_state();
-    auto& food_lookup = scratch_->food_lookup;
-    food_lookup.clear();
-    if (feeding_state != nullptr) {
-        food_lookup.assign(registry.storage<entt::entity>().size(), -1);
-        for (std::size_t i = 0; i < feeding_state->feeding_foods.size(); ++i) {
-            const auto entity = feeding_state->feeding_foods[i].entity;
-            const auto index = static_cast<std::size_t>(entt::to_entity(entity));
-            if (index < food_lookup.size()) {
-                food_lookup[index] = static_cast<std::int32_t>(i);
-            }
-        }
-    }
     int fed_count = 0;
     std::size_t actor_count = 0;
     std::size_t hungry_count = 0;
@@ -810,39 +476,6 @@ void FeedingSystem::tick(SimulationContext& context) {
     // earlier cell membership and iteration order. Health/energy commits stay
     // live and serial so later predators observe earlier kills.
     creature_queries_.refresh(registry, creature_index, world.creature_frame_table());
-    // Resolve resource rows and snapshot consumers before dispatch. Worlds
-    // without a complete published food frame retain the legacy adapter below.
-    const auto geometry_begin = std::chrono::steady_clock::now();
-    const auto* geometry_plants = world.plant_frame_table();
-    bool use_dense_geometry = tuning_.mode == FeedingMode::ProbabilisticInteraction &&
-        feeding_frame != nullptr && plant_index != nullptr && geometry_plants != nullptr &&
-        !geometry_plants->spatial_offsets.empty();
-    auto& food_by_row = scratch_->food_by_row;
-    if (use_dense_geometry) {
-        food_by_row.assign(geometry_plants->size(), -1);
-        for (const auto row : geometry_plants->spatial_rows) {
-            const auto plant = geometry_plants->entity[row];
-            const auto id = static_cast<std::size_t>(entt::to_entity(plant));
-            const auto record = id < food_lookup.size() ? food_lookup[id] : -1;
-            if (record < 0 || feeding_state->feeding_foods[record].entity != plant) {
-                use_dense_geometry = false;
-                break;
-            }
-            food_by_row[row] = record;
-        }
-    }
-    auto& geometry_outputs = scratch_->geometry_outputs;
-    if (use_dense_geometry) {
-        scratch_->refresh_plant_topology(*geometry_plants);
-        const auto* species = world.plant_species_registry();
-        for (std::size_t i = 0; i < scratch_->plant_traits.size(); ++i) {
-            scratch_->plant_traits[i] = species != nullptr
-                ? species->get(static_cast<std::uint8_t>(i)).traits : PlantSpecies{}.traits;
-        }
-    }
-    const double geometry_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - geometry_begin).count();
-    record_phase("feeding.interaction_prepare", geometry_begin);
     for (auto entity : view) {
         ++actor_count;
         auto& transform = view.get<TransformComponent>(entity);
@@ -988,57 +621,13 @@ void FeedingSystem::tick(SimulationContext& context) {
             if (ecology_traits == nullptr) {
                 ecology_traits = &default_ecology;
             }
-            const auto* perception = context.perception().try_get(entity);
             const double local_pressure =
-                (tuning_.mode == FeedingMode::ProbabilisticInteraction && perception != nullptr)
-                    ? std::clamp(perception->local_competition_pressure * 8.0, 0.0, 1000.0)
-                    : ComputeLocalNichePressure(registry, creature_queries_, entity, transform.position, *ecology_traits);
+                ComputeLocalNichePressure(registry, creature_queries_, entity, transform.position, *ecology_traits);
             const double local_competition_multiplier = competition_multiplier(local_pressure, competition_alpha);
             const double search_radius = intent.reach + 2.0;
-            const auto* kinematics = registry.try_get<KinematicsComponent>(entity);
-            const float relative_speed = kinematics != nullptr
-                ? static_cast<float>(std::sqrt(std::max(0.0,
-                    kinematics->linear_velocity.x * kinematics->linear_velocity.x +
-                    kinematics->linear_velocity.z * kinematics->linear_velocity.z)))
-                : 0.0F;
-
             const auto* source_stable = registry.try_get<EntityStableIdComponent>(entity);
             const EntityStableId source_id = source_stable != nullptr ? source_stable->id
                 : static_cast<EntityStableId>(entt::to_integral(entity));
-            auto* foraging_state = tuning_.mode == FeedingMode::ProbabilisticInteraction
-                ? registry.try_get<ForagingState>(entity) : nullptr;
-            if (foraging_state != nullptr) {
-                foraging_state->target_age_ticks = std::min<std::uint32_t>(
-                    foraging_state->target_age_ticks + 1U, 30U);
-                if (auto* mutable_intent = registry.try_get<FeedingIntent>(entity)) {
-                    mutable_intent->target_hint = foraging_state->target;
-                }
-            }
-            const EntityStableId preferred_target = foraging_state != nullptr &&
-                foraging_state->target_age_ticks < 30U ? foraging_state->target : 0;
-            if (use_dense_geometry) {
-                probabilistic_batches.push_back(ProbabilisticFeedingBatch{
-                    .entity = entity,
-                    .source_id = source_id,
-                    .actor_position = transform.position,
-                    .ecology = *ecology_traits,
-                    .intent = intent,
-                    .remaining_capacity = remaining_capacity,
-                    .remaining_transfer = remaining_transfer,
-                    .local_pressure = local_pressure,
-                    .local_competition_multiplier = local_competition_multiplier,
-                    .relative_speed = relative_speed,
-                    .candidate_begin = 0,
-                    .candidate_count = 0,
-                    .geometry = FeedingGeometryInput{
-                        .entity = entity, .stable_id = source_id,
-                        .position = transform.position,
-                        .velocity = kinematics != nullptr ? kinematics->linear_velocity : Vec3{},
-                        .reach = intent.reach, .relative_speed = relative_speed},
-                    .preferred_target = preferred_target,
-                });
-                continue;
-            }
             plant_candidates.clear();
             plant_index->for_each_entity_in_radius(
                 registry,
@@ -1046,125 +635,29 @@ void FeedingSystem::tick(SimulationContext& context) {
                 search_radius,
                 [&](entt::entity plant_entity, double distance_sq) {
                     ++plant_candidates_seen;
-                    const auto entity_index = static_cast<std::size_t>(entt::to_entity(plant_entity));
-                    const auto record_index = entity_index < food_lookup.size()
-                                                  ? food_lookup[entity_index]
-                                                  : -1;
-                    double plant_radius = 0.0;
-                    double plant_energy = 0.0;
-                    EntityStableId plant_stable_id = static_cast<EntityStableId>(entt::to_integral(plant_entity));
-                    std::uint8_t plant_species_id = 0;
-                    if (feeding_state != nullptr && record_index >= 0) {
-                        const auto& record = feeding_state->feeding_foods[static_cast<std::size_t>(record_index)];
-                        if (!record.alive || record.energy <= 1e-9F) {
-                            return;
-                        }
-                        plant_radius = record.radius;
-                        plant_energy = record.energy;
-                        plant_stable_id = record.stable_id;
-                        plant_species_id = static_cast<std::uint8_t>(record.species_id);
-                    } else {
-                        const auto* plant = registry.try_get<PlantComponent>(plant_entity);
-                        if (plant == nullptr || !plant->alive || plant->energy <= 1e-9) {
-                            return;
-                        }
-                        const auto* plant_transform = registry.try_get<TransformComponent>(plant_entity);
-                        if (plant_transform == nullptr) {
-                            return;
-                        }
-                        const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
-                        plant_radius = plant->radius;
-                        plant_energy = plant->energy;
-                        plant_species_id = plant->species_id;
-                        plant_stable_id = stable != nullptr ? stable->id : plant_stable_id;
+                    const auto* plant = registry.try_get<PlantComponent>(plant_entity);
+                    if (plant == nullptr || !plant->alive || plant->energy <= 1e-9 ||
+                        !registry.all_of<TransformComponent>(plant_entity)) {
+                        return;
                     }
-                    const double reach_limit = intent.reach + plant_radius;
+                    const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
+                    const double reach_limit = intent.reach + plant->radius;
                     if (distance_sq > reach_limit * reach_limit) {
                         return;
                     }
                     ++plant_candidates_in_reach;
-                    float contact_alignment = 1.0F;
-                    if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction) {
-                        // This path runs after physics. Keep geometry attached to
-                        // its candidate: another resource's contact is not interchangeable.
-                        const Vec3 plant_position = record_index >= 0 && feeding_state != nullptr
-                            ? feeding_state->feeding_foods[static_cast<std::size_t>(record_index)].position
-                            : registry.get<TransformComponent>(plant_entity).position;
-                        if (kinematics != nullptr && relative_speed > 1e-4F) {
-                            const double dx = plant_position.x - transform.position.x;
-                            const double dz = plant_position.z - transform.position.z;
-                            const double distance = std::sqrt(std::max(1e-12, dx * dx + dz * dz));
-                            contact_alignment = static_cast<float>(0.5 * (1.0 + std::clamp(
-                                (kinematics->linear_velocity.x * dx + kinematics->linear_velocity.z * dz) /
-                                    (relative_speed * distance), -1.0, 1.0)));
-                        }
-                        const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
-                        feeding_frame->feeding_contacts.push_back(FeedingContact{
-                            .consumer = stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity)),
-                            .resource = plant_stable_id,
-                            .distance = static_cast<float>(std::sqrt(std::max(0.0, distance_sq))),
-                            .relative_speed = relative_speed,
-                            .contact_duration = static_cast<float>(dt),
-                            .alignment = contact_alignment,
-                        });
-                    }
                     plant_candidates.push_back(PlantFeedCandidate{
                         .plant = plant_entity,
-                        .stable_id = plant_stable_id,
-                        .species_id = plant_species_id,
+                        .stable_id = stable != nullptr
+                            ? stable->id : static_cast<EntityStableId>(entt::to_integral(plant_entity)),
+                        .species_id = plant->species_id,
                         .distance_sq = distance_sq,
-                        .energy = plant_energy,
-                        .food_record_index = record_index,
-                        .contact_alignment = contact_alignment,
+                        .energy = plant->energy,
                     });
                 });
-            if (tuning_.mode == FeedingMode::ProbabilisticInteraction) {
-                select_probabilistic_candidates(plant_candidates, intent, source_id,
-                    context.tick_count(), preferred_target, nullptr, nullptr);
-            } else {
-                sort_candidates_deterministic(plant_candidates);
-            }
-            if (tuning_.mode == FeedingMode::ProbabilisticInteraction && feeding_frame != nullptr) {
-                // Freeze all inputs needed by the pure proposal generator. The
-                // candidate search above remains the spatial broad phase; the
-                // expensive compatibility/probability loop is data-parallel.
-                const std::size_t candidate_begin = probabilistic_candidates.size();
-                for (PlantFeedCandidate candidate : plant_candidates) {
-                    const PlantSpecies fallback_species{};
-                    const PlantSpecies& species =
-                        species_registry != nullptr
-                            ? species_registry->get(candidate.species_id)
-                            : fallback_species;
-                    candidate.traits = species.traits;
-                    if (!enable_plant_defense_costs) {
-                        candidate.traits.hardness = 0.0;
-                        candidate.traits.toxicity = 0.0;
-                        candidate.traits.thorn_damage = 0.0;
-                        candidate.traits.handling_time = 0.0;
-                    }
-                    probabilistic_candidates.push_back(candidate);
-                }
-                if (!probabilistic_candidates.empty()) {
-                    probabilistic_batches.push_back(ProbabilisticFeedingBatch{
-                        .entity = entity,
-                        .source_id = source_id,
-                        .actor_position = transform.position,
-                        .ecology = *ecology_traits,
-                        .intent = intent,
-                        .remaining_capacity = remaining_capacity,
-                        .remaining_transfer = remaining_transfer,
-                        .local_pressure = local_pressure,
-                        .local_competition_multiplier = local_competition_multiplier,
-                        .relative_speed = relative_speed,
-                        .candidate_begin = candidate_begin,
-                        .candidate_count = probabilistic_candidates.size() - candidate_begin,
-                    });
-                }
-                continue;
-            }
+            sort_candidates_deterministic(plant_candidates);
             double planned_remaining_capacity = remaining_capacity;
             double planned_remaining_transfer = remaining_transfer;
-            std::uint32_t attempt_sequence = 0;
             for (const PlantFeedCandidate& candidate : plant_candidates) {
                 if (planned_remaining_transfer <= 0.0 || planned_remaining_capacity <= 0.0) {
                     break;
@@ -1187,12 +680,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                     feeding_traits.thorn_damage = 0.0;
                     feeding_traits.handling_time = 0.0;
                 }
-                const double strategy_scale = tuning_.mode == FeedingMode::ProbabilisticInteraction
-                    ? std::clamp(intent.interaction_rate, 0.1, 1.5) *
-                          std::clamp(0.5 + 0.5 * intent.bite_effort, 0.25, 1.0)
-                    : 1.0;
-                const double effective_feeding_rate =
-                    intent.rate * local_competition_multiplier * strategy_scale;
+                const double effective_feeding_rate = intent.rate * local_competition_multiplier;
                 FeedingCompatibility feeding = compute_v2_trait_mediated_feeding(
                     *ecology_traits, feeding_traits, candidate.energy, effective_feeding_rate, dt);
                 limit_v2_feeding_transfer(feeding, transferable);
@@ -1201,44 +689,6 @@ void FeedingSystem::tick(SimulationContext& context) {
                 if (requested_transfer <= 0.0 && planned_capacity_use <= 0.0) {
                     continue;
                 }
-                if (feeding_frame != nullptr && tuning_.mode != FeedingMode::Legacy) {
-                    const double defense = std::clamp(
-                        feeding_traits.toxicity * 0.35 + feeding_traits.hardness * 0.20 +
-                            feeding_traits.thorn_damage * 0.10, 0.0, 1.0);
-                    const double movement_stability = 1.0 / (1.0 + 0.15 * relative_speed);
-                    const double contact_alignment = candidate.contact_alignment;
-                    const double probability = tuning_.mode == FeedingMode::ProbabilisticInteraction
-                        ? std::clamp(feeding.access * (1.0 - defense) *
-                                         movement_stability *
-                                         contact_alignment *
-                                         std::clamp(local_competition_multiplier, 0.0, 1.0), 0.02, 0.98)
-                        : 1.0;
-                    feeding_frame->feeding_proposals.push_back(FeedingProposal{
-                        .consumer = source_id,
-                        .resource = candidate.stable_id,
-                        .requested_amount = static_cast<float>(requested_transfer),
-                        .success_probability = static_cast<float>(probability),
-                        .distance_sq = static_cast<float>(candidate.distance_sq),
-                        .competition_pressure = static_cast<float>(local_pressure),
-                        .access = static_cast<float>(feeding.access),
-                        .gross_gain = static_cast<float>(feeding.gross_gain),
-                        .handling_cost = static_cast<float>(feeding.handling_cost),
-                        .toxin_damage = static_cast<float>(feeding.toxin_damage),
-                        .thorn_damage = static_cast<float>(feeding.thorn_damage),
-                        .net_gain = static_cast<float>(feeding.net_gain),
-                        .species_id = candidate.species_id,
-                        .attempt_sequence = attempt_sequence,
-                        .food_record_index = candidate.food_record_index >= 0
-                            ? static_cast<std::uint32_t>(candidate.food_record_index) : UINT32_MAX,
-                    });
-                    if (tuning_.mode == FeedingMode::ProbabilisticInteraction &&
-                        deterministic_attempt_roll(source_id, candidate.stable_id,
-                                                   context.tick_count(), attempt_sequence) >= probability) {
-                        ++attempt_sequence;
-                        continue;
-                    }
-                }
-                ++attempt_sequence;
                 herbivore_claims.push_back(HerbivoreFeedingClaim{
                     .claim = FeedingClaim{
                         .source = entity,
@@ -1253,15 +703,6 @@ void FeedingSystem::tick(SimulationContext& context) {
                     .local_pressure = local_pressure,
                     .local_competition_multiplier = local_competition_multiplier,
                 });
-                if (foraging_state != nullptr) {
-                    foraging_state->target = candidate.stable_id;
-                    foraging_state->target_age_ticks = 0;
-                    foraging_state->expected_gain = static_cast<float>(feeding.net_gain);
-                    foraging_state->expected_risk = static_cast<float>(feeding.toxin_damage + feeding.thorn_damage);
-                    if (auto* mutable_intent = registry.try_get<FeedingIntent>(entity)) {
-                        mutable_intent->target_hint = candidate.stable_id;
-                    }
-                }
                 planned_remaining_transfer -= requested_transfer;
                 planned_remaining_capacity =
                     std::max(0.0, planned_remaining_capacity - planned_capacity_use);
@@ -1488,275 +929,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     }
 
     record_phase("feeding.actor_scan", actor_scan_begin,
-                 carnivore_pursuit_ms + telemetry_emit_ms + geometry_ms);
-    if (feeding_frame != nullptr && tuning_.mode == FeedingMode::ProbabilisticInteraction &&
-        !probabilistic_batches.empty()) {
-        const auto proposal_begin = std::chrono::steady_clock::now();
-        constexpr std::size_t kProposalBatchGrain = 8U;
-        const std::size_t worker_buffer_count =
-            (probabilistic_batches.size() + kProposalBatchGrain - 1U) /
-            kProposalBatchGrain;
-        auto& worker_buffers = scratch_->worker_buffers;
-        if (worker_buffers.size() < worker_buffer_count) worker_buffers.resize(worker_buffer_count);
-        if (use_dense_geometry && geometry_outputs.size() < probabilistic_batches.size())
-            geometry_outputs.resize(probabilistic_batches.size());
-        for (std::size_t i = 0; i < worker_buffer_count; ++i) {
-            worker_buffers[i].proposals.clear();
-            worker_buffers[i].claims.clear();
-            worker_buffers[i].target_updates.clear();
-        }
-        const std::uint64_t simulation_tick = context.tick_count();
-        const bool capture_kernel = context.ai_state() != nullptr;
-        const auto caller_thread = std::this_thread::get_id();
-        const auto generate_buffer = [&](std::size_t buffer_index) {
-            const auto chunk_begin = capture_kernel ? std::chrono::steady_clock::now()
-                                                    : std::chrono::steady_clock::time_point{};
-            const std::size_t begin = buffer_index * kProposalBatchGrain;
-            const std::size_t end = std::min(begin + kProposalBatchGrain,
-                                             probabilistic_batches.size());
-            auto& buffer = worker_buffers[buffer_index];
-            std::size_t expected_output = 0;
-            for (std::size_t batch_index = begin; batch_index < end; ++batch_index) {
-                expected_output += probabilistic_batches[batch_index].candidate_count;
-            }
-            buffer.proposals.reserve(expected_output);
-            buffer.claims.reserve(expected_output);
-            buffer.target_updates.reserve(expected_output);
-            for (std::size_t batch_index = begin; batch_index < end; ++batch_index) {
-                const auto& batch = probabilistic_batches[batch_index];
-                if (use_dense_geometry) {
-                    auto& geometry = geometry_outputs[batch_index];
-                    geometry.candidates.clear();
-                    geometry.contacts.clear();
-                    geometry.seen = 0;
-                    gather_feeding_geometry(batch.geometry, *geometry_plants,
-                        feeding_state->feeding_foods, food_by_row, dt,
-                        scratch_->plant_topology, simulation_tick, geometry);
-                    select_probabilistic_candidates(geometry.candidates, batch.intent,
-                        batch.source_id, simulation_tick, batch.preferred_target,
-                        geometry_plants, &food_by_row);
-                    for (auto& candidate : geometry.candidates) {
-                        candidate.traits = scratch_->plant_traits[candidate.species_id];
-                    }
-                    generate_probabilistic_proposals(batch, geometry.candidates.data(),
-                        geometry.candidates.size(), dt, simulation_tick,
-                        enable_plant_defense_costs, buffer.proposals, buffer.claims,
-                        buffer.target_updates);
-                } else {
-                    generate_probabilistic_proposals(
-                        batch, probabilistic_candidates.data() + batch.candidate_begin,
-                        batch.candidate_count, dt, simulation_tick,
-                        enable_plant_defense_costs, buffer.proposals, buffer.claims,
-                        buffer.target_updates);
-                }
-            }
-            if (capture_kernel) {
-                buffer.chunk_ms = std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - chunk_begin).count();
-                buffer.ran_on_caller = std::this_thread::get_id() == caller_thread;
-            }
-        };
-        record_phase("feeding.proposal_prepare", proposal_begin);
-        const auto dispatch_begin = std::chrono::steady_clock::now();
-        if (auto* jobs = context.jobs(); jobs != nullptr && worker_buffer_count > 1U) {
-            jobs->parallel_for_chunks(worker_buffer_count, generate_buffer);
-        } else {
-            for (std::size_t buffer_index = 0; buffer_index < worker_buffer_count;
-                 ++buffer_index) {
-                generate_buffer(buffer_index);
-            }
-        }
-        const auto dispatch_end = std::chrono::steady_clock::now();
-        if (capture_kernel) {
-            KernelTimingSample sample{
-                .kernel_name = use_dense_geometry ? "feeding.interaction" : "feeding.proposals",
-                .worker_count = context.jobs() != nullptr && worker_buffer_count > 1U
-                                    ? context.jobs()->worker_count() : 0U,
-                .chunks = worker_buffer_count,
-                .items = probabilistic_batches.size(),
-                .wall_ms = std::chrono::duration<double, std::milli>(dispatch_end - dispatch_begin).count(),
-                .min_chunk_ms = std::numeric_limits<double>::max(),
-            };
-            for (std::size_t i = 0; i < worker_buffer_count; ++i) {
-                const auto& buffer = worker_buffers[i];
-                (buffer.ran_on_caller ? sample.caller_busy_ms : sample.worker_busy_ms) += buffer.chunk_ms;
-                sample.min_chunk_ms = std::min(sample.min_chunk_ms, buffer.chunk_ms);
-                sample.max_chunk_ms = std::max(sample.max_chunk_ms, buffer.chunk_ms);
-                sample.total_chunk_ms += buffer.chunk_ms;
-            }
-            context.telemetry().record_subphase_timing(FramePhase::Physics,
-                "feeding.interaction_dispatch", sample.wall_ms);
-            context.telemetry().kernel_timings.push_back(std::move(sample));
-        }
-        // Merge in fixed chunk order. Worker scheduling cannot affect proposal
-        // ordering, RNG sequence, resource grouping, or downstream commits.
-        if (use_dense_geometry) {
-            for (std::size_t i = 0; i < probabilistic_batches.size(); ++i) {
-                const auto& geometry = geometry_outputs[i];
-                plant_candidates_seen += geometry.seen;
-                plant_candidates_in_reach += geometry.contacts.size();
-                feeding_frame->feeding_contacts.insert(feeding_frame->feeding_contacts.end(),
-                    geometry.contacts.begin(), geometry.contacts.end());
-            }
-        }
-        for (std::size_t i = 0; i < worker_buffer_count; ++i) {
-            auto& buffer = worker_buffers[i];
-            feeding_frame->feeding_proposals.insert(
-                feeding_frame->feeding_proposals.end(), buffer.proposals.begin(),
-                buffer.proposals.end());
-            herbivore_claims.insert(herbivore_claims.end(), buffer.claims.begin(),
-                                    buffer.claims.end());
-            for (const auto& update : buffer.target_updates) {
-                if (auto* foraging = registry.try_get<ForagingState>(update.entity)) {
-                    foraging->target = update.target;
-                    foraging->target_age_ticks = 0;
-                    foraging->expected_gain = update.expected_gain;
-                    foraging->expected_risk = update.expected_risk;
-                    if (auto* mutable_intent = registry.try_get<FeedingIntent>(update.entity)) {
-                        mutable_intent->target_hint = update.target;
-                    }
-                }
-            }
-        }
-        record_phase("feeding.interaction_merge", dispatch_end);
-    }
-
-    const auto resolution_begin = std::chrono::steady_clock::now();
-    const double resolution_telemetry_begin = telemetry_emit_ms;
-    if (feeding_frame != nullptr && tuning_.mode != FeedingMode::Legacy &&
-        feeding_frame->feeding_proposals.size() > 1U) {
-        std::stable_sort(
-            feeding_frame->feeding_proposals.begin(),
-            feeding_frame->feeding_proposals.end(),
-            [](const FeedingProposal& lhs, const FeedingProposal& rhs) {
-                if (lhs.resource != rhs.resource) {
-                    return lhs.resource < rhs.resource;
-                }
-                if (lhs.consumer != rhs.consumer) {
-                    return lhs.consumer < rhs.consumer;
-                }
-                return lhs.attempt_sequence < rhs.attempt_sequence;
-            });
-    }
-    if (feeding_frame != nullptr && tuning_.mode != FeedingMode::Legacy) {
-        // Deterministic dry-run ledger. This records the resource-resolution
-        // result without mutating ECS state; the legacy resolver remains the
-        // authority until parity is proven for all downstream side effects.
-        feeding_frame->feeding_outcomes.clear();
-        std::vector<float> remaining_energy(feeding_frame->feeding_foods.size(), 0.0F);
-        std::vector<float> remaining_nitrogen(feeding_frame->feeding_foods.size(), 0.0F);
-        // Proposal generation carries the dense food-record index. Avoid a per-tick
-        // hash-table build on the hot path; retain a lazy fallback for compatibility
-        // records that predate indexed proposals.
-        std::unordered_map<EntityStableId, std::size_t> food_by_stable_id;
-        bool needs_food_fallback = false;
-        for (std::size_t i = 0; i < feeding_frame->feeding_foods.size(); ++i) {
-            remaining_energy[i] = feeding_frame->feeding_foods[i].energy;
-            remaining_nitrogen[i] = feeding_frame->feeding_foods[i].nitrogen;
-        }
-        for (const auto& proposal : feeding_frame->feeding_proposals) {
-            if (tuning_.mode == FeedingMode::ProbabilisticInteraction &&
-                deterministic_attempt_roll(proposal.consumer, proposal.resource,
-                                           context.tick_count(), proposal.attempt_sequence) >=
-                    proposal.success_probability) {
-                feeding_frame->feeding_outcomes.push_back(FeedingOutcome{
-                    .consumer = proposal.consumer,
-                    .resource = proposal.resource,
-                    .handling_cost = proposal.handling_cost,
-                    .toxin_damage = proposal.toxin_damage,
-                    .thorn_damage = proposal.thorn_damage,
-                    .success = false});
-                continue;
-            }
-            std::size_t food_index = feeding_frame->feeding_foods.size();
-            if (proposal.food_record_index < feeding_frame->feeding_foods.size()) {
-                food_index = static_cast<std::size_t>(proposal.food_record_index);
-            } else {
-                if (!needs_food_fallback) {
-                    food_by_stable_id.reserve(feeding_frame->feeding_foods.size());
-                    for (std::size_t i = 0; i < feeding_frame->feeding_foods.size(); ++i) {
-                        food_by_stable_id.emplace(feeding_frame->feeding_foods[i].stable_id, i);
-                    }
-                    needs_food_fallback = true;
-                }
-                const auto food_it = food_by_stable_id.find(proposal.resource);
-                if (food_it != food_by_stable_id.end()) food_index = food_it->second;
-            }
-            if (food_index >= feeding_frame->feeding_foods.size()) continue;
-            const float amount = std::min(proposal.requested_amount,
-                                          std::max(0.0F, remaining_energy[food_index]));
-            if (amount <= 0.0F) {
-                continue;
-            }
-            remaining_energy[food_index] -= amount;
-            const float nitrogen = remaining_energy[food_index] + amount > 1e-6F
-                ? std::min(remaining_nitrogen[food_index],
-                           amount * (feeding_frame->feeding_foods[food_index].nitrogen /
-                                     std::max(1e-6F, feeding_frame->feeding_foods[food_index].energy)))
-                : 0.0F;
-            remaining_nitrogen[food_index] -= nitrogen;
-            feeding_frame->feeding_outcomes.push_back(FeedingOutcome{
-                .consumer = proposal.consumer,
-                .resource = proposal.resource,
-                .amount_harvested = amount,
-                .net_gain = std::max(0.0F, amount - proposal.handling_cost),
-                .nitrogen_harvested = nitrogen,
-                .handling_cost = proposal.handling_cost,
-                .toxin_damage = proposal.toxin_damage,
-                .thorn_damage = proposal.thorn_damage,
-                .success = true,
-                .food_record_index = proposal.food_record_index,
-            });
-        }
-        if (stats != nullptr) {
-            stats->proposals_last_tick = feeding_frame->feeding_proposals.size();
-            stats->contacts_last_tick = feeding_frame->feeding_contacts.size();
-            stats->outcomes_last_tick = feeding_frame->feeding_outcomes.size();
-            for (const auto& proposal : feeding_frame->feeding_proposals) {
-                stats->proposal_energy_last_tick += proposal.requested_amount;
-            }
-            for (const auto& outcome : feeding_frame->feeding_outcomes) {
-                stats->outcome_energy_last_tick += outcome.amount_harvested;
-            }
-        }
-        if (tuning_.mode == FeedingMode::ProbabilisticInteraction) {
-            std::unordered_map<EntityStableId, entt::entity> consumers;
-            consumers.reserve(feeding_frame->feeding_consumers.size());
-            for (const auto& consumer : feeding_frame->feeding_consumers) {
-                consumers.emplace(consumer.stable_id, consumer.entity);
-            }
-            for (const auto& outcome : feeding_frame->feeding_outcomes) {
-                if (outcome.success) {
-                    continue;
-                }
-                const auto it = consumers.find(outcome.consumer);
-                if (it == consumers.end() || !registry.valid(it->second)) {
-                    continue;
-                }
-                const auto entity = it->second;
-                if (auto* metabolism = registry.try_get<MetabolismComponent>(entity)) {
-                    metabolism->energy = std::max(0.0, metabolism->energy - outcome.handling_cost);
-                }
-                if (auto* health = registry.try_get<HealthComponent>(entity)) {
-                    health->health = std::max(0.0, health->health - outcome.toxin_damage - outcome.thorn_damage);
-                }
-                auto& foraging = registry.get_or_emplace<ForagingState>(entity);
-                ++foraging.failed_attempts;
-                foraging.time_since_success += static_cast<float>(dt);
-                if (foraging.failed_attempts >= 3U) {
-                    foraging.target = 0;
-                    foraging.target_age_ticks = 30U;
-                    foraging.expected_gain = 0.0F;
-                    foraging.expected_risk = 0.0F;
-                    if (auto* intent = registry.try_get<FeedingIntent>(entity)) {
-                        intent->target_hint = 0;
-                    }
-                }
-            }
-        }
-        record_phase("feeding.resolution_and_ledger", resolution_begin,
-                     telemetry_emit_ms - resolution_telemetry_begin);
-    }
+                 carnivore_pursuit_ms + telemetry_emit_ms);
     const auto claims_resolution_begin = std::chrono::steady_clock::now();
     const double claims_telemetry_begin = telemetry_emit_ms;
     if (herbivore_claims.size() > 1U) {

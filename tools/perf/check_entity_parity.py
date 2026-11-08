@@ -48,8 +48,7 @@ def main():
                 SIM_PRESET="default", SIM_STEPS="150", SIM_INITIAL_POPULATION="1000",
                 SIM_OUTPUT_DIR=str(root), SIM_RUN_ID=run, SIM_TELEMETRY_PROFILE=profile,
                 EVOL_WORKER_COUNT=str(workers), EVOL_JOBS_SERIAL="1" if workers == 0 else "0",
-                EVOL_FEEDING_MODE="probabilistic", EVOL_MOTOR_BLEND="1.0",
-                EVOL_LOG_LEVEL="off", EVOL_PATCH_MEMORY="1",
+                 EVOL_LOG_LEVEL="off", EVOL_PATCH_MEMORY="1",
                 EVOL_FREEZE_EVOLUTION="0" if args.evolution_enabled else "1",
                 EVOL_ENTITY_CHECKPOINT_PATH=str(checkpoint),
             )

@@ -52,12 +52,6 @@ enum class ActionSource : std::uint8_t {
     None = 6,
 };
 
-enum class FeedingMode : std::uint8_t {
-    Legacy,
-    SnapshotParity,
-    ProbabilisticInteraction,
-};
-
 ///
 /// @brief Stores spatial information for an entity within the simulation world.
 ///

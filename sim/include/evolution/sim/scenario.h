@@ -104,7 +104,6 @@ struct SimulationScenario {
     double max_age_seconds{160.0}; ///< Maximum creature age before death (0 = disabled).
     double starting_energy_fraction{0.70}; ///< Fraction of max_energy at birth.
     double feeding_rate_scale{1.0}; ///< Multiplier on phenotype feeding transfer rate.
-    FeedingMode feeding_mode{FeedingMode::Legacy}; ///< Feeding rollout mode; legacy remains default.
     double reproduction_energy_threshold_scale{1.0}; ///< Legacy compatibility scale; funded V2 offspring use conserved escrow budgets.
     double asexual_offspring_start_energy_fraction{0.40}; ///< Child max-energy fraction funded by asexual reproduction.
     double sexual_offspring_start_energy_fraction{0.45}; ///< Child max-energy fraction funded by sexual reproduction.
