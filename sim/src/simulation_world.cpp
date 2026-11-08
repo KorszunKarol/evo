@@ -119,10 +119,6 @@ void SimulationWorld::set_terrain(std::unique_ptr<Terrain> terrain) noexcept {
     terrain_ = std::move(terrain);
 }
 
-void SimulationWorld::set_soil_grid(std::unique_ptr<SoilGrid> soil_grid) noexcept {
-    soil_grid_ = std::move(soil_grid);
-}
-
 void SimulationWorld::set_soil_volume(std::unique_ptr<SoilVolume> soil_volume) noexcept {
     soil_volume_ = std::move(soil_volume);
 }
@@ -206,14 +202,6 @@ Terrain* SimulationWorld::terrain() noexcept {
 
 const Terrain* SimulationWorld::terrain() const noexcept {
     return terrain_.get();
-}
-
-SoilGrid* SimulationWorld::soil_grid() noexcept {
-    return soil_grid_.get();
-}
-
-const SoilGrid* SimulationWorld::soil_grid() const noexcept {
-    return soil_grid_.get();
 }
 
 SoilVolume* SimulationWorld::soil_volume() noexcept {

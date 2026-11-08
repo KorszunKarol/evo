@@ -186,10 +186,10 @@ TEST(WaterEcology, PlantWaterStressChangesGrowth) {
     auto& registry = fixture.app().registry();
     const entt::entity plant = fixture.spawn_plant(dry_position, 2, 1.0);
     registry.emplace_or_replace<PlantWaterComponent>(plant);
-    if (auto* soil = fixture.app().world().soil_grid()) {
-        for (int z = 0; z < soil->height(); ++z) {
+    if (auto* soil = fixture.app().world().soil_volume()) {
+        for (int z = 0; z < soil->depth(); ++z) {
             for (int x = 0; x < soil->width(); ++x) {
-                soil->at(x, z) = 10.0F;
+                soil->at(x, 0, z).nitrogen = 10.0F;
             }
         }
     }

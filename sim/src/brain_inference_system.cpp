@@ -45,7 +45,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                               LifecycleComponent>();
 
     const Terrain* terrain = world.terrain();
-    const SoilGrid* soil = world.soil_grid();
+    const SoilVolume* soil = world.soil_volume();
     const double global_density =
         std::clamp(static_cast<double>(registry.storage<entt::entity>().in_use()) / 250.0, 0.0, 1.0);
         const double fixed_dt = context.fixed_dt();
@@ -1002,14 +1002,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         decision.desired_speed = final_locomotion.desired_speed;
         decision.jump = jump;
         decision.eat = eat;
-        if (auto* feeding_intent = registry.try_get<FeedingIntent>(entity)) {
-            feeding_intent->food_drive = std::clamp(hunger_signal * 0.7 + thirst_signal * 0.2 +
-                                                        (1.0 - health_frac) * 0.1, 0.0, 1.0);
-            feeding_intent->risk_tolerance = std::clamp(health_frac * (1.0 - fatigue_norm), 0.0, 1.0);
-            feeding_intent->exploration = std::clamp(0.5 + 0.35 * (1.0 - energy_frac), 0.0, 1.0);
-            feeding_intent->bite_effort = std::clamp(0.35 + 0.5 * health_frac, 0.0, 1.0);
-            feeding_intent->interaction_rate = std::clamp(0.5 + feeding_intent->food_drive, 0.1, 1.5);
-        }
         decision.attack = attack;
         decision.eat_source = eat_source;
         decision.move_source = move_source;

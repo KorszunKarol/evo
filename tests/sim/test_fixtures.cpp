@@ -7,6 +7,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
@@ -65,8 +66,8 @@ SimulationFixture::Snapshot SimulationFixture::take_snapshot() const {
     });
 
     // Soil mean
-    if (auto* soil = const_cast<SimulationApp&>(app_).world().soil_grid()) {
-        snap.mean_soil = soil->mean_nutrient();
+    if (auto* soil = const_cast<SimulationApp&>(app_).world().soil_volume()) {
+        snap.mean_soil = soil->mean_nitrogen();
     }
 
     // Per-biome biomass
@@ -171,9 +172,6 @@ entt::entity SimulationFixture::spawn_plant(const Vec3& position,
 
 EnvironmentConfig create_test_env_config(std::uint32_t seed) {
     EnvironmentConfig config{};
-
-    // Tests that exercise legacy behavior can opt into the 2D soil grid explicitly.
-    config.soil_mode = SoilMode::Legacy2D;
 
     config.terrain.width_cells = 128;
     config.terrain.height_cells = 128;

@@ -101,13 +101,13 @@ TEST(IntegrationSystemOrdering, SoilBeforePlantGrowth) {
     initialize_environment(fixture.app().registry(), fixture.app().world(), config);
 
     auto& registry = fixture.app().registry();
-    auto* soil = fixture.app().world().soil_grid();
+    auto* soil = fixture.app().world().soil_volume();
     ASSERT_NE(soil, nullptr);
 
     // Set soil to low value
     for (int x = 0; x < soil->width(); ++x) {
-        for (int z = 0; z < soil->height(); ++z) {
-            soil->at(x, z) = 1.0F;
+        for (int z = 0; z < soil->depth(); ++z) {
+            soil->at(x, 0, z).nitrogen = 1.0F;
         }
     }
 

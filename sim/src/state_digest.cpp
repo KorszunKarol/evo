@@ -102,11 +102,7 @@ DIGEST_FIELDS(PlantWaterComponent,
 DIGEST_FIELDS(PlantSeedParams,
     seed_min_energy, seed_cost, seed_radius, establish_probability, minimum_development)
 DIGEST_FIELDS(FeedingIntent,
-    request_eat, reach, rate, food_drive, risk_tolerance,
-    exploration, bite_effort, target_hint, interaction_rate)
-DIGEST_FIELDS(ForagingState,
-    target, target_age_ticks, failed_attempts, expected_gain, expected_risk,
-    time_since_success)
+    request_eat, reach, rate)
 DIGEST_FIELDS(HydrationComponent,
     water, max_water, basal_thirst_rate, movement_thirst_scale, dry_time,
     time_since_drink, last_drink_amount, dehydrated, last_water_zone)
@@ -323,7 +319,6 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(PlantWaterComponent);
     DIGEST_POOL(PlantSeedParams);
     DIGEST_POOL(FeedingIntent);
-    DIGEST_POOL(ForagingState);
     DIGEST_POOL(HydrationComponent);
     DIGEST_POOL(DrinkIntent);
     DIGEST_POOL(EcologicalTraitComponent);

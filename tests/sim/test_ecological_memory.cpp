@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/components.h"
@@ -169,13 +170,10 @@ TEST(EcologicalMemorySystems, PlantGrowthDependsOnDaylightAndSoilNitrogen) {
     auto grow = [](float nitrogen, double time) {
         entt::registry registry;
         SimulationWorld world(registry);
-        SoilConfig soil_config{};
-        soil_config.width_cells = 1;
-        soil_config.height_cells = 1;
-        soil_config.cell_size = 4.0;
-        auto soil = std::make_unique<SoilGrid>(soil_config);
-        soil->at(0, 0) = nitrogen;
-        world.set_soil_grid(std::move(soil));
+        auto soil = std::make_unique<SoilVolume>(SoilVolumeConfig{
+            .width = 1, .height = 1, .depth = 1, .voxel_size = 4.0});
+        soil->at(0, 0, 0).nitrogen = nitrogen;
+        world.set_soil_volume(std::move(soil));
         const auto entity = registry.create();
         registry.emplace<TransformComponent>(entity, TransformComponent{Vec3{0.0, 0.0, 0.0}});
         auto& plant = registry.emplace<PlantComponent>(entity);
@@ -200,7 +198,6 @@ TEST(EcologicalMemorySystems, ToxicPlantFeedingDepositsDanger) {
     env.terrain.width_cells = 32;
     env.terrain.height_cells = 32;
     env.terrain.cell_size = 1.0;
-    env.soil_mode = SoilMode::Legacy2D;
     env.soil.width_cells = 32;
     env.soil.height_cells = 32;
     env.soil.cell_size = 1.0;

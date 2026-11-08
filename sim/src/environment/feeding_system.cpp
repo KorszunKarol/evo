@@ -17,7 +17,6 @@
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/ecology.h"
-#include "evolution/sim/environment/feeding_interaction.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/hot/feeding_claims.h"
@@ -395,11 +394,6 @@ void FeedingSystem::tick(SimulationContext& context) {
         stats->resource_toxin_damage_last_tick.fill(0.0);
         stats->resource_competition_pressure_sum_last_tick.fill(0.0);
         stats->resource_feeding_events_last_tick.fill(0);
-        stats->proposals_last_tick = 0;
-        stats->contacts_last_tick = 0;
-        stats->outcomes_last_tick = 0;
-        stats->proposal_energy_last_tick = 0.0;
-        stats->outcome_energy_last_tick = 0.0;
     }
 
     const double dt = context.fixed_dt();

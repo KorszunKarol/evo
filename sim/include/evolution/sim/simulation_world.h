@@ -22,7 +22,6 @@ class PlantSpeciesRegistry;
 struct PopulationConfig;
 struct PopulationEventCounters;
 struct PopulationMonitor;
-class SoilGrid;
 class Terrain;
 class WaterMap;
 class CreatureSpatialIndex;
@@ -70,7 +69,6 @@ public:
     [[nodiscard]] const SpeciesIndexSystem* species_index_system() const noexcept;
 
     void set_terrain(std::unique_ptr<Terrain> terrain) noexcept;
-    void set_soil_grid(std::unique_ptr<SoilGrid> soil_grid) noexcept;
     void set_soil_volume(std::unique_ptr<SoilVolume> soil_volume) noexcept;
     void set_biome_map(std::unique_ptr<BiomeMap> biome_map) noexcept;
     void set_water_map(std::unique_ptr<WaterMap> water_map) noexcept;
@@ -95,8 +93,6 @@ public:
     [[nodiscard]] Terrain* terrain() noexcept;
     [[nodiscard]] const Terrain* terrain() const noexcept;
 
-    [[nodiscard]] SoilGrid* soil_grid() noexcept;
-    [[nodiscard]] const SoilGrid* soil_grid() const noexcept;
 
     [[nodiscard]] SoilVolume* soil_volume() noexcept;
     [[nodiscard]] const SoilVolume* soil_volume() const noexcept;
@@ -167,7 +163,6 @@ private:
     const SpeciesIndexSystem* species_index_system_{nullptr};
     double forage_radius_{128.0};
     std::unique_ptr<Terrain> terrain_{};
-    std::unique_ptr<SoilGrid> soil_grid_{};
     std::unique_ptr<SoilVolume> soil_volume_{};
     std::unique_ptr<BiomeMap> biome_map_{};
     std::unique_ptr<WaterMap> water_map_{};

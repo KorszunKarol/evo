@@ -10,7 +10,7 @@ namespace evolution::sim {
 /**
  * @brief Updates soil nutrients by applying diffusion and biome-based regeneration.
  *
- * @details The system operates on the global `SoilGrid` and `BiomeMap` services stored inside
+ * @details The system operates on the global `SoilVolume` and `BiomeMap` services stored inside
  *          the registry context. When biome map is present, uses biome-specific regeneration
  *          rates with day/night climate multiplier. Falls back to uniform regeneration if
  *          biome map is absent.

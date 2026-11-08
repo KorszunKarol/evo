@@ -77,9 +77,7 @@ void StatsSystem::emit_report(SimulationContext& context) {
                                              : 0.0;
 
     double soil_mean = 0.0;
-    if (auto* soil = world.soil_grid()) {
-        soil_mean = soil->mean_nutrient();
-    } else if (auto* volume = world.soil_volume()) {
+    if (auto* volume = world.soil_volume()) {
         soil_mean = volume->mean_nitrogen();
     }
 

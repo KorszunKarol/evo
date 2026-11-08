@@ -7,7 +7,6 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/components.h"
-#include "evolution/sim/environment/feeding_interaction.h"
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim {
@@ -230,21 +229,6 @@ private:
 struct RuntimeAiState {
     PerceptionCache perception{};
     DecisionBuffer decisions{};
-    // Frame-local feeding buffers. They are deliberately value-only so worker
-    // proposal generation never retains pointers into mutable ECS storage.
-    std::vector<FoodRecord> feeding_foods{};
-    std::vector<ConsumerRecord> feeding_consumers{};
-    std::vector<FeedingProposal> feeding_proposals{};
-    std::vector<FeedingContact> feeding_contacts{};
-    std::vector<FeedingOutcome> feeding_outcomes{};
-
-    void clear_feeding_buffers() {
-        feeding_foods.clear();
-        feeding_consumers.clear();
-        feeding_proposals.clear();
-        feeding_contacts.clear();
-        feeding_outcomes.clear();
-    }
 };
 
 }  // namespace evolution::sim

@@ -54,7 +54,6 @@ TEST(EnvironmentBootstrapRegression, BiomeSeedIsIndependentFromTerrainSeed) {
 
 TEST(EnvironmentBootstrapRegression, VolumeSoilUsesScenarioNutrientContract) {
     EnvironmentConfig config = create_test_env_config(2025);
-    config.soil_mode = SoilMode::Volume3D;
     config.soil.baseline_nutrient = 7.0F;
     config.soil.max_nutrient = 9.0F;
     config.soil.regeneration_rate = 0.25F;

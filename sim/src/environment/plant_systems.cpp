@@ -185,10 +185,9 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
     auto& world = context.world();
     SoilVolume* volume = world.soil_volume();
-    SoilGrid* soil_grid = world.soil_grid();
     auto* patch_grid = world.eco_patch_grid();
 
-    if (volume == nullptr && soil_grid == nullptr) {
+    if (volume == nullptr) {
         return;
     }
 
@@ -230,10 +229,7 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             plant.seed_timer += dt;
             if (primary_production_.plant_development_enabled) plant.age_seconds += dt;
 
-            double soil_nitrogen = volume != nullptr
-                                       ? static_cast<double>(volume->sample(transform.position).nitrogen)
-                                       : static_cast<double>(soil_grid->sample(
-                                             transform.position.x, transform.position.z));
+            double soil_nitrogen = static_cast<double>(volume->sample(transform.position).nitrogen);
             soil_nitrogen = std::max(0.0, soil_nitrogen);
 
             double regrowth_efficiency = 1.0;
@@ -299,33 +295,14 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             double energy_gain = std::min(
                 potential_npp, shoot_headroom + reserve_headroom);
 
-            int ix = 0;
-            int iy = 0;
-            int iz = 0;
-            double discrete_nitrogen = 0.0;
-            if (volume != nullptr) {
-                ix = std::clamp(static_cast<int>(transform.position.x / volume->voxel_size()),
-                                0,
-                                volume->width() - 1);
-                iy = std::clamp(static_cast<int>(transform.position.y / volume->voxel_size()),
-                                0,
-                                volume->height() - 1);
-                iz = std::clamp(static_cast<int>(transform.position.z / volume->voxel_size()),
-                                0,
-                                volume->depth() - 1);
-                discrete_nitrogen =
-                    std::max(0.0, static_cast<double>(volume->at(ix, iy, iz).nitrogen));
-            } else {
-                const double cell_size = soil_grid->cell_size();
-                ix = std::clamp(static_cast<int>(transform.position.x / cell_size),
-                                0,
-                                soil_grid->width() - 1);
-                iz = std::clamp(static_cast<int>(transform.position.z / cell_size),
-                                0,
-                                soil_grid->height() - 1);
-                discrete_nitrogen =
-                    std::max(0.0, static_cast<double>(soil_grid->at(ix, iz)));
-            }
+            const int ix = std::clamp(static_cast<int>(transform.position.x / volume->voxel_size()),
+                                      0, volume->width() - 1);
+            const int iy = std::clamp(static_cast<int>(transform.position.y / volume->voxel_size()),
+                                      0, volume->height() - 1);
+            const int iz = std::clamp(static_cast<int>(transform.position.z / volume->voxel_size()),
+                                      0, volume->depth() - 1);
+            const double discrete_nitrogen =
+                std::max(0.0, static_cast<double>(volume->at(ix, iy, iz).nitrogen));
             energy_gain = std::min(
                 energy_gain, discrete_nitrogen / nitrogen_per_energy);
             const double nitrogen_uptake = energy_gain * nitrogen_per_energy;
@@ -343,23 +320,17 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
                 }
                 plant_growth_input += energy_gain;
                 plant_nitrogen_uptake += nitrogen_uptake;
-                if (volume != nullptr) {
-                    auto voxel = volume->at(ix, iy, iz);
-                    voxel.nitrogen = static_cast<float>(
-                        std::max(0.0, discrete_nitrogen - nitrogen_uptake));
-                    if (water_config_.enabled) {
-                        voxel.water = static_cast<float>(std::max(
-                            0.0,
-                            static_cast<double>(voxel.water) -
-                                energy_gain *
-                                    std::max(0.0,
-                                             water_config_.plant_uptake_per_growth)));
-                        volume->mark_soil_water_active_region(transform.position);
-                    }
-                } else {
-                    auto& cell = soil_grid->at(ix, iz);
-                    cell = static_cast<float>(
-                        std::max(0.0, discrete_nitrogen - nitrogen_uptake));
+                auto voxel = volume->at(ix, iy, iz);
+                voxel.nitrogen = static_cast<float>(
+                    std::max(0.0, discrete_nitrogen - nitrogen_uptake));
+                if (water_config_.enabled) {
+                    voxel.water = static_cast<float>(std::max(
+                        0.0,
+                        static_cast<double>(voxel.water) -
+                            energy_gain *
+                                std::max(0.0,
+                                         water_config_.plant_uptake_per_growth)));
+                    volume->mark_soil_water_active_region(transform.position);
                 }
             }
 
@@ -395,9 +366,8 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         return;
     }
     SoilVolume* volume = world.soil_volume();
-    SoilGrid* soil_grid = world.soil_grid();
 
-    if (volume == nullptr && soil_grid == nullptr) {
+    if (volume == nullptr) {
         return;
     }
 
@@ -541,13 +511,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
             continue;
         }
 
-        float soil_sample = 0.0F;
-        if (volume) {
-            // Assume surface sample or slightly below
-            soil_sample = volume->sample(Vec3{world_x, transform.position.y, world_z}).nitrogen;
-        } else {
-            soil_sample = soil_grid->sample(world_x, world_z);
-        }
+        const float soil_sample = volume->sample(Vec3{world_x, transform.position.y, world_z}).nitrogen;
 
         if (soil_sample < 0.5F) {
             continue;

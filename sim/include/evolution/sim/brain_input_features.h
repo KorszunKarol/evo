@@ -6,6 +6,7 @@
 #include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/perception/vision_system.h"
 
 namespace evolution::sim {
@@ -125,13 +126,12 @@ struct LocomotionCommand {
 }
 
 [[nodiscard]] double SampleSoilNutrient(const TransformComponent& transform,
-                                        const SoilGrid* soil) noexcept {
-    if (soil == nullptr) {
-        return 0.0;
-    }
-    const float raw = soil->sample(transform.position.x, transform.position.z);
-    const float max_value = std::max(soil->config().max_nutrient, 1.0F);
-    return std::clamp(static_cast<double>(raw) / static_cast<double>(max_value), 0.0, 1.0);
+                                        const SoilVolume* soil) noexcept {
+    // Placeholder while removing the 2D grid: the sense read only that grid, which the
+    // product never allocates, so it was always zero. Wired to SoilVolume separately.
+    (void)transform;
+    (void)soil;
+    return 0.0;
 }
 
 [[nodiscard]] bool IsOnGround(const TransformComponent& transform,

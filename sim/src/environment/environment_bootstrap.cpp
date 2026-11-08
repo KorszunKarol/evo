@@ -73,11 +73,6 @@ void initialize_environment(entt::registry& registry,
     water_config.cell_size = terrain->cell_size();
     auto water_map = std::make_unique<WaterMap>(water_config, *terrain);
 
-    std::unique_ptr<SoilGrid> soil_grid;
-    if (config.soil_mode == SoilMode::Legacy2D) {
-        soil_grid = std::make_unique<SoilGrid>(config.soil);
-    }
-
     SoilVolumeConfig vol_config;
     vol_config.width = config.soil.width_cells;
     vol_config.depth = config.soil.height_cells;
@@ -96,7 +91,6 @@ void initialize_environment(entt::registry& registry,
     world.set_terrain(std::move(terrain));
     world.set_biome_map(std::move(biome_map));
     world.set_water_map(std::move(water_map));
-    world.set_soil_grid(std::move(soil_grid));
     world.set_soil_volume(std::move(soil_volume));
     world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
 

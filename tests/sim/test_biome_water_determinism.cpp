@@ -3,6 +3,7 @@
 #include <array>
 #include <unordered_map>
 
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 
@@ -199,7 +200,7 @@ TEST(BiomeWaterIntegration, BiomeAffectsSoilRegen) {
     SimulationFixture fixture;
     initialize_environment(fixture.app().registry(), fixture.app().world(), config);
 
-    auto* soil = fixture.app().world().soil_grid();
+    auto* soil = fixture.app().world().soil_volume();
     const auto* biome_map = fixture.app().world().biome_map();
     ASSERT_NE(soil, nullptr);
     ASSERT_NE(biome_map, nullptr);
@@ -211,7 +212,7 @@ TEST(BiomeWaterIntegration, BiomeAffectsSoilRegen) {
     for (double x = 0.0; x < 200.0; x += 5.0) {
         for (double z = 0.0; z < 200.0; z += 5.0) {
             const BiomeId biome = biome_map->sample(x, z);
-            const float soil_val = soil->sample(x, z);
+            const float soil_val = soil->sample(Vec3{x, 0.0, z}).nitrogen;
             biome_soil_sum[biome] += static_cast<double>(soil_val);
             ++biome_count[biome];
         }

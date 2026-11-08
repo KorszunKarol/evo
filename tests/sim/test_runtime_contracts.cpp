@@ -531,22 +531,6 @@ TEST(RuntimeContracts, EvoRnnCognitionAblationsRemoveRuntimeComponents) {
     EXPECT_FALSE(registry.all_of<PatchMemoryComponent>(entity));
 }
 
-TEST(RuntimeContracts, SoilGridFieldSampleAndConsume) {
-    SoilConfig config{};
-    config.width_cells = 8;
-    config.height_cells = 8;
-    config.cell_size = 1.0;
-    config.baseline_nutrient = 5.0F;
-    SoilGrid grid(config);
-    SoilGridField field(&grid);
-
-    const double before = field.sample_nutrient(2.0, 3.0);
-    field.consume_nutrient(2.0, 3.0, 1.25);
-    const double after = field.sample_nutrient(2.0, 3.0);
-
-    EXPECT_GT(before, after);
-}
-
 TEST(RuntimeContracts, SoilVolumeFieldSampleAndConsume) {
     SoilVolumeConfig config{};
     config.width = 8;
@@ -562,66 +546,6 @@ TEST(RuntimeContracts, SoilVolumeFieldSampleAndConsume) {
     const double after = field.sample_nutrient(2.0, 3.0);
 
     EXPECT_GT(before, after);
-}
-
-TEST(RuntimeContracts, SoilGridParallelDiffuseMatchesSerial) {
-    SoilConfig config{};
-    config.width_cells = 17;
-    config.height_cells = 13;
-    config.cell_size = 1.0;
-    config.baseline_nutrient = 3.0F;
-    config.max_nutrient = 20.0F;
-    config.diffusion_rate = 0.2F;
-    SoilGrid serial(config);
-    SoilGrid parallel(config);
-
-    for (int z = 0; z < config.height_cells; ++z) {
-        for (int x = 0; x < config.width_cells; ++x) {
-            const float value = static_cast<float>((x * 7 + z * 11) % 19);
-            serial.at(x, z) = value;
-            parallel.at(x, z) = value;
-        }
-    }
-
-    JobSystem jobs(JobSystemConfig{.worker_count = 3});
-    serial.diffuse(0.1);
-    parallel.diffuse(0.1, jobs);
-
-    for (int z = 0; z < config.height_cells; ++z) {
-        for (int x = 0; x < config.width_cells; ++x) {
-            EXPECT_FLOAT_EQ(parallel.at(x, z), serial.at(x, z));
-        }
-    }
-}
-
-TEST(RuntimeContracts, SoilGridParallelRegenerateMatchesSerial) {
-    SoilConfig config{};
-    config.width_cells = 19;
-    config.height_cells = 11;
-    config.cell_size = 1.0;
-    config.baseline_nutrient = 4.0F;
-    config.max_nutrient = 20.0F;
-    config.regeneration_rate = 0.4F;
-    SoilGrid serial(config);
-    SoilGrid parallel(config);
-
-    for (int z = 0; z < config.height_cells; ++z) {
-        for (int x = 0; x < config.width_cells; ++x) {
-            const float value = static_cast<float>((x * 5 + z * 3) % 13) * 0.5F;
-            serial.at(x, z) = value;
-            parallel.at(x, z) = value;
-        }
-    }
-
-    JobSystem jobs(JobSystemConfig{.worker_count = 4});
-    serial.regenerate(0.25);
-    parallel.regenerate(0.25, jobs);
-
-    for (int z = 0; z < config.height_cells; ++z) {
-        for (int x = 0; x < config.width_cells; ++x) {
-            EXPECT_FLOAT_EQ(parallel.at(x, z), serial.at(x, z));
-        }
-    }
 }
 
 TEST(RuntimeContracts, SoilVolumeParallelDiffuseMatchesSerial) {
@@ -766,15 +690,10 @@ TEST(RuntimeContracts, SoilVolumeParallelRegenerateMatchesSerial) {
 TEST(RuntimeContracts, ParallelPlantGrowthCannotOversubscribeSharedSoilCell) {
     entt::registry registry;
     SimulationWorld world{registry};
-    SoilConfig soil_config{};
-    soil_config.width_cells = 1;
-    soil_config.height_cells = 1;
-    soil_config.cell_size = 4.0;
-    soil_config.baseline_nutrient = 0.0F;
-    soil_config.max_nutrient = 10.0F;
-    auto soil = std::make_unique<SoilGrid>(soil_config);
-    soil->at(0, 0) = 1.0F;
-    world.set_soil_grid(std::move(soil));
+    auto soil = std::make_unique<SoilVolume>(SoilVolumeConfig{
+        .width = 1, .height = 1, .depth = 1, .voxel_size = 4.0, .baseline_nutrient = 0.0F});
+    soil->at(0, 0, 0).nitrogen = 1.0F;
+    world.set_soil_volume(std::move(soil));
 
     constexpr std::size_t kPlantCount = 4096;
     for (std::size_t i = 0; i < kPlantCount; ++i) {
@@ -801,8 +720,8 @@ TEST(RuntimeContracts, ParallelPlantGrowthCannotOversubscribeSharedSoilCell) {
     }
     constexpr double nitrogen_per_energy = 0.02;
     EXPECT_NEAR(total_plant_energy * nitrogen_per_energy, 1.0, 1e-6);
-    ASSERT_NE(world.soil_grid(), nullptr);
-    EXPECT_NEAR(world.soil_grid()->at(0, 0), 0.0, 1e-6);
+    ASSERT_NE(world.soil_volume(), nullptr);
+    EXPECT_NEAR(world.soil_volume()->at(0, 0, 0).nitrogen, 0.0, 1e-6);
 }
 
 TEST(RuntimeContracts, PlantSpatialQueryAdapterFindsNearbyPlant) {

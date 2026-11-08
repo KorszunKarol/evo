@@ -175,19 +175,6 @@ void Terrain::append_state_digest(StateDigestBuilder& digest) const {
                   state_samples, state_min_height, state_max_height);
 }
 
-void SoilGrid::append_state_digest(StateDigestBuilder& digest) const {
-    [[maybe_unused]] const auto& [
-        state_config, state_width, state_height, state_cell_size,
-        state_inv_cell_size, state_nutrients, state_scratch, state_biome_idx_cache,
-        state_biome_idx_cache_valid
-    ] = *this;
-    digest.fields(state_config, state_width, state_height, state_cell_size, state_inv_cell_size,
-                  state_nutrients, state_biome_idx_cache_valid);
-    if (state_biome_idx_cache_valid) digest.add(state_biome_idx_cache);
-    // A valid biome cache is consumed without recomputation, so retain its values.
-    // Diffusion overwrites scratch before swapping it into the authoritative field.
-}
-
 void BiomeMap::append_state_digest(StateDigestBuilder& digest) const {
     [[maybe_unused]] const auto& [
         state_config, state_width_cells, state_height_cells, state_cell_size,
@@ -264,7 +251,6 @@ std::vector<NamedStateDigest> digest_environment_state(const SimulationWorld& wo
         result.push_back({std::string(name), digest.finish()});
     };
     append("terrain", world.terrain());
-    append("soil_grid", world.soil_grid());
     append("soil_volume", world.soil_volume());
     append("biomes", world.biome_map());
     append("water", world.water_map());

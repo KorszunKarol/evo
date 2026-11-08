@@ -11,33 +11,6 @@
 
 namespace evolution::sim {
 
-class SoilGridField final : public ISoilField {
-public:
-    explicit SoilGridField(SoilGrid* grid) : grid_(grid) {}
-
-    [[nodiscard]] double sample_nutrient(double x, double z) const noexcept override {
-        if (grid_ == nullptr) {
-            return 0.0;
-        }
-        return static_cast<double>(grid_->sample(x, z));
-    }
-
-    void consume_nutrient(double x, double z, double amount) noexcept override {
-        if (grid_ == nullptr || amount <= 0.0) {
-            return;
-        }
-        const int ix =
-            std::clamp(static_cast<int>(x / grid_->cell_size()), 0, grid_->width() - 1);
-        const int iz =
-            std::clamp(static_cast<int>(z / grid_->cell_size()), 0, grid_->height() - 1);
-        float& cell = grid_->at(ix, iz);
-        cell = std::max(0.0F, cell - static_cast<float>(amount));
-    }
-
-private:
-    SoilGrid* grid_{nullptr};
-};
-
 class SoilVolumeField final : public ISoilField {
 public:
     explicit SoilVolumeField(SoilVolume* volume) : volume_(volume) {}

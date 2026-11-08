@@ -50,65 +50,6 @@ void SoilSystem::tick(SimulationContext& context) {
     const double soil_dt = accumulated_dt_;
     accumulated_dt_ = 0.0;
 
-    const bool legacy_2d_enabled = world.soil_grid() != nullptr;
-
-    if (legacy_2d_enabled) {
-        if (auto* soil_ptr = world.soil_grid()) {
-            auto& soil = *soil_ptr;
-            auto* jobs = context.jobs();
-
-            if (diffusion_scale_ > 0.0) {
-#ifdef TRACY_ENABLE
-                ZoneScopedN("SoilGrid::diffuse");
-#endif
-                if (jobs != nullptr) {
-                    soil.diffuse(soil_dt * diffusion_scale_, *jobs);
-                } else {
-                    soil.diffuse(soil_dt * diffusion_scale_);
-                }
-            }
-
-            if (regeneration_scale_ > 0.0) {
-                const auto* biome_map = world.biome_map();
-                if (biome_map != nullptr) {
-#ifdef TRACY_ENABLE
-                    ZoneScopedN("SoilGrid::regenerate_by_biome");
-#endif
-                    const double climate_mult = compute_climate_multiplier(context.simulation_time());
-                    const double effective_mult = climate_mult * regeneration_scale_;
-
-                    std::array<float, 4> scaled_regen_rates;
-                    std::array<float, 4> biome_baselines;
-                    for (std::size_t i = 0; i < 4; ++i) {
-                        scaled_regen_rates[i] = soil.config().regeneration_rate *
-                                                  kSoilBiomeRegenerationMultipliers[i] *
-                                                  static_cast<float>(effective_mult);
-                        biome_baselines[i] = std::min(
-                            soil.config().max_nutrient,
-                            soil.config().baseline_nutrient * kSoilBiomeBaselineMultipliers[i]);
-                    }
-
-                    if (jobs != nullptr) {
-                        soil.regenerate_by_biome(
-                            soil_dt, *biome_map, scaled_regen_rates, biome_baselines, 1.0, *jobs);
-                    } else {
-                        soil.regenerate_by_biome(
-                            soil_dt, *biome_map, scaled_regen_rates, biome_baselines, 1.0);
-                    }
-                } else {
-#ifdef TRACY_ENABLE
-                    ZoneScopedN("SoilGrid::regenerate");
-#endif
-                    if (jobs != nullptr) {
-                        soil.regenerate(soil_dt * regeneration_scale_, *jobs);
-                    } else {
-                        soil.regenerate(soil_dt * regeneration_scale_);
-                    }
-                }
-            }
-        }
-    }
-
     if (auto* volume_ptr = world.soil_volume()) {
         auto& volume = *volume_ptr;
         auto* jobs = context.jobs();

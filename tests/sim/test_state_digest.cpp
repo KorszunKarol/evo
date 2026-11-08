@@ -157,13 +157,6 @@ TEST(EnvironmentStateDigest, RetainsBiomeCachesConsumedWithoutRecomputation) {
     biome_config.width_cells = biome_config.height_cells = 8;
     BiomeMap biomes(biome_config, terrain);
 
-    SoilConfig grid_config;
-    grid_config.width_cells = grid_config.height_cells = 4;
-    SoilGrid soil_grid(grid_config);
-    const auto grid_before = environment_digest(soil_grid);
-    soil_grid.precompute_biome_indices(biomes);
-    EXPECT_NE(environment_digest(soil_grid), grid_before);
-
     SoilVolume soil_volume(SoilVolumeConfig{.width = 4, .height = 1, .depth = 4});
     const auto volume_before = environment_digest(soil_volume);
     soil_volume.precompute_biome_indices(biomes);

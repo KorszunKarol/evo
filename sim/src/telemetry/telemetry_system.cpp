@@ -2406,8 +2406,6 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
   double soil_mean = 0.0;
   if (const auto *volume = context.world().soil_volume()) {
     soil_mean = volume->mean_nitrogen();
-  } else if (const auto *grid = context.world().soil_grid()) {
-    soil_mean = grid->mean_nutrient();
   }
 
   if (!impl_->enqueue([tick = context.tick_count(), sim_time = context.simulation_time(),

@@ -271,23 +271,6 @@ struct FeedingIntent {
     double reach{1.5};
     /// @brief Maximum energy transfer rate (units per second).
     double rate{6.0};
-    double food_drive{0.0};
-    double risk_tolerance{0.5};
-    double exploration{0.5};
-    double bite_effort{0.5};
-    EntityStableId target_hint{0};
-    double interaction_rate{1.0};
-};
-
-/// Persistent target and learning state for the next-generation foraging path.
-/// Legacy feeding ignores this component until the scenario opts in.
-struct ForagingState {
-    EntityStableId target{0};
-    std::uint32_t target_age_ticks{0};
-    std::uint32_t failed_attempts{0};
-    float expected_gain{0.0F};
-    float expected_risk{0.0F};
-    float time_since_success{0.0F};
 };
 
 /**

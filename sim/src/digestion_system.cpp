@@ -16,22 +16,7 @@ double return_mineral_nitrogen(SimulationWorld& world,
     if (auto* volume = world.soil_volume()) {
         return volume->add_nitrogen_at(position, amount);
     }
-    auto* grid = world.soil_grid();
-    if (grid == nullptr || !(amount > 0.0)) {
-        return 0.0;
-    }
-    const int x = std::clamp(static_cast<int>(position.x / grid->cell_size()),
-                             0,
-                             grid->width() - 1);
-    const int z = std::clamp(static_cast<int>(position.z / grid->cell_size()),
-                             0,
-                             grid->height() - 1);
-    auto& cell = grid->at(x, z);
-    const double before = static_cast<double>(cell);
-    const double after = std::min(
-        static_cast<double>(grid->config().max_nutrient), before + amount);
-    cell = static_cast<float>(after);
-    return after - before;
+    return 0.0;
 }
 
 }  // namespace
