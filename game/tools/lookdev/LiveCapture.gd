@@ -33,6 +33,11 @@ func run(main_node: Node, plan_path: String) -> void:
 	var controller: Node = _main.get("sim_controller")
 	var look: Node = _main.get("look")
 	var camera := _camera()
+	# The window sits on the owner's desktop: a stray scroll, drag or key moved the
+	# camera mid-burst and read as 82 % flicker. Captures ignore player input.
+	camera.set_process(false)
+	camera.set_process_unhandled_input(false)
+	_main.set_process_unhandled_input(false)
 	await _frames(10)
 	# The viewer frames its first shot once creatures exist (WorldRenderer.focused);
 	# capturing before that moved the camera mid-burst and read as 98 % flicker.
