@@ -5,6 +5,8 @@
 // its developed body, parents, habitat use and lifetime, plus the alive set
 // every 60 s. tools/ecology/analyze_morphology_evolution.py does the statistics.
 #include <algorithm>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/reproduction.h"
 #include <chrono>
 #include <cmath>
 #include <fstream>

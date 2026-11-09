@@ -1,5 +1,7 @@
 // Reproducible plant-community diagnostic. Observation happens outside tick timing.
 #include <algorithm>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 #include <array>
 #include <chrono>
 #include <fstream>

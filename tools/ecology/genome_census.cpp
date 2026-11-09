@@ -1,4 +1,8 @@
 #include <algorithm>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/components/reproduction.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>

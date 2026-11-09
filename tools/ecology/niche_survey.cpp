@@ -2,6 +2,9 @@
 // default product_viewer world: water depth, terrain slope, plant placement,
 // and where creatures actually spend time, feed and die.
 #include <algorithm>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/plant.h"
 #include <array>
 #include <cmath>
 #include <fstream>
