@@ -1,6 +1,12 @@
 """Rosenzweig-MacArthur predator-prey model for the arbiter's evidence-first ruling.
 
     python3 analysis/predprey_model/model.py analysis/predprey_model/params.json
+    python3 analysis/predprey_model/model.py --fit observed.json params.json [a,h]
+
+The fit mode (arbiter follow-up 1) fits a, h, e, m to an observed series in 30-second bins,
+{"t_min": [...], "H": [...], "P": [...]} with r and K fixed from the no-predator run (M2),
+then requires the fitted model to reproduce the observed run (carnivore peak, herbivore
+extinction time) before any switch prediction is trusted.
 
 Prey H (herbivores), predators P (carnivores), individuals; time in minutes.
 
@@ -24,7 +30,7 @@ import json
 import sys
 
 
-def simulate(p, H0, P0, minutes=30.0, dt=0.01):
+def simulate(p, H0, P0, minutes=30.0, dt=0.01, every=1.0):
     a, h, e, m, r, K = (p[k] for k in ("a", "h", "e", "m", "r", "K"))
     floor = p.get("extinct_below", 1.0)
 
@@ -58,8 +64,8 @@ def simulate(p, H0, P0, minutes=30.0, dt=0.01):
             peaked = True
         if peaked:
             out["H_min_after_peak"] = min(out["H_min_after_peak"], H)
-        if abs(t - round(t)) < dt / 2:
-            out["series"].append((round(t), round(H, 1), round(P, 1)))
+        if abs(t / every - round(t / every)) < dt / (2 * every):
+            out["series"].append((round(t, 3), H, P))
     return out
 
 
@@ -98,6 +104,57 @@ def self_check(p, H0, P0):
     assert abs(lone["series"][-1][1] - p["K"]) / p["K"] < 0.02, lone["series"][-1]
 
 
+def fit(observed_path, params_path, free=("a", "h")):
+    """Least squares on log(1 + count) over the observed bins. a, e and m trade off against each
+    other (a known-answer test recovers a only to ~15% with all four free), so e and m should
+    come from direct measurement (energy per birth, survival after the trough) and only the
+    functional response (a, h) is fitted by default."""
+    import numpy as np
+    from scipy.optimize import minimize
+
+    obs = json.load(open(observed_path))
+    cfg = json.load(open(params_path))
+    base = cfg["params"]
+    # The model starts at the first observed bin, whatever its time.
+    t_obs = np.asarray(obs["t_min"], dtype=float) - float(obs["t_min"][0])
+    H_obs = np.asarray(obs["H"], dtype=float)
+    P_obs = np.asarray(obs["P"], dtype=float)
+    horizon = float(t_obs[-1])
+    names = tuple(free)
+
+    def run(theta):
+        q = dict(base, **{k: float(np.exp(v)) for k, v in zip(names, theta)})
+        series = simulate(q, H_obs[0], P_obs[0], horizon, dt=0.01, every=0.5)["series"]
+        times = np.array([row[0] for row in series])
+        H = np.interp(t_obs, times, [row[1] for row in series])
+        P = np.interp(t_obs, times, [row[2] for row in series])
+        return q, H, P
+
+    def loss(theta):
+        _, H, P = run(theta)
+        return float(np.sum((np.log1p(H) - np.log1p(H_obs)) ** 2 + (np.log1p(P) - np.log1p(P_obs)) ** 2))
+
+    # The extinction cut-off makes the loss surface jagged, so start Nelder-Mead from the best
+    # point of a coarse log grid (each free constant from /8 to x8 of its initial value).
+    import itertools
+    grid_axes = [np.log(base[k]) + np.log(2.0) * np.arange(-3, 4) for k in names]
+    start = min(itertools.product(*grid_axes), key=lambda theta: loss(np.array(theta)))
+    best = minimize(loss, np.array(start), method="Nelder-Mead",
+                    options={"maxiter": 4000, "xatol": 1e-5, "fatol": 1e-8})
+    q, H, P = run(best.x)
+    observed_extinct = next((float(t) for t, h in zip(t_obs, H_obs) if h < 1.0), None)
+    model_run = simulate(q, H_obs[0], P_obs[0], horizon)
+    print(json.dumps({
+        "fitted": {k: q[k] for k in names}, "fixed": {"r": q["r"], "K": q["K"]},
+        "loss": best.fun, "converged": bool(best.success),
+        "reproduces": {
+            "observed_P_peak": float(P_obs.max()), "model_P_peak": model_run["P_peak"],
+            "observed_H_extinct_min": observed_extinct, "model_H_extinct_min": model_run["H_extinct_min"],
+        },
+        "equilibrium": equilibrium(q),
+    }, indent=1, default=str))
+
+
 def main(path):
     cfg = json.load(open(path))
     p = cfg["params"]
@@ -127,4 +184,7 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "analysis/predprey_model/params.json")
+    if len(sys.argv) > 1 and sys.argv[1] == "--fit":
+        fit(sys.argv[2], sys.argv[3], *( [sys.argv[4].split(",")] if len(sys.argv) > 4 else []))
+    else:
+        main(sys.argv[1] if len(sys.argv) > 1 else "analysis/predprey_model/params.json")
