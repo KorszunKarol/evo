@@ -24,6 +24,7 @@ option(EVOLUTION_PRODUCT_FAST_MATH "Enable non-strict product-only fast-math Rel
 option(EVOLUTION_USE_CCACHE "Use ccache as the compiler launcher when available" OFF)
 option(EVOLUTION_UNITY_BUILD "Build project targets as unity translation units" OFF)
 option(EVOLUTION_PRECOMPILE_HEADERS "Precompile common C++ and EnTT headers" OFF)
+option(EVOLUTION_UNITY_TESTS "Batch sim_tests sources (tests are rarely edited; sim code stays per-file)" OFF)
 option(EVOLUTION_BUILD_GODOT_EXTENSION "Build the Godot native extension" ON)
 
 if(EVOLUTION_USE_CCACHE)
@@ -519,6 +520,16 @@ add_executable(sim_tests
 if(EVOLUTION_PRECOMPILE_HEADERS)
     target_precompile_headers(sim_tests PRIVATE ${EVOLUTION_PCH_HEADERS} <gtest/gtest.h>)
 endif()
+
+if(EVOLUTION_UNITY_TESTS)
+    set_target_properties(sim_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
+endif()
+
+# Files whose file-local helpers share names with a batch neighbour; compiled on their own.
+set_source_files_properties(
+    sim/src/genetics/brain_neat.cpp sim/src/motor_system.cpp sim/src/sim_api/snapshot_hash.cpp
+    sim/src/genetics/trait_extraction.cpp tests/sim/test_density_reproduction.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 target_link_libraries(sim_tests PRIVATE
     sim_core
