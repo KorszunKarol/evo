@@ -740,7 +740,8 @@ void FeedingSystem::tick(SimulationContext& context) {
             continue;
         }
 
-        const double engage_distance = std::max(0.1, pursuit->engage_distance);
+        const double engage_distance =
+            std::max(0.1, pursuit->engage_distance * std::clamp(tuning_.engage_distance_scale, 0.05, 4.0));
         const double engage_distance_sq = engage_distance * engage_distance;
 
         bool has_target = is_valid_prey(registry, entity, pursuit->target_entity);

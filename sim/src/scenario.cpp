@@ -321,9 +321,18 @@ void seed_initial_population(entt::registry& registry,
     if (founder_genomes.empty()) {
         for (std::size_t i = 0; i < scenario.initial_population; ++i) {
             genetics::GenomeId genome_id = 0;
-            for (int attempt = 0; attempt < 64; ++attempt) {
+            // With founder_carnivores set, the first N founders are carnivores (heritable diet:
+            // body mass_density > 780) and the rest herbivores.
+            const bool control_diet = scenario.founder_carnivores >= 0;
+            const bool want_carnivore =
+                control_diet && i < static_cast<std::size_t>(scenario.founder_carnivores);
+            for (int attempt = 0; attempt < (control_diet ? 512 : 64); ++attempt) {
                 genome_id = storage.create_random(rng());
-                if (brain_kind_matches(storage.get(genome_id), scenario.initial_brain_kind)) {
+                const auto* genome = storage.get(genome_id);
+                const bool carnivore = genome != nullptr && genome->body() != nullptr &&
+                                       genome->body()->mass_density() > 780.0f;
+                if (brain_kind_matches(genome, scenario.initial_brain_kind) &&
+                    (!control_diet || carnivore == want_carnivore)) {
                     break;
                 }
             }
@@ -615,6 +624,7 @@ void setup_scenario(SimulationApp& app,
     feeding_tuning.predation_damage_scale = scenario.predation_damage_scale;
     feeding_tuning.predation_conversion_efficiency_scale = scenario.predation_conversion_efficiency_scale;
     feeding_tuning.pursuit_timeout_scale = scenario.pursuit_timeout_scale;
+    feeding_tuning.engage_distance_scale = scenario.predation_engage_distance_scale;
     feeding_tuning.attack_cooldown_scale = scenario.attack_cooldown_scale;
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
                                std::make_unique<LifecycleUpdateSystem>(storage));

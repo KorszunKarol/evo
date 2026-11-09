@@ -5,6 +5,7 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/energy.h"
 #include "evolution/sim/energy_economy.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/plant_genetics.h"
@@ -153,4 +154,23 @@ TEST(PlantEvolutionWorld, FruitSeedsTravelThroughGutsAndGerminateWithClosedLedge
     EXPECT_GT(dispersed, 0U) << "no fruit-lineage plants established";
     EXPECT_LT(worst_energy_closure, 1e-6);
     EXPECT_LT(worst_nitrogen_closure, 1e-3);
+}
+
+TEST(ExperimentSwitches, FounderCarnivoreCountIsExact) {
+    for (const int wanted : {0, 3, 12}) {
+        auto scenario = resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"}).scenario;
+        scenario.telemetry.enabled = false;
+        scenario.telemetry.profile = TelemetryProfile::Off;
+        scenario.founder_carnivores = wanted;
+        evolution::genetics::GenomeStorage genomes;
+        SimulationConfig config;
+        config.jobs.worker_count = 1;
+        SimulationApp app(config);
+        setup_scenario(app, genomes, scenario);
+        std::size_t carnivores = 0;
+        for (auto [entity, diet] : app.registry().view<DietComponent>().each()) {
+            carnivores += diet.type == DietType::Carnivore ? 1U : 0U;
+        }
+        EXPECT_EQ(carnivores, static_cast<std::size_t>(wanted));
+    }
 }

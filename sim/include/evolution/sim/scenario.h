@@ -98,6 +98,11 @@ struct SimulationScenario {
     double predation_damage_scale{1.0}; ///< Scalar for carnivore damage application.
     double predation_conversion_efficiency_scale{1.0}; ///< Scalar for carnivore harvest efficiency.
     double pursuit_timeout_scale{1.0}; ///< Scalar for pursuit timeout windows.
+    /// Experiment switches (predator-prey stability study): scale on how far a predator
+    /// senses and acquires prey (encounter rate ~ radius); exact founder carnivore count
+    /// (-1 = whatever the random founders are).
+    double predation_engage_distance_scale{1.0};
+    int founder_carnivores{-1};
     double attack_cooldown_scale{1.0}; ///< Scalar for attack cooldown.
     double basal_rate_scale{2.0}; ///< Multiplier on basal metabolic drain (higher = faster starvation).
     double plant_growth_scale{0.18}; ///< Multiplier on potential external-light capture by plants.

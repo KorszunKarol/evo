@@ -20,6 +20,7 @@ public:
         double predation_damage_scale{1.0};
         double predation_conversion_efficiency_scale{1.0};
         double pursuit_timeout_scale{1.0};
+        double engage_distance_scale{1.0};
         double attack_cooldown_scale{1.0};
     };
 
