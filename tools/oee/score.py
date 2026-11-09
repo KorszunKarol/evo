@@ -92,13 +92,20 @@ class _FlatTable:
         return list(struct.unpack_from('<' + 'I' * length, self.data, start + 4))
 
 
+GROWN_LABEL_BASE = 0x00100000  # genome_ops.cpp kGrownLabelBase: links added by NEAT growth
+
+
 def _brain_counts(kind, mlp, neat, rnn):
+    """(hidden units, expressed connections, NEAT hidden nodes, NEAT grown links); matches
+    BrainComponent telemetry: inputs/outputs are not hidden units, disabled NEAT genes don't count."""
     if kind == 0 and mlp:
-        return mlp.scalar(0) + mlp.scalar(1) + sum(mlp.vector(2)), len(mlp.vector(3))
+        return sum(mlp.vector(2)), len(mlp.vector(3)), 0, 0
     if kind == 1 and neat:
-        return len(neat.vector(2, True)), len(neat.vector(3, True))
+        hidden = sum(1 for node in neat.vector(2, True) if node.scalar(1, 'B') == 1)
+        enabled = [conn for conn in neat.vector(3, True) if conn.scalar(3, '?')]
+        return hidden, len(enabled), hidden, sum(1 for conn in enabled if conn.scalar(4) >= GROWN_LABEL_BASE)
     if kind == 2 and rnn:
-        return rnn.scalar(0) + rnn.scalar(1) + rnn.scalar(2, default=16), sum(len(rnn.vector(i)) for i in (3, 4, 5, 6, 9))
+        return rnn.scalar(2, default=16), sum(len(rnn.vector(i)) for i in (3, 4, 5, 6, 9)), 0, 0
     raise ValueError('missing brain table in cohort genome')
 
 
@@ -133,13 +140,14 @@ def cohort_complexity(path, persistent_genomes):
         segments = plan.vector(0, True) if plan else None
         records.append({'genome_id': genome_id, 'brain_nodes': sum(b[0] for b in brains),
                         'brain_connections': sum(b[1] for b in brains),
+                        'neat_hidden': sum(b[2] for b in brains), 'neat_grown_links': sum(b[3] for b in brains),
                         'body_segments': len(segments) if segments is not None else None,
                         'legs': sum(2 for s in segments if s.scalar(2, '?')) if segments is not None else None})
     if offset != len(data):
         raise ValueError('unexpected trailing bytes in genome cohort')
-    return {'scope': 'end-of-run cohort intersected with genomes of persistent lineages alive at last snapshot; excludes unobserved final snapshot interval; modules plus gating/preference networks; NEAT includes disabled edges; EvoRnn counts all gate matrices',
+    return {'scope': 'end-of-run cohort intersected with genomes of persistent lineages alive at last snapshot; excludes unobserved final snapshot interval; modules plus gating/preference networks; brain_nodes = hidden units only; NEAT counts enabled links; EvoRnn counts all gate matrices',
             'cohort_genomes': count, 'persistent_genomes': len(records), 'genomes': records,
-            'means': {key: sum(values) / len(values) if values else None for key in ('brain_nodes', 'brain_connections', 'body_segments', 'legs')
+            'means': {key: sum(values) / len(values) if values else None for key in ('brain_nodes', 'brain_connections', 'neat_hidden', 'neat_grown_links', 'body_segments', 'legs')
                       for values in [[r[key] for r in records if r[key] is not None]]}}
 
 
