@@ -357,6 +357,9 @@ struct VisionWorkResult {
 
   if (plant_index != nullptr) {
     const auto *ecology = item.ecology ? &*item.ecology : nullptr;
+    // compute_access_score depends only on (observer, species): one evaluation per species.
+    std::array<double, 256> access_by_species;
+    std::array<bool, 256> access_known{};
     double toxicity_sum = 0.0;
     double hardness_sum = 0.0;
     double energy_sum = 0.0;
@@ -407,9 +410,14 @@ struct VisionWorkResult {
             energy_sum +=
                 traits.energy_density * energy_fraction * spatial_weight;
             weight_sum += spatial_weight;
-            const double access = ecology != nullptr
-                                      ? compute_access_score(*ecology, traits)
-                                      : 0.5;
+            double access = 0.5;
+            if (ecology != nullptr) {
+              if (!access_known[plant->species_id]) {
+                access_by_species[plant->species_id] = compute_access_score(*ecology, traits);
+                access_known[plant->species_id] = true;
+              }
+              access = access_by_species[plant->species_id];
+            }
             const double easy_score = access * traits.digestibility;
             if (easy_score > 0.68 &&
                 distance_norm < snap.nearest_easy_food_dist_norm) {

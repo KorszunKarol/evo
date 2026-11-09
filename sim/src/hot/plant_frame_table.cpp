@@ -18,9 +18,38 @@ void PlantFrameTable::clear_keep_capacity() {
     spatial_offsets.clear(); spatial_rows.clear(); row_by_entity_index.clear();
 }
 
+namespace {
+
+// Same plants in the same rows: when no plant moved or changed alive state, the spatial rows
+// and row map are still valid, so only the per-tick values are rewritten. Returns false (and
+// the caller rebuilds everything) as soon as a position or alive flag differs.
+[[nodiscard]] bool refresh_dynamic_rows(entt::registry& registry, PlantFrameTable& table) {
+    const auto& transforms = registry.storage<TransformComponent>();
+    const auto& plants = registry.storage<PlantComponent>();
+    for (std::size_t row = 0; row < table.size(); ++row) {
+        const entt::entity entity = table.entity[row];
+        const auto& position = transforms.get(entity).position;
+        const auto& plant = plants.get(entity);
+        const auto& cached = table.query_position[row];
+        if (position.x != cached.x || position.y != cached.y || position.z != cached.z ||
+            plant.alive != table.query_state[row].alive) {
+            return false;
+        }
+        table.query_state[row] = PlantQueryState{plant.radius, plant.energy, plant.max_energy,
+                                                 plant.species_id, plant.alive};
+        table.radius[row] = static_cast<float>(plant.radius);
+        table.energy[row] = static_cast<float>(plant.energy);
+        table.max_energy[row] = static_cast<float>(plant.max_energy);
+        table.species_id[row] = plant.species_id;
+        table.patch_id[row] = plant.patch_id;
+    }
+    return true;
+}
+
+}  // namespace
+
 void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table,
                                const PlantSpatialIndex* index) {
-    table.clear_keep_capacity();
     auto view = registry.view<TransformComponent, PlantComponent>();
     const auto& stable_ids = registry.storage<EntityStableIdComponent>();
     thread_local std::vector<std::pair<EntityStableId, entt::entity>> keyed;
@@ -32,6 +61,11 @@ void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table,
                                        : static_cast<EntityStableId>(entt::to_integral(entity));
         keyed.emplace_back(key, entity);
     }
+    if (keyed == table.keyed_view_order && !keyed.empty() && table.size() == keyed.size() &&
+        refresh_dynamic_rows(registry, table)) {
+        return;
+    }
+    table.clear_keep_capacity();
     // Rows are in ascending stable id (ties keep view order). Re-sort only when the keyed view
     // sequence changed since the last rebuild, i.e. a plant was added or removed.
     if (keyed != table.keyed_view_order) {
