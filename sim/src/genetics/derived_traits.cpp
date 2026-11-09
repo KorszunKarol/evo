@@ -10,18 +10,16 @@ namespace evolution::genetics {
 
 namespace {
 
+// Neural maintenance is linear in expressed brain size, so every grown link and neuron has a
+// selectable cost. Calibrated so the median founder (raw cost ~4.1) pays the same 0.05/s the
+// former cap (half of the 0.1 body floor) charged every founder regardless of brain size.
+constexpr double kNeuralMaintenancePerCostUnit = 0.012;
+
 [[nodiscard]] double ComputeBasalMaintenance(double mass,
                                              double raw_brain_cost) noexcept {
     const double body_maintenance =
         std::max(0.1, 0.025 * std::pow(std::max(0.05, mass), 0.75));
-    // Brain parameters have no corresponding tissue-mass stock in the current
-    // phenotype. Keep their maintenance selectable, but bound the proxy to one
-    // half of represented body maintenance so representation size alone cannot
-    // make feeding energetically impossible.
-    const double neural_maintenance =
-        std::min(std::max(0.0, raw_brain_cost) * 0.5,
-                 body_maintenance * 0.5);
-    return body_maintenance + neural_maintenance;
+    return body_maintenance + std::max(0.0, raw_brain_cost) * kNeuralMaintenancePerCostUnit;
 }
 
 [[nodiscard]] double MassDensity(const evolution::genome::Body& body) noexcept {
@@ -46,27 +44,34 @@ namespace {
     return base_cost * static_cast<double>(update_scale);
 }
 
+// NEAT cost counts what is expressed: enabled links (recurrent ones carry state, so cost
+// more) and hidden nodes, at the EvoRnn per-hidden-unit rate.
+[[nodiscard]] double NeatCost(double enabled, double recurrent, double hidden, float update_rate_hz) noexcept {
+    const double base_cost = enabled * 0.0008 + recurrent * 0.0005 + hidden * 0.0006;
+    return base_cost * static_cast<double>(std::max(update_rate_hz, 1.0f) / 5.0);
+}
+
 [[nodiscard]] double EstimateBrainCost(const evolution::genome::NEAT* neat) noexcept {
     if (neat == nullptr) {
         return 0.0;
     }
-    const auto* conns = neat->conns();
-    const double edge_count = conns ? static_cast<double>(conns->size()) : 0.0;
-    const double recurrent_count = [&]() {
-        if (conns == nullptr) {
-            return 0.0;
-        }
-        double count = 0.0;
+    double enabled = 0.0;
+    double recurrent = 0.0;
+    double hidden = 0.0;
+    if (const auto* conns = neat->conns()) {
         for (const auto* conn : *conns) {
-            if (conn != nullptr && conn->recurrent()) {
-                count += 1.0;
+            if (conn != nullptr && conn->enabled()) {
+                enabled += 1.0;
+                recurrent += conn->recurrent() ? 1.0 : 0.0;
             }
         }
-        return count;
-    }();
-    const double base_cost = edge_count * 0.0008 + recurrent_count * 0.0005;
-    const double update_scale = std::max(neat->update_rate_hz(), 1.0f) / 5.0;
-    return base_cost * static_cast<double>(update_scale);
+    }
+    if (const auto* nodes = neat->nodes()) {
+        for (const auto* node : *nodes) {
+            hidden += node != nullptr && node->type() == evolution::genome::NodeType::Hidden ? 1.0 : 0.0;
+        }
+    }
+    return NeatCost(enabled, recurrent, hidden, neat->update_rate_hz());
 }
 
 [[nodiscard]] double EstimateBrainCost(const evolution::genome::EvoRnn* rnn) noexcept {
@@ -102,19 +107,19 @@ namespace {
     if (!neat) {
         return 0.0;
     }
-    const double edge_count = static_cast<double>(neat->conns.size());
-    const double recurrent_count = [&]() {
-        double count = 0.0;
-        for (const auto& conn : neat->conns) {
-            if (conn && conn->recurrent) {
-                count += 1.0;
-            }
+    double enabled = 0.0;
+    double recurrent = 0.0;
+    double hidden = 0.0;
+    for (const auto& conn : neat->conns) {
+        if (conn && conn->enabled) {
+            enabled += 1.0;
+            recurrent += conn->recurrent ? 1.0 : 0.0;
         }
-        return count;
-    }();
-    const double base_cost = edge_count * 0.0008 + recurrent_count * 0.0005;
-    const double update_scale = std::max(neat->update_rate_hz, 1.0f) / 5.0;
-    return base_cost * static_cast<double>(update_scale);
+    }
+    for (const auto& node : neat->nodes) {
+        hidden += node && node->type == evolution::genome::NodeType::Hidden ? 1.0 : 0.0;
+    }
+    return NeatCost(enabled, recurrent, hidden, neat->update_rate_hz);
 }
 
 [[nodiscard]] double EstimateBrainCost(const evolution::genome::EvoRnnT* rnn) noexcept {
