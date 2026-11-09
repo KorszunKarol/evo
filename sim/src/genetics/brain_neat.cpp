@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <queue>
 #include <unordered_map>
 
 namespace evolution::genetics {
@@ -62,23 +64,21 @@ BrainNeat::BrainNeat(const evolution::genome::NEAT& neat) {
         return;
     }
 
-    nodes_.resize(nodes->size());
+    const std::size_t count = nodes->size();
+    std::vector<Node> genome_nodes(count);
     std::unordered_map<std::uint32_t, std::size_t> id_to_index;
-    id_to_index.reserve(nodes->size());
-
-    for (std::size_t i = 0; i < nodes->size(); ++i) {
+    id_to_index.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
         const auto* node = nodes->Get(i);
-        Node runtime_node{};
-        runtime_node.type = node->type();
-        runtime_node.activation = node->act();
-        runtime_node.bias = static_cast<double>(node->bias());
-        nodes_[i] = std::move(runtime_node);
+        genome_nodes[i].type = node->type();
+        genome_nodes[i].activation = node->act();
+        genome_nodes[i].bias = static_cast<double>(node->bias());
         id_to_index[node->id()] = i;
-        if (node->type() == evolution::genome::NodeType::Output) {
-            output_indices_.push_back(i);
-        }
     }
 
+    // Edges into inputs are ignored (inputs are set from sensors), so every input is a source.
+    std::vector<std::vector<std::size_t>> forward_targets(count);
+    std::vector<std::uint32_t> indegree(count, 0);
     if (conns != nullptr) {
         for (std::size_t i = 0; i < conns->size(); ++i) {
             const auto* conn = conns->Get(i);
@@ -87,28 +87,71 @@ BrainNeat::BrainNeat(const evolution::genome::NEAT& neat) {
             }
             const auto out_it = id_to_index.find(conn->out());
             const auto in_it = id_to_index.find(conn->in());
-            if (out_it == id_to_index.end() || in_it == id_to_index.end()) {
+            if (out_it == id_to_index.end() || in_it == id_to_index.end() ||
+                genome_nodes[out_it->second].type == evolution::genome::NodeType::Input) {
                 continue;
             }
-            Edge edge{};
-            edge.source_index = in_it->second;
-            edge.weight = static_cast<double>(conn->weight());
-            edge.recurrent = conn->recurrent();
-            nodes_[out_it->second].incoming.push_back(edge);
+            genome_nodes[out_it->second].incoming.push_back(
+                Edge{in_it->second, static_cast<double>(conn->weight()), conn->recurrent()});
+            if (!conn->recurrent() && in_it->second != out_it->second) {
+                forward_targets[in_it->second].push_back(out_it->second);
+                ++indegree[out_it->second];
+            }
+        }
+    }
+
+    // Evaluation order: Kahn over feed-forward edges, ties broken by genome index, so inputs
+    // keep their order and grown hidden nodes run before the nodes they feed. Nodes left on a
+    // feed-forward cycle follow in genome order; any edge that still points backwards reads
+    // the previous frame, exactly like a recurrent edge.
+    std::vector<std::size_t> order;
+    order.reserve(count);
+    std::priority_queue<std::size_t, std::vector<std::size_t>, std::greater<>> ready;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (indegree[i] == 0) {
+            ready.push(i);
+        }
+    }
+    std::vector<bool> placed(count, false);
+    while (!ready.empty()) {
+        const std::size_t i = ready.top();
+        ready.pop();
+        placed[i] = true;
+        order.push_back(i);
+        for (const std::size_t target : forward_targets[i]) {
+            if (--indegree[target] == 0) {
+                ready.push(target);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!placed[i]) {
+            order.push_back(i);
+        }
+    }
+
+    std::vector<std::size_t> position(count);
+    for (std::size_t p = 0; p < count; ++p) {
+        position[order[p]] = p;
+    }
+    nodes_.resize(count);
+    for (std::size_t p = 0; p < count; ++p) {
+        Node node = std::move(genome_nodes[order[p]]);
+        for (auto& edge : node.incoming) {
+            edge.recurrent = edge.recurrent || position[edge.source_index] >= p;
+            edge.source_index = position[edge.source_index];
+        }
+        nodes_[p] = std::move(node);
+    }
+    // Output k is the k-th Output node in genome order, whatever its evaluation position.
+    for (std::size_t i = 0; i < count; ++i) {
+        if (nodes->Get(i)->type() == evolution::genome::NodeType::Output) {
+            output_indices_.push_back(position[i]);
         }
     }
 
     previous_values_.assign(nodes_.size(), 0.0);
     scratch_.assign(nodes_.size(), 0.0);
-
-    if (output_indices_.size() != output_count_) {
-        output_indices_.clear();
-        for (std::size_t i = 0; i < nodes_.size(); ++i) {
-            if (nodes_[i].type == evolution::genome::NodeType::Output) {
-                output_indices_.push_back(i);
-            }
-        }
-    }
 }
 
 void BrainNeat::evaluate(std::span<const double> inputs, std::span<double> outputs) noexcept {
