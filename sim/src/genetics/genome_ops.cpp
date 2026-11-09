@@ -985,17 +985,39 @@ double compatibility_distance(const evolution::genome::Genome& a,
     const double body_dist = BodyDistance(a.body(), b.body());
     distance += config.neat_body_weight * body_dist;
 
-    // Brain distance
-    if (a.brain_kind() != b.brain_kind()) {
-        distance += 2.0;  // Large penalty for different brain types
-    } else if (a.brain_kind() == evolution::genome::BrainKind::MLP) {
-        const double mlp_dist = MlpDistance(a.mlp(), b.mlp());
-        distance += mlp_dist * 0.5;
-    } else if (a.brain_kind() == evolution::genome::BrainKind::NEAT) {
-        const double neat_dist = NeatDistance(a.neat(), b.neat(), config);
-        distance += neat_dist;
+    // Brain distance over the expressed brain: the module table when present (the top-level
+    // brain is then an unexpressed founder copy that drifts), averaged per slot so the scale
+    // matches a single brain. A kind mismatch or a missing slot costs 2.0.
+    const auto brain_distance = [&](evolution::genome::BrainKind kind_a, evolution::genome::BrainKind kind_b,
+                                    const evolution::genome::MLP* mlp_a, const evolution::genome::MLP* mlp_b,
+                                    const evolution::genome::NEAT* neat_a, const evolution::genome::NEAT* neat_b,
+                                    const evolution::genome::EvoRnn* rnn_a, const evolution::genome::EvoRnn* rnn_b) {
+        if (kind_a != kind_b) {
+            return 2.0;
+        }
+        switch (kind_a) {
+            case evolution::genome::BrainKind::MLP: return MlpDistance(mlp_a, mlp_b) * 0.5;
+            case evolution::genome::BrainKind::NEAT: return NeatDistance(neat_a, neat_b, config);
+            default: return EvoRnnDistance(rnn_a, rnn_b) * 0.8;
+        }
+    };
+    const auto* modules_a = a.modules();
+    const auto* modules_b = b.modules();
+    if (modules_a != nullptr && modules_b != nullptr && modules_a->size() > 0 && modules_b->size() > 0) {
+        const std::size_t slots = std::max(modules_a->size(), modules_b->size());
+        double brain = 0.0;
+        for (std::size_t i = 0; i < slots; ++i) {
+            const auto* ma = i < modules_a->size() ? modules_a->Get(i) : nullptr;
+            const auto* mb = i < modules_b->size() ? modules_b->Get(i) : nullptr;
+            brain += ma == nullptr || mb == nullptr
+                         ? 2.0
+                         : brain_distance(ma->kind(), mb->kind(), ma->mlp(), mb->mlp(), ma->neat(), mb->neat(),
+                                          ma->evornn(), mb->evornn());
+        }
+        distance += brain / static_cast<double>(slots);
     } else {
-        distance += EvoRnnDistance(a.evornn(), b.evornn()) * 0.8;
+        distance += brain_distance(a.brain_kind(), b.brain_kind(), a.mlp(), b.mlp(), a.neat(), b.neat(),
+                                   a.evornn(), b.evornn());
     }
 
     // Trait latent cosine distance

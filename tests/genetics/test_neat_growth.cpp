@@ -252,3 +252,31 @@ TEST(DerivedTraits, NeuralMaintenanceIsLinearInExpressedNeatStructure) {
     const DerivedTraits silenced = ComputeDerivedTraits(genome);
     EXPECT_LT(silenced.brain_cost, grown.brain_cost);
 }
+
+TEST(CompatibilityDistance, ComparesTheExpressedModuleBrainsNotTheTopLevelCopy) {
+    const auto founder = NeatFounder(6000);
+    const auto pack = [](evolution::genome::GenomeT genome, std::uint64_t id) {
+        genome.id = id;
+        auto builder = std::make_shared<flatbuffers::FlatBufferBuilder>();
+        builder->Finish(evolution::genome::Genome::Pack(*builder, &genome));
+        return builder;
+    };
+    const auto view = [](const std::shared_ptr<flatbuffers::FlatBufferBuilder>& b) {
+        return flatbuffers::GetRoot<evolution::genome::Genome>(b->GetBufferPointer());
+    };
+    ReproConfig config{};
+    const auto base = pack(founder, 1);
+
+    evolution::genome::GenomeT top_drift = founder;
+    ASSERT_TRUE(top_drift.neat || top_drift.mlp || top_drift.evornn);
+    if (top_drift.neat) {
+        for (auto& conn : top_drift.neat->conns) conn->weight += 0.5f;
+    }
+    const auto drifted = pack(top_drift, 2);
+    EXPECT_NEAR(compatibility_distance(*view(base), *view(drifted), config), 0.0, 1e-9);
+
+    evolution::genome::GenomeT module_drift = founder;
+    for (auto& conn : module_drift.modules[0]->neat->conns) conn->weight += 0.5f;
+    const auto expressed = pack(module_drift, 3);
+    EXPECT_GT(compatibility_distance(*view(base), *view(expressed), config), 0.05);
+}
