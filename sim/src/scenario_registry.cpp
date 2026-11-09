@@ -17,7 +17,6 @@ namespace {
 
 [[nodiscard]] SimulationScenario make_product_viewer_scenario() {
     SimulationScenario scenario = make_default_scenario();
-    scenario.disease.enabled = true;
     // Interactive product world: big enough to roam, forage between patchy food,
     // flee and hold territory (was 64 m: ~60 body lengths for up to 180 bodies,
     // a plant every 0.27 m, so nothing had a reason to move); small enough for
