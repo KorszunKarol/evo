@@ -302,9 +302,11 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     heading.forward = rotate_xz(
         heading.forward, std::clamp(turn * max_turn, -max_turn, max_turn));
 
-    const Vec3 right{heading.forward.z, 0.0, -heading.forward.x};
+    // Positive strafe is to the left, the same side as positive turn, bearing and the
+    // brain's lateral output (it pushed right before, against the turn).
+    const Vec3 left{-heading.forward.z, 0.0, heading.forward.x};
     Vec3 wish_dir = heading.forward * throttle +
-                    right * (strafe * locomotion.lateral_power);
+                    left * (strafe * locomotion.lateral_power);
     wish_dir = normalize_xz(wish_dir, heading.forward);
 
     double water_factor = 1.0;

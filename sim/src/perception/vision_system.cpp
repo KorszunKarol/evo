@@ -174,10 +174,10 @@ struct VisionWorkResult {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
-  auto heading = item.heading;
-  if (item.has_kinematics) {
-    heading.forward = normalize_xz(item.linear_velocity, heading.forward);
-  }
+  // Perceive along the body's heading, which the motor system owns (turn commands rotate
+  // it). Vision used to replace it with the velocity direction and write that back, undoing
+  // steering whenever velocity lagged heading (slow, turning or strafing bodies).
+  const auto heading = item.heading;
 
   VisionWorkResult result{
       .entity = entity,
@@ -991,10 +991,6 @@ void VisionSystem::tick(SimulationContext &context) {
     if (!registry.valid(result.entity)) {
       continue;
     }
-    if (auto *heading = registry.try_get<HeadingComponent>(result.entity)) {
-      *heading = result.heading;
-    }
-
     auto &snap = perception.get_or_create(result.entity);
     snap = result.snapshot;
 
