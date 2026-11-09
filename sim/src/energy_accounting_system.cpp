@@ -3,6 +3,7 @@
 #include "evolution/sim/energy_economy.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/simulation_world.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 

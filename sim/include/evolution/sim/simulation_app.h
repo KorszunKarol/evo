@@ -13,6 +13,7 @@
 #include "evolution/sim/runtime_contracts.h"
 #include "evolution/sim/scheduler.h"
 #include "evolution/sim/simulation_world.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 

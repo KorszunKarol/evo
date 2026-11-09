@@ -10,6 +10,7 @@
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/frame_command_buffer.h"
+#include "evolution/sim/simulation_context.h"
 
 using namespace evolution::sim;
 

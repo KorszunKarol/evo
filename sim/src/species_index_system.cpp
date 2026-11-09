@@ -8,6 +8,7 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/telemetry_system.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 

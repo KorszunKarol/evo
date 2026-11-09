@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/simulation_context.h"
 
 using namespace evolution::sim;
 

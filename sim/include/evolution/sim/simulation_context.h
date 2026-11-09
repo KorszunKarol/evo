@@ -9,28 +9,12 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/frame_ai_state.h"
+#include "evolution/sim/frame_phase.h"
 #include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/simulation_world.h"
 
 namespace evolution::sim {
-
-enum class FramePhase : std::size_t {
-  Bootstrap = 0,
-  WorldUpdate = 1,
-  ResolveWorld = 2,
-  CommitWorld = 3,
-  RefreshDerivedState = 4,
-  Decide = 5,
-  ResolveEcology = 6,
-  CommitEcology = 7,
-  Physics = 8,
-  RefreshPopulationState = 9,
-  ResolvePopulationControl = 10,
-  CommitPopulationControl = 11,
-  Accounting = 12,
-  Count = 13
-};
 
 struct SystemTimingSample {
   FramePhase phase{FramePhase::Bootstrap};

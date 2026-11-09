@@ -34,6 +34,7 @@
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/species_index_system.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 

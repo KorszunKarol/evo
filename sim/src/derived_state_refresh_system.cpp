@@ -6,6 +6,7 @@
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 

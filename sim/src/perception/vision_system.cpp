@@ -19,6 +19,7 @@
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/temporal_bucketer.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 

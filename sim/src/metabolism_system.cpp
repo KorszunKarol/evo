@@ -2,6 +2,7 @@
 
 #include "evolution/sim/components.h"
 #include "evolution/sim/creature_death_settlement.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 

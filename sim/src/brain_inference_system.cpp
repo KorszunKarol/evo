@@ -24,6 +24,7 @@
 
 
 #include "evolution/sim/brain_input_features.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 using namespace brain_input_features;

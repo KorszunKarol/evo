@@ -7,10 +7,14 @@
 #include <string_view>
 #include <vector>
 
-#include "evolution/sim/simulation_context.h"
+#include "evolution/sim/frame_phase.h"
 #include "evolution/sim/state_digest.h"
 
 namespace evolution::sim {
+
+// Systems only see the context by reference; its full definition (world, EnTT, jobs) stays
+// out of every system header.
+class SimulationContext;
 
 ///
 /// @brief Interface for systems executed each simulation tick.

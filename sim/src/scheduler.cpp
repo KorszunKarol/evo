@@ -5,6 +5,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/job_system.h"
+#include "evolution/sim/simulation_context.h"
 
 #ifdef TRACY_ENABLE
 #include <tracy/Tracy.hpp>
