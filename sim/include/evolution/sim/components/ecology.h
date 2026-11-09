@@ -232,6 +232,20 @@ struct EcologicalFitnessLedgerComponent {
     std::uint32_t matured_offspring{0};  ///< Offspring that reached maturity (MaturityTrackingSystem).
     std::uint32_t feeding_events{0};
     std::uint32_t drink_events{0};
+
+    // Predation funnel, cumulative over the creature's life (FeedingSystem). Hunter side, in
+    // seconds: a prey within engage distance, within attack reach, and reach + attack intent;
+    // then hits and kills. A kill offers prey reserve x conversion; the predator retains what
+    // fits its free capacity, the rest leaves with the prey's death settlement.
+    double hunt_target_time{0.0};
+    double hunt_reach_time{0.0};
+    double hunt_intent_in_reach_time{0.0};
+    std::uint32_t hunt_hits{0};
+    std::uint32_t hunt_kills{0};
+    double kill_energy_offered{0.0};
+    double kill_energy_retained{0.0};
+    // Prey side: hits taken (damage is predation_damage_taken).
+    std::uint32_t hits_taken{0};
 };
 
 }  // namespace evolution::sim

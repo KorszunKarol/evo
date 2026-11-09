@@ -3038,6 +3038,20 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
                                            ledger->net_resource_energy.end(), 0.0)},
           {"prey_energy", ledger->prey_energy_gained},
       };
+      // Predation funnel (cumulative); only on creatures that hunted or were hit.
+      if (ledger->hunt_target_time > 0.0 || ledger->hits_taken > 0) {
+        payload["predation"] = {
+            {"target_s", ledger->hunt_target_time},
+            {"reach_s", ledger->hunt_reach_time},
+            {"intent_in_reach_s", ledger->hunt_intent_in_reach_time},
+            {"hits", ledger->hunt_hits},
+            {"kills", ledger->hunt_kills},
+            {"kill_energy_offered", ledger->kill_energy_offered},
+            {"kill_energy_retained", ledger->kill_energy_retained},
+            {"hits_taken", ledger->hits_taken},
+            {"damage_taken", ledger->predation_damage_taken},
+        };
+      }
     }
     if (data.brain.has_value() || data.morphology.has_value()) {
       payload["complexity"] = {

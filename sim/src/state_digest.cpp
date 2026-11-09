@@ -135,7 +135,9 @@ DIGEST_FIELDS(FeedingExperienceComponent,
 DIGEST_FIELDS(EcologicalFitnessLedgerComponent,
     gross_resource_energy, net_resource_energy, resource_attempts, prey_energy_gained, toxin_damage,
     thorn_damage, predation_damage_taken, movement_cost, starvation_time, dehydration_time,
-    water_intake, competition_integral, access_integral, matured_offspring, feeding_events, drink_events)
+    water_intake, competition_integral, access_integral, matured_offspring, feeding_events, drink_events,
+    hunt_target_time, hunt_reach_time, hunt_intent_in_reach_time, hunt_hits, hunt_kills,
+    kill_energy_offered, kill_energy_retained, hits_taken)
 DIGEST_FIELDS(DietComponent,
     type)
 DIGEST_FIELDS(CombatComponent,

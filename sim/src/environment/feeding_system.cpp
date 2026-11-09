@@ -791,6 +791,14 @@ void FeedingSystem::tick(SimulationContext& context) {
         const double dist_sq = planar_distance_sq(transform.position, prey_transform.position);
         const double attack_reach = std::max(0.1, combat->attack_reach);
         const bool in_attack_range = dist_sq <= (attack_reach * attack_reach);
+        auto* hunter_ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+        if (hunter_ledger != nullptr) {
+            hunter_ledger->hunt_target_time += dt;
+            if (in_attack_range) {
+                hunter_ledger->hunt_reach_time += dt;
+                if (wants_attack) hunter_ledger->hunt_intent_in_reach_time += dt;
+            }
+        }
         if (ecological_memory != nullptr && ecological_memory->enabled()) {
             const double danger_rate = in_attack_range ? 0.35 : 0.08;
             ecological_memory->deposit(EcologicalMemoryTrace::Danger, prey_transform.position, danger_rate * dt);
@@ -833,7 +841,9 @@ void FeedingSystem::tick(SimulationContext& context) {
         prey_health.health -= damage;
         if (auto* prey_ledger = registry.try_get<EcologicalFitnessLedgerComponent>(prey)) {
             prey_ledger->predation_damage_taken += damage;
+            ++prey_ledger->hits_taken;
         }
+        if (hunter_ledger != nullptr) ++hunter_ledger->hunt_hits;
         combat->damage_dealt += damage;
         if (auto* observation = registry.try_get<ActionObservationComponent>(entity)) {
             observation->last_attack_tick = context.tick_count();
@@ -857,6 +867,11 @@ void FeedingSystem::tick(SimulationContext& context) {
         // in its remaining capacity. The per-tick grazing rate (remaining_transfer)
         // used to cap it at ~0.1 EU per kill, so predators starved while killing.
         const double transferable = std::min(remaining_capacity, harvestable);
+        if (hunter_ledger != nullptr) {
+            ++hunter_ledger->hunt_kills;
+            hunter_ledger->kill_energy_offered += harvestable;
+            hunter_ledger->kill_energy_retained += std::max(0.0, transferable);
+        }
         if (transferable > 0.0) {
             const double predator_energy_before = metabolism.energy;
             const double prey_stored_before = prey_metabolism.energy;
