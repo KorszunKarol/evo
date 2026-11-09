@@ -117,17 +117,21 @@ namespace {
     return std::clamp(v, 0.0, 1.0);
 }
 
+[[nodiscard]] WaterZone plant_water_zone(const SimulationWorld& world, const Vec3& position) noexcept {
+    const auto* water_map = world.water_map();
+    return water_map != nullptr ? classify_water_zone(*water_map, position.x, position.z) : WaterZone::Terrestrial;
+}
+
+// Availability from an already-taken soil sample and water zone (the growth loop samples once).
 [[nodiscard]] double plant_water_availability(const SimulationWorld& world,
                                              const Vec3& position,
-                                             const PlantWaterEcologyConfig& config) noexcept {
-    double soil_water = 0.0;
-    if (const auto* volume = world.soil_volume()) {
-        soil_water = clamp01_local(static_cast<double>(volume->sample(position).water) /
-                                   std::max(0.1, config.soil_water_max));
-    }
+                                             const PlantWaterEcologyConfig& config,
+                                             float soil_water_raw,
+                                             WaterZone zone) noexcept {
+    const double soil_water =
+        clamp01_local(static_cast<double>(soil_water_raw) / std::max(0.1, config.soil_water_max));
     double map_water = 0.0;
     if (const auto* water_map = world.water_map()) {
-        const WaterZone zone = classify_water_zone(*water_map, position.x, position.z);
         if (zone == WaterZone::Aquatic) {
             map_water = 1.0;
         } else if (zone == WaterZone::Shoreline) {
@@ -138,6 +142,15 @@ namespace {
         }
     }
     return std::max(soil_water, map_water);
+}
+
+[[nodiscard]] double plant_water_availability(const SimulationWorld& world,
+                                             const Vec3& position,
+                                             const PlantWaterEcologyConfig& config) noexcept {
+    const auto* volume = world.soil_volume();
+    return plant_water_availability(world, position, config,
+                                    volume != nullptr ? volume->sample(position).water : 0.0f,
+                                    plant_water_zone(world, position));
 }
 
 [[nodiscard]] double plant_water_multiplier(double availability,
@@ -153,17 +166,14 @@ namespace {
 void update_plant_water_component(entt::registry& registry,
                                   entt::entity entity,
                                   const SimulationWorld& world,
-                                  const Vec3& position,
                                   std::uint8_t species_id,
                                   double dt,
-                                  const PlantWaterEcologyConfig& config,
+                                  WaterZone zone,
+                                  double availability,
                                   double multiplier) {
     auto& water = registry.get_or_emplace<PlantWaterComponent>(entity);
-    const auto* water_map = world.water_map();
-    water.water_zone = water_map != nullptr
-                           ? static_cast<std::uint8_t>(classify_water_zone(*water_map, position.x, position.z))
-                           : static_cast<std::uint8_t>(WaterZone::Terrestrial);
-    water.availability = plant_water_availability(world, position, config);
+    water.water_zone = static_cast<std::uint8_t>(zone);
+    water.availability = availability;
     double affinity = 0.0;
     double minimum_water = 0.10;
     if (const auto* species = world.plant_species_registry()) {
@@ -229,8 +239,16 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             plant.seed_timer += dt;
             if (primary_production_.plant_development_enabled) plant.age_seconds += dt;
 
-            double soil_nitrogen = static_cast<double>(volume->sample(transform.position).nitrogen);
-            soil_nitrogen = std::max(0.0, soil_nitrogen);
+            // One soil sample and water classification per plant per tick: nothing below
+            // changes the soil before the nitrogen withdrawal at the end of this iteration.
+            const SoilVoxel soil = volume->sample(transform.position);
+            const double soil_nitrogen = std::max(0.0, static_cast<double>(soil.nitrogen));
+            const WaterZone water_zone =
+                water_config_.enabled ? plant_water_zone(world, transform.position) : WaterZone::Terrestrial;
+            const double availability =
+                water_config_.enabled
+                    ? plant_water_availability(world, transform.position, water_config_, soil.water, water_zone)
+                    : 0.0;
 
             double regrowth_efficiency = 1.0;
             double water_multiplier = 1.0;
@@ -238,8 +256,6 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
                 const auto& traits = species_registry->get(plant.species_id).traits;
                 regrowth_efficiency = traits.regrowth_efficiency;
                 if (water_config_.enabled) {
-                    const double availability = plant_water_availability(
-                        world, transform.position, water_config_);
                     water_multiplier = plant_water_multiplier(
                         availability, traits.water_affinity, water_config_);
                 }
@@ -248,10 +264,10 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
                 update_plant_water_component(registry,
                                              entity,
                                              world,
-                                             transform.position,
                                              plant.species_id,
                                              dt,
-                                             water_config_,
+                                             water_zone,
+                                             availability,
                                              water_multiplier);
                 const auto& water = registry.get<PlantWaterComponent>(entity);
                 if (water_config_.lethal_stress_time_s > 0.0 &&
