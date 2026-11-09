@@ -37,8 +37,8 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
 }
 
 StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [queries, storage, config, seed, asexual, freeze, density, feeds, recent_feeds,
-                 window, brain_feeds, candidates, inputs, outputs,
+    const auto& [queries, storage, config, seed, asexual, cross_diet, freeze, density, feeds,
+                 recent_feeds, window, brain_feeds, candidates, inputs, outputs,
                  child_energy_current, child_energy_previous] = *this;
     // Query scratch is rebuilt before use; it carries no authoritative state.
     (void)queries;
@@ -54,6 +54,10 @@ StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& 
     (void)outputs;
     append_reproduction_config(digest, config);
     digest.fields(seed, asexual, freeze, density, feeds, recent_feeds, window, brain_feeds);
+    // Appended experiment switch: the default keeps the fingerprint byte-compatible.
+    if (!cross_diet) {
+        digest.fields(cross_diet);
+    }
     return StateDigestCoverage::Covered;
 }
 
@@ -97,7 +101,8 @@ StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& diges
     // against exact topology and query bounds; cache history is not authoritative.
     (void)queries;
     (void)scratch;
-    const auto& [tuning_debug, tuning_interval, damage, conversion, pursuit, engage, cooldown] = tuning;
+    const auto& [tuning_debug, tuning_interval, damage, conversion, pursuit, engage, cooldown,
+                 carnivore_prey] = tuning;
     // Debug output and its reporting clock never drive feeding decisions.
     (void)debug;
     (void)debug_interval;
@@ -105,6 +110,10 @@ StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& diges
     (void)tuning_debug;
     (void)tuning_interval;
     digest.fields(damage, conversion, pursuit, engage, cooldown);
+    // Appended experiment switch: the default keeps the fingerprint byte-compatible.
+    if (carnivore_prey) {
+        digest.fields(carnivore_prey);
+    }
     return StateDigestCoverage::Covered;
 }
 

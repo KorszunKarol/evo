@@ -945,6 +945,12 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     if (genome_seeker == nullptr) {
         return candidates;
     }
+    const auto is_carnivore = [&registry](entt::entity entity) {
+        const auto* diet = registry.try_get<DietComponent>(entity);
+        return registry.all_of<CarnivoreTag>(entity) ||
+               (diet != nullptr && diet->type == DietType::Carnivore);
+    };
+    const bool seeker_is_carnivore = !cross_diet_mating_ && is_carnivore(seeker);
     auto evaluate_candidate = [&](entt::entity candidate_entity, double dist_sq) {
         if (candidate_entity == seeker) {
             return;
@@ -953,6 +959,9 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
                              GenomeHandleComponent,
                              MetabolismComponent,
                              TransformComponent>(candidate_entity)) {
+            return;
+        }
+        if (!cross_diet_mating_ && is_carnivore(candidate_entity) != seeker_is_carnivore) {
             return;
         }
         const auto* readiness =

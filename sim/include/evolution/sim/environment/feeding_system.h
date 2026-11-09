@@ -22,6 +22,7 @@ public:
         double pursuit_timeout_scale{1.0};
         double engage_distance_scale{1.0};
         double attack_cooldown_scale{1.0};
+        bool carnivores_are_prey{false};
     };
 
     FeedingSystem() noexcept;

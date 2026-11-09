@@ -905,3 +905,33 @@ TEST(ReproductionDeterminism, InfectedParentCanTransmitAtBirth) {
     }
     EXPECT_EQ(children, 1U);
 }
+
+TEST(ReproductionDeterminism, CrossDietPairMatesOnlyWhenCrossDietMatingIsAllowed) {
+    for (const bool cross_diet_mating : {true, false}) {
+        SimulationFixture fixture;
+        auto& registry = fixture.app().registry();
+        const entt::entity herbivore =
+            fixture.spawn_herbivore(Vec3{0, 0, 0}, fixture.create_test_genome(11111));
+        const entt::entity carnivore =
+            fixture.spawn_herbivore(Vec3{1, 0, 0}, fixture.create_test_genome(22222));
+        registry.emplace_or_replace<DietComponent>(carnivore, DietComponent{DietType::Carnivore});
+        registry.emplace_or_replace<CarnivoreTag>(carnivore);
+        for (const entt::entity parent : {herbivore, carnivore}) {
+            mark_reproductively_mature(registry, parent);
+            registry.get<ReproductionComponent>(parent).timer = 0.0;
+            registry.get<MetabolismComponent>(parent).energy = 10000.0;
+        }
+
+        ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+        system.set_cross_diet_mating(cross_diet_mating);
+        const auto previous_entities = genome_entity_ids(registry);
+        SimulationContext context(registry, 0.016, 0.0);
+        system.tick(context);
+
+        std::vector<GenomeId> offspring;
+        append_new_genome_ids(registry, previous_entities, offspring);
+        EXPECT_EQ(offspring.size(), cross_diet_mating ? 1U : 0U);
+        EXPECT_EQ(registry.get<ReproductionComponent>(herbivore).successful_birth_sequence,
+                  cross_diet_mating ? 1U : 0U);
+    }
+}

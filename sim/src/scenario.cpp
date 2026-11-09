@@ -631,6 +631,7 @@ void setup_scenario(SimulationApp& app,
     feeding_tuning.pursuit_timeout_scale = scenario.pursuit_timeout_scale;
     feeding_tuning.engage_distance_scale = scenario.predation_engage_distance_scale;
     feeding_tuning.attack_cooldown_scale = scenario.attack_cooldown_scale;
+    feeding_tuning.carnivores_are_prey = scenario.predation_carnivore_prey;
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
                                std::make_unique<LifecycleUpdateSystem>(storage));
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
@@ -664,6 +665,7 @@ void setup_scenario(SimulationApp& app,
     auto reproduction_system =
         std::make_unique<ReproductionSystem>(storage, scenario.reproduction, scenario.reproduction_seed);
     reproduction_system->set_asexual_fallback(scenario.asexual_fallback);
+    reproduction_system->set_cross_diet_mating(scenario.cross_diet_mating);
     reproduction_system->set_freeze_evolution(scenario.freeze_evolution);
     reproduction_system->set_density_gate_enabled(scenario.enable_reproduction_density_gate);
     reproduction_system->set_min_successful_feeds(scenario.min_successful_feeds_for_reproduction);

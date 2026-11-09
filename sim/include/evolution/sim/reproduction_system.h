@@ -86,6 +86,8 @@ public:
      * @threadsafe @notthreadsafe.
      */
     void set_asexual_fallback(bool enabled) noexcept { asexual_fallback_ = enabled; }
+    /// When false, a herbivore and a carnivore are never mate candidates for each other.
+    void set_cross_diet_mating(bool enabled) noexcept { cross_diet_mating_ = enabled; }
     void set_freeze_evolution(bool enabled) noexcept { freeze_evolution_ = enabled; }
     void set_density_gate_enabled(bool enabled) noexcept { density_gate_enabled_ = enabled; }
     void set_min_successful_feeds(std::uint32_t count) noexcept { min_successful_feeds_ = count; }
@@ -151,6 +153,7 @@ private:
     genetics::ReproConfig config_;
     std::uint64_t global_seed_;
     bool asexual_fallback_{false};
+    bool cross_diet_mating_{true};
     bool freeze_evolution_{false};
     bool density_gate_enabled_{true};
     std::uint32_t min_successful_feeds_{0};

@@ -262,4 +262,24 @@ TEST(ScenarioResolution, RejectsMalformedDiseaseControlsWithoutChangingDefaults)
     EXPECT_GE(result.provenance.warnings.size(), 3U);
 }
 
+TEST(ScenarioResolution, PredatorPreyBaselineSwitchesDefaultToCurrentBehaviour) {
+    const SimulationScenario product = make_registered_scenario("product_viewer");
+    EXPECT_FALSE(product.asexual_fallback);
+    EXPECT_TRUE(product.cross_diet_mating);
+    EXPECT_FALSE(product.predation_carnivore_prey);
+
+    ScopedEnv preset("SIM_PRESET", "product_viewer");
+    ScopedEnv asexual("EVOL_ASEXUAL_FALLBACK", "1");
+    ScopedEnv cross_diet("EVOL_CROSS_DIET_MATING", "0");
+    ScopedEnv carnivore_prey("EVOL_PREDATION_CARNIVORE_PREY", "1");
+    const auto result = resolve_scenario(ScenarioRequest::from_environment());
+    EXPECT_TRUE(result.scenario.asexual_fallback);
+    EXPECT_FALSE(result.scenario.cross_diet_mating);
+    EXPECT_TRUE(result.scenario.predation_carnivore_prey);
+    const auto tuning = nlohmann::json::parse(result.provenance.json).at("scenario").at("tuning");
+    EXPECT_TRUE(tuning.at("asexual_fallback").get<bool>());
+    EXPECT_FALSE(tuning.at("cross_diet_mating").get<bool>());
+    EXPECT_TRUE(tuning.at("predation_carnivore_prey").get<bool>());
+}
+
 }  // namespace evolution::sim

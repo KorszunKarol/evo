@@ -89,7 +89,8 @@ void ObserveFeed(entt::registry& registry, entt::entity actor, entt::entity targ
 
 [[nodiscard]] bool is_valid_prey(entt::registry& registry,
                                  entt::entity predator,
-                                 entt::entity prey) {
+                                 entt::entity prey,
+                                 bool carnivores_are_prey) {
     if (prey == predator || !registry.valid(prey)) {
         return false;
     }
@@ -103,6 +104,9 @@ void ObserveFeed(entt::registry& registry, entt::entity actor, entt::entity targ
     if (const auto* lifecycle = registry.try_get<LifecycleComponent>(prey);
         lifecycle != nullptr && !lifecycle->reproduction_allowed) {
         return false;
+    }
+    if (carnivores_are_prey) {
+        return true;
     }
     if (registry.all_of<CarnivoreTag>(prey)) {
         return false;
@@ -746,7 +750,8 @@ void FeedingSystem::tick(SimulationContext& context) {
             std::max(0.1, pursuit->engage_distance * std::clamp(tuning_.engage_distance_scale, 0.05, 4.0));
         const double engage_distance_sq = engage_distance * engage_distance;
 
-        bool has_target = is_valid_prey(registry, entity, pursuit->target_entity);
+        bool has_target =
+            is_valid_prey(registry, entity, pursuit->target_entity, tuning_.carnivores_are_prey);
         if (has_target) {
             const auto& prey_transform = registry.get<TransformComponent>(pursuit->target_entity);
             if (planar_distance_sq(transform.position, prey_transform.position) > engage_distance_sq) {
@@ -760,7 +765,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             creature_queries_.for_each(transform.position, entity, engage_distance,
                 [&](std::size_t, entt::entity prey_entity, double distance_sq) {
                     if (registry.get<MetabolismComponent>(prey_entity).energy <= 0.0) return;
-                    if (!is_valid_prey(registry, entity, prey_entity)) {
+                    if (!is_valid_prey(registry, entity, prey_entity, tuning_.carnivores_are_prey)) {
                         return;
                     }
                     if (distance_sq < nearest_dist_sq) {

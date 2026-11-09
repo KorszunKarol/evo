@@ -534,3 +534,35 @@ TEST(AdvancedPredation, EatingInfectedPreyExposesPredatorOnlyWhenDiseaseEnabled)
         EXPECT_EQ(registry.all_of<InfectionComponent>(predator), enabled);
     }
 }
+
+TEST(AdvancedPredation, CarnivoreIsHuntedOnlyWhenCarnivorePreySwitchIsOn) {
+    for (const bool carnivores_are_prey : {false, true}) {
+        entt::registry registry;
+        SimulationWorld world{registry};
+        world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+
+        const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+        const entt::entity other_carnivore = spawn_predator(registry, Vec3{1.0, 0.0, 0.0});
+        registry.emplace<HealthComponent>(
+            other_carnivore, HealthComponent{.health = 20.0, .max_health = 20.0, .regen_rate = 0.0});
+
+        refresh_spatial_state(registry, &world);
+
+        FeedingSystem::Tuning tuning{};
+        tuning.enable_debug = false;
+        tuning.carnivores_are_prey = carnivores_are_prey;
+        FeedingSystem system(tuning);
+        SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+        context.decisions().get_or_create(predator).attack = true;
+        system.tick(context);
+
+        const double health = registry.get<HealthComponent>(other_carnivore).health;
+        if (carnivores_are_prey) {
+            EXPECT_LT(health, 20.0);
+            EXPECT_EQ(registry.get<CombatComponent>(predator).target, other_carnivore);
+        } else {
+            EXPECT_DOUBLE_EQ(health, 20.0);
+            EXPECT_TRUE(registry.get<CombatComponent>(predator).target == entt::null);
+        }
+    }
+}
