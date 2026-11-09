@@ -63,8 +63,10 @@ void DigestionSystem::tick(SimulationContext& context) {
                 species_registry != nullptr
                     ? species_registry->get(static_cast<std::uint8_t>(species_id)).traits
                     : default_plant;
-            const double efficiency =
-                compute_v2_assimilation_efficiency(*ecology, plant);
+            const double lane_efficiency = digestion.efficiency_by_plant_species[species_id];
+            const double efficiency = lane_efficiency > 0.0
+                                          ? lane_efficiency
+                                          : compute_v2_assimilation_efficiency(*ecology, plant);
             const double substrate_before = substrate;
             const double raw_consumed = std::min(
                 {std::max(0.0, substrate),

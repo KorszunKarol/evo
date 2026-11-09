@@ -1,4 +1,5 @@
 #include "evolution/sim/telemetry_system.h"
+#include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
@@ -2929,6 +2930,8 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     std::optional<PlantWaterComponent> water;
     std::optional<PlantSpeciesTraits> traits;
     std::optional<PatchSnapshotValues> patch;
+    std::optional<PlantGenome> genome;
+    double fruit_energy{0.0};
   };
   struct SnapshotRow {
     std::uint32_t entity_id;
@@ -3316,6 +3319,17 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           {"regrowth_efficiency", traits.regrowth_efficiency},
       };
     }
+    if (data.genome) {
+      const auto& g = *data.genome;
+      payload["genome"] = {
+          {"lineage", g.lineage},
+          {"generation", g.generation},
+          {"seed_provision", g.seed_provision},
+          {"fruit_investment", g.fruit_investment},
+          {"seed_coat", g.seed_coat},
+          {"fruit_energy", data.fruit_energy},
+      };
+    }
 
     return payload;
   };
@@ -3390,7 +3404,11 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           copy_component.operator()<PlantWaterComponent>(entity), std::nullopt,
           copy_patch(transform.position, plant.species_id)};
       if (const auto* species = context.world().plant_species_registry()) {
-        payload.traits = species->get(plant.species_id).traits;
+        payload.traits = plant_ecology_traits(registry, entity, species->get(plant.species_id));
+      }
+      payload.genome = copy_component.operator()<PlantGenome>(entity);
+      if (const auto* own = registry.try_get<PlantTraitsComponent>(entity)) {
+        payload.fruit_energy = own->fruit_energy;
       }
       rows.push_back(SnapshotRow{
           EntityId(entity), true, 0, plant.species_id, transform.position,

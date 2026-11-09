@@ -1,4 +1,5 @@
 #include "evolution/sim_api/evolution_sim.h"
+#include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -206,6 +207,9 @@ struct EvolutionSim::Impl {
                     auto seeds = sim::plant_seed_params(species);
                     seeds.minimum_development = plant_development_enabled ? 0.65 : 0.0;
                     registry.emplace<sim::PlantSeedParams>(entity, seeds);
+                    sim::emplace_plant_genetics(registry, entity, species,
+                                                sim::founder_plant_genome(species, 0U),
+                                                sim::PlantEvolutionConfig{});
                     plant.development = plant_development_enabled
                         ? std::clamp(plant.energy / plant.max_energy, 0.05, 1.0) : 1.0;
                 } else {
@@ -427,7 +431,9 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         }
         if (const auto* species = world.plant_species_registry()) {
             const auto& definition = species->get(plant.species_id);
-            const auto dimensions = sim::plant_dimensions(plant, definition);
+            const auto* own = registry.try_get<sim::PlantTraitsComponent>(entity);
+            const auto dimensions =
+                sim::plant_dimensions(plant, definition, own != nullptr ? own->ecology.height : definition.traits.height);
             instance.height = static_cast<float>(dimensions.height);
             instance.crown_radius = static_cast<float>(dimensions.crown_radius);
             instance.foliage_fraction = static_cast<float>(dimensions.foliage);

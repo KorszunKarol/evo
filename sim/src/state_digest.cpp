@@ -71,13 +71,17 @@ DIGEST_FIELDS(PopulationEventCounters,
     reproduction_successes_total, reproduction_blocked_density_total,
     reproduction_blocked_mate_total, reproduction_blocked_energy_total,
     reproduction_blocked_feeding_total)
+DIGEST_FIELDS(PlantEvolutionConfig,
+    enabled, mutation_probability, mutation_scale, defence_growth_cost, toxin_nitrogen_cost,
+    stature_growth_exponent, fruit_cap_fraction, fruit_seed_energy_share,
+    gut_transit_s, gut_survival_base, coat_germination_penalty)
 DIGEST_FIELDS(EvolutionTuning,
     basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
     reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
     sexual_offspring_start_energy_fraction, heritable_diet, forage_radius,
     niche_competition_alpha, enable_personal_patch_memory, enable_option_persistence,
     enable_patch_sensors, enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
-    enable_plant_defense_costs, morphology_neutral)
+    enable_plant_defense_costs, morphology_neutral, plant_evolution)
 
 DIGEST_FIELDS(Vec3, x, y, z)
 DIGEST_FIELDS(EntityStableIdComponent,
@@ -106,6 +110,18 @@ DIGEST_FIELDS(PlantComponent,
     species_id, patch_id, energy, max_energy, nitrogen,
     resprout_reserve_energy, max_resprout_reserve_energy, resprout_reserve_nitrogen, growth_rate, radius,
     seed_interval, seed_timer, time_since_depleted, cleanup_delay, alive, establishment_cluster, development, age_seconds, death_cause)
+// Defined with the plant species registry digest (environment/state_digest.cpp).
+void append_state_digest(StateDigestBuilder& digest, const PlantSpeciesTraits& traits);
+DIGEST_FIELDS(PlantGenome,
+    toxicity, thorn_damage, hardness, digestibility, energy_density, height, water_affinity,
+    seed_provision, fruit_investment, seed_coat, lineage, generation)
+DIGEST_FIELDS(PlantTraitsComponent,
+    ecology, growth_multiplier, nitrogen_per_energy_multiplier, fruit_investment, fruit_energy, seed_coat,
+    matches_form)
+DIGEST_FIELDS(GutSeedPacket,
+    genome, energy, nitrogen, release_tick, species_id)
+DIGEST_FIELDS(GutSeedComponent,
+    packets, count)
 DIGEST_FIELDS(PlantWaterComponent,
     availability, stress, growth_multiplier, drought_time, water_zone)
 DIGEST_FIELDS(PlantSeedParams,
@@ -146,7 +162,8 @@ DIGEST_FIELDS(CombatComponent,
 DIGEST_FIELDS(MetabolismComponent,
     energy, max_energy, basal_rate, max_age, age)
 DIGEST_FIELDS(DigestionComponent,
-    substrate_by_plant_species, nitrogen_by_plant_species, capacity, digestion_rate, digestion_cursor)
+    substrate_by_plant_species, nitrogen_by_plant_species, efficiency_by_plant_species, capacity,
+    digestion_rate, digestion_cursor)
 DIGEST_FIELDS(HeadingComponent,
     forward)
 DIGEST_FIELDS(LocomotionIntentComponent,
@@ -329,6 +346,9 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(PlantComponent);
     DIGEST_POOL(PlantWaterComponent);
     DIGEST_POOL(PlantSeedParams);
+    DIGEST_POOL(PlantGenome);
+    DIGEST_POOL(PlantTraitsComponent);
+    DIGEST_POOL(GutSeedComponent);
     DIGEST_POOL(FeedingIntent);
     DIGEST_POOL(HydrationComponent);
     DIGEST_POOL(DrinkIntent);

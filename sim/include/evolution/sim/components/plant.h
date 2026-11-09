@@ -7,6 +7,78 @@
 
 namespace evolution::sim {
 
+/**
+ * @brief Ecological resource traits of plant tissue: a growth form's template, and each
+ *        plant's own realised values (PlantTraitsComponent).
+ */
+struct PlantSpeciesTraits {
+    double energy_density{1.0};
+    double digestibility{1.0};
+    double hardness{0.0};
+    double toxicity{0.0};
+    double height{0.5};
+    double water_affinity{0.0};
+    double handling_time{1.0};
+    double thorn_damage{0.0};
+    double regrowth_efficiency{1.0};
+    double minimum_water{0.10}; ///< Physiological deficit threshold; affinity is a preference.
+};
+
+/**
+ * @brief Heritable plant genes. Ecological genes are stored on the phenotype scale and
+ *        founders copy their growth form's template exactly, so a world without mutation
+ *        behaves like fixed species. The growth form (PlantComponent::species_id) is fixed
+ *        per lineage; it sets biome/zone limits, crown shape and the viewer archetype.
+ */
+struct PlantGenome {
+    double toxicity{0.0};        ///< Chemical defence [0,1]; costs growth and nitrogen.
+    double thorn_damage{0.0};    ///< Mechanical defence (damage per energy bitten) [0,0.6].
+    double hardness{0.0};        ///< Tissue toughness [0,1]; costs growth, raises handling.
+    double digestibility{1.0};   ///< Tissue quality [0.2,1]; cheaper tissue is less digestible.
+    double energy_density{1.0};  ///< Energy per bite volume; inherited, not mutated (no cost model yet).
+    double height{0.5};          ///< Mature height (m); buys light, costs structure.
+    double water_affinity{0.0};  ///< Preferred water availability [0,1].
+    double seed_provision{1.0};  ///< Seed size multiplier [0.25,4]: x cost and interval.
+    double fruit_investment{0.0};///< Share of production put into fruit [0,0.6].
+    double seed_coat{0.5};       ///< [0,1]: survives a gut better, germinates worse.
+    std::uint32_t lineage{0};    ///< Founder lineage (stable id of the founding plant).
+    std::uint32_t generation{0};
+};
+
+/**
+ * @brief A plant's realised traits and derived economics, set once at establishment from
+ *        its genome and growth form. Feeding, vision, digestion and growth read these instead
+ *        of the species template. fruit_energy is live state: the part of PlantComponent::energy
+ *        that is fruit (eaten first, carries seeds), never an additional stock.
+ */
+struct PlantTraitsComponent {
+    PlantSpeciesTraits ecology{};
+    double growth_multiplier{1.0};             ///< Defence and stature cost on production.
+    double nitrogen_per_energy_multiplier{1.0};///< Toxins are nitrogen-rich.
+    double fruit_investment{0.0};
+    double fruit_energy{0.0};
+    double seed_coat{0.5};
+    /// ecology equals the growth form's template (set at derivation): readers may use the
+    /// shared per-species path (e.g. vision's access cache) instead of per-plant traits.
+    bool matches_form{false};
+};
+
+/// @brief Seeds travelling in a creature's gut after it ate fruit (energy and nitrogen are
+///        outside every ledger stock until the seed germinates; see SeedDispersalSystem).
+struct GutSeedPacket {
+    PlantGenome genome{};
+    double energy{0.0};
+    double nitrogen{0.0};
+    std::uint64_t release_tick{0};
+    std::uint8_t species_id{0};
+};
+
+struct GutSeedComponent {
+    static constexpr std::size_t kCapacity = 4;
+    std::array<GutSeedPacket, kCapacity> packets{};
+    std::uint8_t count{0};
+};
+
 ///
 /// @brief Represents an established plant with edible shoot and protected
 ///        resprouting stocks.

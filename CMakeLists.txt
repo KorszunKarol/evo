@@ -228,6 +228,7 @@ add_library(sim_environment
     sim/src/environment/soil_volume.cpp
     sim/src/environment/ecological_memory.cpp
     sim/src/environment/patch_ecology.cpp
+    sim/src/environment/plant_genetics.cpp
     sim/src/environment/plant_systems.cpp
     sim/src/environment/water_ecology_system.cpp
     sim/src/environment/creature_spatial_index.cpp
@@ -476,6 +477,7 @@ add_executable(sim_tests
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
     tests/genetics/test_neat_growth.cpp
+    tests/sim/test_plant_evolution.cpp
     tests/genetics/test_body_plan.cpp
     tests/sim/test_maturity_tracking.cpp
     tests/sim/test_job_system.cpp

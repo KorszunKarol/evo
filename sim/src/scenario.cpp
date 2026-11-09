@@ -485,6 +485,7 @@ void setup_scenario(SimulationApp& app,
         tuning.enable_patch_food_gradient_sensors = scenario.enable_patch_food_gradient_sensors;
         tuning.enable_food_payoff_sensors = scenario.enable_food_payoff_sensors;
         tuning.enable_plant_defense_costs = scenario.enable_plant_defense_costs;
+        tuning.plant_evolution = scenario.plant_evolution;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
                      tuning.basal_rate_scale, scenario.plant_growth_scale,
@@ -592,6 +593,8 @@ void setup_scenario(SimulationApp& app,
     plant_seeding_tuning.update_interval_s = std::max(0.0, scenario.population.seeding_update_interval_s);
     app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
                                std::make_unique<PlantSeedingSystem>(plant_seeding_tuning));
+    app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
+                               std::make_unique<SeedDispersalSystem>(plant_seeding_tuning.establishment_water));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantCleanupSystem>());
     app.scheduler().add_system(Scheduler::SystemStage::RefreshDerivedState,
                                std::make_unique<DerivedStateRefreshSystem>(

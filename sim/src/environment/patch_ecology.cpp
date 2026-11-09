@@ -1,4 +1,5 @@
 #include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/plant.h"
 
@@ -408,7 +409,8 @@ void EcoPatchGrid::refresh_plant_aggregates(const entt::registry& registry,
         biomass_[guild_for_species(plant.species_id)][patch_id] += plant.energy;
         ++plant_count_[patch_id];
         if (species_registry != nullptr) {
-            const auto dimensions = plant_dimensions(plant, species_registry->get(plant.species_id));
+            const auto& form = species_registry->get(plant.species_id);
+            const auto dimensions = plant_dimensions(plant, form, plant_ecology_traits(registry, entity, form).height);
             const int band = dimensions.height < 0.5 ? 0 : (dimensions.height < 1.2 ? 1 : 2);
             canopy_[band][patch_id] += dimensions.leaf_area / (config_.cell_size * config_.cell_size);
         }

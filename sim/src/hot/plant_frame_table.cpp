@@ -16,6 +16,7 @@ void PlantFrameTable::clear_keep_capacity() {
     pos_x.clear(); pos_y.clear(); pos_z.clear();
     radius.clear(); energy.clear(); max_energy.clear();
     species_id.clear(); patch_id.clear();
+    traits.clear(); has_traits.clear();
     spatial_dim_x = 0; spatial_dim_z = 0; spatial_inverse_cell_size = 0.0;
     spatial_offsets.clear(); spatial_rows.clear(); row_by_entity_index.clear();
 }
@@ -28,6 +29,7 @@ namespace {
 [[nodiscard]] bool refresh_dynamic_rows(entt::registry& registry, PlantFrameTable& table) {
     const auto& transforms = registry.storage<TransformComponent>();
     const auto& plants = registry.storage<PlantComponent>();
+    const auto& own_traits = registry.storage<PlantTraitsComponent>();
     for (std::size_t row = 0; row < table.size(); ++row) {
         const entt::entity entity = table.entity[row];
         const auto& position = transforms.get(entity).position;
@@ -37,8 +39,9 @@ namespace {
             plant.alive != table.query_state[row].alive) {
             return false;
         }
-        table.query_state[row] = PlantQueryState{plant.radius, plant.energy, plant.max_energy,
-                                                 plant.species_id, plant.alive};
+        table.query_state[row] = PlantQueryState{
+            plant.radius, plant.energy, plant.max_energy, plant.species_id, plant.alive,
+            own_traits.contains(entity) ? own_traits.get(entity).fruit_energy : 0.0};
         table.radius[row] = static_cast<float>(plant.radius);
         table.energy[row] = static_cast<float>(plant.energy);
         table.max_energy[row] = static_cast<float>(plant.max_energy);
@@ -87,6 +90,8 @@ void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table,
     table.pos_x.reserve(reserve); table.pos_y.reserve(reserve); table.pos_z.reserve(reserve);
     table.radius.reserve(reserve); table.energy.reserve(reserve); table.max_energy.reserve(reserve);
     table.species_id.reserve(reserve); table.patch_id.reserve(reserve);
+    table.traits.reserve(reserve); table.has_traits.reserve(reserve);
+    const auto& own_traits = registry.storage<PlantTraitsComponent>();
     table.row_by_entity_index.assign(registry.storage<entt::entity>().size(),
                                      std::numeric_limits<std::uint32_t>::max());
     for (auto entity : table.entity) {
@@ -101,8 +106,14 @@ void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table,
         const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
         table.stable_id.push_back(stable != nullptr ? stable->id : static_cast<EntityStableId>(entt::to_integral(entity)));
         table.query_position.push_back(transform.position);
+        const PlantTraitsComponent* own = own_traits.contains(entity) ? &own_traits.get(entity) : nullptr;
         table.query_state.push_back(PlantQueryState{
-            plant.radius, plant.energy, plant.max_energy, plant.species_id, plant.alive});
+            plant.radius, plant.energy, plant.max_energy, plant.species_id, plant.alive,
+            own != nullptr ? own->fruit_energy : 0.0});
+        // Plants still carrying their form's template use the shared species path.
+        const bool own_values = own != nullptr && !own->matches_form;
+        table.traits.push_back(own_values ? own->ecology : PlantSpeciesTraits{});
+        table.has_traits.push_back(own_values ? 1U : 0U);
         table.pos_x.push_back(static_cast<float>(transform.position.x));
         table.pos_y.push_back(static_cast<float>(transform.position.y));
         table.pos_z.push_back(static_cast<float>(transform.position.z));

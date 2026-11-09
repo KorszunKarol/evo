@@ -12,6 +12,7 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim {
@@ -236,21 +237,6 @@ enum class WaterZone : std::uint8_t {
     Terrestrial = 2 ///< Dry land.
 };
 
-/**
- * @brief Ecological resource traits shared by all plants of a species.
- */
-struct PlantSpeciesTraits {
-    double energy_density{1.0};
-    double digestibility{1.0};
-    double hardness{0.0};
-    double toxicity{0.0};
-    double height{0.5};
-    double water_affinity{0.0};
-    double handling_time{1.0};
-    double thorn_damage{0.0};
-    double regrowth_efficiency{1.0};
-    double minimum_water{0.10}; ///< Physiological deficit threshold; affinity is a preference.
-};
 
 /**
  * @brief Plant species definition with biome, water zone, and ecological resource traits.

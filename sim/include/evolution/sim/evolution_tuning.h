@@ -2,6 +2,27 @@
 
 namespace evolution::sim {
 
+/// Plant evolution (sim/src/environment/plant_genetics.cpp). Starting values; Codex's
+/// defence-allocation model calibrates the trade-off strengths.
+struct PlantEvolutionConfig {
+    bool enabled{true};               ///< false: founders only, no mutation, no fruit (fixed species).
+    double mutation_probability{0.35};///< Per gene per seed.
+    double mutation_scale{0.06};      ///< Gaussian sigma as a fraction of each gene's range.
+    /// Growth cost of defence: production x (1 - cost * load), load = 0.40 toxicity +
+    /// 0.25 thorns/0.6 + 0.20 hardness + 0.15 (1 - digestibility) (growth-defence trade-off;
+    /// full defence ~halves growth).
+    double defence_growth_cost{0.5};
+    double toxin_nitrogen_cost{0.6};  ///< Tissue N per energy x (1 + cost * toxicity).
+    /// Production x (height/template height)^-exponent: taller plants pay for structure and
+    /// are repaid by light through canopy competition.
+    double stature_growth_exponent{0.35};
+    double fruit_cap_fraction{0.35};  ///< Fruit stock cap as a share of max shoot energy.
+    double fruit_seed_energy_share{0.25}; ///< Share of eaten fruit energy that is seed.
+    double gut_transit_s{35.0};       ///< Seconds in a gut, x (1 + seed_coat).
+    double gut_survival_base{0.25};   ///< Seed survives the gut with base + (1-base) * coat.
+    double coat_germination_penalty{0.5}; ///< Establishment x (1 - penalty * coat).
+};
+
 struct EvolutionTuning {
     double basal_rate_scale{2.0};
     double max_age_seconds{160.0};
@@ -20,6 +41,7 @@ struct EvolutionTuning {
     bool enable_patch_food_gradient_sensors{true};
     bool enable_food_payoff_sensors{false};
     bool enable_plant_defense_costs{true};
+    PlantEvolutionConfig plant_evolution{};
 };
 
 }  // namespace evolution::sim

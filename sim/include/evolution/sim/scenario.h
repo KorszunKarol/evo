@@ -125,6 +125,7 @@ struct SimulationScenario {
     bool require_brain_attributed_feeds_for_reproduction{false}; ///< Reproduction feeding gates count only brain-sourced successful feeds.
     double predation_locomotion_pursuit_blend{0.0}; ///< LocomotionV1 predator steering assist, 0 keeps pure brain control.
     std::uint32_t plant_growth_interval_ticks{6}; ///< PlantGrowthSystem cadence (accumulated dt).
+    PlantEvolutionConfig plant_evolution{};        ///< Heritable plant traits, fruit, gut dispersal.
     std::uint32_t vision_interval_ticks{1}; ///< Creature vision bucket interval; 1 updates every creature each tick.
     std::uint32_t brain_interval_ticks{1}; ///< Creature brain bucket interval; 1 preserves legacy brain accumulators.
     double max_perception_age_s{0.25}; ///< Maximum cached perception age accepted by brain consumers.

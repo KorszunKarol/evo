@@ -7,6 +7,8 @@
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
+#include <cstring>
+#include "evolution/sim/environment/plant_genetics.h"
 #include <array>
 #include <cmath>
 #include <limits>
@@ -381,6 +383,7 @@ struct VisionWorkResult {
     // Keep payoff contributions separately rounded before accumulation. The
     // volatile products below prevent contraction from changing with inlining.
     auto process_plant = [&](const PlantQueryState& plant_state,
+                             const PlantSpeciesTraits* own_traits,
                              const Vec3& plant_position, double distance_sq) {
           const auto *plant = &plant_state;
           if (!plant->alive || plant->energy <= 1e-9) return;
@@ -409,7 +412,20 @@ struct VisionWorkResult {
           };
           if (species_registry != nullptr) {
             const auto &species = species_registry->get(plant->species_id);
-            const auto &traits = species.traits;
+            // The plant's own tissue (or its form's template); ripe fruit is what an eater
+            // sees and gets first. The access cache is keyed by species, so it only serves
+            // plants still carrying their template's traits.
+            const bool has_fruit = plant->fruit_energy > 1e-9;
+            const PlantSpeciesTraits *traits_ptr = own_traits != nullptr ? own_traits : &species.traits;
+            PlantSpeciesTraits fruit;
+            if (has_fruit) {
+              fruit = fruit_traits(*traits_ptr);
+              traits_ptr = &fruit;
+            }
+            const auto &traits = *traits_ptr;
+            // own_traits is null for plants matching their form (frame table), so founders
+            // share the per-species access cache.
+            const bool template_traits = !has_fruit && own_traits == nullptr;
             const double distance_norm = clamp01(distance / max_range);
             const double spatial_weight = 1.0 / (1.0 + distance);
             toxicity_sum += traits.toxicity * spatial_weight;
@@ -419,11 +435,15 @@ struct VisionWorkResult {
             weight_sum += spatial_weight;
             double access = 0.5;
             if (ecology != nullptr) {
-              if (!access_known[plant->species_id]) {
-                access_by_species[plant->species_id] = compute_access_score(*ecology, traits);
-                access_known[plant->species_id] = true;
+              if (!template_traits) {
+                access = compute_access_score(*ecology, traits);
+              } else {
+                if (!access_known[plant->species_id]) {
+                  access_by_species[plant->species_id] = compute_access_score(*ecology, traits);
+                  access_known[plant->species_id] = true;
+                }
+                access = access_by_species[plant->species_id];
               }
-              access = access_by_species[plant->species_id];
             }
             const double easy_score = access * traits.digestibility;
             if (easy_score > 0.68 &&
@@ -515,6 +535,7 @@ struct VisionWorkResult {
       for_each_frame_plant_in_radius(*plant_table, transform.position, max_range,
           [&](std::size_t row, double distance_sq) {
             process_plant(plant_table->query_state[row],
+                          plant_table->has_traits[row] != 0U ? &plant_table->traits[row] : nullptr,
                           plant_table->query_position[row], distance_sq);
           });
     } else {
@@ -523,8 +544,11 @@ struct VisionWorkResult {
             const auto *plant = registry.try_get<PlantComponent>(plant_entity);
             const auto *position = registry.try_get<TransformComponent>(plant_entity);
             if (plant == nullptr || position == nullptr) return;
+            const auto *own = registry.try_get<PlantTraitsComponent>(plant_entity);
             process_plant(PlantQueryState{plant->radius, plant->energy, plant->max_energy,
-                                         plant->species_id, plant->alive},
+                                         plant->species_id, plant->alive,
+                                         own != nullptr ? own->fruit_energy : 0.0},
+                          own != nullptr && !own->matches_form ? &own->ecology : nullptr,
                           position->position, distance_sq);
           });
     }

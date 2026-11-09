@@ -1,4 +1,6 @@
 #include "evolution/sim/environment/feeding_system.h"
+#include "evolution/sim/environment/plant_genetics.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
@@ -167,25 +169,26 @@ void ObserveFeed(entt::registry& registry, entt::entity actor, entt::entity targ
 }
 
 void AccumulateEcologySignature(EcologySignatureComponent& signature,
-                                const PlantSpecies& species,
+                                std::uint8_t species_id,
+                                const PlantSpeciesTraits& traits,
                                 double net_gain,
                                 double access,
                                 double toxin_damage,
                                 double thorn_damage,
                                 double pressure) noexcept {
-    if (species.id == 0 || species.id == 4) {
+    if (species_id == 0 || species_id == 4) {
         signature.grass_energy += net_gain;
     }
-    if (species.traits.toxicity >= 0.5) {
+    if (traits.toxicity >= 0.5) {
         signature.toxic_energy += net_gain;
     }
-    if (species.traits.hardness >= 0.9) {
+    if (traits.hardness >= 0.9) {
         signature.hard_plant_energy += net_gain;
     }
-    if (species.traits.water_affinity >= 0.35 && species.traits.water_affinity < 0.8) {
+    if (traits.water_affinity >= 0.35 && traits.water_affinity < 0.8) {
         signature.shoreline_energy += net_gain;
     }
-    if (species.traits.water_affinity >= 0.8) {
+    if (traits.water_affinity >= 0.8) {
         signature.aquatic_energy += net_gain;
     }
     signature.toxin_damage_taken += toxin_damage;
@@ -473,6 +476,14 @@ void FeedingSystem::tick(SimulationContext& context) {
     double herbivore_min_z = std::numeric_limits<double>::infinity();
     double herbivore_max_z = -std::numeric_limits<double>::infinity();
     double herbivory_storage_delta = 0.0;
+    // Plant genetics: per-plant traits, fruit, and seeds leaving with fruit eaters.
+    auto& plant_traits_storage = registry.storage<PlantTraitsComponent>();
+    const auto& genome_storage = registry.storage<PlantGenome>();
+    const PlantEvolutionConfig plant_evolution =
+        context.world().evolution_tuning() != nullptr ? context.world().evolution_tuning()->plant_evolution
+                                                      : PlantEvolutionConfig{};
+    double seed_dispersal_energy = 0.0;
+    double seed_dispersal_nitrogen = 0.0;
     double predation_storage_delta = 0.0;
 
     const auto actor_scan_begin = std::chrono::steady_clock::now();
@@ -672,12 +683,20 @@ void FeedingSystem::tick(SimulationContext& context) {
                 const PlantSpecies fallback_species{};
                 const PlantSpecies& species =
                     species_registry != nullptr ? species_registry->get(candidate.species_id) : fallback_species;
+                // Fruit is eaten first, as fruit; otherwise the plant's own tissue.
+                const PlantTraitsComponent* own = plant_traits_storage.contains(candidate.plant)
+                                                      ? &plant_traits_storage.get(candidate.plant)
+                                                      : nullptr;
+                const bool fruit_bite = own != nullptr && own->fruit_energy > 1e-9;
+                const double available =
+                    fruit_bite ? std::min(candidate.energy, own->fruit_energy) : candidate.energy;
                 const double transferable =
-                    std::min({planned_remaining_transfer, planned_remaining_capacity, candidate.energy});
+                    std::min({planned_remaining_transfer, planned_remaining_capacity, available});
                 if (transferable <= 0.0) {
                     continue;
                 }
-                PlantSpeciesTraits feeding_traits = species.traits;
+                PlantSpeciesTraits feeding_traits =
+                    own == nullptr ? species.traits : (fruit_bite ? fruit_traits(own->ecology) : own->ecology);
                 if (!enable_plant_defense_costs) {
                     feeding_traits.hardness = 0.0;
                     feeding_traits.toxicity = 0.0;
@@ -686,9 +705,9 @@ void FeedingSystem::tick(SimulationContext& context) {
                 }
                 const double effective_feeding_rate = intent.rate * local_competition_multiplier;
                 FeedingCompatibility feeding = compute_v2_trait_mediated_feeding(
-                    *ecology_traits, feeding_traits, candidate.energy, effective_feeding_rate, dt);
+                    *ecology_traits, feeding_traits, available, effective_feeding_rate, dt);
                 limit_v2_feeding_transfer(feeding, transferable);
-                const double requested_transfer = std::min(candidate.energy, feeding.base_transfer);
+                const double requested_transfer = std::min(available, feeding.base_transfer);
                 const double planned_capacity_use = requested_transfer;
                 if (requested_transfer <= 0.0 && planned_capacity_use <= 0.0) {
                     continue;
@@ -978,9 +997,14 @@ void FeedingSystem::tick(SimulationContext& context) {
             continue;
         }
 
+        PlantTraitsComponent* own = plant_traits_storage.contains(queued_claim.claim.target)
+                                        ? &plant_traits_storage.get(queued_claim.claim.target)
+                                        : nullptr;
+        const bool fruit_bite = own != nullptr && own->fruit_energy > 1e-9;
+        const double available = fruit_bite ? std::min(plant->energy, own->fruit_energy) : plant->energy;
         const double remaining_capacity =
             std::max(0.0, digestion->capacity - digestion->total_substrate());
-        const double transferable = std::min({queued_claim.requested_transfer, remaining_capacity, plant->energy});
+        const double transferable = std::min({queued_claim.requested_transfer, remaining_capacity, available});
         if (transferable <= 0.0) {
             continue;
         }
@@ -993,7 +1017,9 @@ void FeedingSystem::tick(SimulationContext& context) {
         const PlantSpecies fallback_species{};
         const PlantSpecies& species =
             species_registry != nullptr ? species_registry->get(plant->species_id) : fallback_species;
-        PlantSpeciesTraits feeding_traits = species.traits;
+        const PlantSpeciesTraits bite_traits =
+            own == nullptr ? species.traits : (fruit_bite ? fruit_traits(own->ecology) : own->ecology);
+        PlantSpeciesTraits feeding_traits = bite_traits;
         if (!enable_plant_defense_costs) {
             feeding_traits.hardness = 0.0;
             feeding_traits.toxicity = 0.0;
@@ -1003,10 +1029,10 @@ void FeedingSystem::tick(SimulationContext& context) {
         const double effective_feeding_rate =
             queued_claim.intent_rate * queued_claim.local_competition_multiplier;
         FeedingCompatibility feeding = compute_v2_trait_mediated_feeding(
-            *ecology_traits, feeding_traits, plant->energy, effective_feeding_rate, dt);
+            *ecology_traits, feeding_traits, available, effective_feeding_rate, dt);
         limit_v2_feeding_transfer(feeding, transferable);
 
-        const double applied_transfer = std::min(plant->energy, feeding.base_transfer);
+        const double applied_transfer = std::min(available, feeding.base_transfer);
         if (applied_transfer <= 0.0) {
             continue;
         }
@@ -1022,8 +1048,6 @@ void FeedingSystem::tick(SimulationContext& context) {
                 plant->species_id < digestion->substrate_by_plant_species.size()
                     ? static_cast<std::size_t>(plant->species_id)
                     : 0U;
-            // applied_transfer was already bounded by remaining gut capacity.
-            digestion->substrate_by_plant_species[species_lane] += applied_transfer;
             const double harvested_nitrogen = target_energy_before > 0.0
                                                   ? std::min(
                                                         target_nitrogen_before,
@@ -1031,8 +1055,49 @@ void FeedingSystem::tick(SimulationContext& context) {
                                                             applied_transfer /
                                                             target_energy_before)
                                                   : 0.0;
+            // Seeds in eaten fruit: a share of the bite that may survive the gut and travel
+            // with the eater (SeedDispersalSystem). Surviving seed energy and N leave every
+            // ledger stock here and re-enter only if the seed germinates.
+            double seed_energy = 0.0;
+            double seed_nitrogen = 0.0;
+            if (fruit_bite && plant_evolution.enabled && genome_storage.contains(queued_claim.claim.target)) {
+                const PlantGenome& parent = genome_storage.get(queued_claim.claim.target);
+                const std::uint64_t event = mix_seed(context.tick_count() ^
+                    (static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.source)) << 20U) ^
+                    (static_cast<std::uint64_t>(entt::to_integral(queued_claim.claim.target)) << 40U));
+                const double survival = plant_evolution.gut_survival_base +
+                                        (1.0 - plant_evolution.gut_survival_base) * parent.seed_coat;
+                auto& gut_seeds = registry.get_or_emplace<GutSeedComponent>(queued_claim.claim.source);
+                if (unit_from_seed(event) < survival && gut_seeds.count < GutSeedComponent::kCapacity) {
+                    seed_energy = applied_transfer * plant_evolution.fruit_seed_energy_share;
+                    seed_nitrogen = harvested_nitrogen * plant_evolution.fruit_seed_energy_share;
+                    gut_seeds.packets[gut_seeds.count++] = GutSeedPacket{
+                        .genome = mutate_plant_genome(parent, plant_evolution, event),
+                        .energy = seed_energy,
+                        .nitrogen = seed_nitrogen,
+                        .release_tick = context.tick_count() + static_cast<std::uint64_t>(
+                            plant_evolution.gut_transit_s * (1.0 + parent.seed_coat) / std::max(1e-6, dt)),
+                        .species_id = plant->species_id,
+                    };
+                    seed_dispersal_energy += seed_energy;
+                    seed_dispersal_nitrogen += seed_nitrogen;
+                }
+            }
+            // Each gut lane keeps the energy-weighted assimilation efficiency of what it holds,
+            // since plants of one growth form now differ (unchanged when it matches).
+            const double ingested = applied_transfer - seed_energy;
+            const double efficiency = compute_v2_assimilation_efficiency(*ecology_traits, bite_traits);
+            double& lane_efficiency = digestion->efficiency_by_plant_species[species_lane];
+            const double lane_before = digestion->substrate_by_plant_species[species_lane];
+            if (lane_before <= 0.0 || lane_efficiency <= 0.0) {
+                lane_efficiency = efficiency;
+            } else if (lane_efficiency != efficiency && ingested > 0.0) {
+                lane_efficiency = (lane_efficiency * lane_before + efficiency * ingested) / (lane_before + ingested);
+            }
+            // applied_transfer was already bounded by remaining gut capacity.
+            digestion->substrate_by_plant_species[species_lane] += ingested;
             digestion->nitrogen_by_plant_species[species_lane] +=
-                harvested_nitrogen;
+                harvested_nitrogen - seed_nitrogen;
             plant->nitrogen = std::max(
                 0.0, plant->nitrogen - harvested_nitrogen);
 
@@ -1043,6 +1108,9 @@ void FeedingSystem::tick(SimulationContext& context) {
             net_gain = std::max(0.0, feeding.gross_gain - handling_debit);
         }
         plant->energy -= applied_transfer;
+        if (fruit_bite) {
+            own->fruit_energy = std::max(0.0, own->fruit_energy - applied_transfer);
+        }
         ObserveFeed(registry, queued_claim.claim.source, queued_claim.claim.target, context.tick_count());
         const double gut_energy_after =
             digestion != nullptr ? digestion->total_substrate() : 0.0;
@@ -1108,7 +1176,8 @@ void FeedingSystem::tick(SimulationContext& context) {
 
         if (auto* ecology_signature = registry.try_get<EcologySignatureComponent>(queued_claim.claim.source)) {
             AccumulateEcologySignature(*ecology_signature,
-                                       species,
+                                       plant->species_id,
+                                       bite_traits,
                                        net_gain,
                                        feeding.access,
                                        feeding.toxin_damage,
@@ -1364,7 +1433,13 @@ void FeedingSystem::tick(SimulationContext& context) {
     }
 
     world.energy_economy().record_storage_effect(
-        EnergyFlowKind::HerbivoryConversion, herbivory_storage_delta);
+        EnergyFlowKind::HerbivoryConversion, herbivory_storage_delta + seed_dispersal_energy);
+    if (seed_dispersal_energy > 0.0) {
+        // Seeds carried off in guts are outside every stock until they germinate.
+        world.energy_economy().record_storage_effect(EnergyFlowKind::PlantSeedingAdjustment,
+                                                     -seed_dispersal_energy);
+        world.energy_economy().record_nitrogen_export(seed_dispersal_nitrogen);
+    }
     world.energy_economy().record_storage_effect(
         EnergyFlowKind::PredationConversion, predation_storage_delta);
 

@@ -1,4 +1,5 @@
 #include "evolution/sim/environment/environment_bootstrap.h"
+#include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/plant.h"
 
@@ -265,6 +266,13 @@ void seed_initial_plants(entt::registry& registry,
             seed_params.establish_probability = 0.6;
         }
         registry.emplace<PlantSeedParams>(plant, seed_params);
+        if (selected_species != nullptr) {
+            // Founder: genome copies the growth form, so its traits equal the template.
+            emplace_plant_genetics(registry, plant, *selected_species,
+                                   founder_plant_genome(*selected_species,
+                                                        static_cast<std::uint32_t>(entt::to_integral(plant))),
+                                   PlantEvolutionConfig{});
+        }
 
         registry.emplace<NameComponent>(plant, NameComponent{.value = "plant"});
         ++spawned;

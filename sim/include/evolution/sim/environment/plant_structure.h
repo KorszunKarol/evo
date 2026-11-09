@@ -17,15 +17,22 @@ struct PlantDimensions {
 
 // Development records funded growth history, not an additional energy stock.
 // Grazing removes foliage; it does not reverse established crown development.
+/// `height` is the plant's own mature height (PlantTraitsComponent), the form's by default.
 [[nodiscard]] inline PlantDimensions plant_dimensions(const PlantComponent& plant,
-                                                      const PlantSpecies& species) noexcept {
+                                                      const PlantSpecies& species,
+                                                      double height) noexcept {
     const double size = std::sqrt(std::clamp(plant.development, 0.01, 1.0));
     const double foliage = plant.alive && plant.max_energy > 0.0
                                ? std::clamp(plant.energy / plant.max_energy, 0.0, 1.0)
                                : 0.0;
     const double crown = species.crown_radius * size;
-    return {species.traits.height * size, crown, foliage,
+    return {height * size, crown, foliage,
             std::numbers::pi_v<double> * crown * crown * foliage};
+}
+
+[[nodiscard]] inline PlantDimensions plant_dimensions(const PlantComponent& plant,
+                                                      const PlantSpecies& species) noexcept {
+    return plant_dimensions(plant, species, species.traits.height);
 }
 
 // Used by bootstrap, recruitment, and god commands so every plant has the same

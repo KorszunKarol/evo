@@ -134,6 +134,9 @@ struct MetabolismComponent {
 struct DigestionComponent {
     std::array<double, kMaxPlantSpecies> substrate_by_plant_species{};
     std::array<double, kMaxPlantSpecies> nitrogen_by_plant_species{};
+    /// Energy-weighted assimilation efficiency of each lane's contents, set at ingestion
+    /// (plants of one growth form differ); 0 = unknown, use the form's template.
+    std::array<double, kMaxPlantSpecies> efficiency_by_plant_species{};
     double capacity{40.0};
     double digestion_rate{8.0};
     // Rotates service priority so one species lane cannot monopolize capacity.

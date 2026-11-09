@@ -81,6 +81,25 @@ private:
 /**
  * @brief Removes plants that have remained depleted past their cleanup delay.
  */
+/// Germinates seeds carried in guts (fruit eaten in FeedingSystem). After its transit time a
+/// packet is dropped at the carrier's position and establishes under the same site rules as
+/// wind-dispersed seeds; its energy and nitrogen re-enter the ledger only if it takes root.
+class SeedDispersalSystem final : public ISystem {
+public:
+    explicit SeedDispersalSystem(PlantWaterEcologyConfig establishment_water) noexcept
+        : establishment_water_(establishment_water) {}
+
+    void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        (void)digest;  // Stateless: packets live in GutSeedComponent.
+        return StateDigestCoverage::Covered;
+    }
+    [[nodiscard]] std::string_view name() const noexcept override { return "seed_dispersal"; }
+
+private:
+    PlantWaterEcologyConfig establishment_water_{};
+};
+
 class PlantCleanupSystem final : public ISystem {
 public:
     PlantCleanupSystem() = default;

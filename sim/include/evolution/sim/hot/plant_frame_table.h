@@ -7,6 +7,7 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 
 namespace evolution::sim {
 
@@ -18,6 +19,7 @@ struct PlantQueryState {
     double max_energy{0.0};
     std::uint8_t species_id{0};
     bool alive{false};
+    double fruit_energy{0.0};  ///< Fruit part of energy (PlantTraitsComponent); 0 without genetics.
 };
 
 struct PlantFrameTable {
@@ -32,6 +34,10 @@ struct PlantFrameTable {
     std::vector<float> max_energy;
     std::vector<std::uint8_t> species_id;
     std::vector<std::uint32_t> patch_id;
+    // Own tissue traits (immutable per plant, written on full rebuilds only); has_traits = 0
+    // marks plants without genetics, which use their growth form's template.
+    std::vector<PlantSpeciesTraits> traits;
+    std::vector<std::uint8_t> has_traits;
     // Rows within each bounded cell retain legacy index traversal order.
     int spatial_dim_x{0};
     int spatial_dim_z{0};
