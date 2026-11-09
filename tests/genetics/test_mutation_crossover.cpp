@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "evolution/sim/components/physics.h"
 #include <cmath>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -8,6 +9,8 @@
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_ops.h"
+#include "evolution/genetics/phenotype_builder.h"
+#include "evolution/sim/components/disease.h"
 
 using namespace evolution::genetics;
 
@@ -25,6 +28,140 @@ GenomeId create_evornn_genome(GenomeStorage& storage, std::uint64_t base_seed) {
 }
 
 }  // namespace
+
+TEST(HostImmunity, LegacyFallbackAgreesAcrossRepresentationsAndIsHeritable) {
+    GenomeStorage storage;
+    const auto id = storage.create_random(0xD15EA5E);
+    const auto* packed = storage.get(id);
+    ASSERT_NE(packed, nullptr);
+    ASSERT_EQ(packed->immunity(), nullptr);
+    auto native = packed->UnPack();
+    const auto expected = ReadImmunityGenes(*packed);
+    EXPECT_EQ(ReadImmunityGenes(*native).receptors, expected.receptors);
+    EXPECT_EQ(ReadImmunityGenes(*native).investment, expected.investment);
+    EnsureImmunityGenes(*native);
+    ASSERT_NE(native->immunity, nullptr);
+    EXPECT_EQ(native->id, id);
+    EXPECT_EQ(native->immunity->receptors,
+              (std::vector<std::uint32_t>{expected.receptors[0], expected.receptors[1]}));
+    const auto child_id = storage.insert(*native);
+    EXPECT_EQ(ReadImmunityGenes(*storage.get(child_id)).receptors, expected.receptors);
+    EXPECT_NE(ReadImmunityGenes(*storage.get(storage.create_random(0xD15EA5F))).receptors,
+              expected.receptors);
+}
+
+TEST(HostImmunity, MutationIsDeterministicBoundedAndDoesNotShiftLegacyDraws) {
+    GenomeStorage storage;
+    const auto id = storage.create_random(0x1AA);
+    auto legacy = storage.get(id)->UnPack();
+    auto immune = *legacy;
+    EnsureImmunityGenes(immune);
+    ReproConfig config{};
+    config.immune_receptor_bit_mutation_probability = 1.0;
+    config.immune_investment_mutation_probability = 1.0;
+    config.immune_investment_mutation_sigma = 4.0;
+    for (std::uint64_t seed = 0; seed < 32; ++seed) {
+        auto child = mutate(immune, config, seed);
+        const auto repeat = mutate(immune, config, seed);
+        ASSERT_NE(child.immunity, nullptr);
+        EXPECT_EQ(child.immunity->receptors, repeat.immunity->receptors);
+        EXPECT_EQ(child.immunity->investment, repeat.immunity->investment);
+        EXPECT_GE(child.immunity->investment, 0.0F);
+        EXPECT_LE(child.immunity->investment, 1.0F);
+        for (std::size_t i = 0; i < 2; ++i) {
+            EXPECT_EQ(child.immunity->receptors[i], ~immune.immunity->receptors[i]);
+        }
+        child.immunity.reset();
+        EXPECT_EQ(storage.insert(std::move(child)), storage.insert(mutate(*legacy, config, seed)));
+    }
+    config.mutation_rate_scale = 0.0;
+    const auto unchanged = mutate(immune, config, 999);
+    EXPECT_EQ(unchanged.immunity->receptors, immune.immunity->receptors);
+    EXPECT_EQ(unchanged.immunity->investment, immune.immunity->investment);
+    EXPECT_EQ(mutate(*legacy, config, 999).immunity, nullptr);
+}
+
+TEST(HostImmunity, StorageNormalizesMalformedPresentGenesWithoutAddingLegacyGenes) {
+    GenomeStorage storage;
+    auto genome = storage.get(storage.create_random(0xBAD))->UnPack();
+    genome->immunity = std::make_unique<evolution::genome::ImmunityT>();
+    genome->immunity->receptors = {123U};
+    genome->immunity->investment = std::numeric_limits<float>::quiet_NaN();
+    const auto expected = ReadImmunityGenes(*genome);
+    const auto* packed = storage.get(storage.insert(*genome));
+    ASSERT_NE(packed->immunity(), nullptr);
+    ASSERT_EQ(packed->immunity()->receptors()->size(), 2U);
+    EXPECT_EQ(ReadImmunityGenes(*packed).receptors, expected.receptors);
+    EXPECT_EQ(packed->immunity()->investment(), 0.2F);
+}
+
+TEST(HostImmunity, CrossoverInheritsWholeWordsAndDoesNotShiftLegacyDraws) {
+    GenomeStorage storage;
+    auto a = storage.get(storage.create_random(0xABC))->UnPack();
+    auto b = storage.get(storage.create_random(0xDEF))->UnPack();
+    auto immune_a = *a;
+    auto immune_b = *b;
+    EnsureImmunityGenes(immune_a);
+    EnsureImmunityGenes(immune_b);
+    immune_a.immunity->receptors = {0xAAAAAAAAU, 0xCCCCCCCCU};
+    immune_b.immunity->receptors = {0x55555555U, 0x33333333U};
+    immune_a.immunity->investment = 0.1F;
+    immune_b.immunity->investment = 0.9F;
+    ReproConfig config{};
+    unsigned observed_combinations = 0;
+    for (std::uint64_t seed = 0; seed < 64; ++seed) {
+        auto child = crossover(immune_a, immune_b, config, seed);
+        const auto repeat = crossover(immune_a, immune_b, config, seed);
+        ASSERT_NE(child.immunity, nullptr);
+        EXPECT_EQ(child.immunity->receptors, repeat.immunity->receptors);
+        EXPECT_EQ(child.immunity->investment, repeat.immunity->investment);
+        unsigned combination = 0;
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto word = child.immunity->receptors[i];
+            EXPECT_TRUE(word == immune_a.immunity->receptors[i] || word == immune_b.immunity->receptors[i]);
+            if (word == immune_a.immunity->receptors[i]) combination |= 1U << i;
+        }
+        observed_combinations |= 1U << combination;
+        EXPECT_TRUE(child.immunity->investment == 0.1F || child.immunity->investment == 0.9F);
+        child.immunity.reset();
+        EXPECT_EQ(storage.insert(std::move(child)), storage.insert(crossover(*a, *b, config, seed)));
+    }
+    EXPECT_EQ(observed_combinations, 15U);
+    EXPECT_EQ(crossover(*a, *b, config, 1).immunity, nullptr);
+}
+
+TEST(HostImmunity, PhenotypeCostUsesFixedReferenceAndOnlyAppliesWhenEnabled) {
+    EXPECT_DOUBLE_EQ(ComputeImmuneMaintenance(0.0), 0.0);
+    EXPECT_DOUBLE_EQ(ComputeImmuneMaintenance(0.2), 0.01);
+    EXPECT_DOUBLE_EQ(ComputeImmuneMaintenance(1.0), 0.05);
+    GenomeStorage storage;
+    const auto id = storage.create_random(0xCA57);
+    entt::registry registry;
+    const auto off_host = registry.create();
+    const auto off = PhenotypeBuilder::build(id, registry, off_host, storage);
+    ASSERT_TRUE(off.ok);
+    EXPECT_FALSE(registry.all_of<evolution::sim::ImmunityComponent>(off_host));
+    auto& config = registry.ctx().emplace<evolution::sim::DiseaseConfig>();
+    config.enabled = true;
+    const auto on_host = registry.create();
+    const auto on = PhenotypeBuilder::build(id, registry, on_host, storage);
+    ASSERT_TRUE(on.ok);
+    ASSERT_TRUE((registry.all_of<evolution::sim::ImmunityComponent,
+                                evolution::sim::ImmuneMemoryComponent>(on_host)));
+    EXPECT_EQ(registry.get<evolution::sim::ImmunityComponent>(on_host).receptors,
+              ReadImmunityGenes(*storage.get(id)).receptors);
+    EXPECT_NEAR(on.traits.basal_rate - off.traits.basal_rate,
+                ComputeImmuneMaintenance(0.2F), 1e-12);
+    auto& memory = registry.get<evolution::sim::ImmuneMemoryComponent>(on_host);
+    memory.antigens[0] = 0x12345678;
+    memory.count = 1;
+    memory.next = 1;
+    ASSERT_TRUE(PhenotypeBuilder::build(id, registry, on_host, storage).ok);
+    const auto& retained = registry.get<evolution::sim::ImmuneMemoryComponent>(on_host);
+    EXPECT_EQ(retained.antigens[0], 0x12345678U);
+    EXPECT_EQ(retained.count, 1);
+    EXPECT_EQ(retained.next, 1);
+}
 
 TEST(DerivedTraits, NativeAndPackedRepresentationsAgreeWithinCachePrecision) {
     GenomeStorage storage;

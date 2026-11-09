@@ -1,6 +1,7 @@
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -18,6 +19,7 @@
 
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/derived_traits.h"
+#include "evolution/genetics/genome_ops.h"
 #include "evolution/sim/action_observation.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/simulation_world.h"
@@ -421,6 +423,14 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         morphology_neutral ? DevelopBody(ReferenceBodyPlan(), mass_density) : own_body;
     if (morphology_neutral) {
         result.traits = WithReferenceBody(result.traits, mass_density);
+    }
+    const auto* disease = registry.ctx().find<sim::DiseaseConfig>();
+    if (disease != nullptr && disease->enabled) {
+        const auto genes = ReadImmunityGenes(*genome);
+        registry.emplace_or_replace<sim::ImmunityComponent>(
+            entity, sim::ImmunityComponent{genes.receptors, genes.investment});
+        (void)registry.get_or_emplace<sim::ImmuneMemoryComponent>(entity);
+        result.traits.basal_rate += ComputeImmuneMaintenance(genes.investment);
     }
     const MorphologyConsequences physics = ComputeConsequences(physical_body);
 

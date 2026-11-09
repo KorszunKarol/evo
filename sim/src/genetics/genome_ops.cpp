@@ -12,10 +12,34 @@
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/trait_extraction.h"
+#include "evolution/sim/environment/plant_genetics.h"
 
 namespace evolution::genetics {
 
 namespace {
+
+[[nodiscard]] HostImmunityGenes LegacyImmunity(std::uint64_t id, std::uint64_t rng_seed) noexcept {
+    const auto seed = sim::mix_seed((id != 0 ? id : rng_seed) ^ 0xD89A3C67B1E2054FULL);
+    return {{static_cast<std::uint32_t>(seed),
+             static_cast<std::uint32_t>(sim::mix_seed(seed))}, 0.2F};
+}
+
+[[nodiscard]] float ImmuneInvestment(float value) noexcept {
+    return std::isfinite(value) ? std::clamp(value, 0.0F, 1.0F) : 0.2F;
+}
+
+// Event-local SplitMix stream: adding immune draws never shifts body or brain draws.
+struct ImmuneRng {
+    std::uint64_t state;
+    [[nodiscard]] double unit() noexcept {
+        state = sim::mix_seed(state);
+        return static_cast<double>(state >> 11U) * 0x1.0p-53;
+    }
+    [[nodiscard]] double normal() noexcept {
+        const double u = std::max(unit(), 0x1.0p-53);
+        return std::sqrt(-2.0 * std::log(u)) * std::cos(6.2831853071795864769 * unit());
+    }
+};
 
 [[nodiscard]] std::unique_ptr<evolution::genome::Vec3FT> CloneVec3(
     const std::unique_ptr<evolution::genome::Vec3FT>& vec) {
@@ -319,9 +343,43 @@ void JitterColor(evolution::genome::BodyT& body, Pcg32& rng, double sigma) noexc
 
 }  // namespace
 
+HostImmunityGenes ReadImmunityGenes(const evolution::genome::Genome& genome) noexcept {
+    auto genes = LegacyImmunity(genome.id(), genome.rng_seed());
+    if (const auto* immunity = genome.immunity()) {
+        if (const auto* words = immunity->receptors()) {
+            for (std::size_t i = 0; i < std::min<std::size_t>(words->size(), 2); ++i) {
+                genes.receptors[i] = words->Get(static_cast<flatbuffers::uoffset_t>(i));
+            }
+        }
+        genes.investment = ImmuneInvestment(immunity->investment());
+    }
+    return genes;
+}
+
+HostImmunityGenes ReadImmunityGenes(const evolution::genome::GenomeT& genome) noexcept {
+    auto genes = LegacyImmunity(genome.id, genome.rng_seed);
+    if (genome.immunity) {
+        for (std::size_t i = 0; i < std::min<std::size_t>(genome.immunity->receptors.size(), 2); ++i) {
+            genes.receptors[i] = genome.immunity->receptors[i];
+        }
+        genes.investment = ImmuneInvestment(genome.immunity->investment);
+    }
+    return genes;
+}
+
+void EnsureImmunityGenes(evolution::genome::GenomeT& genome) {
+    const auto genes = ReadImmunityGenes(genome);
+    if (!genome.immunity) {
+        genome.immunity = std::make_unique<evolution::genome::ImmunityT>();
+    }
+    genome.immunity->receptors.assign(genes.receptors.begin(), genes.receptors.end());
+    genome.immunity->investment = genes.investment;
+}
+
 evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
                                   const ReproConfig& config,
     std::uint64_t seed) noexcept {
+    if (genome.immunity) EnsureImmunityGenes(genome);
     genome.id = 0;
     Pcg32 rng(seed ^ 0xB5AD4ECEDA1CE2A9ULL);
 
@@ -338,6 +396,25 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
     mutate_rate_struct = std::clamp(mutate_rate_struct * config.mutation_rate_scale, 0.0, 1.0);
     mutate_rate_param = std::clamp(mutate_rate_param * config.mutation_rate_scale, 0.0, 1.0);
     weight_sigma = std::max(0.0, weight_sigma * config.mutation_sigma_scale);
+
+    if (genome.immunity) {
+        ImmuneRng immune_rng{seed ^ 0x8D4F7B21C369A5E0ULL};
+        const double bit_probability = std::clamp(
+            config.immune_receptor_bit_mutation_probability * config.mutation_rate_scale, 0.0, 1.0);
+        for (auto& receptor : genome.immunity->receptors) {
+            for (unsigned bit = 0; bit < 32; ++bit) {
+                if (immune_rng.unit() < bit_probability) receptor ^= std::uint32_t{1} << bit;
+            }
+        }
+        const double investment_probability = std::clamp(
+            config.immune_investment_mutation_probability * config.mutation_rate_scale, 0.0, 1.0);
+        if (immune_rng.unit() < investment_probability) {
+            genome.immunity->investment = static_cast<float>(std::clamp(
+                static_cast<double>(genome.immunity->investment) + immune_rng.normal() *
+                    std::max(0.0, config.immune_investment_mutation_sigma * config.mutation_sigma_scale),
+                0.0, 1.0));
+        }
+    }
 
     // Body mutations
     if (genome.body) {
@@ -659,6 +736,19 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
     child.generation = std::max(a.generation, b.generation) + 1;
     child.rng_seed = seed;
     child.parents = {a.id, b.id};
+
+    if (a.immunity || b.immunity) {
+        const auto immune_a = ReadImmunityGenes(a);
+        const auto immune_b = ReadImmunityGenes(b);
+        ImmuneRng immune_rng{seed ^ 0xC24B19E738AD650FULL};
+        child.immunity = std::make_unique<evolution::genome::ImmunityT>();
+        for (std::size_t i = 0; i < 2; ++i) {
+            child.immunity->receptors.push_back(
+                immune_rng.unit() < 0.5 ? immune_a.receptors[i] : immune_b.receptors[i]);
+        }
+        child.immunity->investment =
+            immune_rng.unit() < 0.5 ? immune_a.investment : immune_b.investment;
+    }
 
     // Body: primary parent
     child.body = CloneBody(primary.body);

@@ -31,6 +31,11 @@ inline constexpr double kBodyLengthScale = 0.4;
  */
 using GenomeId = std::uint64_t;
 
+struct HostImmunityGenes {
+    std::array<std::uint32_t, 2> receptors{};
+    float investment{0.2F};
+};
+
 /**
  * @brief Derived physical and metabolic traits computed from a genome.
  * @param None.

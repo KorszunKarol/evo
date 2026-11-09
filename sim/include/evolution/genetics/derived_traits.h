@@ -10,6 +10,10 @@
 
 namespace evolution::genetics {
 
+/// Linear cost anchored to the fixed 0.1 energy/s body floor: founder investment
+/// 0.2 pays 0.01/s (10% of that reference), independent of surviving populations.
+[[nodiscard]] double ComputeImmuneMaintenance(double investment) noexcept;
+
 /**
  * @brief Derive physical and metabolic traits from an immutable genome table.
  * @param genome FlatBuffers table view of the genome.

@@ -33,7 +33,17 @@ struct ReproConfig {
     double neat_disjoint_weight{1.0};
     double neat_weight_diff_weight{0.4};
     double neat_body_weight{0.3};
+    double immune_receptor_bit_mutation_probability{0.0001};
+    double immune_investment_mutation_probability{0.2};
+    double immune_investment_mutation_sigma{0.02};
 };
+
+/// Legacy genomes express id-derived receptors without rewriting their stored bytes.
+[[nodiscard]] HostImmunityGenes ReadImmunityGenes(const evolution::genome::Genome& genome) noexcept;
+[[nodiscard]] HostImmunityGenes ReadImmunityGenes(const evolution::genome::GenomeT& genome) noexcept;
+
+/// Materialize legacy genes before disease-enabled reproduction so receptors are inherited.
+void EnsureImmunityGenes(evolution::genome::GenomeT& genome);
 
 /**
  * @brief Apply deterministic mutation to a genome.

@@ -17,6 +17,7 @@
 
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/derived_traits.h"
+#include "evolution/genetics/genome_ops.h"
 
 namespace evolution::genetics {
 
@@ -863,6 +864,7 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed) {
 }
 
 GenomeId GenomeStorage::insert(evolution::genome::GenomeT genome_obj) {
+    if (genome_obj.immunity) EnsureImmunityGenes(genome_obj);
     // The genome is authoritative and TraitsCache is only a packed hot-path
     // projection. Always rebuild it at the storage boundary so imported cohorts
     // and descendants cannot retain values produced by an obsolete derivation.

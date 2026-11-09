@@ -148,6 +148,11 @@ table TraitsCache {
   trait_latent: [float];
 }
 
+table Immunity {
+  receptors: [uint32];       // exactly two receptor words
+  investment: float = 0.2;  // constitutive immune maintenance, 0..1
+}
+
 table Genome {
   version: uint16;
   id: uint64;
@@ -167,6 +172,7 @@ table Genome {
   hotspots: [uint32];
   life_stages: [LifeStage];
   cached: TraitsCache;
+  immunity: Immunity;       // absent in legacy genomes; deterministic id-derived phenotype
 }
 
 root_type Genome;

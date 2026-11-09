@@ -8,6 +8,10 @@
 
 namespace evolution::genetics {
 
+double ComputeImmuneMaintenance(double investment) noexcept {
+    return 0.05 * std::clamp(std::isfinite(investment) ? investment : 0.2, 0.0, 1.0);
+}
+
 namespace {
 
 // Neural maintenance is linear in expressed brain size, so every grown link and neuron has a
