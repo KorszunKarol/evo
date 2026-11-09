@@ -1,0 +1,86 @@
+{
+  "command": "OEE_SIM_BINARY=build/linux-dev-fast/bin/sim_app python3 tools/oee/run.py --seeds 6 --minutes 3 --parallel 6 --name parasites-quick",
+  "status": "complete",
+  "wall_seconds": 358.36969704299554,
+  "runs": [
+    {
+      "seed": 1,
+      "end_tick": 10799,
+      "final_population": 575,
+      "last_disease_tick": 10794,
+      "final_infected": 11,
+      "max_prevalence": 0.3087248322147651,
+      "infections_total": 186,
+      "recoveries_total": 129,
+      "disease_deaths_total": 1,
+      "max_energy_closure": 3.6841818484845135e-10,
+      "max_nitrogen_closure": 8.450742904410924e-05
+    },
+    {
+      "seed": 2,
+      "end_tick": 10799,
+      "final_population": 800,
+      "last_disease_tick": 10794,
+      "final_infected": 10,
+      "max_prevalence": 0.3625,
+      "infections_total": 246,
+      "recoveries_total": 201,
+      "disease_deaths_total": 6,
+      "max_energy_closure": 3.723421571066865e-10,
+      "max_nitrogen_closure": 0.00010317303527740094
+    },
+    {
+      "seed": 3,
+      "end_tick": 10799,
+      "final_population": 646,
+      "last_disease_tick": 10794,
+      "final_infected": 0,
+      "max_prevalence": 0.2978723404255319,
+      "infections_total": 63,
+      "recoveries_total": 62,
+      "disease_deaths_total": 0,
+      "max_energy_closure": 4.156968103075087e-10,
+      "max_nitrogen_closure": 0.0001017733600753352
+    },
+    {
+      "seed": 4,
+      "end_tick": 10799,
+      "final_population": 598,
+      "last_disease_tick": 10794,
+      "final_infected": 0,
+      "max_prevalence": 0.3220338983050847,
+      "infections_total": 332,
+      "recoveries_total": 303,
+      "disease_deaths_total": 5,
+      "max_energy_closure": 4.4208547933521913e-10,
+      "max_nitrogen_closure": 8.757905771580266e-05
+    },
+    {
+      "seed": 5,
+      "end_tick": 10799,
+      "final_population": 436,
+      "last_disease_tick": 10794,
+      "final_infected": 0,
+      "max_prevalence": 0.24285714285714285,
+      "infections_total": 44,
+      "recoveries_total": 40,
+      "disease_deaths_total": 0,
+      "max_energy_closure": 3.2363001167823313e-10,
+      "max_nitrogen_closure": 0.00010458113712248846
+    },
+    {
+      "seed": 6,
+      "end_tick": 10799,
+      "final_population": 710,
+      "last_disease_tick": 10794,
+      "final_infected": 0,
+      "max_prevalence": 0.3881578947368421,
+      "infections_total": 63,
+      "recoveries_total": 62,
+      "disease_deaths_total": 0,
+      "max_energy_closure": 3.6812286552390105e-10,
+      "max_nitrogen_closure": 8.601469937583725e-05
+    }
+  ],
+  "note": "Disease summaries end at tick10794; populations/ledger maxima through10799. No paired disease-off ecology control; no causal claim for population dynamics."
+}

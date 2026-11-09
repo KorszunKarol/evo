@@ -1,0 +1,2662 @@
+{
+  "SIR": {
+    "absolute_error": 1.351696532481128e-13,
+    "boundary": "absorbing recovered state; homogeneous renewal control, not spatial ECS",
+    "dt": 0.05,
+    "final_size_equation_susceptible": 0.20284590040263395,
+    "final_susceptible": 0.20284590040276912,
+    "integrated_load": 4.505166794251503,
+    "measured_R0": 1.9999999999999998,
+    "pass": true,
+    "recovery_seconds": 20.365197138179038,
+    "tolerance": 0.001
+  },
+  "receptor_selection": {
+    "boundary": "two heritable host types; disease-loss selection and survivor replacement; no spatial ecology",
+    "crossings_of_half_after_500": 9,
+    "final_generalist_fraction": 1.0,
+    "final_host_A": 0.4879114948399802,
+    "generalist_mean_susceptibility": 0.9132728237109347,
+    "generations": 2000,
+    "host_A_max_after_500": 0.5131259908590311,
+    "host_A_min_after_500": 0.4879114948399802,
+    "host_A_sd_after_500": 0.006366669321781855,
+    "initial_host_A": 0.8,
+    "mean_min_receptor_match": 14.2734375,
+    "pathogen_population": 512,
+    "specialist_mean_susceptibility": 0.47336073006026463,
+    "trajectory": [
+      {
+        "disease_pressure_A": 3.298249615279984,
+        "disease_pressure_B": 0.00415036507701489,
+        "generation": 0,
+        "host_A": 0.7946773222113585,
+        "mean_antigen_match_A": 0.0,
+        "mean_antigen_match_B": 32.0
+      },
+      {
+        "disease_pressure_A": 3.2980074811504965,
+        "disease_pressure_B": 0.03165181171452496,
+        "generation": 10,
+        "host_A": 0.7359493761160897,
+        "mean_antigen_match_A": 2.640625,
+        "mean_antigen_match_B": 29.359375
+      },
+      {
+        "disease_pressure_A": 3.2963453429267964,
+        "disease_pressure_B": 0.24425547594694766,
+        "generation": 20,
+        "host_A": 0.6695275997179262,
+        "mean_antigen_match_A": 4.87890625,
+        "mean_antigen_match_B": 27.12109375
+      },
+      {
+        "disease_pressure_A": 3.262468230502436,
+        "disease_pressure_B": 1.8529879614058922,
+        "generation": 30,
+        "host_A": 0.615789930334873,
+        "mean_antigen_match_A": 10.97265625,
+        "mean_antigen_match_B": 21.02734375
+      },
+      {
+        "disease_pressure_A": 3.2260839842113276,
+        "disease_pressure_B": 2.6113833338462222,
+        "generation": 40,
+        "host_A": 0.5946126260145915,
+        "mean_antigen_match_A": 13.421875,
+        "mean_antigen_match_B": 18.578125
+      },
+      {
+        "disease_pressure_A": 3.1881944925870696,
+        "disease_pressure_B": 2.860661116768446,
+        "generation": 50,
+        "host_A": 0.5836520912574414,
+        "mean_antigen_match_A": 14.4765625,
+        "mean_antigen_match_B": 17.5234375
+      },
+      {
+        "disease_pressure_A": 3.159034519594525,
+        "disease_pressure_B": 2.8580135770447592,
+        "generation": 60,
+        "host_A": 0.5767391123593222,
+        "mean_antigen_match_A": 14.603515625,
+        "mean_antigen_match_B": 17.396484375
+      },
+      {
+        "disease_pressure_A": 3.104477905492874,
+        "disease_pressure_B": 2.9867147054041547,
+        "generation": 70,
+        "host_A": 0.5719863023350473,
+        "mean_antigen_match_A": 15.421875,
+        "mean_antigen_match_B": 16.578125
+      },
+      {
+        "disease_pressure_A": 3.1166190721123206,
+        "disease_pressure_B": 2.974971488988812,
+        "generation": 80,
+        "host_A": 0.5687514320314462,
+        "mean_antigen_match_A": 15.3203125,
+        "mean_antigen_match_B": 16.6796875
+      },
+      {
+        "disease_pressure_A": 3.1129209712131707,
+        "disease_pressure_B": 3.0113089248738123,
+        "generation": 90,
+        "host_A": 0.5647791409667917,
+        "mean_antigen_match_A": 15.4609375,
+        "mean_antigen_match_B": 16.5390625
+      },
+      {
+        "disease_pressure_A": 3.130367598235627,
+        "disease_pressure_B": 3.0318909962151737,
+        "generation": 100,
+        "host_A": 0.5621712833669581,
+        "mean_antigen_match_A": 15.5,
+        "mean_antigen_match_B": 16.5
+      },
+      {
+        "disease_pressure_A": 3.076033148856256,
+        "disease_pressure_B": 3.071752965509759,
+        "generation": 110,
+        "host_A": 0.5607223422649243,
+        "mean_antigen_match_A": 15.97265625,
+        "mean_antigen_match_B": 16.02734375
+      },
+      {
+        "disease_pressure_A": 3.1027841583677485,
+        "disease_pressure_B": 3.009206837312291,
+        "generation": 120,
+        "host_A": 0.5594013435111581,
+        "mean_antigen_match_A": 15.525390625,
+        "mean_antigen_match_B": 16.474609375
+      },
+      {
+        "disease_pressure_A": 3.1197249811863563,
+        "disease_pressure_B": 3.014703095189933,
+        "generation": 130,
+        "host_A": 0.5567155025825115,
+        "mean_antigen_match_A": 15.470703125,
+        "mean_antigen_match_B": 16.529296875
+      },
+      {
+        "disease_pressure_A": 3.090529161624553,
+        "disease_pressure_B": 3.042072200145249,
+        "generation": 140,
+        "host_A": 0.554702763810286,
+        "mean_antigen_match_A": 15.7734375,
+        "mean_antigen_match_B": 16.2265625
+      },
+      {
+        "disease_pressure_A": 3.1136936799044435,
+        "disease_pressure_B": 2.99649211652005,
+        "generation": 150,
+        "host_A": 0.5523474870882888,
+        "mean_antigen_match_A": 15.439453125,
+        "mean_antigen_match_B": 16.560546875
+      },
+      {
+        "disease_pressure_A": 3.075747097825764,
+        "disease_pressure_B": 3.013387682762768,
+        "generation": 160,
+        "host_A": 0.550123269384686,
+        "mean_antigen_match_A": 15.765625,
+        "mean_antigen_match_B": 16.234375
+      },
+      {
+        "disease_pressure_A": 3.1136464988869355,
+        "disease_pressure_B": 3.00569513055535,
+        "generation": 170,
+        "host_A": 0.5470436707958842,
+        "mean_antigen_match_A": 15.5078125,
+        "mean_antigen_match_B": 16.4921875
+      },
+      {
+        "disease_pressure_A": 3.093947465055427,
+        "disease_pressure_B": 3.0577536553641007,
+        "generation": 180,
+        "host_A": 0.5446760326045978,
+        "mean_antigen_match_A": 15.84375,
+        "mean_antigen_match_B": 16.15625
+      },
+      {
+        "disease_pressure_A": 3.087590906378742,
+        "disease_pressure_B": 3.0494467340786704,
+        "generation": 190,
+        "host_A": 0.5438740328101613,
+        "mean_antigen_match_A": 15.826171875,
+        "mean_antigen_match_B": 16.173828125
+      },
+      {
+        "disease_pressure_A": 3.080528869229594,
+        "disease_pressure_B": 3.0799355425110426,
+        "generation": 200,
+        "host_A": 0.5425008181453169,
+        "mean_antigen_match_A": 15.99609375,
+        "mean_antigen_match_B": 16.00390625
+      },
+      {
+        "disease_pressure_A": 3.104166204974707,
+        "disease_pressure_B": 3.04452429359938,
+        "generation": 210,
+        "host_A": 0.541280223419278,
+        "mean_antigen_match_A": 15.70703125,
+        "mean_antigen_match_B": 16.29296875
+      },
+      {
+        "disease_pressure_A": 3.106758181762058,
+        "disease_pressure_B": 3.059090622790524,
+        "generation": 220,
+        "host_A": 0.5397026005056992,
+        "mean_antigen_match_A": 15.759765625,
+        "mean_antigen_match_B": 16.240234375
+      },
+      {
+        "disease_pressure_A": 3.085519892427998,
+        "disease_pressure_B": 3.0627395571856035,
+        "generation": 230,
+        "host_A": 0.5394396196895753,
+        "mean_antigen_match_A": 15.904296875,
+        "mean_antigen_match_B": 16.095703125
+      },
+      {
+        "disease_pressure_A": 3.128929763709366,
+        "disease_pressure_B": 3.009727324962048,
+        "generation": 240,
+        "host_A": 0.5383118374141393,
+        "mean_antigen_match_A": 15.36328125,
+        "mean_antigen_match_B": 16.63671875
+      },
+      {
+        "disease_pressure_A": 3.148923570056351,
+        "disease_pressure_B": 3.0012781071107777,
+        "generation": 250,
+        "host_A": 0.5347350693360859,
+        "mean_antigen_match_A": 15.255859375,
+        "mean_antigen_match_B": 16.744140625
+      },
+      {
+        "disease_pressure_A": 3.1281712101905206,
+        "disease_pressure_B": 3.0222392540064256,
+        "generation": 260,
+        "host_A": 0.5315079681907884,
+        "mean_antigen_match_A": 15.431640625,
+        "mean_antigen_match_B": 16.568359375
+      },
+      {
+        "disease_pressure_A": 3.1017780823232455,
+        "disease_pressure_B": 3.0469478985288467,
+        "generation": 270,
+        "host_A": 0.5302479578587261,
+        "mean_antigen_match_A": 15.75,
+        "mean_antigen_match_B": 16.25
+      },
+      {
+        "disease_pressure_A": 3.081576016639661,
+        "disease_pressure_B": 3.030557989695,
+        "generation": 280,
+        "host_A": 0.5291663855539877,
+        "mean_antigen_match_A": 15.75,
+        "mean_antigen_match_B": 16.25
+      },
+      {
+        "disease_pressure_A": 3.131705269405732,
+        "disease_pressure_B": 3.0035918057736,
+        "generation": 290,
+        "host_A": 0.5270105488595545,
+        "mean_antigen_match_A": 15.390625,
+        "mean_antigen_match_B": 16.609375
+      },
+      {
+        "disease_pressure_A": 3.091179309812255,
+        "disease_pressure_B": 3.032505637371613,
+        "generation": 300,
+        "host_A": 0.5250953249049729,
+        "mean_antigen_match_A": 15.7265625,
+        "mean_antigen_match_B": 16.2734375
+      },
+      {
+        "disease_pressure_A": 3.0932824938506145,
+        "disease_pressure_B": 3.06098800688571,
+        "generation": 310,
+        "host_A": 0.5242671017549432,
+        "mean_antigen_match_A": 15.8828125,
+        "mean_antigen_match_B": 16.1171875
+      },
+      {
+        "disease_pressure_A": 3.0853496863734695,
+        "disease_pressure_B": 3.0544993392189315,
+        "generation": 320,
+        "host_A": 0.5233631443297745,
+        "mean_antigen_match_A": 15.833984375,
+        "mean_antigen_match_B": 16.166015625
+      },
+      {
+        "disease_pressure_A": 3.083387734197527,
+        "disease_pressure_B": 3.0426745233738757,
+        "generation": 330,
+        "host_A": 0.5225853340446739,
+        "mean_antigen_match_A": 15.8125,
+        "mean_antigen_match_B": 16.1875
+      },
+      {
+        "disease_pressure_A": 3.103184127896058,
+        "disease_pressure_B": 3.009824091356734,
+        "generation": 340,
+        "host_A": 0.5211670550911133,
+        "mean_antigen_match_A": 15.6328125,
+        "mean_antigen_match_B": 16.3671875
+      },
+      {
+        "disease_pressure_A": 3.1051124448177645,
+        "disease_pressure_B": 3.0534191876857006,
+        "generation": 350,
+        "host_A": 0.5195416262819086,
+        "mean_antigen_match_A": 15.755859375,
+        "mean_antigen_match_B": 16.244140625
+      },
+      {
+        "disease_pressure_A": 3.0961295286082104,
+        "disease_pressure_B": 3.072062255000257,
+        "generation": 360,
+        "host_A": 0.5185681199381357,
+        "mean_antigen_match_A": 15.87109375,
+        "mean_antigen_match_B": 16.12890625
+      },
+      {
+        "disease_pressure_A": 3.120761812932167,
+        "disease_pressure_B": 3.0537254578611046,
+        "generation": 370,
+        "host_A": 0.5173479589294794,
+        "mean_antigen_match_A": 15.66015625,
+        "mean_antigen_match_B": 16.33984375
+      },
+      {
+        "disease_pressure_A": 3.1129644189269166,
+        "disease_pressure_B": 3.064319841340088,
+        "generation": 380,
+        "host_A": 0.5159353187288391,
+        "mean_antigen_match_A": 15.779296875,
+        "mean_antigen_match_B": 16.220703125
+      },
+      {
+        "disease_pressure_A": 3.0979052592818483,
+        "disease_pressure_B": 3.066892532654481,
+        "generation": 390,
+        "host_A": 0.5150038224161712,
+        "mean_antigen_match_A": 15.81640625,
+        "mean_antigen_match_B": 16.18359375
+      },
+      {
+        "disease_pressure_A": 3.1107189831363806,
+        "disease_pressure_B": 3.041011688793881,
+        "generation": 400,
+        "host_A": 0.5136529024795311,
+        "mean_antigen_match_A": 15.6328125,
+        "mean_antigen_match_B": 16.3671875
+      },
+      {
+        "disease_pressure_A": 3.100124392207797,
+        "disease_pressure_B": 3.0556992880830727,
+        "generation": 410,
+        "host_A": 0.511620806847452,
+        "mean_antigen_match_A": 15.763671875,
+        "mean_antigen_match_B": 16.236328125
+      },
+      {
+        "disease_pressure_A": 3.1294477155956786,
+        "disease_pressure_B": 3.03729640035938,
+        "generation": 420,
+        "host_A": 0.5095908990421704,
+        "mean_antigen_match_A": 15.52734375,
+        "mean_antigen_match_B": 16.47265625
+      },
+      {
+        "disease_pressure_A": 3.083361539043047,
+        "disease_pressure_B": 3.056637190835231,
+        "generation": 430,
+        "host_A": 0.5075730814873649,
+        "mean_antigen_match_A": 15.845703125,
+        "mean_antigen_match_B": 16.154296875
+      },
+      {
+        "disease_pressure_A": 3.1059919442040442,
+        "disease_pressure_B": 3.050289515604932,
+        "generation": 440,
+        "host_A": 0.5070769147416696,
+        "mean_antigen_match_A": 15.6953125,
+        "mean_antigen_match_B": 16.3046875
+      },
+      {
+        "disease_pressure_A": 3.091822541192841,
+        "disease_pressure_B": 3.0627448440462772,
+        "generation": 450,
+        "host_A": 0.5052550938445874,
+        "mean_antigen_match_A": 15.876953125,
+        "mean_antigen_match_B": 16.123046875
+      },
+      {
+        "disease_pressure_A": 3.077439080593391,
+        "disease_pressure_B": 3.074439859237518,
+        "generation": 460,
+        "host_A": 0.5045390883752191,
+        "mean_antigen_match_A": 15.978515625,
+        "mean_antigen_match_B": 16.021484375
+      },
+      {
+        "disease_pressure_A": 3.0850760622840387,
+        "disease_pressure_B": 3.079447849546624,
+        "generation": 470,
+        "host_A": 0.5044676683922958,
+        "mean_antigen_match_A": 15.982421875,
+        "mean_antigen_match_B": 16.017578125
+      },
+      {
+        "disease_pressure_A": 3.0854834988382933,
+        "disease_pressure_B": 3.086759374382059,
+        "generation": 480,
+        "host_A": 0.5041815018670155,
+        "mean_antigen_match_A": 16.015625,
+        "mean_antigen_match_B": 15.984375
+      },
+      {
+        "disease_pressure_A": 3.0741791465866246,
+        "disease_pressure_B": 3.0704331674756666,
+        "generation": 490,
+        "host_A": 0.5042069471670165,
+        "mean_antigen_match_A": 15.994140625,
+        "mean_antigen_match_B": 16.005859375
+      },
+      {
+        "disease_pressure_A": 3.0723008506864113,
+        "disease_pressure_B": 3.0781772911504692,
+        "generation": 500,
+        "host_A": 0.5040265865432948,
+        "mean_antigen_match_A": 16.06640625,
+        "mean_antigen_match_B": 15.93359375
+      },
+      {
+        "disease_pressure_A": 3.0891268251565247,
+        "disease_pressure_B": 3.0471617985414214,
+        "generation": 510,
+        "host_A": 0.503717909677741,
+        "mean_antigen_match_A": 15.765625,
+        "mean_antigen_match_B": 16.234375
+      },
+      {
+        "disease_pressure_A": 3.113879328663313,
+        "disease_pressure_B": 3.039986531864242,
+        "generation": 520,
+        "host_A": 0.5024374700921478,
+        "mean_antigen_match_A": 15.623046875,
+        "mean_antigen_match_B": 16.376953125
+      },
+      {
+        "disease_pressure_A": 3.126992813223139,
+        "disease_pressure_B": 3.0167047665645397,
+        "generation": 530,
+        "host_A": 0.500174721886917,
+        "mean_antigen_match_A": 15.470703125,
+        "mean_antigen_match_B": 16.529296875
+      },
+      {
+        "disease_pressure_A": 3.06433539444882,
+        "disease_pressure_B": 3.077749491476478,
+        "generation": 540,
+        "host_A": 0.49925686726931107,
+        "mean_antigen_match_A": 16.076171875,
+        "mean_antigen_match_B": 15.923828125
+      },
+      {
+        "disease_pressure_A": 3.070785112004081,
+        "disease_pressure_B": 3.082472934961083,
+        "generation": 550,
+        "host_A": 0.4992818169393889,
+        "mean_antigen_match_A": 16.091796875,
+        "mean_antigen_match_B": 15.908203125
+      },
+      {
+        "disease_pressure_A": 3.0719754681662637,
+        "disease_pressure_B": 3.0956133505982923,
+        "generation": 560,
+        "host_A": 0.4996990845957326,
+        "mean_antigen_match_A": 16.138671875,
+        "mean_antigen_match_B": 15.861328125
+      },
+      {
+        "disease_pressure_A": 3.0626763013113614,
+        "disease_pressure_B": 3.098728624918218,
+        "generation": 570,
+        "host_A": 0.500180502294147,
+        "mean_antigen_match_A": 16.169921875,
+        "mean_antigen_match_B": 15.830078125
+      },
+      {
+        "disease_pressure_A": 3.077653847744105,
+        "disease_pressure_B": 3.0975583111448928,
+        "generation": 580,
+        "host_A": 0.5017605487193991,
+        "mean_antigen_match_A": 16.111328125,
+        "mean_antigen_match_B": 15.888671875
+      },
+      {
+        "disease_pressure_A": 3.0844533073495533,
+        "disease_pressure_B": 3.0468796496150024,
+        "generation": 590,
+        "host_A": 0.5013586401748178,
+        "mean_antigen_match_A": 15.79296875,
+        "mean_antigen_match_B": 16.20703125
+      },
+      {
+        "disease_pressure_A": 3.094415515034567,
+        "disease_pressure_B": 3.0130739162827056,
+        "generation": 600,
+        "host_A": 0.500416853802997,
+        "mean_antigen_match_A": 15.642578125,
+        "mean_antigen_match_B": 16.357421875
+      },
+      {
+        "disease_pressure_A": 3.092399778168825,
+        "disease_pressure_B": 3.0549163743824006,
+        "generation": 610,
+        "host_A": 0.499517556207585,
+        "mean_antigen_match_A": 15.771484375,
+        "mean_antigen_match_B": 16.228515625
+      },
+      {
+        "disease_pressure_A": 3.119163891573228,
+        "disease_pressure_B": 3.045459408768507,
+        "generation": 620,
+        "host_A": 0.4978477890276734,
+        "mean_antigen_match_A": 15.599609375,
+        "mean_antigen_match_B": 16.400390625
+      },
+      {
+        "disease_pressure_A": 3.086949674266706,
+        "disease_pressure_B": 3.0785874330348517,
+        "generation": 630,
+        "host_A": 0.496620454939325,
+        "mean_antigen_match_A": 15.95703125,
+        "mean_antigen_match_B": 16.04296875
+      },
+      {
+        "disease_pressure_A": 3.094905598661394,
+        "disease_pressure_B": 3.06747633485519,
+        "generation": 640,
+        "host_A": 0.4959264587859909,
+        "mean_antigen_match_A": 15.8515625,
+        "mean_antigen_match_B": 16.1484375
+      },
+      {
+        "disease_pressure_A": 3.1137580485059435,
+        "disease_pressure_B": 3.061911325985922,
+        "generation": 650,
+        "host_A": 0.49510169516308145,
+        "mean_antigen_match_A": 15.751953125,
+        "mean_antigen_match_B": 16.248046875
+      },
+      {
+        "disease_pressure_A": 3.108684449832689,
+        "disease_pressure_B": 3.0588835721076633,
+        "generation": 660,
+        "host_A": 0.4944212211332469,
+        "mean_antigen_match_A": 15.708984375,
+        "mean_antigen_match_B": 16.291015625
+      },
+      {
+        "disease_pressure_A": 3.0901509712613007,
+        "disease_pressure_B": 3.078373158545767,
+        "generation": 670,
+        "host_A": 0.4935789636820578,
+        "mean_antigen_match_A": 15.875,
+        "mean_antigen_match_B": 16.125
+      },
+      {
+        "disease_pressure_A": 3.105811121499623,
+        "disease_pressure_B": 3.0645535098513825,
+        "generation": 680,
+        "host_A": 0.49324837253305975,
+        "mean_antigen_match_A": 15.810546875,
+        "mean_antigen_match_B": 16.189453125
+      },
+      {
+        "disease_pressure_A": 3.079259346092882,
+        "disease_pressure_B": 3.0842818505979217,
+        "generation": 690,
+        "host_A": 0.4930541407818466,
+        "mean_antigen_match_A": 16.099609375,
+        "mean_antigen_match_B": 15.900390625
+      },
+      {
+        "disease_pressure_A": 3.065725403741631,
+        "disease_pressure_B": 3.099965810274831,
+        "generation": 700,
+        "host_A": 0.4943572138998229,
+        "mean_antigen_match_A": 16.181640625,
+        "mean_antigen_match_B": 15.818359375
+      },
+      {
+        "disease_pressure_A": 3.0536506671860724,
+        "disease_pressure_B": 3.0797382273308043,
+        "generation": 710,
+        "host_A": 0.49502784209163037,
+        "mean_antigen_match_A": 16.13671875,
+        "mean_antigen_match_B": 15.86328125
+      },
+      {
+        "disease_pressure_A": 3.040859845332436,
+        "disease_pressure_B": 3.1135528304321025,
+        "generation": 720,
+        "host_A": 0.49638082061571676,
+        "mean_antigen_match_A": 16.361328125,
+        "mean_antigen_match_B": 15.638671875
+      },
+      {
+        "disease_pressure_A": 3.055484486959496,
+        "disease_pressure_B": 3.0903187405642165,
+        "generation": 730,
+        "host_A": 0.4968727211446507,
+        "mean_antigen_match_A": 16.1796875,
+        "mean_antigen_match_B": 15.8203125
+      },
+      {
+        "disease_pressure_A": 3.06470847685652,
+        "disease_pressure_B": 3.081458323656552,
+        "generation": 740,
+        "host_A": 0.4967472664565767,
+        "mean_antigen_match_A": 16.052734375,
+        "mean_antigen_match_B": 15.947265625
+      },
+      {
+        "disease_pressure_A": 3.041951828310581,
+        "disease_pressure_B": 3.048034082113132,
+        "generation": 750,
+        "host_A": 0.4968761126306631,
+        "mean_antigen_match_A": 16.0703125,
+        "mean_antigen_match_B": 15.9296875
+      },
+      {
+        "disease_pressure_A": 3.0553442950648946,
+        "disease_pressure_B": 3.074258453445874,
+        "generation": 760,
+        "host_A": 0.4981256063023009,
+        "mean_antigen_match_A": 16.064453125,
+        "mean_antigen_match_B": 15.935546875
+      },
+      {
+        "disease_pressure_A": 3.0900256797951515,
+        "disease_pressure_B": 3.071321753530046,
+        "generation": 770,
+        "host_A": 0.49761459537987646,
+        "mean_antigen_match_A": 15.91796875,
+        "mean_antigen_match_B": 16.08203125
+      },
+      {
+        "disease_pressure_A": 3.0603326375767668,
+        "disease_pressure_B": 3.0759184932419052,
+        "generation": 780,
+        "host_A": 0.49786995389132177,
+        "mean_antigen_match_A": 16.0625,
+        "mean_antigen_match_B": 15.9375
+      },
+      {
+        "disease_pressure_A": 3.0842658515787624,
+        "disease_pressure_B": 3.054255507681543,
+        "generation": 790,
+        "host_A": 0.49769562950200635,
+        "mean_antigen_match_A": 15.87109375,
+        "mean_antigen_match_B": 16.12890625
+      },
+      {
+        "disease_pressure_A": 3.0586169131301006,
+        "disease_pressure_B": 3.077369541348326,
+        "generation": 800,
+        "host_A": 0.4978756975799798,
+        "mean_antigen_match_A": 16.099609375,
+        "mean_antigen_match_B": 15.900390625
+      },
+      {
+        "disease_pressure_A": 3.050018494632399,
+        "disease_pressure_B": 3.0799565171126027,
+        "generation": 810,
+        "host_A": 0.4985222908464433,
+        "mean_antigen_match_A": 16.16015625,
+        "mean_antigen_match_B": 15.83984375
+      },
+      {
+        "disease_pressure_A": 3.053862141293566,
+        "disease_pressure_B": 3.0964685978224264,
+        "generation": 820,
+        "host_A": 0.4996821504716065,
+        "mean_antigen_match_A": 16.25,
+        "mean_antigen_match_B": 15.75
+      },
+      {
+        "disease_pressure_A": 3.064213399965051,
+        "disease_pressure_B": 3.0989094410597535,
+        "generation": 830,
+        "host_A": 0.5007190891208988,
+        "mean_antigen_match_A": 16.16015625,
+        "mean_antigen_match_B": 15.83984375
+      },
+      {
+        "disease_pressure_A": 3.0469093196594152,
+        "disease_pressure_B": 3.089037497677581,
+        "generation": 840,
+        "host_A": 0.5018625321320148,
+        "mean_antigen_match_A": 16.1484375,
+        "mean_antigen_match_B": 15.8515625
+      },
+      {
+        "disease_pressure_A": 3.0935855857316494,
+        "disease_pressure_B": 3.050902922068662,
+        "generation": 850,
+        "host_A": 0.5013152030213222,
+        "mean_antigen_match_A": 15.791015625,
+        "mean_antigen_match_B": 16.208984375
+      },
+      {
+        "disease_pressure_A": 3.07148805053994,
+        "disease_pressure_B": 3.0414630660334994,
+        "generation": 860,
+        "host_A": 0.5007620875819441,
+        "mean_antigen_match_A": 15.849609375,
+        "mean_antigen_match_B": 16.150390625
+      },
+      {
+        "disease_pressure_A": 3.054795585977316,
+        "disease_pressure_B": 3.0974000928793948,
+        "generation": 870,
+        "host_A": 0.5016217635922927,
+        "mean_antigen_match_A": 16.212890625,
+        "mean_antigen_match_B": 15.787109375
+      },
+      {
+        "disease_pressure_A": 3.0312825144955426,
+        "disease_pressure_B": 3.0945723669598144,
+        "generation": 880,
+        "host_A": 0.5025913797569641,
+        "mean_antigen_match_A": 16.28515625,
+        "mean_antigen_match_B": 15.71484375
+      },
+      {
+        "disease_pressure_A": 3.0309965138010195,
+        "disease_pressure_B": 3.116141925998216,
+        "generation": 890,
+        "host_A": 0.5044038618444453,
+        "mean_antigen_match_A": 16.43359375,
+        "mean_antigen_match_B": 15.56640625
+      },
+      {
+        "disease_pressure_A": 3.052429296417654,
+        "disease_pressure_B": 3.086191506614628,
+        "generation": 900,
+        "host_A": 0.5058994371873834,
+        "mean_antigen_match_A": 16.1796875,
+        "mean_antigen_match_B": 15.8203125
+      },
+      {
+        "disease_pressure_A": 3.070432339042093,
+        "disease_pressure_B": 3.084045777036685,
+        "generation": 910,
+        "host_A": 0.5070570658626621,
+        "mean_antigen_match_A": 16.111328125,
+        "mean_antigen_match_B": 15.888671875
+      },
+      {
+        "disease_pressure_A": 3.0305622546972333,
+        "disease_pressure_B": 3.108603058977111,
+        "generation": 920,
+        "host_A": 0.5077137661832744,
+        "mean_antigen_match_A": 16.369140625,
+        "mean_antigen_match_B": 15.630859375
+      },
+      {
+        "disease_pressure_A": 3.081910229457353,
+        "disease_pressure_B": 3.0608604005638753,
+        "generation": 930,
+        "host_A": 0.5082391805390007,
+        "mean_antigen_match_A": 15.880859375,
+        "mean_antigen_match_B": 16.119140625
+      },
+      {
+        "disease_pressure_A": 3.065771922796449,
+        "disease_pressure_B": 3.060034108381671,
+        "generation": 940,
+        "host_A": 0.5083189039993653,
+        "mean_antigen_match_A": 15.89453125,
+        "mean_antigen_match_B": 16.10546875
+      },
+      {
+        "disease_pressure_A": 3.0688881555467775,
+        "disease_pressure_B": 3.08184062760358,
+        "generation": 950,
+        "host_A": 0.5086327084588022,
+        "mean_antigen_match_A": 16.083984375,
+        "mean_antigen_match_B": 15.916015625
+      },
+      {
+        "disease_pressure_A": 3.060194970832874,
+        "disease_pressure_B": 3.0826440316833463,
+        "generation": 960,
+        "host_A": 0.5086082682599357,
+        "mean_antigen_match_A": 16.150390625,
+        "mean_antigen_match_B": 15.849609375
+      },
+      {
+        "disease_pressure_A": 3.0311851229704465,
+        "disease_pressure_B": 3.1268115934941276,
+        "generation": 970,
+        "host_A": 0.5094762862870894,
+        "mean_antigen_match_A": 16.447265625,
+        "mean_antigen_match_B": 15.552734375
+      },
+      {
+        "disease_pressure_A": 3.087716712374005,
+        "disease_pressure_B": 3.0971184324299617,
+        "generation": 980,
+        "host_A": 0.5107467487331596,
+        "mean_antigen_match_A": 16.03125,
+        "mean_antigen_match_B": 15.96875
+      },
+      {
+        "disease_pressure_A": 3.097656194455728,
+        "disease_pressure_B": 3.0700838497290572,
+        "generation": 990,
+        "host_A": 0.5103652860227057,
+        "mean_antigen_match_A": 15.904296875,
+        "mean_antigen_match_B": 16.095703125
+      },
+      {
+        "disease_pressure_A": 3.086429392364061,
+        "disease_pressure_B": 3.0924013140078013,
+        "generation": 1000,
+        "host_A": 0.5105769517159913,
+        "mean_antigen_match_A": 16.056640625,
+        "mean_antigen_match_B": 15.943359375
+      },
+      {
+        "disease_pressure_A": 3.0853612437958273,
+        "disease_pressure_B": 3.098552742835909,
+        "generation": 1010,
+        "host_A": 0.5111177829828549,
+        "mean_antigen_match_A": 16.033203125,
+        "mean_antigen_match_B": 15.966796875
+      },
+      {
+        "disease_pressure_A": 3.0891725659906073,
+        "disease_pressure_B": 3.0894820562555005,
+        "generation": 1020,
+        "host_A": 0.5113761310223813,
+        "mean_antigen_match_A": 15.970703125,
+        "mean_antigen_match_B": 16.029296875
+      },
+      {
+        "disease_pressure_A": 3.0867889240354485,
+        "disease_pressure_B": 3.087754260014185,
+        "generation": 1030,
+        "host_A": 0.512023785079111,
+        "mean_antigen_match_A": 16.017578125,
+        "mean_antigen_match_B": 15.982421875
+      },
+      {
+        "disease_pressure_A": 3.071791368584346,
+        "disease_pressure_B": 3.1076651144025744,
+        "generation": 1040,
+        "host_A": 0.5126496696147681,
+        "mean_antigen_match_A": 16.203125,
+        "mean_antigen_match_B": 15.796875
+      },
+      {
+        "disease_pressure_A": 3.065152180354559,
+        "disease_pressure_B": 3.0880394111850005,
+        "generation": 1050,
+        "host_A": 0.5130467493009291,
+        "mean_antigen_match_A": 16.140625,
+        "mean_antigen_match_B": 15.859375
+      },
+      {
+        "disease_pressure_A": 3.1137977846108384,
+        "disease_pressure_B": 3.059410178219063,
+        "generation": 1060,
+        "host_A": 0.5121819282588629,
+        "mean_antigen_match_A": 15.732421875,
+        "mean_antigen_match_B": 16.267578125
+      },
+      {
+        "disease_pressure_A": 3.0349623627729247,
+        "disease_pressure_B": 3.0909835395093057,
+        "generation": 1070,
+        "host_A": 0.5118814952783612,
+        "mean_antigen_match_A": 16.259765625,
+        "mean_antigen_match_B": 15.740234375
+      },
+      {
+        "disease_pressure_A": 3.0902898104840224,
+        "disease_pressure_B": 3.0244614732778494,
+        "generation": 1080,
+        "host_A": 0.5118488675735275,
+        "mean_antigen_match_A": 15.693359375,
+        "mean_antigen_match_B": 16.306640625
+      },
+      {
+        "disease_pressure_A": 3.1103251200786075,
+        "disease_pressure_B": 3.042280945547576,
+        "generation": 1090,
+        "host_A": 0.5099508760693782,
+        "mean_antigen_match_A": 15.64453125,
+        "mean_antigen_match_B": 16.35546875
+      },
+      {
+        "disease_pressure_A": 3.1007769983398785,
+        "disease_pressure_B": 3.046234680452799,
+        "generation": 1100,
+        "host_A": 0.5083908562488124,
+        "mean_antigen_match_A": 15.71484375,
+        "mean_antigen_match_B": 16.28515625
+      },
+      {
+        "disease_pressure_A": 3.1576426622058897,
+        "disease_pressure_B": 2.978298880788107,
+        "generation": 1110,
+        "host_A": 0.5051110344563893,
+        "mean_antigen_match_A": 15.103515625,
+        "mean_antigen_match_B": 16.896484375
+      },
+      {
+        "disease_pressure_A": 3.1053195192659695,
+        "disease_pressure_B": 3.049423741638594,
+        "generation": 1120,
+        "host_A": 0.502372585692304,
+        "mean_antigen_match_A": 15.732421875,
+        "mean_antigen_match_B": 16.267578125
+      },
+      {
+        "disease_pressure_A": 3.091596252984053,
+        "disease_pressure_B": 3.084164173172305,
+        "generation": 1130,
+        "host_A": 0.5008886339840494,
+        "mean_antigen_match_A": 15.9453125,
+        "mean_antigen_match_B": 16.0546875
+      },
+      {
+        "disease_pressure_A": 3.076091420206103,
+        "disease_pressure_B": 3.0928365132966054,
+        "generation": 1140,
+        "host_A": 0.501105292387885,
+        "mean_antigen_match_A": 16.08984375,
+        "mean_antigen_match_B": 15.91015625
+      },
+      {
+        "disease_pressure_A": 3.0568337305903057,
+        "disease_pressure_B": 3.1071924205086603,
+        "generation": 1150,
+        "host_A": 0.5023093560139081,
+        "mean_antigen_match_A": 16.25,
+        "mean_antigen_match_B": 15.75
+      },
+      {
+        "disease_pressure_A": 3.03678548464105,
+        "disease_pressure_B": 3.1089562589098865,
+        "generation": 1160,
+        "host_A": 0.5038731751275565,
+        "mean_antigen_match_A": 16.3515625,
+        "mean_antigen_match_B": 15.6484375
+      },
+      {
+        "disease_pressure_A": 3.0271462549265022,
+        "disease_pressure_B": 3.126336737806008,
+        "generation": 1170,
+        "host_A": 0.5064077036352244,
+        "mean_antigen_match_A": 16.517578125,
+        "mean_antigen_match_B": 15.482421875
+      },
+      {
+        "disease_pressure_A": 3.021139227535843,
+        "disease_pressure_B": 3.128413235241827,
+        "generation": 1180,
+        "host_A": 0.5090082947718759,
+        "mean_antigen_match_A": 16.54296875,
+        "mean_antigen_match_B": 15.45703125
+      },
+      {
+        "disease_pressure_A": 3.0660807841704623,
+        "disease_pressure_B": 3.0896094580933013,
+        "generation": 1190,
+        "host_A": 0.5110578721130918,
+        "mean_antigen_match_A": 16.1796875,
+        "mean_antigen_match_B": 15.8203125
+      },
+      {
+        "disease_pressure_A": 3.061687674803202,
+        "disease_pressure_B": 3.0901924124048614,
+        "generation": 1200,
+        "host_A": 0.5116986495960172,
+        "mean_antigen_match_A": 16.185546875,
+        "mean_antigen_match_B": 15.814453125
+      },
+      {
+        "disease_pressure_A": 3.0976942154962694,
+        "disease_pressure_B": 3.0420267102061507,
+        "generation": 1210,
+        "host_A": 0.5123146151333432,
+        "mean_antigen_match_A": 15.73828125,
+        "mean_antigen_match_B": 16.26171875
+      },
+      {
+        "disease_pressure_A": 3.0743404842427444,
+        "disease_pressure_B": 3.0548156527783297,
+        "generation": 1220,
+        "host_A": 0.5112219872651662,
+        "mean_antigen_match_A": 15.8828125,
+        "mean_antigen_match_B": 16.1171875
+      },
+      {
+        "disease_pressure_A": 3.0856155165440313,
+        "disease_pressure_B": 3.053193249663144,
+        "generation": 1230,
+        "host_A": 0.5111482805927112,
+        "mean_antigen_match_A": 15.8671875,
+        "mean_antigen_match_B": 16.1328125
+      },
+      {
+        "disease_pressure_A": 3.086172736495882,
+        "disease_pressure_B": 3.042885969717125,
+        "generation": 1240,
+        "host_A": 0.5103633415261886,
+        "mean_antigen_match_A": 15.7109375,
+        "mean_antigen_match_B": 16.2890625
+      },
+      {
+        "disease_pressure_A": 3.0970466924137545,
+        "disease_pressure_B": 3.036407294594745,
+        "generation": 1250,
+        "host_A": 0.5092420043746364,
+        "mean_antigen_match_A": 15.68359375,
+        "mean_antigen_match_B": 16.31640625
+      },
+      {
+        "disease_pressure_A": 3.0985374482945014,
+        "disease_pressure_B": 3.0493354044481213,
+        "generation": 1260,
+        "host_A": 0.5080153688886827,
+        "mean_antigen_match_A": 15.736328125,
+        "mean_antigen_match_B": 16.263671875
+      },
+      {
+        "disease_pressure_A": 3.081759082963951,
+        "disease_pressure_B": 3.1041912893978476,
+        "generation": 1270,
+        "host_A": 0.5085047351727832,
+        "mean_antigen_match_A": 16.142578125,
+        "mean_antigen_match_B": 15.857421875
+      },
+      {
+        "disease_pressure_A": 3.0888202165149923,
+        "disease_pressure_B": 3.074198776732105,
+        "generation": 1280,
+        "host_A": 0.5083620833337615,
+        "mean_antigen_match_A": 15.94140625,
+        "mean_antigen_match_B": 16.05859375
+      },
+      {
+        "disease_pressure_A": 3.1023452374400367,
+        "disease_pressure_B": 3.072830319111954,
+        "generation": 1290,
+        "host_A": 0.5082513393313184,
+        "mean_antigen_match_A": 15.861328125,
+        "mean_antigen_match_B": 16.138671875
+      },
+      {
+        "disease_pressure_A": 3.064740698787625,
+        "disease_pressure_B": 3.099295203577092,
+        "generation": 1300,
+        "host_A": 0.5083322072217825,
+        "mean_antigen_match_A": 16.154296875,
+        "mean_antigen_match_B": 15.845703125
+      },
+      {
+        "disease_pressure_A": 3.0490403091834444,
+        "disease_pressure_B": 3.1191072498076324,
+        "generation": 1310,
+        "host_A": 0.5094799585791052,
+        "mean_antigen_match_A": 16.337890625,
+        "mean_antigen_match_B": 15.662109375
+      },
+      {
+        "disease_pressure_A": 3.09043370194395,
+        "disease_pressure_B": 3.075277230168488,
+        "generation": 1320,
+        "host_A": 0.5090689074963699,
+        "mean_antigen_match_A": 15.93359375,
+        "mean_antigen_match_B": 16.06640625
+      },
+      {
+        "disease_pressure_A": 3.0742525533050284,
+        "disease_pressure_B": 3.065571941482872,
+        "generation": 1330,
+        "host_A": 0.5100264427012969,
+        "mean_antigen_match_A": 15.900390625,
+        "mean_antigen_match_B": 16.099609375
+      },
+      {
+        "disease_pressure_A": 3.1072231006006983,
+        "disease_pressure_B": 3.0079843729454985,
+        "generation": 1340,
+        "host_A": 0.5085422344705346,
+        "mean_antigen_match_A": 15.51171875,
+        "mean_antigen_match_B": 16.48828125
+      },
+      {
+        "disease_pressure_A": 3.1116659685506933,
+        "disease_pressure_B": 3.03068264791599,
+        "generation": 1350,
+        "host_A": 0.5061301368847303,
+        "mean_antigen_match_A": 15.5546875,
+        "mean_antigen_match_B": 16.4453125
+      },
+      {
+        "disease_pressure_A": 3.111713296442006,
+        "disease_pressure_B": 3.042476690476595,
+        "generation": 1360,
+        "host_A": 0.5049398572719416,
+        "mean_antigen_match_A": 15.599609375,
+        "mean_antigen_match_B": 16.400390625
+      },
+      {
+        "disease_pressure_A": 3.116164109505529,
+        "disease_pressure_B": 3.0422389050833623,
+        "generation": 1370,
+        "host_A": 0.5026233406284252,
+        "mean_antigen_match_A": 15.62109375,
+        "mean_antigen_match_B": 16.37890625
+      },
+      {
+        "disease_pressure_A": 3.1039775895192387,
+        "disease_pressure_B": 3.0596316341948984,
+        "generation": 1380,
+        "host_A": 0.5013357222359485,
+        "mean_antigen_match_A": 15.751953125,
+        "mean_antigen_match_B": 16.248046875
+      },
+      {
+        "disease_pressure_A": 3.087422052620356,
+        "disease_pressure_B": 3.0738029405141454,
+        "generation": 1390,
+        "host_A": 0.5000014012282675,
+        "mean_antigen_match_A": 15.9609375,
+        "mean_antigen_match_B": 16.0390625
+      },
+      {
+        "disease_pressure_A": 3.1167110722349967,
+        "disease_pressure_B": 3.0047459282497684,
+        "generation": 1400,
+        "host_A": 0.49834718233083275,
+        "mean_antigen_match_A": 15.4609375,
+        "mean_antigen_match_B": 16.5390625
+      },
+      {
+        "disease_pressure_A": 3.1114856943960483,
+        "disease_pressure_B": 3.000020599507761,
+        "generation": 1410,
+        "host_A": 0.49589644704967445,
+        "mean_antigen_match_A": 15.474609375,
+        "mean_antigen_match_B": 16.525390625
+      },
+      {
+        "disease_pressure_A": 3.049286639883638,
+        "disease_pressure_B": 3.0498387959280193,
+        "generation": 1420,
+        "host_A": 0.49544864722315096,
+        "mean_antigen_match_A": 16.0078125,
+        "mean_antigen_match_B": 15.9921875
+      },
+      {
+        "disease_pressure_A": 3.050119455587487,
+        "disease_pressure_B": 3.092078152576397,
+        "generation": 1430,
+        "host_A": 0.49659365472946515,
+        "mean_antigen_match_A": 16.185546875,
+        "mean_antigen_match_B": 15.814453125
+      },
+      {
+        "disease_pressure_A": 3.045075344708797,
+        "disease_pressure_B": 3.0937525433331876,
+        "generation": 1440,
+        "host_A": 0.4976027883861431,
+        "mean_antigen_match_A": 16.28125,
+        "mean_antigen_match_B": 15.71875
+      },
+      {
+        "disease_pressure_A": 3.037002470274615,
+        "disease_pressure_B": 3.126535142777072,
+        "generation": 1450,
+        "host_A": 0.5001673683932558,
+        "mean_antigen_match_A": 16.44140625,
+        "mean_antigen_match_B": 15.55859375
+      },
+      {
+        "disease_pressure_A": 3.0673737732413797,
+        "disease_pressure_B": 3.077236929071083,
+        "generation": 1460,
+        "host_A": 0.5007913160979405,
+        "mean_antigen_match_A": 16.021484375,
+        "mean_antigen_match_B": 15.978515625
+      },
+      {
+        "disease_pressure_A": 3.070286035731341,
+        "disease_pressure_B": 3.0688070791312008,
+        "generation": 1470,
+        "host_A": 0.5005257838526134,
+        "mean_antigen_match_A": 15.958984375,
+        "mean_antigen_match_B": 16.041015625
+      },
+      {
+        "disease_pressure_A": 3.08677412649828,
+        "disease_pressure_B": 3.061617802701024,
+        "generation": 1480,
+        "host_A": 0.50048802145458,
+        "mean_antigen_match_A": 15.875,
+        "mean_antigen_match_B": 16.125
+      },
+      {
+        "disease_pressure_A": 3.065274142497743,
+        "disease_pressure_B": 3.088822197910313,
+        "generation": 1490,
+        "host_A": 0.5007105602683208,
+        "mean_antigen_match_A": 16.13671875,
+        "mean_antigen_match_B": 15.86328125
+      },
+      {
+        "disease_pressure_A": 3.053307834137136,
+        "disease_pressure_B": 3.11836064924093,
+        "generation": 1500,
+        "host_A": 0.5016357665892179,
+        "mean_antigen_match_A": 16.380859375,
+        "mean_antigen_match_B": 15.619140625
+      },
+      {
+        "disease_pressure_A": 3.0587817152720342,
+        "disease_pressure_B": 3.0847945159535,
+        "generation": 1510,
+        "host_A": 0.5027158635237493,
+        "mean_antigen_match_A": 16.1484375,
+        "mean_antigen_match_B": 15.8515625
+      },
+      {
+        "disease_pressure_A": 3.0572073507055437,
+        "disease_pressure_B": 3.0831559755871636,
+        "generation": 1520,
+        "host_A": 0.503296010927556,
+        "mean_antigen_match_A": 16.150390625,
+        "mean_antigen_match_B": 15.849609375
+      },
+      {
+        "disease_pressure_A": 3.0609704637440296,
+        "disease_pressure_B": 3.0567845299331546,
+        "generation": 1530,
+        "host_A": 0.5038721207099528,
+        "mean_antigen_match_A": 15.9609375,
+        "mean_antigen_match_B": 16.0390625
+      },
+      {
+        "disease_pressure_A": 3.120916331471607,
+        "disease_pressure_B": 3.044901106912336,
+        "generation": 1540,
+        "host_A": 0.5027426150755246,
+        "mean_antigen_match_A": 15.6015625,
+        "mean_antigen_match_B": 16.3984375
+      },
+      {
+        "disease_pressure_A": 3.077069663587636,
+        "disease_pressure_B": 3.0507797603089144,
+        "generation": 1550,
+        "host_A": 0.5011560171618079,
+        "mean_antigen_match_A": 15.84375,
+        "mean_antigen_match_B": 16.15625
+      },
+      {
+        "disease_pressure_A": 3.0700980723272413,
+        "disease_pressure_B": 3.072343930879656,
+        "generation": 1560,
+        "host_A": 0.5006392283001216,
+        "mean_antigen_match_A": 16.01953125,
+        "mean_antigen_match_B": 15.98046875
+      },
+      {
+        "disease_pressure_A": 3.0773637586333815,
+        "disease_pressure_B": 3.0529639353114195,
+        "generation": 1570,
+        "host_A": 0.49983675819910334,
+        "mean_antigen_match_A": 15.9609375,
+        "mean_antigen_match_B": 16.0390625
+      },
+      {
+        "disease_pressure_A": 3.0435320098447294,
+        "disease_pressure_B": 3.1036562135787893,
+        "generation": 1580,
+        "host_A": 0.5001119889776229,
+        "mean_antigen_match_A": 16.294921875,
+        "mean_antigen_match_B": 15.705078125
+      },
+      {
+        "disease_pressure_A": 3.055631245832824,
+        "disease_pressure_B": 3.0636695177355415,
+        "generation": 1590,
+        "host_A": 0.5005287177103304,
+        "mean_antigen_match_A": 16.044921875,
+        "mean_antigen_match_B": 15.955078125
+      },
+      {
+        "disease_pressure_A": 3.0991527226278643,
+        "disease_pressure_B": 3.035342758463006,
+        "generation": 1600,
+        "host_A": 0.49925429282342526,
+        "mean_antigen_match_A": 15.69140625,
+        "mean_antigen_match_B": 16.30859375
+      },
+      {
+        "disease_pressure_A": 3.098490982284695,
+        "disease_pressure_B": 3.0624553813542805,
+        "generation": 1610,
+        "host_A": 0.4983773036090866,
+        "mean_antigen_match_A": 15.787109375,
+        "mean_antigen_match_B": 16.212890625
+      },
+      {
+        "disease_pressure_A": 3.094732000265388,
+        "disease_pressure_B": 3.0593281907938485,
+        "generation": 1620,
+        "host_A": 0.49803099507665344,
+        "mean_antigen_match_A": 15.859375,
+        "mean_antigen_match_B": 16.140625
+      },
+      {
+        "disease_pressure_A": 3.0812749841469973,
+        "disease_pressure_B": 3.0763958058961665,
+        "generation": 1630,
+        "host_A": 0.49740330544048916,
+        "mean_antigen_match_A": 15.990234375,
+        "mean_antigen_match_B": 16.009765625
+      },
+      {
+        "disease_pressure_A": 3.091369200780015,
+        "disease_pressure_B": 3.063871936116861,
+        "generation": 1640,
+        "host_A": 0.49757164471681087,
+        "mean_antigen_match_A": 15.8828125,
+        "mean_antigen_match_B": 16.1171875
+      },
+      {
+        "disease_pressure_A": 3.078449075605998,
+        "disease_pressure_B": 3.0417057197533315,
+        "generation": 1650,
+        "host_A": 0.4973067072997837,
+        "mean_antigen_match_A": 15.787109375,
+        "mean_antigen_match_B": 16.212890625
+      },
+      {
+        "disease_pressure_A": 3.120912322440753,
+        "disease_pressure_B": 3.023761319116342,
+        "generation": 1660,
+        "host_A": 0.49550604801518033,
+        "mean_antigen_match_A": 15.517578125,
+        "mean_antigen_match_B": 16.482421875
+      },
+      {
+        "disease_pressure_A": 3.087683240304085,
+        "disease_pressure_B": 3.015874903287531,
+        "generation": 1670,
+        "host_A": 0.49391444770891274,
+        "mean_antigen_match_A": 15.71484375,
+        "mean_antigen_match_B": 16.28515625
+      },
+      {
+        "disease_pressure_A": 3.0886944627027253,
+        "disease_pressure_B": 3.06012463995063,
+        "generation": 1680,
+        "host_A": 0.4934268627182881,
+        "mean_antigen_match_A": 15.845703125,
+        "mean_antigen_match_B": 16.154296875
+      },
+      {
+        "disease_pressure_A": 3.0698992637083418,
+        "disease_pressure_B": 3.090979512034857,
+        "generation": 1690,
+        "host_A": 0.4930177187710259,
+        "mean_antigen_match_A": 16.10546875,
+        "mean_antigen_match_B": 15.89453125
+      },
+      {
+        "disease_pressure_A": 3.063507349711959,
+        "disease_pressure_B": 3.100704608963078,
+        "generation": 1700,
+        "host_A": 0.4935608288468124,
+        "mean_antigen_match_A": 16.201171875,
+        "mean_antigen_match_B": 15.798828125
+      },
+      {
+        "disease_pressure_A": 3.0548069027050797,
+        "disease_pressure_B": 3.066681372756982,
+        "generation": 1710,
+        "host_A": 0.49391537558869963,
+        "mean_antigen_match_A": 16.05078125,
+        "mean_antigen_match_B": 15.94921875
+      },
+      {
+        "disease_pressure_A": 3.049118823961943,
+        "disease_pressure_B": 3.0959991549358,
+        "generation": 1720,
+        "host_A": 0.4940309431353732,
+        "mean_antigen_match_A": 16.234375,
+        "mean_antigen_match_B": 15.765625
+      },
+      {
+        "disease_pressure_A": 3.0691628640211523,
+        "disease_pressure_B": 3.096064757657601,
+        "generation": 1730,
+        "host_A": 0.49527069889068526,
+        "mean_antigen_match_A": 16.140625,
+        "mean_antigen_match_B": 15.859375
+      },
+      {
+        "disease_pressure_A": 3.0147036484877203,
+        "disease_pressure_B": 3.120400608341966,
+        "generation": 1740,
+        "host_A": 0.49730269071227823,
+        "mean_antigen_match_A": 16.537109375,
+        "mean_antigen_match_B": 15.462890625
+      },
+      {
+        "disease_pressure_A": 3.077631912585449,
+        "disease_pressure_B": 3.087010709016808,
+        "generation": 1750,
+        "host_A": 0.49807769984744954,
+        "mean_antigen_match_A": 16.044921875,
+        "mean_antigen_match_B": 15.955078125
+      },
+      {
+        "disease_pressure_A": 3.0963758208111454,
+        "disease_pressure_B": 3.0833645141469788,
+        "generation": 1760,
+        "host_A": 0.49764609606449284,
+        "mean_antigen_match_A": 15.9921875,
+        "mean_antigen_match_B": 16.0078125
+      },
+      {
+        "disease_pressure_A": 3.0565102856098,
+        "disease_pressure_B": 3.093987572114449,
+        "generation": 1770,
+        "host_A": 0.4974266239341187,
+        "mean_antigen_match_A": 16.216796875,
+        "mean_antigen_match_B": 15.783203125
+      },
+      {
+        "disease_pressure_A": 3.072071400909853,
+        "disease_pressure_B": 3.055340529995042,
+        "generation": 1780,
+        "host_A": 0.4978396340343967,
+        "mean_antigen_match_A": 15.955078125,
+        "mean_antigen_match_B": 16.044921875
+      },
+      {
+        "disease_pressure_A": 3.082529830094329,
+        "disease_pressure_B": 3.050273166424746,
+        "generation": 1790,
+        "host_A": 0.4973852954873346,
+        "mean_antigen_match_A": 15.865234375,
+        "mean_antigen_match_B": 16.134765625
+      },
+      {
+        "disease_pressure_A": 3.072907922128117,
+        "disease_pressure_B": 3.0545741673837683,
+        "generation": 1800,
+        "host_A": 0.49702302790120245,
+        "mean_antigen_match_A": 15.8828125,
+        "mean_antigen_match_B": 16.1171875
+      },
+      {
+        "disease_pressure_A": 3.0872521219958404,
+        "disease_pressure_B": 3.038547216527868,
+        "generation": 1810,
+        "host_A": 0.4963619672980984,
+        "mean_antigen_match_A": 15.78125,
+        "mean_antigen_match_B": 16.21875
+      },
+      {
+        "disease_pressure_A": 3.0878278520500637,
+        "disease_pressure_B": 3.033573600172535,
+        "generation": 1820,
+        "host_A": 0.4948218651237744,
+        "mean_antigen_match_A": 15.77734375,
+        "mean_antigen_match_B": 16.22265625
+      },
+      {
+        "disease_pressure_A": 3.075281843699247,
+        "disease_pressure_B": 3.0832512943916828,
+        "generation": 1830,
+        "host_A": 0.4940429392797913,
+        "mean_antigen_match_A": 16.041015625,
+        "mean_antigen_match_B": 15.958984375
+      },
+      {
+        "disease_pressure_A": 3.0766939823224027,
+        "disease_pressure_B": 3.0476438825889605,
+        "generation": 1840,
+        "host_A": 0.4934115571714009,
+        "mean_antigen_match_A": 15.8515625,
+        "mean_antigen_match_B": 16.1484375
+      },
+      {
+        "disease_pressure_A": 3.109644694321732,
+        "disease_pressure_B": 3.0391420407442324,
+        "generation": 1850,
+        "host_A": 0.4925936930325144,
+        "mean_antigen_match_A": 15.66015625,
+        "mean_antigen_match_B": 16.33984375
+      },
+      {
+        "disease_pressure_A": 3.102668641818052,
+        "disease_pressure_B": 3.037509564302963,
+        "generation": 1860,
+        "host_A": 0.490954799870801,
+        "mean_antigen_match_A": 15.65234375,
+        "mean_antigen_match_B": 16.34765625
+      },
+      {
+        "disease_pressure_A": 3.075372335576757,
+        "disease_pressure_B": 3.0644675665012184,
+        "generation": 1870,
+        "host_A": 0.49001429568203514,
+        "mean_antigen_match_A": 15.947265625,
+        "mean_antigen_match_B": 16.052734375
+      },
+      {
+        "disease_pressure_A": 3.069056693718386,
+        "disease_pressure_B": 3.0876572405475238,
+        "generation": 1880,
+        "host_A": 0.4905151930725541,
+        "mean_antigen_match_A": 16.1015625,
+        "mean_antigen_match_B": 15.8984375
+      },
+      {
+        "disease_pressure_A": 3.067491159363042,
+        "disease_pressure_B": 3.086338050512145,
+        "generation": 1890,
+        "host_A": 0.4909002185010669,
+        "mean_antigen_match_A": 16.1171875,
+        "mean_antigen_match_B": 15.8828125
+      },
+      {
+        "disease_pressure_A": 3.0778242274407455,
+        "disease_pressure_B": 3.0444877066552074,
+        "generation": 1900,
+        "host_A": 0.49035254468850087,
+        "mean_antigen_match_A": 15.873046875,
+        "mean_antigen_match_B": 16.126953125
+      },
+      {
+        "disease_pressure_A": 3.0442144963007327,
+        "disease_pressure_B": 3.106461203728292,
+        "generation": 1910,
+        "host_A": 0.4909716556015986,
+        "mean_antigen_match_A": 16.322265625,
+        "mean_antigen_match_B": 15.677734375
+      },
+      {
+        "disease_pressure_A": 3.05822254985854,
+        "disease_pressure_B": 3.1140724508014492,
+        "generation": 1920,
+        "host_A": 0.4925740648146079,
+        "mean_antigen_match_A": 16.259765625,
+        "mean_antigen_match_B": 15.740234375
+      },
+      {
+        "disease_pressure_A": 3.076062356308631,
+        "disease_pressure_B": 3.09440576500103,
+        "generation": 1930,
+        "host_A": 0.4934078370402821,
+        "mean_antigen_match_A": 16.078125,
+        "mean_antigen_match_B": 15.921875
+      },
+      {
+        "disease_pressure_A": 3.097982890120644,
+        "disease_pressure_B": 3.056164303782306,
+        "generation": 1940,
+        "host_A": 0.493447422751552,
+        "mean_antigen_match_A": 15.76953125,
+        "mean_antigen_match_B": 16.23046875
+      },
+      {
+        "disease_pressure_A": 3.0859106746761205,
+        "disease_pressure_B": 3.066470426650505,
+        "generation": 1950,
+        "host_A": 0.49286093281596266,
+        "mean_antigen_match_A": 15.892578125,
+        "mean_antigen_match_B": 16.107421875
+      },
+      {
+        "disease_pressure_A": 3.094296120926426,
+        "disease_pressure_B": 3.0571746472921495,
+        "generation": 1960,
+        "host_A": 0.49239645260537546,
+        "mean_antigen_match_A": 15.8203125,
+        "mean_antigen_match_B": 16.1796875
+      },
+      {
+        "disease_pressure_A": 3.112109481295958,
+        "disease_pressure_B": 3.034423939782622,
+        "generation": 1970,
+        "host_A": 0.4912195868966364,
+        "mean_antigen_match_A": 15.615234375,
+        "mean_antigen_match_B": 16.384765625
+      },
+      {
+        "disease_pressure_A": 3.105586179905676,
+        "disease_pressure_B": 3.0390448401421275,
+        "generation": 1980,
+        "host_A": 0.48913306707777815,
+        "mean_antigen_match_A": 15.66015625,
+        "mean_antigen_match_B": 16.33984375
+      },
+      {
+        "disease_pressure_A": 3.076182089176153,
+        "disease_pressure_B": 3.061679382199819,
+        "generation": 1990,
+        "host_A": 0.48871925700076185,
+        "mean_antigen_match_A": 15.974609375,
+        "mean_antigen_match_B": 16.025390625
+      }
+    ]
+  },
+  "virulence_selection": {
+    "boundary": "production recovery and energetic source eligibility; no feeding, basal drain or unrelated mortality",
+    "budget_sweep": [
+      {
+        "available_energy": 2.0,
+        "grid_optimum_v": 0.074,
+        "optimum_transmission_opportunity": 1.4598159903742578,
+        "starts": [
+          {
+            "final_mean_v": 0.11394561546512705,
+            "initial_v": 0.05000000074505806,
+            "mean_v_last_200": 0.11568733458930551,
+            "trajectory": [
+              {
+                "generation": 0,
+                "mean_v": 0.05000000074505806
+              },
+              {
+                "generation": 50,
+                "mean_v": 0.11517859608511571
+              },
+              {
+                "generation": 100,
+                "mean_v": 0.11028493264893768
+              },
+              {
+                "generation": 150,
+                "mean_v": 0.10860944501564518
+              },
+              {
+                "generation": 200,
+                "mean_v": 0.10531616042200653
+              },
+              {
+                "generation": 250,
+                "mean_v": 0.11359781883629694
+              },
+              {
+                "generation": 300,
+                "mean_v": 0.10873436501356082
+              },
+              {
+                "generation": 350,
+                "mean_v": 0.10728491756526637
+              },
+              {
+                "generation": 400,
+                "mean_v": 0.10953836554153895
+              },
+              {
+                "generation": 450,
+                "mean_v": 0.11438520816668074
+              },
+              {
+                "generation": 500,
+                "mean_v": 0.10868059749554959
+              },
+              {
+                "generation": 550,
+                "mean_v": 0.10184120973326571
+              },
+              {
+                "generation": 600,
+                "mean_v": 0.10424330106025081
+              },
+              {
+                "generation": 650,
+                "mean_v": 0.10454002743063029
+              },
+              {
+                "generation": 700,
+                "mean_v": 0.10828062416226203
+              },
+              {
+                "generation": 750,
+                "mean_v": 0.09930030400300893
+              },
+              {
+                "generation": 800,
+                "mean_v": 0.10668375909745009
+              },
+              {
+                "generation": 850,
+                "mean_v": 0.10528586275131602
+              },
+              {
+                "generation": 900,
+                "mean_v": 0.1047437493224379
+              },
+              {
+                "generation": 950,
+                "mean_v": 0.10685000676357959
+              },
+              {
+                "generation": 1000,
+                "mean_v": 0.10647589035124838
+              },
+              {
+                "generation": 1050,
+                "mean_v": 0.11008076715165771
+              },
+              {
+                "generation": 1100,
+                "mean_v": 0.11278698277124022
+              },
+              {
+                "generation": 1150,
+                "mean_v": 0.1101918009462679
+              },
+              {
+                "generation": 1200,
+                "mean_v": 0.11874981463461154
+              },
+              {
+                "generation": 1250,
+                "mean_v": 0.12029930994771121
+              },
+              {
+                "generation": 1300,
+                "mean_v": 0.11070689973530534
+              },
+              {
+                "generation": 1350,
+                "mean_v": 0.10803716360851467
+              },
+              {
+                "generation": 1400,
+                "mean_v": 0.11249274723058988
+              },
+              {
+                "generation": 1450,
+                "mean_v": 0.11495876849039632
+              },
+              {
+                "generation": 1500,
+                "mean_v": 0.1119407677529125
+              },
+              {
+                "generation": 1550,
+                "mean_v": 0.11353041679922171
+              },
+              {
+                "generation": 1600,
+                "mean_v": 0.11528176705655824
+              },
+              {
+                "generation": 1650,
+                "mean_v": 0.11402180302388842
+              },
+              {
+                "generation": 1700,
+                "mean_v": 0.10979247458180907
+              },
+              {
+                "generation": 1750,
+                "mean_v": 0.12158871994597575
+              },
+              {
+                "generation": 1800,
+                "mean_v": 0.11185825252869108
+              },
+              {
+                "generation": 1850,
+                "mean_v": 0.1182316789190736
+              },
+              {
+                "generation": 1900,
+                "mean_v": 0.11844229960115626
+              },
+              {
+                "generation": 1950,
+                "mean_v": 0.12397050855724956
+              }
+            ]
+          },
+          {
+            "final_mean_v": 0.12401071154545207,
+            "initial_v": 0.949999988079071,
+            "mean_v_last_200": 0.11489095739931555,
+            "trajectory": [
+              {
+                "generation": 0,
+                "mean_v": 0.949999988079071
+              },
+              {
+                "generation": 50,
+                "mean_v": 0.14124796019120822
+              },
+              {
+                "generation": 100,
+                "mean_v": 0.11295865728061472
+              },
+              {
+                "generation": 150,
+                "mean_v": 0.11232243766062311
+              },
+              {
+                "generation": 200,
+                "mean_v": 0.11284284715611648
+              },
+              {
+                "generation": 250,
+                "mean_v": 0.1181331549588549
+              },
+              {
+                "generation": 300,
+                "mean_v": 0.1201458757650471
+              },
+              {
+                "generation": 350,
+                "mean_v": 0.11198317597336427
+              },
+              {
+                "generation": 400,
+                "mean_v": 0.11067528742660215
+              },
+              {
+                "generation": 450,
+                "mean_v": 0.10782347397753256
+              },
+              {
+                "generation": 500,
+                "mean_v": 0.11149899511497097
+              },
+              {
+                "generation": 550,
+                "mean_v": 0.10649120014153368
+              },
+              {
+                "generation": 600,
+                "mean_v": 0.1040439254948069
+              },
+              {
+                "generation": 650,
+                "mean_v": 0.1069677716844808
+              },
+              {
+                "generation": 700,
+                "mean_v": 0.10859951699012527
+              },
+              {
+                "generation": 750,
+                "mean_v": 0.09948245169050551
+              },
+              {
+                "generation": 800,
+                "mean_v": 0.10768620458929945
+              },
+              {
+                "generation": 850,
+                "mean_v": 0.1009700129166049
+              },
+              {
+                "generation": 900,
+                "mean_v": 0.10737598982228747
+              },
+              {
+                "generation": 950,
+                "mean_v": 0.10357903077544961
+              },
+              {
+                "generation": 1000,
+                "mean_v": 0.10135578954486846
+              },
+              {
+                "generation": 1050,
+                "mean_v": 0.11219824451654858
+              },
+              {
+                "generation": 1100,
+                "mean_v": 0.11133158195389115
+              },
+              {
+                "generation": 1150,
+                "mean_v": 0.1077358953498333
+              },
+              {
+                "generation": 1200,
+                "mean_v": 0.11614655531138851
+              },
+              {
+                "generation": 1250,
+                "mean_v": 0.11459827073031192
+              },
+              {
+                "generation": 1300,
+                "mean_v": 0.11252962598928207
+              },
+              {
+                "generation": 1350,
+                "mean_v": 0.10460444854606976
+              },
+              {
+                "generation": 1400,
+                "mean_v": 0.1138182292474994
+              },
+              {
+                "generation": 1450,
+                "mean_v": 0.11216072961065038
+              },
+              {
+                "generation": 1500,
+                "mean_v": 0.10803191958893876
+              },
+              {
+                "generation": 1550,
+                "mean_v": 0.12258299080713186
+              },
+              {
+                "generation": 1600,
+                "mean_v": 0.1124069909183163
+              },
+              {
+                "generation": 1650,
+                "mean_v": 0.11564425504730025
+              },
+              {
+                "generation": 1700,
+                "mean_v": 0.11115862710721558
+              },
+              {
+                "generation": 1750,
+                "mean_v": 0.11211019529787336
+              },
+              {
+                "generation": 1800,
+                "mean_v": 0.11637282232103985
+              },
+              {
+                "generation": 1850,
+                "mean_v": 0.1159651459406632
+              },
+              {
+                "generation": 1900,
+                "mean_v": 0.12039746300069964
+              },
+              {
+                "generation": 1950,
+                "mean_v": 0.11504315458614656
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "available_energy": 10.0,
+        "grid_optimum_v": 0.37,
+        "optimum_transmission_opportunity": 3.5086805211280456,
+        "starts": [
+          {
+            "final_mean_v": 0.3573520940117305,
+            "initial_v": 0.05000000074505806,
+            "mean_v_last_200": 0.3688644385925182,
+            "trajectory": [
+              {
+                "generation": 0,
+                "mean_v": 0.05000000074505806
+              },
+              {
+                "generation": 50,
+                "mean_v": 0.3591542534850305
+              },
+              {
+                "generation": 100,
+                "mean_v": 0.35362280972185545
+              },
+              {
+                "generation": 150,
+                "mean_v": 0.35504050710005686
+              },
+              {
+                "generation": 200,
+                "mean_v": 0.3578866852913052
+              },
+              {
+                "generation": 250,
+                "mean_v": 0.36420566667220555
+              },
+              {
+                "generation": 300,
+                "mean_v": 0.34938923580921255
+              },
+              {
+                "generation": 350,
+                "mean_v": 0.35148979543009773
+              },
+              {
+                "generation": 400,
+                "mean_v": 0.3589325593056856
+              },
+              {
+                "generation": 450,
+                "mean_v": 0.3521462424250785
+              },
+              {
+                "generation": 500,
+                "mean_v": 0.3636459377594292
+              },
+              {
+                "generation": 550,
+                "mean_v": 0.34387978675658815
+              },
+              {
+                "generation": 600,
+                "mean_v": 0.33913995073817205
+              },
+              {
+                "generation": 650,
+                "mean_v": 0.33485827781260014
+              },
+              {
+                "generation": 700,
+                "mean_v": 0.3381408686109353
+              },
+              {
+                "generation": 750,
+                "mean_v": 0.3441111062129494
+              },
+              {
+                "generation": 800,
+                "mean_v": 0.3401559116173303
+              },
+              {
+                "generation": 850,
+                "mean_v": 0.3467632914544083
+              },
+              {
+                "generation": 900,
+                "mean_v": 0.33659622888080776
+              },
+              {
+                "generation": 950,
+                "mean_v": 0.3275627384282416
+              },
+              {
+                "generation": 1000,
+                "mean_v": 0.35642334740259685
+              },
+              {
+                "generation": 1050,
+                "mean_v": 0.3565695390861947
+              },
+              {
+                "generation": 1100,
+                "mean_v": 0.3631504811346531
+              },
+              {
+                "generation": 1150,
+                "mean_v": 0.3705097387719434
+              },
+              {
+                "generation": 1200,
+                "mean_v": 0.37259536543569993
+              },
+              {
+                "generation": 1250,
+                "mean_v": 0.37160617198969703
+              },
+              {
+                "generation": 1300,
+                "mean_v": 0.37275046730064787
+              },
+              {
+                "generation": 1350,
+                "mean_v": 0.36544124531792477
+              },
+              {
+                "generation": 1400,
+                "mean_v": 0.37022278012591414
+              },
+              {
+                "generation": 1450,
+                "mean_v": 0.36175023717805743
+              },
+              {
+                "generation": 1500,
+                "mean_v": 0.3471663673844887
+              },
+              {
+                "generation": 1550,
+                "mean_v": 0.38437535922275856
+              },
+              {
+                "generation": 1600,
+                "mean_v": 0.3718546795716975
+              },
+              {
+                "generation": 1650,
+                "mean_v": 0.358323232998373
+              },
+              {
+                "generation": 1700,
+                "mean_v": 0.3793704281852115
+              },
+              {
+                "generation": 1750,
+                "mean_v": 0.3549642621073872
+              },
+              {
+                "generation": 1800,
+                "mean_v": 0.37961790870758705
+              },
+              {
+                "generation": 1850,
+                "mean_v": 0.36084991894313134
+              },
+              {
+                "generation": 1900,
+                "mean_v": 0.3608651480462868
+              },
+              {
+                "generation": 1950,
+                "mean_v": 0.3525763341167476
+              }
+            ]
+          },
+          {
+            "final_mean_v": 0.3734627604135312,
+            "initial_v": 0.949999988079071,
+            "mean_v_last_200": 0.3674756201084529,
+            "trajectory": [
+              {
+                "generation": 0,
+                "mean_v": 0.949999988079071
+              },
+              {
+                "generation": 50,
+                "mean_v": 0.3714274505909998
+              },
+              {
+                "generation": 100,
+                "mean_v": 0.36367038293974474
+              },
+              {
+                "generation": 150,
+                "mean_v": 0.3595302003377583
+              },
+              {
+                "generation": 200,
+                "mean_v": 0.35253572474903194
+              },
+              {
+                "generation": 250,
+                "mean_v": 0.3613644223078154
+              },
+              {
+                "generation": 300,
+                "mean_v": 0.36351936525898054
+              },
+              {
+                "generation": 350,
+                "mean_v": 0.35918894821952563
+              },
+              {
+                "generation": 400,
+                "mean_v": 0.35201448867155705
+              },
+              {
+                "generation": 450,
+                "mean_v": 0.3585236936341971
+              },
+              {
+                "generation": 500,
+                "mean_v": 0.34641075383115094
+              },
+              {
+                "generation": 550,
+                "mean_v": 0.3501301586366026
+              },
+              {
+                "generation": 600,
+                "mean_v": 0.35482283915916923
+              },
+              {
+                "generation": 650,
+                "mean_v": 0.3416058882867219
+              },
+              {
+                "generation": 700,
+                "mean_v": 0.3546622639987618
+              },
+              {
+                "generation": 750,
+                "mean_v": 0.3276551191229373
+              },
+              {
+                "generation": 800,
+                "mean_v": 0.33595365955261514
+              },
+              {
+                "generation": 850,
+                "mean_v": 0.3469212560157757
+              },
+              {
+                "generation": 900,
+                "mean_v": 0.3504962637089193
+              },
+              {
+                "generation": 950,
+                "mean_v": 0.3440131294191815
+              },
+              {
+                "generation": 1000,
+                "mean_v": 0.3413294363563182
+              },
+              {
+                "generation": 1050,
+                "mean_v": 0.35002661544422153
+              },
+              {
+                "generation": 1100,
+                "mean_v": 0.3710238709754776
+              },
+              {
+                "generation": 1150,
+                "mean_v": 0.36899941477167886
+              },
+              {
+                "generation": 1200,
+                "mean_v": 0.352366141800303
+              },
+              {
+                "generation": 1250,
+                "mean_v": 0.3583392706059385
+              },
+              {
+                "generation": 1300,
+                "mean_v": 0.35724501276854426
+              },
+              {
+                "generation": 1350,
+                "mean_v": 0.3530352600500919
+              },
+              {
+                "generation": 1400,
+                "mean_v": 0.3720662030100357
+              },
+              {
+                "generation": 1450,
+                "mean_v": 0.3638519308588002
+              },
+              {
+                "generation": 1500,
+                "mean_v": 0.3651308581174817
+              },
+              {
+                "generation": 1550,
+                "mean_v": 0.3794074807083234
+              },
+              {
+                "generation": 1600,
+                "mean_v": 0.37047823682951275
+              },
+              {
+                "generation": 1650,
+                "mean_v": 0.36986822803737596
+              },
+              {
+                "generation": 1700,
+                "mean_v": 0.38432263585855253
+              },
+              {
+                "generation": 1750,
+                "mean_v": 0.3691545107867569
+              },
+              {
+                "generation": 1800,
+                "mean_v": 0.3770707616931759
+              },
+              {
+                "generation": 1850,
+                "mean_v": 0.363294239185052
+              },
+              {
+                "generation": 1900,
+                "mean_v": 0.36875333622447215
+              },
+              {
+                "generation": 1950,
+                "mean_v": 0.35729382632416673
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "available_energy": 60.0,
+        "grid_optimum_v": 1.0,
+        "optimum_transmission_opportunity": 4.505166798547185,
+        "starts": [
+          {
+            "final_mean_v": 0.9118377480190247,
+            "initial_v": 0.05000000074505806,
+            "mean_v_last_200": 0.9177566457245849,
+            "trajectory": [
+              {
+                "generation": 0,
+                "mean_v": 0.05000000074505806
+              },
+              {
+                "generation": 50,
+                "mean_v": 0.6421247745747678
+              },
+              {
+                "generation": 100,
+                "mean_v": 0.8769679996767081
+              },
+              {
+                "generation": 150,
+                "mean_v": 0.8982504542218521
+              },
+              {
+                "generation": 200,
+                "mean_v": 0.8991335358587094
+              },
+              {
+                "generation": 250,
+                "mean_v": 0.8905247651273385
+              },
+              {
+                "generation": 300,
+                "mean_v": 0.8553991512744687
+              },
+              {
+                "generation": 350,
+                "mean_v": 0.8793954880675301
+              },
+              {
+                "generation": 400,
+                "mean_v": 0.892148413695395
+              },
+              {
+                "generation": 450,
+                "mean_v": 0.8935665497556329
+              },
+              {
+                "generation": 500,
+                "mean_v": 0.8536737894173712
+              },
+              {
+                "generation": 550,
+                "mean_v": 0.8809991480084136
+              },
+              {
+                "generation": 600,
+                "mean_v": 0.8663942923303694
+              },
+              {
+                "generation": 650,
+                "mean_v": 0.826642133295536
+              },
+              {
+                "generation": 700,
+                "mean_v": 0.8452471431810409
+              },
+              {
+                "generation": 750,
+                "mean_v": 0.8619270888157189
+              },
+              {
+                "generation": 800,
+                "mean_v": 0.8390393607551232
+              },
+              {
+                "generation": 850,
+                "mean_v": 0.8759937080321833
+              },
+              {
+                "generation": 900,
+                "mean_v": 0.8619934535818174
+              },
+              {
+                "generation": 950,
+                "mean_v": 0.8594316881499253
+              },
+              {
+                "generation": 1000,
+                "mean_v": 0.8610770526574925
+              },
+              {
+                "generation": 1050,
+                "mean_v": 0.9018641283619218
+              },
+              {
+                "generation": 1100,
+                "mean_v": 0.8788608815521002
+              },
+              {
+                "generation": 1150,
+                "mean_v": 0.9037808257853612
+              },
+              {
+                "generation": 1200,
+                "mean_v": 0.9032979474868625
+              },
+              {
+                "generation": 1250,
+                "mean_v": 0.9218052151845768
+              },
+              {
+                "generation": 1300,
+                "mean_v": 0.9158489514375106
+              },
+              {
+                "generation": 1350,
+                "mean_v": 0.9185637354385108
+              },
+              {
+                "generation": 1400,
+                "mean_v": 0.892112314584665
+              },
+              {
+                "generation": 1450,
+                "mean_v": 0.9124694470083341
+              },
+              {
+                "generation": 1500,
+                "mean_v": 0.9140184079296887
+              },
+              {
+                "generation": 1550,
+                "mean_v": 0.9129210183164105
+              },
+              {
+                "generation": 1600,
+                "mean_v": 0.9332428614725359
+              },
+              {
+                "generation": 1650,
+                "mean_v": 0.9263874030439183
+              },
+              {
+                "generation": 1700,
+                "mean_v": 0.9184143327875063
+              },
+              {
+                "generation": 1750,
+                "mean_v": 0.9399131627287716
+              },
+              {
+                "generation": 1800,
+                "mean_v": 0.9196460148086771
+              },
+              {
+                "generation": 1850,
+                "mean_v": 0.9143523476086557
+              },
+              {
+                "generation": 1900,
+                "mean_v": 0.9163871483178809
+              },
+              {
+                "generation": 1950,
+                "mean_v": 0.925029507256113
+              }
+            ]
+          },
+          {
+            "final_mean_v": 0.916186144342646,
+            "initial_v": 0.949999988079071,
+            "mean_v_last_200": 0.922803224677337,
+            "trajectory": [
+              {
+                "generation": 0,
+                "mean_v": 0.949999988079071
+              },
+              {
+                "generation": 50,
+                "mean_v": 0.9093735787319019
+              },
+              {
+                "generation": 100,
+                "mean_v": 0.8645089578349143
+              },
+              {
+                "generation": 150,
+                "mean_v": 0.8839986287639476
+              },
+              {
+                "generation": 200,
+                "mean_v": 0.8950075714383274
+              },
+              {
+                "generation": 250,
+                "mean_v": 0.8869658575858921
+              },
+              {
+                "generation": 300,
+                "mean_v": 0.8789066867320798
+              },
+              {
+                "generation": 350,
+                "mean_v": 0.8633272546576336
+              },
+              {
+                "generation": 400,
+                "mean_v": 0.902578636771068
+              },
+              {
+                "generation": 450,
+                "mean_v": 0.8994090636260808
+              },
+              {
+                "generation": 500,
+                "mean_v": 0.8744135870365426
+              },
+              {
+                "generation": 550,
+                "mean_v": 0.8691471780766733
+              },
+              {
+                "generation": 600,
+                "mean_v": 0.8785213851369917
+              },
+              {
+                "generation": 650,
+                "mean_v": 0.8721198290586472
+              },
+              {
+                "generation": 700,
+                "mean_v": 0.8792084696469828
+              },
+              {
+                "generation": 750,
+                "mean_v": 0.8462117140879855
+              },
+              {
+                "generation": 800,
+                "mean_v": 0.8600552005809732
+              },
+              {
+                "generation": 850,
+                "mean_v": 0.8732320488197729
+              },
+              {
+                "generation": 900,
+                "mean_v": 0.8556420090608299
+              },
+              {
+                "generation": 950,
+                "mean_v": 0.8403857195517048
+              },
+              {
+                "generation": 1000,
+                "mean_v": 0.8261992516345344
+              },
+              {
+                "generation": 1050,
+                "mean_v": 0.9189917605835944
+              },
+              {
+                "generation": 1100,
+                "mean_v": 0.8958674749592319
+              },
+              {
+                "generation": 1150,
+                "mean_v": 0.8838017621310428
+              },
+              {
+                "generation": 1200,
+                "mean_v": 0.9015693140681833
+              },
+              {
+                "generation": 1250,
+                "mean_v": 0.895408533513546
+              },
+              {
+                "generation": 1300,
+                "mean_v": 0.9143703303998336
+              },
+              {
+                "generation": 1350,
+                "mean_v": 0.9129656782606617
+              },
+              {
+                "generation": 1400,
+                "mean_v": 0.902694568503648
+              },
+              {
+                "generation": 1450,
+                "mean_v": 0.9144801991060376
+              },
+              {
+                "generation": 1500,
+                "mean_v": 0.9082437382312492
+              },
+              {
+                "generation": 1550,
+                "mean_v": 0.9219985989620909
+              },
+              {
+                "generation": 1600,
+                "mean_v": 0.920108204591088
+              },
+              {
+                "generation": 1650,
+                "mean_v": 0.9249632759019732
+              },
+              {
+                "generation": 1700,
+                "mean_v": 0.9204147504642606
+              },
+              {
+                "generation": 1750,
+                "mean_v": 0.9068386256112717
+              },
+              {
+                "generation": 1800,
+                "mean_v": 0.934857014217414
+              },
+              {
+                "generation": 1850,
+                "mean_v": 0.9211448449641466
+              },
+              {
+                "generation": 1900,
+                "mean_v": 0.9182735834037885
+              },
+              {
+                "generation": 1950,
+                "mean_v": 0.8962617841316387
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "generations": 2000,
+    "pathogen_population": 512,
+    "within_host_dt": 0.1
+  }
+}

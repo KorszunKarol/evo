@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="26" failures="0" disabled="0" errors="0" time="13.722" timestamp="2026-11-09T20:55:31.518" name="AllTests">
+  <testsuite name="ProductRuntime" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-09T20:55:31.519">
+    <testcase name="SnapshotHashCapturesDiseaseFields" file="/home/karolito/evolution-parasites/tests/sim/test_sim_api.cpp" line="166" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.519" classname="ProductRuntime" />
+  </testsuite>
+  <testsuite name="AdvancedPredation" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.001" timestamp="2026-11-09T20:55:31.519">
+    <testcase name="EatingInfectedPreyExposesPredatorOnlyWhenDiseaseEnabled" file="/home/karolito/evolution-parasites/tests/sim/test_advanced_predation.cpp" line="508" status="run" result="completed" time="0.001" timestamp="2026-11-09T20:55:31.519" classname="AdvancedPredation" />
+  </testsuite>
+  <testsuite name="ScenarioResolution" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-09T20:55:31.520">
+    <testcase name="DiseaseDefaultsAndAllowlistedOverridesAreRecorded" file="/home/karolito/evolution-parasites/tests/sim/test_scenario_resolution.cpp" line="235" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.520" classname="ScenarioResolution" />
+    <testcase name="RejectsMalformedDiseaseControlsWithoutChangingDefaults" file="/home/karolito/evolution-parasites/tests/sim/test_scenario_resolution.cpp" line="253" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.520" classname="ScenarioResolution" />
+  </testsuite>
+  <testsuite name="EnergyEconomy" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-09T20:55:31.520">
+    <testcase name="DiseaseDissipationClosesEnergyWithoutChangingNitrogen" file="/home/karolito/evolution-parasites/tests/sim/test_energy_economy.cpp" line="1355" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.520" classname="EnergyEconomy" />
+  </testsuite>
+  <testsuite name="ReproductionDeterminism" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.002" timestamp="2026-11-09T20:55:31.520">
+    <testcase name="InfectedParentCanTransmitAtBirth" file="/home/karolito/evolution-parasites/tests/sim/test_reproduction_determinism.cpp" line="872" status="run" result="completed" time="0.002" timestamp="2026-11-09T20:55:31.520" classname="ReproductionDeterminism" />
+  </testsuite>
+  <testsuite name="TelemetrySystem" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.042" timestamp="2026-11-09T20:55:31.523">
+    <testcase name="LeanDiseaseSummariesCaptureCadenceAndIntervalCounts" file="/home/karolito/evolution-parasites/tests/sim/test_telemetry.cpp" line="1224" status="run" result="completed" time="0.017" timestamp="2026-11-09T20:55:31.523" classname="TelemetrySystem" />
+    <testcase name="CreatureSnapshotsCopyDiseaseState" file="/home/karolito/evolution-parasites/tests/sim/test_telemetry.cpp" line="1285" status="run" result="completed" time="0.012" timestamp="2026-11-09T20:55:31.540" classname="TelemetrySystem" />
+    <testcase name="DiseaseEnergyHasItsOwnAccountingColumn" file="/home/karolito/evolution-parasites/tests/sim/test_telemetry.cpp" line="1314" status="run" result="completed" time="0.011" timestamp="2026-11-09T20:55:31.553" classname="TelemetrySystem" />
+  </testsuite>
+  <testsuite name="StateDigest" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-09T20:55:31.565">
+    <testcase name="CoversDiseaseInheritanceMemoryInfectionAndConfiguration" file="/home/karolito/evolution-parasites/tests/sim/test_state_digest.cpp" line="645" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.565" classname="StateDigest" />
+  </testsuite>
+  <testsuite name="HostImmunity" tests="5" failures="0" disabled="0" skipped="0" errors="0" time="0.217" timestamp="2026-11-09T20:55:31.565">
+    <testcase name="LegacyFallbackAgreesAcrossRepresentationsAndIsHeritable" file="/home/karolito/evolution-parasites/tests/genetics/test_mutation_crossover.cpp" line="32" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.565" classname="HostImmunity" />
+    <testcase name="MutationIsDeterministicBoundedAndDoesNotShiftLegacyDraws" file="/home/karolito/evolution-parasites/tests/genetics/test_mutation_crossover.cpp" line="53" status="run" result="completed" time="0.073" timestamp="2026-11-09T20:55:31.566" classname="HostImmunity" />
+    <testcase name="StorageNormalizesMalformedPresentGenesWithoutAddingLegacyGenes" file="/home/karolito/evolution-parasites/tests/genetics/test_mutation_crossover.cpp" line="84" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.639" classname="HostImmunity" />
+    <testcase name="CrossoverInheritsWholeWordsAndDoesNotShiftLegacyDraws" file="/home/karolito/evolution-parasites/tests/genetics/test_mutation_crossover.cpp" line="98" status="run" result="completed" time="0.141" timestamp="2026-11-09T20:55:31.640" classname="HostImmunity" />
+    <testcase name="PhenotypeCostUsesFixedReferenceAndOnlyAppliesWhenEnabled" file="/home/karolito/evolution-parasites/tests/genetics/test_mutation_crossover.cpp" line="133" status="run" result="completed" time="0.001" timestamp="2026-11-09T20:55:31.782" classname="HostImmunity" />
+  </testsuite>
+  <testsuite name="DiseaseModel" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-09T20:55:31.783">
+    <testcase name="RecognitionUsesBestReceptorAndAcquiredMemory" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="16" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.783" classname="DiseaseModel" />
+    <testcase name="MutationIsDeterministicBoundedAndHonorsDisabledMutation" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="32" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.783" classname="DiseaseModel" />
+    <testcase name="LoadAndHeatAreStepConsistentAcrossInductionAndRecovery" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="58" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.783" classname="DiseaseModel" />
+    <testcase name="ChronicEquilibriumWithoutInducedClearanceAndRecoveryWithIt" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="80" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.784" classname="DiseaseModel" />
+  </testsuite>
+  <testsuite name="DiseaseSystem" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-09T20:55:31.784">
+    <testcase name="OffSwitchAndMemoryRecoveryPreserveEnergyAccounting" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="94" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.784" classname="DiseaseSystem" />
+    <testcase name="ImmediateLethalSettlementDoesNotReadDestroyedComponents" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="130" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.784" classname="DiseaseSystem" />
+    <testcase name="DeadPreyCannotBeExposedOrIntroducedOrUpdatedBeforeCommit" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="148" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.784" classname="DiseaseSystem" />
+    <testcase name="ContactUsesBodyRadiiAndMargin" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="169" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.784" classname="DiseaseSystem" />
+    <testcase name="RecoveryMemoryIsFixedFourAntigenRing" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="202" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.784" classname="DiseaseSystem" />
+    <testcase name="UnitClearanceThresholdDoesNotInvertInitialLoadBounds" file="/home/karolito/evolution-parasites/tests/sim/test_disease.cpp" line="225" status="run" result="completed" time="0." timestamp="2026-11-09T20:55:31.784" classname="DiseaseSystem" />
+  </testsuite>
+  <testsuite name="DiseaseMicrocosm" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="13.456" timestamp="2026-11-09T20:55:31.784">
+    <testcase name="WellMixedContactFinalSizeMatchesMeasuredR0" file="/home/karolito/evolution-parasites/tests/sim/test_disease_sir.cpp" line="18" status="run" result="completed" time="13.456" timestamp="2026-11-09T20:55:31.784" classname="DiseaseMicrocosm">
+      <properties>
+        <property name="measured_R0" value="2.000000"/>
+        <property name="observed_final_susceptible" value="0.214844"/>
+        <property name="expected_final_susceptible" value="0.196189"/>
+      </properties>
+    </testcase>
+  </testsuite>
+</testsuites>

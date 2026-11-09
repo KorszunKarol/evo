@@ -1,0 +1,4 @@
+0.01% 2 [.] evolution::sim::DiseaseSystem::tick - -
+0.01% 1 [.] std::__introsort_loop<__gnu_cxx::__normal_iterator<entt::entity*, std::vector<entt::entity, std::allocator<entt::entity> > >, long, __gnu_cxx::__ops::_Iter_comp_iter<evolution::sim::DiseaseSystem::tick(evolution::sim::SimulationContext&)::{lambda(auto:1, auto:2)#3}> > - -
+0.01% 1 [.] evolution::sim::expose_to_pathogen - -
+0.01% 1 [.] evolution::sim::mutate_pathogen - -

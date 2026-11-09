@@ -1,0 +1,2 @@
+Compared 105 parent checkpoint sections after1800product ticks. Mismatches:0
+[]
