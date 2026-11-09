@@ -97,7 +97,9 @@ void Scheduler::add_system(SystemStage stage, std::unique_ptr<ISystem> system,
 }
 
 void Scheduler::tick_systems(SimulationContext &context) {
-  using Clock = std::chrono::high_resolution_clock;
+  // Monotonic: high_resolution_clock aliases the wall clock here, which can step
+  // backwards and produced negative system timings.
+  using Clock = std::chrono::steady_clock;
   using Ms = std::chrono::duration<double, std::milli>;
 
   context.prepare_caches();

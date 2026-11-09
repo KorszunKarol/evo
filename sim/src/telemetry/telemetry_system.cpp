@@ -1450,7 +1450,7 @@ void TelemetrySystem::tick(SimulationContext &context) {
     return;
   }
 
-  using Clock = std::chrono::high_resolution_clock;
+  using Clock = std::chrono::steady_clock;
   using Ms = std::chrono::duration<double, std::milli>;
   const auto telemetry_t0 = Clock::now();
 
