@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
@@ -639,4 +640,32 @@ TEST(SystemStateDigest, CompletedTickRejectsPendingCommands) {
     SimulationApp empty;
     EXPECT_NO_THROW(empty.tick());
     EXPECT_EQ(empty.tick_count(), 1U);
+}
+
+TEST(StateDigest, CoversDiseaseInheritanceMemoryInfectionAndConfiguration) {
+    entt::registry registry;
+    const auto entity = registry.create();
+    auto& genes = registry.emplace<ImmunityComponent>(entity);
+    auto& infection = registry.emplace<InfectionComponent>(entity);
+    auto& memory = registry.emplace<ImmuneMemoryComponent>(entity);
+    auto& config = registry.ctx().emplace<DiseaseConfig>();
+    auto& state = registry.ctx().emplace<DiseaseState>();
+    auto baseline = digest_registry_state(registry);
+    genes.receptors[1] = 42;
+    EXPECT_NE(baseline, digest_registry_state(registry));
+    baseline = digest_registry_state(registry);
+    infection.strain.generation++;
+    EXPECT_NE(baseline, digest_registry_state(registry));
+    baseline = digest_registry_state(registry);
+    infection.load = std::nextafter(infection.load, 1.0);
+    EXPECT_NE(baseline, digest_registry_state(registry));
+    baseline = digest_registry_state(registry);
+    memory.next++;
+    EXPECT_NE(baseline, digest_registry_state(registry));
+    baseline = digest_registry_state(registry);
+    config.spillover_rate = 0.01;
+    EXPECT_NE(baseline, digest_registry_state(registry));
+    baseline = digest_registry_state(registry);
+    state.total_infections++;
+    EXPECT_NE(baseline, digest_registry_state(registry));
 }

@@ -249,6 +249,7 @@ add_library(sim_telemetry
 )
 
 add_library(sim_ecology
+    sim/src/disease_system.cpp
     sim/src/energy_accounting_system.cpp
     sim/src/digestion_system.cpp
     sim/src/creature_death_settlement.cpp
@@ -468,6 +469,8 @@ if(UNIX)
 endif()
 
 add_executable(sim_tests
+    tests/sim/test_disease.cpp
+    tests/sim/test_disease_sir.cpp
     tests/physics/test_narrow_phase.cpp
     tests/physics/test_simple_backend.cpp
     tests/genetics/test_brain_mlp.cpp
@@ -564,3 +567,21 @@ gtest_discover_tests(sim_tests)
 #
 # Run all tests:
 #   ctest --test-dir build --output-on-failure
+
+add_executable(parasite_microcosm tools/ecology/parasite_microcosm.cpp)
+
+
+add_executable(parasite_benchmark tools/ecology/parasite_benchmark.cpp)
+
+
+# These standalone disease probes enter the existing static-library cycle through
+# ecology rather than scenario setup. GNU linkers require a rescan of that group.
+foreach(parasite_probe parasite_microcosm parasite_benchmark)
+    if(MSVC OR APPLE)
+        target_link_libraries(${parasite_probe} PRIVATE sim_core)
+    else()
+        target_link_libraries(${parasite_probe} PRIVATE
+            "-Wl,--start-group" sim_runtime sim_environment sim_physics
+            sim_telemetry sim_ecology sim_genetics "-Wl,--end-group")
+    endif()
+endforeach()

@@ -4,6 +4,8 @@
 #include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/disease.h"
+#include "evolution/sim/disease_system.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -893,6 +895,17 @@ void FeedingSystem::tick(SimulationContext& context) {
             const double predator_energy_before = metabolism.energy;
             const double prey_stored_before = prey_metabolism.energy;
             metabolism.energy += transferable;
+            if (const auto* disease = registry.ctx().find<DiseaseConfig>();
+                disease != nullptr && disease->enabled) {
+                if (const auto* infection = registry.try_get<InfectionComponent>(prey)) {
+                    const auto event_seed = mix_seed(
+                        mix_seed(disease->seed ^ context.tick_count() ^ 0x505245444154494FULL) ^
+                        mix_seed(StableIdOf(registry, prey)) ^ StableIdOf(registry, entity));
+                    (void)expose_to_pathogen(registry, entity, infection->strain,
+                                       infection->load * disease->predation_exposure,
+                                       event_seed);
+                }
+            }
             remaining_transfer -= transferable;
             remaining_capacity -= transferable;
             const double metabolic_transfer = std::min(prey_metabolism.energy, transferable);

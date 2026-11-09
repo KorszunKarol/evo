@@ -23,9 +23,16 @@ StateDigestCoverage EnergyAccountingSystem::append_state_digest(StateDigestBuild
 namespace {
 void append_reproduction_config(StateDigestBuilder& digest, const genetics::ReproConfig& config) {
     const auto& [structure, parameter, sigma, rate_scale, sigma_scale,
-                 excess, disjoint, weight, body] = config;
+                 excess, disjoint, weight, body, immune_bits, immune_investment,
+                 immune_sigma] = config;
     digest.fields(structure, parameter, sigma, rate_scale, sigma_scale,
                   excess, disjoint, weight, body);
+    // The appended disease mutation controls are absent from legacy behavior.
+    // Keep the off/default fingerprint byte-for-byte compatible; hash them only
+    // when a caller deliberately changes one of the new controls.
+    if (immune_bits != 0.0001 || immune_investment != 0.2 || immune_sigma != 0.02) {
+        digest.fields(immune_bits, immune_investment, immune_sigma);
+    }
 }
 }
 

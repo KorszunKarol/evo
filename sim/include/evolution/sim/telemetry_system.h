@@ -21,7 +21,7 @@ namespace evolution::sim {
 
 using SpeciesId = std::uint32_t;
 
-constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 22;
+constexpr std::uint32_t TELEMETRY_SCHEMA_VERSION = 23;
 
 enum class TelemetryProfile : std::uint8_t {
   Off,
@@ -74,6 +74,7 @@ enum class DeathCause : std::uint8_t {
   PLANT_TOXIN,
   PLANT_THORNS,
   UNKNOWN,
+  DISEASE,
 };
 
 struct TelemetryConfig {
@@ -543,6 +544,7 @@ private:
 
   void RecordTick(SimulationContext &context);
   void RecordEnergyAccounting(SimulationContext &context);
+  void RecordDiseaseSummary(SimulationContext &context);
   void RecordSystemTimings(SimulationContext &context);
   void RecordRuntimeMetrics(SimulationContext &context);
   void RecordReproductionFunnel(SimulationContext &context);
@@ -560,6 +562,10 @@ private:
   std::uint64_t tick_counter_{0};
   std::uint64_t prev_births_total_{0};
   std::uint64_t prev_deaths_total_{0};
+  std::uint64_t prev_disease_infections_{0};
+  std::uint64_t prev_disease_recoveries_{0};
+  std::uint64_t prev_disease_deaths_{0};
+  std::vector<std::uint32_t> disease_antigens_{};
   std::uint64_t prev_reproduction_energy_ok_total_{0};
   std::uint64_t prev_reproduction_timer_ok_total_{0};
   std::uint64_t prev_reproduction_ready_total_{0};

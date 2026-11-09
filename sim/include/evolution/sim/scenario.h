@@ -10,6 +10,7 @@
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/evolution_tuning.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/patch_ecology.h"
@@ -75,6 +76,7 @@ struct PrimaryProductionConfig {
  * @brief High-level configuration for running an evolution experiment.
  */
 struct SimulationScenario {
+    DiseaseConfig disease{};
     EnvironmentConfig environment{};        ///< Terrain/soil/plants configuration.
     genetics::ReproConfig reproduction{};   ///< Reproduction and mutation parameters.
     std::size_t initial_population{24};     ///< Number of randomly generated creatures at start.

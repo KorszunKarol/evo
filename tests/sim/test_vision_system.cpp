@@ -10,6 +10,7 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/creature_frame_query.h"

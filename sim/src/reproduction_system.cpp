@@ -1,6 +1,8 @@
 #include "evolution/sim/reproduction_system.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/disease.h"
+#include "evolution/sim/disease_system.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -13,6 +15,7 @@
 #include <cmath>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <span>
 
 #include <entt/entt.hpp>
@@ -47,6 +50,30 @@ constexpr std::uint32_t kSexualSecondParentSeedTag = 0x53504132U;
 constexpr std::uint32_t kSexualSecondSequenceSeedTag = 0x53535132U;
 constexpr std::uint32_t kCrossoverSeedTag = 0x43524F53U;
 constexpr std::uint32_t kMutationSeedTag = 0x4D555441U;
+
+// Snapshot infection at conception: parents can die before the deferred birth commits.
+[[nodiscard]] std::optional<InfectionComponent> BirthInfection(
+    const entt::registry& registry, entt::entity parent) {
+    const auto* disease = registry.ctx().find<DiseaseConfig>();
+    if (disease != nullptr && disease->enabled) {
+        if (const auto* infection = registry.try_get<InfectionComponent>(parent)) {
+            return *infection;
+        }
+    }
+    return std::nullopt;
+}
+
+void ApplyVerticalExposure(entt::registry& registry,
+                           entt::entity child,
+                           const std::optional<InfectionComponent>& infection,
+                           std::uint64_t event_seed) {
+    if (!infection) return;
+    const auto* disease = registry.ctx().find<DiseaseConfig>();
+    if (disease == nullptr || !disease->enabled) return;
+    (void)expose_to_pathogen(registry, child, infection->strain,
+                       disease->vertical_probability * infection->load,
+                       event_seed);
+}
 
 struct ReproductionEnergyBudget {
     double offspring_investment_energy{0.0};
@@ -602,6 +629,10 @@ void ReproductionSystem::tick(SimulationContext& context) {
                     genetics::derive_seed(event_seed, 0, kMutationSeedTag, 0);
                 if (const auto* genome_ptr = storage_.get(handle_a.id)) {
                     std::unique_ptr<evolution::genome::GenomeT> genome_obj(genome_ptr->UnPack());
+                    if (const auto* disease = registry.ctx().find<DiseaseConfig>();
+                        disease != nullptr && disease->enabled) {
+                        genetics::EnsureImmunityGenes(*genome_obj);
+                    }
                     auto child_genome =
                         freeze_evolution_
                             ? std::move(*genome_obj)
@@ -656,6 +687,8 @@ void ReproductionSystem::tick(SimulationContext& context) {
                          sim_time = context.simulation_time(),
                          tick = context.tick_count(),
                          parent_a,
+                         birth_infection = BirthInfection(registry, parent_a),
+                         disease_seed = genetics::derive_seed(event_seed, 0, 0x56455254U, 0),
                          parent_a_genome = handle_a.id,
                          world = &context.world(),
                          telemetry,
@@ -686,6 +719,8 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
                             auto& child_transform = apply_registry.get<TransformComponent>(child_entity);
                             child_transform.position = position;
+                            ApplyVerticalExposure(apply_registry, child_entity,
+                                                  birth_infection, disease_seed);
 	                            auto& child_repro =
 	                                apply_registry.get<ReproductionComponent>(child_entity);
 	                            child_repro.timer = child_repro.cooldown;
@@ -1162,6 +1197,11 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
 
     std::unique_ptr<evolution::genome::GenomeT> genome_a_obj(genome_a->UnPack());
     std::unique_ptr<evolution::genome::GenomeT> genome_b_obj(genome_b->UnPack());
+    if (const auto* disease = registry.ctx().find<DiseaseConfig>();
+        disease != nullptr && disease->enabled) {
+        genetics::EnsureImmunityGenes(*genome_a_obj);
+        genetics::EnsureImmunityGenes(*genome_b_obj);
+    }
     evolution::genome::GenomeT child_genome;
 
     if (freeze_evolution_) {
@@ -1259,6 +1299,10 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
          tick = context.tick_count(),
          parent_a,
          parent_b,
+         birth_infection_a = BirthInfection(registry, parent_a),
+         birth_infection_b = BirthInfection(registry, parent_b),
+         disease_seed_a = genetics::derive_seed(event_seed, 0, 0x56455254U, 1),
+         disease_seed_b = genetics::derive_seed(event_seed, 0, 0x56455254U, 2),
          parent_a_position = transform_a.position,
          parent_b_position = view.get<TransformComponent>(parent_b).position,
          offspring_investment_energy,
@@ -1299,6 +1343,8 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
 
             auto& child_transform = apply_registry.get<TransformComponent>(child_entity);
             child_transform.position = midpoint;
+            ApplyVerticalExposure(apply_registry, child_entity, birth_infection_a, disease_seed_a);
+            ApplyVerticalExposure(apply_registry, child_entity, birth_infection_b, disease_seed_b);
             auto& child_repro = apply_registry.get<ReproductionComponent>(child_entity);
             child_repro.timer = child_repro.cooldown;
             if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity)) {

@@ -1349,3 +1349,21 @@ TEST(EnergyEconomy, LeaflessPlantReserveCannotBeHarvested) {
 }
 
 }  // namespace evolution::sim
+
+namespace evolution::sim {
+
+TEST(EnergyEconomy, DiseaseDissipationClosesEnergyWithoutChangingNitrogen) {
+    EnergyEconomyState state;
+    const NitrogenStockSnapshot nitrogen{.soil_mineral = 3.0, .creature_gut = 0.5};
+    state.begin_tick(1, EnergyStockSnapshot{.creature_metabolic = 10.0}, nitrogen);
+    state.record_storage_effect(EnergyFlowKind::DiseaseDissipation, -2.5);
+    state.finalize_tick(EnergyStockSnapshot{.creature_metabolic = 7.5}, nitrogen);
+    ASSERT_NE(state.frame(), nullptr);
+    EXPECT_DOUBLE_EQ(state.frame()->closure_error, 0.0);
+    EXPECT_DOUBLE_EQ(state.frame()->nitrogen_closure_error, 0.0);
+    EXPECT_DOUBLE_EQ(state.frame()->metabolic_movement_expenditure, 2.5);
+    EXPECT_DOUBLE_EQ(state.frame()->tracked_storage_effects[
+                         static_cast<std::size_t>(EnergyFlowKind::DiseaseDissipation)], -2.5);
+}
+
+}  // namespace evolution::sim

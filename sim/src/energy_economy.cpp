@@ -85,7 +85,8 @@ void EnergyEconomyState::record_storage_effect(
     if (signed_amount < 0.0 &&
         (kind == EnergyFlowKind::MetabolicDissipation ||
          kind == EnergyFlowKind::LocomotionDissipation ||
-         kind == EnergyFlowKind::HydrationDissipation)) {
+         kind == EnergyFlowKind::HydrationDissipation ||
+         kind == EnergyFlowKind::DiseaseDissipation)) {
         frame_.metabolic_movement_expenditure -= signed_amount;
     }
 }

@@ -1,5 +1,6 @@
 #include "test_fixtures.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -866,4 +867,41 @@ TEST(ReproductionDeterminism, EnergyBlockedRetriesProduceTheSameChildAsAFirstFun
     ASSERT_EQ(funded_first.size(), 1U);
     ASSERT_EQ(funded_after_retries.size(), 1U);
     EXPECT_EQ(funded_first.front(), funded_after_retries.front());
+}
+
+TEST(ReproductionDeterminism, InfectedParentCanTransmitAtBirth) {
+    SimulationFixture fixture;
+    auto& registry = fixture.app().registry();
+    auto& disease = registry.ctx().emplace<DiseaseConfig>();
+    disease.enabled = true;
+    disease.vertical_probability = 1.0;
+    disease.recognition_midpoint = 1000.0;
+    disease.investment_resistance = 0.0;
+    const auto parent_genome = fixture.create_test_genome(11111);
+    const auto parent = fixture.spawn_herbivore(Vec3{0, 0, 0}, parent_genome);
+    mark_reproductively_mature(registry, parent);
+    registry.get<ReproductionComponent>(parent).timer = 0.0;
+    registry.get<MetabolismComponent>(parent).energy = 10000.0;
+    InfectionComponent infection{};
+    infection.strain.antigen = 0xffffffffU;
+    infection.load = 1.0;
+    registry.emplace<InfectionComponent>(parent, infection);
+    ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+    system.set_asexual_fallback(true);
+    FrameCommandBuffer commands;
+    SimulationContext context(registry, 0.016, 0.0, 0,
+                              FramePhase::ResolveEcology, &commands, &fixture.app().world());
+    system.tick(context);
+    // Birth uses the infection present at conception even if the parent recovers
+    // before deferred materialization.
+    registry.remove<InfectionComponent>(parent);
+    commands.apply(registry);
+    std::size_t children = 0;
+    for (const auto child : registry.view<GenomeHandleComponent>()) {
+        if (child == parent) continue;
+        ++children;
+        EXPECT_TRUE(registry.all_of<InfectionComponent>(child));
+        EXPECT_TRUE(registry.all_of<ImmunityComponent>(child));
+    }
+    EXPECT_EQ(children, 1U);
 }

@@ -1,5 +1,6 @@
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
@@ -42,15 +43,29 @@ DIGEST_FIELDS(EnergyStockSnapshot,
     creature_metabolic, creature_gut_substrate, plant_stored, creature_count, plant_count)
 DIGEST_FIELDS(NitrogenStockSnapshot,
     soil_mineral, plant_stored, creature_gut)
-DIGEST_FIELDS(EnergyAccountingFrame,
-    tick, opening, closing, tracked_storage_effects, opening_discontinuity,
+void append_state_digest(StateDigestBuilder& writer, const EnergyAccountingFrame& record) {
+    const auto& [tick, opening, closing, tracked_storage_effects, opening_discontinuity,
     observed_storage_delta, tracked_storage_delta, closure_error, primary_production,
     consumer_demand, edible_biomass_local_demand_ratio, assimilated_energy,
     metabolic_movement_expenditure, reproductive_investment, nutrient_uptake, nutrient_return,
     opening_nitrogen, closing_nitrogen, nitrogen_opening_discontinuity, external_nitrogen_input,
     nitrogen_export, observed_nitrogen_delta, nitrogen_closure_error, cumulative_assimilated_energy,
     cumulative_reproductive_investment, resource_recovery_ticks, resource_recovery_active, started,
-    finalized)
+    finalized] = record;
+    // Preserve the legacy fingerprint when the appended disease flow is zero.
+    // Active disease/configuration is separately covered; nonzero heat is never omitted.
+    const auto count = tracked_storage_effects.back() == 0.0
+        ? tracked_storage_effects.size() - 1 : tracked_storage_effects.size();
+    const auto legacy_effects = std::span(tracked_storage_effects.data(), count);
+    writer.fields(tick, opening, closing, legacy_effects, opening_discontinuity,
+    observed_storage_delta, tracked_storage_delta, closure_error, primary_production,
+    consumer_demand, edible_biomass_local_demand_ratio, assimilated_energy,
+    metabolic_movement_expenditure, reproductive_investment, nutrient_uptake, nutrient_return,
+    opening_nitrogen, closing_nitrogen, nitrogen_opening_discontinuity, external_nitrogen_input,
+    nitrogen_export, observed_nitrogen_delta, nitrogen_closure_error, cumulative_assimilated_energy,
+    cumulative_reproductive_investment, resource_recovery_ticks, resource_recovery_active, started,
+    finalized);
+}
 
 DIGEST_FIELDS(PopulationConfig,
     min_viable_population, max_carry_capacity, hard_cap, target_cap,
@@ -82,6 +97,20 @@ DIGEST_FIELDS(EvolutionTuning,
     niche_competition_alpha, enable_personal_patch_memory, enable_option_persistence,
     enable_patch_sensors, enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
     enable_plant_defense_costs, morphology_neutral, plant_evolution)
+
+DIGEST_FIELDS(ImmunityComponent, receptors, investment)
+DIGEST_FIELDS(PathogenStrain, antigen, virulence, transmissibility, lineage, generation)
+DIGEST_FIELDS(InfectionComponent, strain, load, time_infected)
+DIGEST_FIELDS(ImmuneMemoryComponent, antigens, count, next)
+DIGEST_FIELDS(DiseaseState, introduction_done, total_infections, total_recoveries, total_deaths, last_update_tick)
+DIGEST_FIELDS(DiseaseConfig, enabled, seed, cadence_ticks, introduction_tick, initial_infections,
+    spillover_rate, recognition_midpoint, recognition_width, investment_resistance,
+    growth_rate, clearance_base, clearance_investment, clearance_recognition,
+    adaptive_delay, adaptive_clearance, initial_load, clear_load, lethal_load,
+    max_energy_drain, contact_margin, transmission_max, virulence_half,
+    predation_exposure, vertical_probability, antigen_bit_mutation,
+    virulence_mutation_sd, transmissibility_mutation_sd, introduction_virulence,
+    introduction_transmissibility)
 
 DIGEST_FIELDS(Vec3, x, y, z)
 DIGEST_FIELDS(EntityStableIdComponent,
@@ -331,6 +360,16 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
         entity_digest.add(std::span<const entt::entity>{});
     }
     result.push_back({"entities", entity_digest.finish()});
+    if (const auto* config = registry.ctx().find<DiseaseConfig>()) {
+        StateDigestBuilder digest;
+        digest.add(*config);
+        result.push_back({"disease_configuration", digest.finish()});
+    }
+    if (const auto* state = registry.ctx().find<DiseaseState>()) {
+        StateDigestBuilder digest;
+        digest.add(*state);
+        result.push_back({"disease_state", digest.finish()});
+    }
     std::unordered_set<entt::id_type> covered;
 #define DIGEST_POOL(Type) digest_pool<Type>(registry, entities, #Type, result, covered)
     DIGEST_POOL(EntityStableIdComponent);
@@ -393,6 +432,9 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(ReproductionComponent);
     DIGEST_POOL(ReproductionReadinessComponent);
     DIGEST_POOL(ActionObservationComponent);
+    DIGEST_POOL(ImmunityComponent);
+    DIGEST_POOL(InfectionComponent);
+    DIGEST_POOL(ImmuneMemoryComponent);
 #undef DIGEST_POOL
     for (const auto [id, storage] : registry.storage()) {
         if (!storage.empty() && !covered.contains(id)) {

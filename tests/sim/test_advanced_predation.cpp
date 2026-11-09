@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -502,4 +503,34 @@ TEST(AdvancedPredation, NewPreySearchRejectsEnergyDepletedAfterGridPublication) 
     EXPECT_EQ(registry.get<CombatComponent>(predator).target, available);
     EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(depleted).health, 20.0);
     EXPECT_LT(registry.get<HealthComponent>(available).health, 20.0);
+}
+
+TEST(AdvancedPredation, EatingInfectedPreyExposesPredatorOnlyWhenDiseaseEnabled) {
+    for (const bool enabled : {false, true}) {
+        entt::registry registry;
+        SimulationWorld world{registry};
+        world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+        auto& disease = registry.ctx().emplace<DiseaseConfig>();
+        disease.enabled = enabled;
+        disease.predation_exposure = 1.0;
+        disease.recognition_midpoint = 1000.0;
+        disease.investment_resistance = 0.0;
+        const auto predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+        const auto prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 1.0);
+        registry.emplace<ImmunityComponent>(predator);
+        InfectionComponent infection{};
+        infection.strain.antigen = 0xffffffffU;
+        infection.load = 1.0;
+        registry.emplace<InfectionComponent>(prey, infection);
+        refresh_spatial_state(registry, &world);
+        FeedingSystem system;
+        FrameCommandBuffer commands;
+        SimulationContext context(
+            registry, 0.2, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+        context.decisions().get_or_create(predator).attack = true;
+        system.tick(context);
+        commands.apply(registry);
+        EXPECT_FALSE(registry.valid(prey));
+        EXPECT_EQ(registry.all_of<InfectionComponent>(predator), enabled);
+    }
 }

@@ -31,6 +31,7 @@ enum class EnergyFlowKind : std::uint8_t {
     PlantCleanupExport,
     PopulationControlAdjustment,
     GodToolAdjustment,
+    DiseaseDissipation,
     Count,
 };
 

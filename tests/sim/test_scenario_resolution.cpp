@@ -232,4 +232,34 @@ TEST(ScenarioResolution, MutationEnvOverridesReachProvenance) {
     EXPECT_DOUBLE_EQ(reproduction.at("mutation_sigma_scale").get<double>(), 0.4);
 }
 
+TEST(ScenarioResolution, DiseaseDefaultsAndAllowlistedOverridesAreRecorded) {
+    EXPECT_TRUE(make_registered_scenario("product_viewer").disease.enabled);
+    EXPECT_FALSE(make_default_scenario().disease.enabled);
+    ScopedEnv preset("SIM_PRESET", "product_viewer");
+    ScopedEnv enabled("EVOL_DISEASE", "0");
+    ScopedEnv margin("EVOL_DISEASE_CONTACT_MARGIN", "1.25");
+    ScopedEnv cadence("EVOL_DISEASE_CADENCE_TICKS", "0");
+    ScopedEnv spillover("EVOL_DISEASE_SPILLOVER_RATE", "nan");
+    const auto result = resolve_scenario(ScenarioRequest::from_environment());
+    EXPECT_FALSE(result.scenario.disease.enabled);
+    EXPECT_DOUBLE_EQ(result.scenario.disease.contact_margin, 1.25);
+    EXPECT_EQ(result.scenario.disease.cadence_ticks, 1U);
+    EXPECT_DOUBLE_EQ(result.scenario.disease.spillover_rate, 0.0);
+    EXPECT_FALSE(result.provenance.warnings.empty());
+    const auto provenance = nlohmann::json::parse(result.provenance.json);
+    EXPECT_DOUBLE_EQ(provenance["scenario"]["disease"]["contact_margin"].get<double>(), 1.25);
+}
+
+TEST(ScenarioResolution, RejectsMalformedDiseaseControlsWithoutChangingDefaults) {
+    ScopedEnv preset("SIM_PRESET", "product_viewer");
+    ScopedEnv enabled("EVOL_DISEASE", "garbage");
+    ScopedEnv growth("EVOL_DISEASE_GROWTH_RATE", "0.5junk");
+    ScopedEnv count("EVOL_DISEASE_INITIAL_INFECTIONS", "-1");
+    const auto result = resolve_scenario(ScenarioRequest::from_environment());
+    EXPECT_TRUE(result.scenario.disease.enabled);
+    EXPECT_DOUBLE_EQ(result.scenario.disease.growth_rate, DiseaseConfig{}.growth_rate);
+    EXPECT_EQ(result.scenario.disease.initial_infections, DiseaseConfig{}.initial_infections);
+    EXPECT_GE(result.provenance.warnings.size(), 3U);
+}
+
 }  // namespace evolution::sim

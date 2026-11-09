@@ -25,6 +25,7 @@
 #include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/digestion_system.h"
+#include "evolution/sim/disease_system.h"
 #include "evolution/sim/energy_accounting_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
@@ -472,6 +473,10 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
 void setup_scenario(SimulationApp& app,
                     genetics::GenomeStorage& storage,
                     const SimulationScenario& scenario) {
+    if (scenario.disease.enabled) {
+        app.registry().ctx().emplace<DiseaseConfig>(scenario.disease);
+        app.registry().ctx().emplace<DiseaseState>();
+    }
     spdlog::info("Initializing environment");
     initialize_environment(app.registry(), app.world(), scenario.environment);
     app.world().ensure_lineage_registry();
@@ -641,6 +646,14 @@ void setup_scenario(SimulationApp& app,
                                                              scenario.predation_locomotion_pursuit_blend));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<FeedingSystem>(feeding_tuning));
+    if (scenario.disease.enabled) {
+        SystemTimingPolicy timing{};
+        timing.mode = CadenceMode::FixedIntervalTicks;
+        timing.interval_ticks = std::max<std::uint32_t>(1, scenario.disease.cadence_ticks);
+        timing.max_effective_dt_s = 1.0e9; // Do not discard disease time at long cadences.
+        app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
+                                  std::make_unique<DiseaseSystem>(), timing);
+    }
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<DigestionSystem>());
     if (scenario.water_ecology.enabled && scenario.water_ecology.creature_hydration.enabled) {

@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cctype>
 #include <cstdlib>
+#include <cmath>
 #include <sstream>
 #include <string>
 
@@ -70,10 +71,266 @@ void record(std::vector<ScenarioOverrideRecord>& applied, const ScenarioOverride
     applied.push_back(record);
 }
 
+bool apply_disease_override(SimulationScenario& scenario, const ScenarioOverrideRecord& r,
+                            std::vector<ScenarioOverrideRecord>& applied,
+                            std::vector<ScenarioWarning>& warnings) {
+    const auto parse_real = [](const auto& record, auto& errors, auto&& apply) {
+        double value{};
+        const auto parsed = std::from_chars(record.value.data(), record.value.data() + record.value.size(), value);
+        if (parsed.ec != std::errc{} || parsed.ptr != record.value.data() + record.value.size() || !std::isfinite(value)) {
+            warn(errors, record.name, record.value, "expected a finite number");
+            return;
+        }
+        apply(value);
+    };
+    const auto parse_unsigned = [](const auto& record, auto& errors, auto&& apply) {
+        std::uint64_t value{};
+        const auto parsed = std::from_chars(record.value.data(), record.value.data() + record.value.size(), value);
+        if (parsed.ec != std::errc{} || parsed.ptr != record.value.data() + record.value.size()) {
+            warn(errors, record.name, record.value, "expected an unsigned integer");
+            return;
+        }
+        apply(value);
+    };
+    if (r.name == "EVOL_DISEASE") {
+        const auto value = lower(r.value);
+        if (value != "0" && value != "1" && value != "false" && value != "true" &&
+            value != "off" && value != "on" && value != "no" && value != "yes") {
+            warn(warnings, r.name, r.value, "expected 0|1|false|true|off|on|no|yes");
+            return true;
+        }
+        scenario.disease.enabled = bool_flag(r.value);
+        record(applied, r);
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_SPILLOVER_RATE") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.spillover_rate = std::clamp(v, 0.0, 1000000.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_RECOGNITION_MIDPOINT") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.recognition_midpoint = std::clamp(v, 0.0, 32.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_RECOGNITION_WIDTH") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.recognition_width = std::clamp(v, 0.01, 32.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_INVESTMENT_RESISTANCE") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.investment_resistance = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_GROWTH_RATE") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.growth_rate = std::clamp(v, 0.0, 100.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_CLEARANCE_BASE") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.clearance_base = std::clamp(v, 0.0, 100.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_CLEARANCE_INVESTMENT") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.clearance_investment = std::clamp(v, 0.0, 100.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_CLEARANCE_RECOGNITION") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.clearance_recognition = std::clamp(v, 0.0, 100.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_ADAPTIVE_DELAY") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.adaptive_delay = std::clamp(v, 0.0, 1000000000.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_ADAPTIVE_CLEARANCE") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.adaptive_clearance = std::clamp(v, 0.0, 100.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_INITIAL_LOAD") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.initial_load = std::clamp(v, 1e-06, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_CLEAR_LOAD") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.clear_load = std::clamp(v, 1e-09, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_LETHAL_LOAD") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.lethal_load = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_MAX_ENERGY_DRAIN") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.max_energy_drain = std::clamp(v, 0.0, 1000000.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_CONTACT_MARGIN") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.contact_margin = std::clamp(v, 0.0, 1000000.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_TRANSMISSION_MAX") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.transmission_max = std::clamp(v, 0.0, 1000000.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_VIRULENCE_HALF") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.virulence_half = std::clamp(v, 1e-06, 1000000.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_PREDATION_EXPOSURE") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.predation_exposure = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_VERTICAL_PROBABILITY") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.vertical_probability = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_ANTIGEN_BIT_MUTATION") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.antigen_bit_mutation = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_VIRULENCE_MUTATION_SD") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.virulence_mutation_sd = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_TRANSMISSIBILITY_MUTATION_SD") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.transmissibility_mutation_sd = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_INTRODUCTION_VIRULENCE") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.introduction_virulence = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_INTRODUCTION_TRANSMISSIBILITY") {
+        parse_real(r, warnings, [&](double v) {
+            if (!std::isfinite(v)) { warn(warnings, r.name, r.value, "expected finite value"); return; }
+            scenario.disease.introduction_transmissibility = std::clamp(v, 0.0, 1.0);
+            record(applied, r);
+        });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_SEED") {
+        parse_unsigned(r, warnings, [&](std::uint64_t v) { scenario.disease.seed = v; record(applied, r); });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_CADENCE_TICKS") {
+        parse_unsigned(r, warnings, [&](std::uint64_t v) { scenario.disease.cadence_ticks = std::max<std::uint64_t>(1, std::min<std::uint64_t>(v, 3600000)); record(applied, r); });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_INTRODUCTION_TICK") {
+        parse_unsigned(r, warnings, [&](std::uint64_t v) { scenario.disease.introduction_tick = v; record(applied, r); });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_INITIAL_INFECTIONS") {
+        parse_unsigned(r, warnings, [&](std::uint64_t v) { scenario.disease.initial_infections = std::min<std::uint64_t>(v, 1000000); record(applied, r); });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_HOST_RECEPTOR_BIT_MUTATION") {
+        parse_real(r, warnings, [&](double v) { scenario.reproduction.immune_receptor_bit_mutation_probability = std::clamp(v, 0.0, 1.0); record(applied, r); });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_HOST_INVESTMENT_MUTATION_PROBABILITY") {
+        parse_real(r, warnings, [&](double v) { scenario.reproduction.immune_investment_mutation_probability = std::clamp(v, 0.0, 1.0); record(applied, r); });
+        return true;
+    }
+    if (r.name == "EVOL_DISEASE_HOST_INVESTMENT_MUTATION_SD") {
+        parse_real(r, warnings, [&](double v) { scenario.reproduction.immune_investment_mutation_sigma = std::clamp(v, 0.0, 1.0); record(applied, r); });
+        return true;
+    }
+    return false;
+}
+
 void apply_raw_override(SimulationScenario& scenario,
                         const ScenarioOverrideRecord& r,
                         std::vector<ScenarioOverrideRecord>& applied,
                         std::vector<ScenarioWarning>& warnings) {
+    if (apply_disease_override(scenario, r, applied, warnings)) return;
     const std::string& n = r.name;
     if (n == "EVOL_BASAL_SCALE") {
         parse_double(r, warnings, [&](double v) { scenario.basal_rate_scale = v; record(applied, r); });
@@ -508,6 +765,7 @@ void apply_raw_override(SimulationScenario& scenario,
 
 [[nodiscard]] Json scenario_summary_json(const SimulationScenario& s) {
     return Json{
+        {"disease", {{"enabled", s.disease.enabled}, {"seed", s.disease.seed}, {"cadence_ticks", s.disease.cadence_ticks}, {"introduction_tick", s.disease.introduction_tick}, {"initial_infections", s.disease.initial_infections}, {"spillover_rate", s.disease.spillover_rate}, {"recognition_midpoint", s.disease.recognition_midpoint}, {"recognition_width", s.disease.recognition_width}, {"investment_resistance", s.disease.investment_resistance}, {"growth_rate", s.disease.growth_rate}, {"clearance_base", s.disease.clearance_base}, {"clearance_investment", s.disease.clearance_investment}, {"clearance_recognition", s.disease.clearance_recognition}, {"adaptive_delay", s.disease.adaptive_delay}, {"adaptive_clearance", s.disease.adaptive_clearance}, {"initial_load", s.disease.initial_load}, {"clear_load", s.disease.clear_load}, {"lethal_load", s.disease.lethal_load}, {"max_energy_drain", s.disease.max_energy_drain}, {"contact_margin", s.disease.contact_margin}, {"transmission_max", s.disease.transmission_max}, {"virulence_half", s.disease.virulence_half}, {"predation_exposure", s.disease.predation_exposure}, {"vertical_probability", s.disease.vertical_probability}, {"antigen_bit_mutation", s.disease.antigen_bit_mutation}, {"virulence_mutation_sd", s.disease.virulence_mutation_sd}, {"transmissibility_mutation_sd", s.disease.transmissibility_mutation_sd}, {"introduction_virulence", s.disease.introduction_virulence}, {"introduction_transmissibility", s.disease.introduction_transmissibility}}},
         {"environment", {
             {"terrain", {{"width_cells", s.environment.terrain.width_cells}, {"height_cells", s.environment.terrain.height_cells}, {"cell_size", s.environment.terrain.cell_size}, {"seed", s.environment.terrain.seed}}},
             {"soil", {{"width_cells", s.environment.soil.width_cells}, {"height_cells", s.environment.soil.height_cells}, {"cell_size", s.environment.soil.cell_size}, {"max_nutrient", s.environment.soil.max_nutrient}, {"diffusion_rate", s.environment.soil.diffusion_rate}, {"regeneration_rate", s.environment.soil.regeneration_rate}, {"baseline_nutrient", s.environment.soil.baseline_nutrient}}},
@@ -525,7 +783,7 @@ void apply_raw_override(SimulationScenario& scenario,
         {"patch_ecology", {{"enabled", s.patch_ecology.enabled}, {"enable_canopy_competition", s.patch_ecology.enable_canopy_competition}, {"affect_plant_growth", s.patch_ecology.affect_plant_growth}, {"affect_plant_seeding", s.patch_ecology.affect_plant_seeding}, {"enable_depletion", s.patch_ecology.enable_depletion}, {"enable_recovery_lag", s.patch_ecology.enable_recovery_lag}, {"enable_succession_stage", s.patch_ecology.enable_succession_stage}, {"enable_corpse_nutrients", s.patch_ecology.enable_corpse_nutrients}, {"enable_plant_defense_costs", s.enable_plant_defense_costs}, {"enable_reproduction_density_gate", s.enable_reproduction_density_gate}, {"width_cells", s.patch_ecology.width_cells}, {"height_cells", s.patch_ecology.height_cells}, {"cell_size", s.patch_ecology.cell_size}, {"carrying_capacity_per_patch", s.patch_ecology.carrying_capacity_per_patch}, {"telemetry_interval_ticks", s.patch_ecology.telemetry_interval_ticks}, {"telemetry_top_patch_count", s.patch_ecology.telemetry_top_patch_count}}},
         {"water_ecology", {{"enabled", s.water_ecology.enabled}, {"telemetry_interval_ticks", s.water_ecology.telemetry_interval_ticks}, {"creature_hydration", {{"enabled", s.water_ecology.creature_hydration.enabled}, {"max_water", s.water_ecology.creature_hydration.max_water}, {"basal_thirst_rate", s.water_ecology.creature_hydration.basal_thirst_rate}, {"movement_thirst_scale", s.water_ecology.creature_hydration.movement_thirst_scale}, {"drink_reach", s.water_ecology.creature_hydration.drink_reach}, {"drink_rate", s.water_ecology.creature_hydration.drink_rate}, {"drink_threshold", s.water_ecology.creature_hydration.drink_threshold}, {"critical_threshold", s.water_ecology.creature_hydration.critical_threshold}, {"dehydration_energy_drain", s.water_ecology.creature_hydration.dehydration_energy_drain}, {"dehydration_damage_rate", s.water_ecology.creature_hydration.dehydration_damage_rate}, {"lethal_dry_time_s", s.water_ecology.creature_hydration.lethal_dry_time_s}}}, {"plant_water", {{"enabled", s.water_ecology.plant_water.enabled}, {"soil_water_max", s.water_ecology.plant_water.soil_water_max}, {"shore_recharge_radius", s.water_ecology.plant_water.shore_recharge_radius}, {"rain_regen_rate", s.water_ecology.plant_water.rain_regen_rate}, {"evaporation_rate", s.water_ecology.plant_water.evaporation_rate}, {"soil_update_interval_ticks", s.water_ecology.plant_water.soil_update_interval_ticks}, {"plant_uptake_per_growth", s.water_ecology.plant_water.plant_uptake_per_growth}, {"min_growth_multiplier", s.water_ecology.plant_water.min_growth_multiplier}, {"max_growth_multiplier", s.water_ecology.plant_water.max_growth_multiplier}, {"drought_stress_threshold", s.water_ecology.plant_water.drought_stress_threshold}, {"lethal_stress_time_s", s.water_ecology.plant_water.lethal_stress_time_s}}}}},
         {"telemetry", {{"enabled", s.telemetry.enabled}, {"profile", to_string(s.telemetry.profile)}, {"output_dir", s.telemetry.output_dir.string()}, {"run_id", s.telemetry.run_id}, {"brain_trace_sample_rate", s.telemetry.brain_trace_sample_rate}, {"movement_trace_sample_rate", s.telemetry.movement_trace_sample_rate}, {"debug_event_sample_rate", s.telemetry.debug_event_sample_rate}, {"feeding_event_sample_rate", s.telemetry.feeding_event_sample_rate}, {"flush_interval_ticks", s.telemetry.flush_interval_ticks}, {"runtime_metrics_enabled", s.telemetry.runtime_metrics_enabled}}},
-        {"reproduction", {{"mutate_rate_struct", s.reproduction.mutate_rate_struct}, {"mutate_rate_param", s.reproduction.mutate_rate_param}, {"weight_sigma", s.reproduction.weight_sigma}, {"mutation_rate_scale", s.reproduction.mutation_rate_scale}, {"mutation_sigma_scale", s.reproduction.mutation_sigma_scale}, {"neat_excess_weight", s.reproduction.neat_excess_weight}, {"neat_disjoint_weight", s.reproduction.neat_disjoint_weight}, {"neat_weight_diff_weight", s.reproduction.neat_weight_diff_weight}, {"neat_body_weight", s.reproduction.neat_body_weight}, {"min_successful_feeds_for_reproduction", s.min_successful_feeds_for_reproduction}, {"min_recent_successful_feeds_for_reproduction", s.min_recent_successful_feeds_for_reproduction}, {"successful_feed_window_ticks", s.successful_feed_window_ticks}, {"require_brain_attributed_feeds_for_reproduction", s.require_brain_attributed_feeds_for_reproduction}}},
+        {"reproduction", {{"immune_receptor_bit_mutation_probability", s.reproduction.immune_receptor_bit_mutation_probability}, {"immune_investment_mutation_probability", s.reproduction.immune_investment_mutation_probability}, {"immune_investment_mutation_sigma", s.reproduction.immune_investment_mutation_sigma}, {"mutate_rate_struct", s.reproduction.mutate_rate_struct}, {"mutate_rate_param", s.reproduction.mutate_rate_param}, {"weight_sigma", s.reproduction.weight_sigma}, {"mutation_rate_scale", s.reproduction.mutation_rate_scale}, {"mutation_sigma_scale", s.reproduction.mutation_sigma_scale}, {"neat_excess_weight", s.reproduction.neat_excess_weight}, {"neat_disjoint_weight", s.reproduction.neat_disjoint_weight}, {"neat_weight_diff_weight", s.reproduction.neat_weight_diff_weight}, {"neat_body_weight", s.reproduction.neat_body_weight}, {"min_successful_feeds_for_reproduction", s.min_successful_feeds_for_reproduction}, {"min_recent_successful_feeds_for_reproduction", s.min_recent_successful_feeds_for_reproduction}, {"successful_feed_window_ticks", s.successful_feed_window_ticks}, {"require_brain_attributed_feeds_for_reproduction", s.require_brain_attributed_feeds_for_reproduction}}},
     };
 }
 
@@ -537,6 +795,10 @@ ScenarioRequest ScenarioRequest::from_environment() {
         request.scenario_name = preset;
     }
     constexpr std::string_view kEnvNames[] = {
+        "EVOL_DISEASE_HOST_INVESTMENT_MUTATION_SD",
+        "EVOL_DISEASE_HOST_INVESTMENT_MUTATION_PROBABILITY",
+        "EVOL_DISEASE_HOST_RECEPTOR_BIT_MUTATION",
+        "EVOL_DISEASE", "EVOL_DISEASE_SPILLOVER_RATE", "EVOL_DISEASE_RECOGNITION_MIDPOINT", "EVOL_DISEASE_RECOGNITION_WIDTH", "EVOL_DISEASE_INVESTMENT_RESISTANCE", "EVOL_DISEASE_GROWTH_RATE", "EVOL_DISEASE_CLEARANCE_BASE", "EVOL_DISEASE_CLEARANCE_INVESTMENT", "EVOL_DISEASE_CLEARANCE_RECOGNITION", "EVOL_DISEASE_ADAPTIVE_DELAY", "EVOL_DISEASE_ADAPTIVE_CLEARANCE", "EVOL_DISEASE_INITIAL_LOAD", "EVOL_DISEASE_CLEAR_LOAD", "EVOL_DISEASE_LETHAL_LOAD", "EVOL_DISEASE_MAX_ENERGY_DRAIN", "EVOL_DISEASE_CONTACT_MARGIN", "EVOL_DISEASE_TRANSMISSION_MAX", "EVOL_DISEASE_VIRULENCE_HALF", "EVOL_DISEASE_PREDATION_EXPOSURE", "EVOL_DISEASE_VERTICAL_PROBABILITY", "EVOL_DISEASE_ANTIGEN_BIT_MUTATION", "EVOL_DISEASE_VIRULENCE_MUTATION_SD", "EVOL_DISEASE_TRANSMISSIBILITY_MUTATION_SD", "EVOL_DISEASE_INTRODUCTION_VIRULENCE", "EVOL_DISEASE_INTRODUCTION_TRANSMISSIBILITY", "EVOL_DISEASE_SEED", "EVOL_DISEASE_CADENCE_TICKS", "EVOL_DISEASE_INTRODUCTION_TICK", "EVOL_DISEASE_INITIAL_INFECTIONS",
         "EVOL_BASAL_SCALE", "EVOL_PLANT_GROWTH_SCALE", "EVOL_MAX_AGE", "EVOL_STARTING_ENERGY_FRAC",
         
         "EVOL_HERITABLE_DIET", "EVOL_FORAGE_RADIUS",
