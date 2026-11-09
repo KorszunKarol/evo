@@ -84,6 +84,225 @@ namespace {
     return clone;
 }
 
+// Grown NEAT genes are labelled by what they connect, never by a shared counter: the same
+// link or the same split gets the same innovation / node id in every lineage, so crossover
+// aligns genes with no global registry and runs stay deterministic. Founder genes keep their
+// small sequential labels; grown labels start at kGrownLabelBase.
+constexpr std::uint32_t kGrownLabelBase = 0x00100000U;
+constexpr std::uint64_t kSplitNodeSalt = 0x9E3779B97F4A7C15ULL;
+
+[[nodiscard]] constexpr std::uint64_t LinkKey(std::uint32_t in, std::uint32_t out) noexcept {
+    return (std::uint64_t{in} << 32U) | out;
+}
+
+[[nodiscard]] std::uint32_t GrownLabel(std::uint64_t key) noexcept {
+    key ^= key >> 33U;
+    key *= 0xFF51AFD7ED558CCDULL;
+    key ^= key >> 33U;
+    key *= 0xC4CEB9FE1A85EC53ULL;
+    key ^= key >> 33U;
+    return kGrownLabelBase + static_cast<std::uint32_t>(key % (0xFFFFFFFFULL - kGrownLabelBase));
+}
+
+// True when `to` is reachable from `from` over enabled feed-forward links.
+[[nodiscard]] bool NeatReaches(const evolution::genome::NEATT& neat, std::uint32_t from, std::uint32_t to) {
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> next;
+    for (const auto& conn : neat.conns) {
+        if (conn && conn->enabled && !conn->recurrent) {
+            next[conn->in].push_back(conn->out);
+        }
+    }
+    std::vector<std::uint32_t> stack{from};
+    std::unordered_set<std::uint32_t> seen{from};
+    while (!stack.empty()) {
+        const std::uint32_t id = stack.back();
+        stack.pop_back();
+        if (id == to) {
+            return true;
+        }
+        if (const auto it = next.find(id); it != next.end()) {
+            for (const std::uint32_t target : it->second) {
+                if (seen.insert(target).second) {
+                    stack.push_back(target);
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Links two unlinked nodes (or re-expresses a silenced link). A link that would close a
+// feed-forward cycle is marked recurrent: it reads the previous frame.
+void AddNeatConnection(evolution::genome::NEATT& neat, Pcg32& rng, double weight_sigma) {
+    using evolution::genome::NodeType;
+    if (neat.nodes.empty()) {
+        return;
+    }
+    std::unordered_map<std::uint64_t, evolution::genome::NeatConnT*> existing;
+    existing.reserve(neat.conns.size());
+    for (const auto& conn : neat.conns) {
+        if (conn) {
+            existing.emplace(LinkKey(conn->in, conn->out), conn.get());
+        }
+    }
+    constexpr int kAttempts = 20;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        const auto* source = neat.nodes[rng.next_u32() % neat.nodes.size()].get();
+        const auto* target = neat.nodes[rng.next_u32() % neat.nodes.size()].get();
+        if (source == nullptr || target == nullptr || target->type == NodeType::Input) {
+            continue;
+        }
+        if (const auto it = existing.find(LinkKey(source->id, target->id)); it != existing.end()) {
+            if (it->second->enabled) {
+                continue;
+            }
+            it->second->enabled = true;
+            return;
+        }
+        auto conn = std::make_unique<evolution::genome::NeatConnT>();
+        conn->in = source->id;
+        conn->out = target->id;
+        conn->weight = static_cast<float>(rng.normal(0.0, weight_sigma));
+        conn->enabled = true;
+        conn->innovation = GrownLabel(LinkKey(source->id, target->id));
+        conn->recurrent = source->id == target->id || NeatReaches(neat, target->id, source->id);
+        neat.conns.push_back(std::move(conn));
+        return;
+    }
+}
+
+// Splits an enabled link a->b into a->new->b (weights 1 and the old weight), so the new
+// hidden node starts close to neutral and selection decides what it becomes.
+void AddNeatNode(evolution::genome::NEATT& neat, Pcg32& rng) {
+    if (neat.conns.empty()) {
+        return;
+    }
+    const std::size_t start = rng.next_u32() % neat.conns.size();
+    evolution::genome::NeatConnT* split = nullptr;
+    for (std::size_t k = 0; k < neat.conns.size() && split == nullptr; ++k) {
+        const auto& conn = neat.conns[(start + k) % neat.conns.size()];
+        if (conn && conn->enabled) {
+            split = conn.get();
+        }
+    }
+    if (split == nullptr) {
+        return;
+    }
+    std::unordered_set<std::uint32_t> ids;
+    ids.reserve(neat.nodes.size());
+    for (const auto& node : neat.nodes) {
+        if (node) {
+            ids.insert(node->id);
+        }
+    }
+    const std::uint32_t in = split->in;
+    const std::uint32_t out = split->out;
+    const float weight = split->weight;
+    const bool recurrent = split->recurrent;
+    // Re-splitting the same link in one genome probes to a fresh id.
+    std::uint32_t id = GrownLabel(LinkKey(in, out) ^ kSplitNodeSalt);
+    while (ids.contains(id)) {
+        id = id == 0xFFFFFFFFU ? kGrownLabelBase : id + 1U;
+    }
+    split->enabled = false;
+
+    auto node = std::make_unique<evolution::genome::NeatNodeT>();
+    node->id = id;
+    node->type = evolution::genome::NodeType::Hidden;
+    node->bias = 0.0f;
+    node->act = evolution::genome::Activation::Tanh;
+    neat.nodes.push_back(std::move(node));
+
+    auto into = std::make_unique<evolution::genome::NeatConnT>();
+    into->in = in;
+    into->out = id;
+    into->weight = 1.0f;
+    into->enabled = true;
+    into->innovation = GrownLabel(LinkKey(in, id));
+    into->recurrent = recurrent;
+    neat.conns.push_back(std::move(into));
+
+    auto from = std::make_unique<evolution::genome::NeatConnT>();
+    from->in = id;
+    from->out = out;
+    from->weight = weight;
+    from->enabled = true;
+    from->innovation = GrownLabel(LinkKey(id, out));
+    from->recurrent = false;
+    neat.conns.push_back(std::move(from));
+}
+
+// Hidden-node biases drift; links and nodes are added at the heritable structural rate
+// (classic NEAT ratio: add-node at 0.6x add-link).
+void MutateNeatStructure(evolution::genome::NEATT& neat,
+                         Pcg32& rng,
+                         double rate_struct,
+                         double rate_param,
+                         double weight_sigma) {
+    for (auto& node : neat.nodes) {
+        if (node && node->type == evolution::genome::NodeType::Hidden && rng.next_unit() < rate_param) {
+            node->bias = static_cast<float>(node->bias + rng.normal(0.0, weight_sigma * 0.5));
+        }
+    }
+    if (rng.next_unit() < rate_struct) {
+        AddNeatConnection(neat, rng, weight_sigma);
+    }
+    if (rng.next_unit() < rate_struct * 0.6) {
+        AddNeatNode(neat, rng);
+    }
+}
+
+// NEAT crossover: structure (nodes, disjoint and excess genes) comes from `base`; a gene both
+// parents carry (same innovation and same link) takes either parent's weight, and stays
+// disabled with probability 0.75 when either parent silenced it. Matching hidden nodes take
+// either parent's bias.
+[[nodiscard]] std::unique_ptr<evolution::genome::NEATT> CrossNeat(const evolution::genome::NEATT& base,
+                                                                  const evolution::genome::NEATT* donor,
+                                                                  Pcg32& rng) {
+    auto child = std::make_unique<evolution::genome::NEATT>(base);
+    if (donor == nullptr || donor->input_count != base.input_count || donor->output_count != base.output_count) {
+        return child;
+    }
+    std::unordered_map<std::uint32_t, const evolution::genome::NeatConnT*> donor_genes;
+    donor_genes.reserve(donor->conns.size());
+    for (const auto& conn : donor->conns) {
+        if (conn) {
+            donor_genes.emplace(conn->innovation, conn.get());
+        }
+    }
+    for (auto& conn : child->conns) {
+        if (!conn) {
+            continue;
+        }
+        const auto it = donor_genes.find(conn->innovation);
+        if (it == donor_genes.end() || it->second->in != conn->in || it->second->out != conn->out) {
+            continue;
+        }
+        const auto& match = *it->second;
+        if (rng.next_unit() < 0.5) {
+            conn->weight = match.weight;
+        }
+        if (!conn->enabled || !match.enabled) {
+            conn->enabled = rng.next_unit() >= 0.75;
+        }
+    }
+    std::unordered_map<std::uint32_t, float> donor_bias;
+    for (const auto& node : donor->nodes) {
+        if (node && node->type == evolution::genome::NodeType::Hidden) {
+            donor_bias.emplace(node->id, node->bias);
+        }
+    }
+    for (auto& node : child->nodes) {
+        if (!node || node->type != evolution::genome::NodeType::Hidden) {
+            continue;
+        }
+        if (const auto it = donor_bias.find(node->id); it != donor_bias.end() && rng.next_unit() < 0.5) {
+            node->bias = it->second;
+        }
+    }
+    return child;
+}
+
 void JitterColor(evolution::genome::BodyT& body, Pcg32& rng, double sigma) noexcept {
     if (!body.color) {
         return;
@@ -170,8 +389,12 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
         }
     }
 
+    // Own stream so structural growth does not shift the other mutation draws.
+    Pcg32 neat_rng(seed ^ 0x3C6EF372FE94F82BULL);
+
     // NEAT mutations
     if (genome.neat) {
+        MutateNeatStructure(*genome.neat, neat_rng, mutate_rate_struct, mutate_rate_param, weight_sigma);
         for (auto& conn : genome.neat->conns) {
             if (!conn) {
                 continue;
@@ -263,6 +486,7 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
                     conn->weight = static_cast<float>(conn->weight + rng.normal(0.0, weight_sigma * 0.65));
                 }
             }
+            MutateNeatStructure(*module->neat, neat_rng, mutate_rate_struct, mutate_rate_param, weight_sigma);
         }
         if (module->evornn) {
             mutate_rnn_weights(*module->evornn, 1.0);
@@ -446,6 +670,9 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
             CrossBodyPlans(PlanGenes(*primary.body), PlanGenes(*other.body), plan_rng));
     }
 
+    // Own stream so NEAT gene alignment does not shift the other crossover draws.
+    Pcg32 neat_rng(seed ^ 0xA54FF53A5F1D36F1ULL);
+
     // Brain kind: primary parent, fallback to other
     child.brain_kind = primary.brain_kind;
     if (child.brain_kind == evolution::genome::BrainKind::MLP) {
@@ -453,11 +680,7 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
         child.neat = nullptr;
         child.evornn = nullptr;
     } else if (child.brain_kind == evolution::genome::BrainKind::NEAT) {
-        // NEAT: innovation-based alignment (topology from the primary parent)
-        child.neat = CloneNeat(primary.neat);
-        if (!child.neat) {
-            child.neat = CloneNeat(other.neat);
-        }
+        child.neat = primary.neat ? CrossNeat(*primary.neat, other.neat.get(), neat_rng) : CloneNeat(other.neat);
         child.mlp = nullptr;
         child.evornn = nullptr;
     } else {
@@ -476,14 +699,15 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
             const bool has_b = i < other.modules.size() && other.modules[i];
 
             if (has_a && has_b) {
-                // Choose parent based on energy/lifespan proxy
-                const auto& chosen = rng.next_unit() < 0.6 ? primary.modules[i] : other.modules[i];
+                const bool primary_slot = rng.next_unit() < 0.6;
+                const auto& chosen = primary_slot ? primary.modules[i] : other.modules[i];
+                const auto& donor = primary_slot ? other.modules[i] : primary.modules[i];
                 auto module = std::make_unique<evolution::genome::BrainModuleT>(*chosen);
                 if (module->mlp) {
                     module->mlp = std::make_unique<evolution::genome::MLPT>(*module->mlp);
                 }
                 if (module->neat) {
-                    module->neat = std::make_unique<evolution::genome::NEATT>(*module->neat);
+                    module->neat = CrossNeat(*module->neat, donor->neat.get(), neat_rng);
                 }
                 if (module->evornn) {
                     module->evornn = std::make_unique<evolution::genome::EvoRnnT>(*module->evornn);

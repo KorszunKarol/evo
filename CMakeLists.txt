@@ -478,6 +478,7 @@ add_executable(sim_tests
     tests/genetics/test_trait_extraction.cpp
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
+    tests/genetics/test_neat_growth.cpp
     tests/genetics/test_body_plan.cpp
     tests/sim/test_maturity_tracking.cpp
     tests/sim/test_job_system.cpp
