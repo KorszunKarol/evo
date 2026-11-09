@@ -1,6 +1,7 @@
 #include "evolution/sim_api/evolution_sim.h"
 #include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
@@ -502,6 +503,12 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             instance.heading = normalized_or(instance.velocity, sim::Vec3{1.0, 0.0, 0.0});
         }
         instance.energy_fraction = fraction(energy, max_energy);
+        if (const auto* infection = registry.try_get<sim::InfectionComponent>(entity)) {
+            instance.infection_load = static_cast<float>(infection->load);
+        }
+        if (const auto* immunity = registry.try_get<sim::ImmunityComponent>(entity)) {
+            instance.immune_investment = immunity->investment;
+        }
         if (const auto* health = registry.try_get<sim::HealthComponent>(entity)) {
             instance.health_fraction = fraction(health->health, health->max_health, 1.0);
         }

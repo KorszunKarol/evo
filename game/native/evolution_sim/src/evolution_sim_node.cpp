@@ -274,7 +274,7 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
 
 godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot& world,
                                                    std::uint64_t sequence, int max_instances) {
-    static constexpr int kCreatureMotionStride = 21;
+    static constexpr int kCreatureMotionStride = 23;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
     godot::PackedFloat32Array state;
@@ -310,6 +310,8 @@ godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot&
         row[18] = creature.visual_traits.genome_color_b;
         row[19] = creature.visual_traits.density;
         row[20] = creature.visual_traits.brain_complexity;
+        row[21] = creature.infection_load;
+        row[22] = creature.immune_investment;
     }
     out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
     out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
@@ -346,6 +348,8 @@ godot::Dictionary EvolutionSimNode::truth_reference(const sim_api::WorldSnapshot
         row["ground_clearance"] = creature.ground_clearance;
         row["energy_fraction"] = creature.energy_fraction;
         row["health_fraction"] = creature.health_fraction;
+        row["infection_load"] = creature.infection_load;
+        row["immune_investment"] = creature.immune_investment;
         row["genome_id"] = static_cast<std::int64_t>(creature.genome_id);
         row["species_id"] = creature.species_id;
         row["diet"] = static_cast<int>(creature.diet);
@@ -452,6 +456,8 @@ godot::Dictionary EvolutionSimNode::probe_visual_truth_field(std::int64_t id, bo
             else if (name == "velocity_z") { creature.velocity.z = static_cast<decltype(creature.velocity.z)>(value); changed = true; }
             else if (name == "energy_fraction") { creature.energy_fraction = static_cast<decltype(creature.energy_fraction)>(value); changed = true; }
             else if (name == "health_fraction") { creature.health_fraction = static_cast<decltype(creature.health_fraction)>(value); changed = true; }
+            else if (name == "infection_load") { creature.infection_load = static_cast<float>(value); changed = true; }
+            else if (name == "immune_investment") { creature.immune_investment = static_cast<float>(value); changed = true; }
             else if (name == "genome_id") { creature.genome_id = static_cast<decltype(creature.genome_id)>(value); changed = true; }
             else if (name == "species_id") { creature.species_id = static_cast<decltype(creature.species_id)>(value); changed = true; }
             else if (name == "diet") { creature.diet = static_cast<decltype(creature.diet)>(value); changed = true; }

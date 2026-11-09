@@ -119,6 +119,8 @@ struct CreatureRenderInstance {
     sim::DietType diet{sim::DietType::Herbivore};
     CreatureVisualTraits visual_traits{};
     float ground_clearance{0.0F}; ///< Physics origin to lower support point, in metres.
+    float infection_load{0.0F};
+    float immune_investment{0.0F};
 };
 
 struct PlantRenderInstance {

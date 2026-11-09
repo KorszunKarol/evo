@@ -2,6 +2,7 @@
 #include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -85,6 +86,26 @@ CREATE TABLE IF NOT EXISTS ticks (
     anomaly_flags INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS disease_summaries (
+    tick INTEGER PRIMARY KEY,
+    sim_time REAL NOT NULL,
+    population INTEGER NOT NULL,
+    infected INTEGER NOT NULL,
+    prevalence REAL NOT NULL,
+    new_infections INTEGER NOT NULL,
+    recoveries INTEGER NOT NULL,
+    deaths INTEGER NOT NULL,
+    infections_total INTEGER NOT NULL,
+    recoveries_total INTEGER NOT NULL,
+    deaths_total INTEGER NOT NULL,
+    distinct_antigens INTEGER NOT NULL,
+    mean_virulence REAL NOT NULL,
+    sd_virulence REAL NOT NULL,
+    host_receptor_diversity REAL NOT NULL,
+    mean_investment REAL NOT NULL,
+    payload_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS energy_accounting (
     tick INTEGER PRIMARY KEY,
     mode TEXT NOT NULL,
@@ -140,7 +161,8 @@ CREATE TABLE IF NOT EXISTS energy_accounting (
     external_nitrogen_input REAL NOT NULL,
     nitrogen_export REAL NOT NULL,
     observed_nitrogen_delta REAL NOT NULL,
-    nitrogen_closure_error REAL NOT NULL
+    nitrogen_closure_error REAL NOT NULL,
+    disease_dissipation REAL NOT NULL DEFAULT 0
 );
 
 -- simulation_app_tick_v1: caller stopwatch around the complete SimulationApp::tick.
@@ -693,6 +715,7 @@ struct TelemetrySystem::Impl {
   Statement insert_tick;
   Statement insert_frame_timing;
   Statement insert_energy_accounting;
+  Statement insert_disease_summary;
   Statement insert_system_timing;
   Statement insert_system_job_metric;
   Statement insert_kernel_metric;
@@ -756,6 +779,7 @@ struct TelemetrySystem::Impl {
     exec("PRAGMA foreign_keys=ON;");
     exec("PRAGMA temp_store=MEMORY;");
     exec(kSchemaSql);
+    try_exec("ALTER TABLE energy_accounting ADD COLUMN disease_dissipation REAL NOT NULL DEFAULT 0;");
     try_exec("ALTER TABLE reproduction_funnel ADD COLUMN blocked_feeding "
              "INTEGER NOT NULL DEFAULT 0;");
     try_exec("ALTER TABLE brain_traces ADD COLUMN eat_source "
@@ -934,6 +958,8 @@ struct TelemetrySystem::Impl {
             "deaths_total, mean_energy, min_energy, "
             "max_energy, stddev_energy, soil_mean_nitrogen, anomaly_flags) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+    insert_disease_summary.prepare(db,
+        "INSERT OR REPLACE INTO disease_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_energy_accounting.prepare(
         db, "INSERT OR REPLACE INTO energy_accounting("
             "tick, mode, opening_creature_energy, opening_gut_substrate, opening_plant_energy, "
@@ -951,9 +977,9 @@ struct TelemetrySystem::Impl {
             "opening_soil_mineral_nitrogen, opening_plant_nitrogen, opening_gut_nitrogen, "
             "closing_soil_mineral_nitrogen, closing_plant_nitrogen, closing_gut_nitrogen, "
             "nitrogen_opening_discontinuity, external_nitrogen_input, nitrogen_export, "
-            "observed_nitrogen_delta, nitrogen_closure_error) "
+            "observed_nitrogen_delta, nitrogen_closure_error, disease_dissipation) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+            "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
     insert_system_timing.prepare(
         db, "INSERT INTO system_timings(tick, phase, system_name, duration_ms) "
             "VALUES (?, ?, ?, ?);");
@@ -1186,6 +1212,8 @@ std::string_view to_string(DeathCause cause) noexcept {
     return "plant_thorns";
   case DeathCause::UNKNOWN:
     return "unknown";
+  case DeathCause::DISEASE:
+    return "disease";
   }
   return "unknown";
 }
@@ -1429,6 +1457,7 @@ void TelemetrySystem::tick(SimulationContext &context) {
   tick_counter_ = context.tick_count();
   DetectAnomalies(context);
   RecordTick(context);
+  RecordDiseaseSummary(context);
   RecordEnergyAccounting(context);
   RecordSystemTimings(context);
   RecordRuntimeMetrics(context);
@@ -2588,6 +2617,141 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
   }
 }
 
+void TelemetrySystem::RecordDiseaseSummary(SimulationContext &context) {
+  if (config_.tick_metrics_mode == TelemetryCaptureMode::Off) {
+    return;
+  }
+  auto& registry = context.registry();
+  const auto* config = registry.ctx().find<DiseaseConfig>();
+  const auto* state = registry.ctx().find<DiseaseState>();
+  if (config == nullptr || !config->enabled || state == nullptr ||
+      state->last_update_tick != context.tick_count()) {
+    return;
+  }
+
+  struct Summary {
+    std::uint64_t tick{0};
+    double sim_time{0.0};
+    std::uint64_t population{0}, infected{0}, immune_hosts{0}, distinct_antigens{0};
+    std::uint64_t infections{0}, recoveries{0}, deaths{0};
+    DiseaseState totals{};
+    double mean_virulence{0.0}, virulence_m2{0.0};
+    double investment_sum{0.0}, receptor_diversity{0.0};
+    // Fixed high-byte partitions provide a stable, explicit clustering across runs.
+    std::array<std::uint64_t, 256> receptor_clusters{}, antigen_clusters{};
+    std::array<std::uint64_t, 32> receptor_one_bits{}, antigen_one_bits{};
+  } data;
+  data.tick = context.tick_count();
+  data.sim_time = context.simulation_time();
+  data.totals = *state;
+  data.infections = state->total_infections - prev_disease_infections_;
+  data.recoveries = state->total_recoveries - prev_disease_recoveries_;
+  data.deaths = state->total_deaths - prev_disease_deaths_;
+  prev_disease_infections_ = state->total_infections;
+  prev_disease_recoveries_ = state->total_recoveries;
+  prev_disease_deaths_ = state->total_deaths;
+  disease_antigens_.clear();
+  auto creatures = registry.view<MetabolismComponent>();
+  for (const auto entity : creatures) {
+    if (creatures.get<MetabolismComponent>(entity).energy <= 0.0) {
+      continue;
+    }
+    ++data.population;
+    if (const auto* immunity = registry.try_get<ImmunityComponent>(entity)) {
+      ++data.immune_hosts;
+      data.investment_sum += immunity->investment;
+      for (const auto receptor : immunity->receptors) {
+        ++data.receptor_clusters[receptor >> 24U];
+        for (unsigned bit = 0; bit < 32; ++bit) {
+          data.receptor_one_bits[bit] += (receptor >> bit) & 1U;
+        }
+      }
+    }
+    if (const auto* infection = registry.try_get<InfectionComponent>(entity)) {
+      ++data.infected;
+      const double delta = infection->strain.virulence - data.mean_virulence;
+      data.mean_virulence += delta / static_cast<double>(data.infected);
+      data.virulence_m2 += delta * (infection->strain.virulence - data.mean_virulence);
+      const auto antigen = infection->strain.antigen;
+      disease_antigens_.push_back(antigen);
+      ++data.antigen_clusters[antigen >> 24U];
+      for (unsigned bit = 0; bit < 32; ++bit) {
+        data.antigen_one_bits[bit] += (antigen >> bit) & 1U;
+      }
+    }
+  }
+  std::sort(disease_antigens_.begin(), disease_antigens_.end());
+  data.distinct_antigens = static_cast<std::uint64_t>(
+      std::unique(disease_antigens_.begin(), disease_antigens_.end()) - disease_antigens_.begin());
+  if (data.immune_hosts > 0) {
+    for (const auto count : data.receptor_clusters) {
+      if (count == 0) continue;
+      const double frequency = static_cast<double>(count) / (2.0 * data.immune_hosts);
+      data.receptor_diversity -= frequency * std::log(frequency);
+    }
+  }
+  // Only copied observation data crosses the writer boundary, never ECS pointers.
+  if (!impl_->enqueue([data, emit_event = config_.event_mode != TelemetryCaptureMode::Off](Impl& impl) {
+    Json receptor_clusters = Json::array(), antigen_clusters = Json::array();
+    for (std::size_t cluster = 0; cluster < data.receptor_clusters.size(); ++cluster) {
+      if (data.receptor_clusters[cluster] > 0) {
+        receptor_clusters.push_back({cluster, data.receptor_clusters[cluster]});
+      }
+      if (data.antigen_clusters[cluster] > 0) {
+        antigen_clusters.push_back({cluster, data.antigen_clusters[cluster]});
+      }
+    }
+    const Json payload{
+        {"cluster_definition", "most_significant_8_bits"},
+        {"receptor_clusters", std::move(receptor_clusters)},
+        {"antigen_clusters", std::move(antigen_clusters)},
+        {"receptor_one_bits", data.receptor_one_bits},
+        {"antigen_one_bits", data.antigen_one_bits},
+        {"receptor_count", 2 * data.immune_hosts},
+    };
+    auto* stmt = impl.insert_disease_summary.get();
+    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(data.tick));
+    BindReal(stmt, 2, data.sim_time);
+    sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(data.population));
+    sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(data.infected));
+    BindReal(stmt, 5, data.population > 0 ? static_cast<double>(data.infected) / data.population : 0.0);
+    sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(data.infections));
+    sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(data.recoveries));
+    sqlite3_bind_int64(stmt, 8, static_cast<sqlite3_int64>(data.deaths));
+    sqlite3_bind_int64(stmt, 9, static_cast<sqlite3_int64>(data.totals.total_infections));
+    sqlite3_bind_int64(stmt, 10, static_cast<sqlite3_int64>(data.totals.total_recoveries));
+    sqlite3_bind_int64(stmt, 11, static_cast<sqlite3_int64>(data.totals.total_deaths));
+    sqlite3_bind_int64(stmt, 12, static_cast<sqlite3_int64>(data.distinct_antigens));
+    BindReal(stmt, 13, data.mean_virulence);
+    BindReal(stmt, 14, data.infected > 0 ? std::sqrt(data.virulence_m2 / data.infected) : 0.0);
+    BindReal(stmt, 15, data.receptor_diversity);
+    BindReal(stmt, 16, data.immune_hosts > 0 ? data.investment_sum / data.immune_hosts : 0.0);
+    BindText(stmt, 17, payload.dump());
+    impl.insert_disease_summary.step("insert disease summary");
+    ++impl.buffered_writes;
+    if (emit_event) {
+      Json disease = payload;
+      disease["prevalence"] = data.population > 0 ? static_cast<double>(data.infected) / data.population : 0.0;
+      disease["infected"] = data.infected;
+      disease["new_infections"] = data.infections;
+      disease["recoveries"] = data.recoveries;
+      disease["deaths"] = data.deaths;
+      disease["infections_total"] = data.totals.total_infections;
+      disease["recoveries_total"] = data.totals.total_recoveries;
+      disease["deaths_total"] = data.totals.total_deaths;
+      disease["distinct_antigens"] = data.distinct_antigens;
+      disease["mean_virulence"] = data.mean_virulence;
+      disease["sd_virulence"] = data.infected > 0 ? std::sqrt(data.virulence_m2 / data.infected) : 0.0;
+      disease["host_receptor_diversity"] = data.receptor_diversity;
+      disease["mean_investment"] = data.immune_hosts > 0 ? data.investment_sum / data.immune_hosts : 0.0;
+      impl.write_event(data.tick, data.sim_time, "tick_snapshot", 0, 0, 0, 0,
+                       "info", Json{{"disease", std::move(disease)}}.dump());
+    }
+  }, config_.max_buffered_events)) {
+    ++events_dropped_total_;
+  }
+}
+
 void TelemetrySystem::RecordEnergyAccounting(SimulationContext &context) {
   const EnergyAccountingFrame *frame = context.world().energy_economy().frame();
   if (frame == nullptr || !frame->finalized || frame->tick != context.tick_count()) {
@@ -2673,6 +2837,7 @@ void TelemetrySystem::RecordEnergyAccounting(SimulationContext &context) {
     BindReal(stmt, 53, frame->nitrogen_export);
     BindReal(stmt, 54, frame->observed_nitrogen_delta);
     BindReal(stmt, 55, frame->nitrogen_closure_error);
+    BindReal(stmt, 56, effect(EnergyFlowKind::DiseaseDissipation));
     impl.insert_energy_accounting.step("insert energy accounting");
     ++impl.buffered_writes;
   }, config_.max_buffered_events)) {
@@ -2940,6 +3105,9 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     std::optional<PatchSnapshotValues> patch;
     std::optional<BrainComponent> brain;
     std::optional<MorphologyComponent> morphology;
+    std::optional<ImmunityComponent> immunity;
+    std::optional<InfectionComponent> infection;
+    std::optional<ImmuneMemoryComponent> immune_memory;
   };
   struct PlantPayloadValues {
     double seed_timer;
@@ -2972,6 +3140,20 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     const auto& ledger = data.ledger;
     const auto& feeding_experience = data.feeding_experience;
     Json payload;
+    const auto& infection = data.infection;
+    payload["disease"] = {
+        {"infected", infection.has_value()},
+        {"load", infection ? infection->load : 0.0},
+        {"antigen", infection ? infection->strain.antigen : 0U},
+        {"virulence", infection ? infection->strain.virulence : 0.0F},
+        {"transmissibility", infection ? infection->strain.transmissibility : 0.0F},
+        {"lineage", infection ? infection->strain.lineage : 0ULL},
+        {"generation", infection ? infection->strain.generation : 0ULL},
+        {"time_infected", infection ? infection->time_infected : 0.0},
+        {"memory_count", data.immune_memory ? data.immune_memory->count : 0U},
+        {"investment", data.immunity ? data.immunity->investment : 0.0F},
+        {"receptors", data.immunity ? data.immunity->receptors : std::array<std::uint32_t, 2>{}},
+    };
     if (reproduction.has_value()) {
       payload["repro_timer"] = reproduction->timer;
       payload["repro_threshold"] = reproduction->energy_threshold;
@@ -3394,7 +3576,10 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           copy_component.operator()<LineageComponent>(entity),
           copy_patch(transform.position, 0),
           copy_component.operator()<BrainComponent>(entity),
-          copy_component.operator()<MorphologyComponent>(entity)};
+          copy_component.operator()<MorphologyComponent>(entity),
+          copy_component.operator()<ImmunityComponent>(entity),
+          copy_component.operator()<InfectionComponent>(entity),
+          copy_component.operator()<ImmuneMemoryComponent>(entity)};
       // Species from the live species index (was a literal 0, so every creature
       // snapshot reported one species and snapshot-based diversity read zero).
       const auto* species_index = context.world().species_index_system();

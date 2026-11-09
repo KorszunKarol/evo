@@ -105,7 +105,7 @@ func run() -> void:
 		while sim.get_tick_count() < target:
 			sim.tick_once()
 		var motion := sim.get_creature_motion_state()
-		check(motion.stride == 21, "native row stride")
+		check(motion.stride == 23, "native row stride")
 		check(motion.tick_count == target, "exact deterministic tick")
 		var counts := [0,0,0,0,0,0]
 		var ids: PackedInt64Array = motion.ids

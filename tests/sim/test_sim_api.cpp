@@ -163,6 +163,18 @@ TEST(ProductRuntime, SnapshotHashCapturesGenomeVisualFields) {
     EXPECT_NE(hash, hash_render_snapshot(reshaped));
 }
 
+TEST(ProductRuntime, SnapshotHashCapturesDiseaseFields) {
+    RenderSnapshot original{};
+    original.world.creatures.emplace_back();
+    const auto hash = hash_render_snapshot(original);
+    for (auto field : {&CreatureRenderInstance::infection_load,
+                       &CreatureRenderInstance::immune_investment}) {
+        auto changed = original;
+        changed.world.creatures.front().*field = 0.4F;
+        EXPECT_NE(hash, hash_render_snapshot(changed));
+    }
+}
+
 TEST(SimApi, BuildsProductSnapshotWithStableIds) {
     SimConfig config{};
     config.scenario_name = "profile";

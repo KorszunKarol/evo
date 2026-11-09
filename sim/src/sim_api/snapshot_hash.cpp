@@ -49,6 +49,8 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
     mix_vec3(hash, creature.heading);
     mix_float(hash, creature.energy_fraction);
     mix_float(hash, creature.health_fraction);
+    mix_float(hash, creature.infection_load);
+    mix_float(hash, creature.immune_investment);
     mix(hash, creature.genome_id);
     mix(hash, creature.species_id);
     mix(hash, static_cast<std::uint64_t>(creature.diet));

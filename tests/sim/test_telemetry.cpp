@@ -1,4 +1,6 @@
 #include <chrono>
+#include <cmath>
+#include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
@@ -1216,5 +1218,120 @@ TEST(TelemetrySystem, CompletedFrameTimingIsSeparateFromPartialSystemSum) {
     EXPECT_DOUBLE_EQ(db.scalar_real("SELECT duration_ms FROM frame_timings WHERE tick=0;"), 7.5);
     EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM frame_timings;"), 1);
   }
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, LeanDiseaseSummariesCaptureCadenceAndIntervalCounts) {
+  using namespace evolution::sim;
+  const auto temp_dir = make_temp_dir();
+  TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "disease_lean";
+  config.profile = TelemetryProfile::Lean;
+  TelemetrySystem telemetry(config);
+  entt::registry registry;
+  registry.ctx().emplace<DiseaseConfig>(DiseaseConfig{.enabled = true});
+  auto& disease = registry.ctx().emplace<DiseaseState>(DiseaseState{
+      .introduction_done = true, .total_infections = 4,
+      .total_recoveries = 2, .total_deaths = 1, .last_update_tick = 6});
+  const auto infected = registry.create();
+  registry.emplace<MetabolismComponent>(infected, MetabolismComponent{.energy = 10.0});
+  registry.emplace<ImmunityComponent>(infected, ImmunityComponent{{0U, 0xff000000U}, 0.2F});
+  registry.emplace<InfectionComponent>(infected, InfectionComponent{
+      .strain = PathogenStrain{.antigen = 123U, .virulence = 0.4F}, .load = 0.5});
+  const auto healthy = registry.create();
+  registry.emplace<MetabolismComponent>(healthy, MetabolismComponent{.energy = 10.0});
+  registry.emplace<ImmunityComponent>(healthy, ImmunityComponent{{0U, 0xff000000U}, 0.6F});
+  SimulationWorld world(registry);
+  SimulationContext first(registry, 1.0 / 60.0, 0.1, 6, FramePhase::Accounting,
+                          nullptr, &world);
+  telemetry.tick(first);
+  SimulationContext skipped(registry, 1.0 / 60.0, 7.0 / 60.0, 7, FramePhase::Accounting,
+                            nullptr, &world);
+  telemetry.tick(skipped);
+  disease.total_infections = 7;
+  disease.total_recoveries = 3;
+  disease.last_update_tick = 12;
+  SimulationContext second(registry, 1.0 / 60.0, 0.2, 12, FramePhase::Accounting,
+                           nullptr, &world);
+  telemetry.tick(second);
+  // Queued observations must survive changes to the registry and cumulative counters.
+  registry.clear();
+  disease = {};
+  telemetry.flush();
+  const SqliteDb db(temp_dir / "disease_lean" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM disease_summaries;"), 2);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM disease_summaries WHERE tick=7;"), 0);
+  EXPECT_EQ(db.scalar_int("SELECT new_infections FROM disease_summaries WHERE tick=6;"), 4);
+  EXPECT_EQ(db.scalar_int("SELECT new_infections FROM disease_summaries WHERE tick=12;"), 3);
+  EXPECT_EQ(db.scalar_int("SELECT recoveries FROM disease_summaries WHERE tick=12;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT deaths FROM disease_summaries WHERE tick=12;"), 0);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT prevalence FROM disease_summaries WHERE tick=6;"), 0.5);
+  EXPECT_NEAR(db.scalar_real("SELECT mean_virulence FROM disease_summaries WHERE tick=6;"), 0.4, 1e-7);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT sd_virulence FROM disease_summaries WHERE tick=6;"), 0.0);
+  EXPECT_NEAR(db.scalar_real("SELECT mean_investment FROM disease_summaries WHERE tick=6;"), 0.4, 1e-7);
+  EXPECT_NEAR(db.scalar_real("SELECT host_receptor_diversity FROM disease_summaries WHERE tick=6;"),
+              std::log(2.0), 1e-12);
+  EXPECT_EQ(db.scalar_int("SELECT distinct_antigens FROM disease_summaries WHERE tick=6;"), 1);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.antigen_one_bits[0]') "
+                         "FROM disease_summaries WHERE tick=6;"), 1);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT json_extract(payload_json, '$.disease.prevalence') "
+                                 "FROM events WHERE tick=6 AND type='tick_snapshot' "
+                                 "AND json_type(payload_json, '$.disease') IS NOT NULL;"), 0.5);
+  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM entity_snapshots;"), 0);
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, CreatureSnapshotsCopyDiseaseState) {
+  using namespace evolution::sim;
+  const auto temp_dir = make_temp_dir();
+  TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "disease_snapshot";
+  config.profile = TelemetryProfile::Forensic;
+  TelemetrySystem telemetry(config);
+  entt::registry registry;
+  const auto creature = registry.create();
+  registry.emplace<TransformComponent>(creature);
+  registry.emplace<MetabolismComponent>(creature, MetabolismComponent{.energy = 10.0});
+  registry.emplace<ImmunityComponent>(creature, ImmunityComponent{{11U, 22U}, 0.6F});
+  registry.emplace<InfectionComponent>(creature, InfectionComponent{
+      .strain = PathogenStrain{.antigen = 123U, .virulence = 0.4F}, .load = 0.5});
+  registry.emplace<ImmuneMemoryComponent>(creature, ImmuneMemoryComponent{{3U, 4U, 0U, 0U}, 2, 2});
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0, FramePhase::Accounting, nullptr);
+  telemetry.tick(context);
+  registry.clear();
+  telemetry.flush();
+  const SqliteDb db(temp_dir / "disease_snapshot" / "telemetry.sqlite");
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.disease.infected') FROM entity_snapshots;"), 1);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT json_extract(payload_json, '$.disease.load') FROM entity_snapshots;"), 0.5);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.disease.antigen') FROM entity_snapshots;"), 123);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.disease.receptors[1]') FROM entity_snapshots;"), 22);
+  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.disease.memory_count') FROM entity_snapshots;"), 2);
+  std::filesystem::remove_all(temp_dir);
+}
+
+TEST(TelemetrySystem, DiseaseEnergyHasItsOwnAccountingColumn) {
+  using namespace evolution::sim;
+  const auto temp_dir = make_temp_dir();
+  TelemetryConfig config{};
+  config.output_dir = temp_dir;
+  config.run_id = "disease_energy";
+  config.profile = TelemetryProfile::Lean;
+  TelemetrySystem telemetry(config);
+  entt::registry registry;
+  SimulationWorld world(registry);
+  world.energy_economy().begin_tick(0, EnergyStockSnapshot{.creature_metabolic = 10.0});
+  world.energy_economy().record_storage_effect(EnergyFlowKind::DiseaseDissipation, -0.5);
+  world.energy_economy().finalize_tick(EnergyStockSnapshot{.creature_metabolic = 9.5});
+  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0, FramePhase::Accounting,
+                            nullptr, &world);
+  telemetry.tick(context);
+  telemetry.flush();
+  const SqliteDb db(temp_dir / "disease_energy" / "telemetry.sqlite");
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT disease_dissipation FROM energy_accounting;"), -0.5);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT metabolic_dissipation FROM energy_accounting;"), 0.0);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT closure_error FROM energy_accounting;"), 0.0);
+  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT nitrogen_closure_error FROM energy_accounting;"), 0.0);
   std::filesystem::remove_all(temp_dir);
 }
