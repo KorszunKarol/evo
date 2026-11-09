@@ -1,4 +1,6 @@
 #include "evolution/sim/lineage_registry.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/state_digest.h"
 
 #include <algorithm>

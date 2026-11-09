@@ -7,8 +7,8 @@
 #include "evolution/genetics/brain_neat.h"
 #include "evolution/genetics/brain_mlp.h"
 #include "evolution/genetics/genome_storage.h"
-#include "evolution/sim/components.h"
 namespace evolution::sim {
+struct BrainRuntimeMemoryComponent;
 struct PreparedNeuralModule {
     const evolution::genome::MLP* mlp{nullptr};
     genetics::BrainNeat* neat{nullptr};

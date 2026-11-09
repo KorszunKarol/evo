@@ -1,10 +1,11 @@
 #include "evolution/sim/stats_system.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 
 #include <cmath>
 
 #include <spdlog/spdlog.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/population_monitor.h"

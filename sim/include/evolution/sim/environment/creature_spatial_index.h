@@ -10,7 +10,8 @@
 
 #include <entt/entt.hpp>
 
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {

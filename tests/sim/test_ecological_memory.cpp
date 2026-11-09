@@ -1,4 +1,11 @@
 #include <cmath>
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/plant.h"
 #include <memory>
 
 #include <gtest/gtest.h>
@@ -6,7 +13,6 @@
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/brain_inference_system.h"
-#include "evolution/sim/components.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"

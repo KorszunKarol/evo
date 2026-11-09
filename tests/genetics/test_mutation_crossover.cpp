@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "evolution/sim/components/physics.h"
 #include <cmath>
 
 #include <gtest/gtest.h>

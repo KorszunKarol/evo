@@ -1,4 +1,5 @@
 #include "evolution/sim/physics/broad_phase.h"
+#include "evolution/sim/components/physics.h"
 
 #include <algorithm>
 #include <cmath>

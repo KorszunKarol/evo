@@ -1,4 +1,7 @@
 #include "test_fixtures.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 
 #include <algorithm>
 

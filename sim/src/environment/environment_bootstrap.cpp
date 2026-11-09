@@ -1,4 +1,6 @@
 #include "evolution/sim/environment/environment_bootstrap.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +12,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/plant_structure.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/soil_volume.h"

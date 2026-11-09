@@ -1,11 +1,11 @@
 #include "evolution/sim/simulation_world.h"
+#include "evolution/sim/components/core.h"
 #include "evolution/sim/state_digest.h"
 
 #include <limits>
 #include <stdexcept>
 #include <utility>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"

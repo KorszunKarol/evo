@@ -1,4 +1,8 @@
 #include <entt/entt.hpp>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 #include <gtest/gtest.h>
 
 #include <cmath>

@@ -1,4 +1,6 @@
 #include "evolution/genetics/body_plan.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/physics.h"
 
 #include <algorithm>
 #include <cmath>

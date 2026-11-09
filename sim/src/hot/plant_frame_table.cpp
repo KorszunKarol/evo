@@ -1,4 +1,6 @@
 #include "evolution/sim/hot/plant_frame_table.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 
 #include <algorithm>
 #include <limits>

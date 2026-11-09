@@ -1,4 +1,5 @@
 #include "evolution/sim_api/evolution_sim.h"
+#include "evolution/sim/components/core.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim_api/product_runtime.h"

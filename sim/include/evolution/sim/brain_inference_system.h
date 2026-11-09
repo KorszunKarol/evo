@@ -14,7 +14,6 @@
 #include "evolution/genetics/brain_neat.h"
 #include "evolution/genetics/brain_mlp.h"
 #include "evolution/genetics/genome_storage.h"
-#include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {

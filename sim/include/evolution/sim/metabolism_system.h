@@ -5,7 +5,6 @@
 
 #include <entt/entt.hpp>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
 #include "evolution/sim/telemetry_system.h"
 

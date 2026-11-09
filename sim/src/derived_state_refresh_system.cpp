@@ -1,4 +1,6 @@
 #include "evolution/sim/derived_state_refresh_system.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
 
 #include <algorithm>
 

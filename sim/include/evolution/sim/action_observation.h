@@ -6,7 +6,7 @@
 #include <limits>
 #include <vector>
 
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
 
 namespace evolution::sim {
 

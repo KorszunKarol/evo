@@ -1,4 +1,9 @@
 #include "evolution/sim/maturity_tracking_system.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/simulation_context.h"

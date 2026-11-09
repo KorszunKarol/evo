@@ -1,9 +1,10 @@
 #include <cstdint>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
 
 #include <gtest/gtest.h>
 
 #include "evolution/genetics/genome_storage.h"
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/population_monitor.h"

@@ -1,4 +1,5 @@
 #include "evolution/sim/brain_neural_kernel.h"
+#include "evolution/sim/components/brain.h"
 #include <algorithm>
 #include <array>
 #include <array>

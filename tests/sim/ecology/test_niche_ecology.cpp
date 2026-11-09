@@ -1,10 +1,13 @@
 #include <algorithm>
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 #include <array>
 #include <cmath>
 
 #include <gtest/gtest.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/feeding_system.h"

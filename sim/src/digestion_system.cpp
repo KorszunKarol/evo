@@ -1,8 +1,10 @@
 #include "evolution/sim/digestion_system.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
 
 #include <algorithm>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/simulation_context.h"

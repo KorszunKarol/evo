@@ -1,6 +1,8 @@
 #include "evolution/sim/metabolism_system.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/simulation_context.h"
 

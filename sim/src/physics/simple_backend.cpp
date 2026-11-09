@@ -1,4 +1,6 @@
 #include "evolution/sim/physics/simple_backend.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/physics.h"
 
 #include <algorithm>
 #include <cmath>

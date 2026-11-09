@@ -2,7 +2,6 @@
 
 #include <string_view>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {

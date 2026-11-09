@@ -1,9 +1,15 @@
 #include <gtest/gtest.h>
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/components/plant.h"
 
 #include <cmath>
 #include <limits>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/ecological_memory.h"

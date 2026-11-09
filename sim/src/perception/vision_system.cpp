@@ -1,4 +1,10 @@
 #include "evolution/sim/perception/vision_system.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
 #include <array>
@@ -8,11 +14,11 @@
 #include <vector>
 #include <unordered_map>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_query.h"
 #include "evolution/sim/hot/plant_frame_query.h"

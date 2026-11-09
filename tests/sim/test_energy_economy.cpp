@@ -1,4 +1,11 @@
 #include <algorithm>
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/plant.h"
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -8,7 +15,6 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/phenotype_builder.h"
-#include "evolution/sim/components.h"
 #include "evolution/sim/digestion_system.h"
 #include "evolution/sim/energy_accounting_system.h"
 #include "evolution/sim/energy_economy.h"

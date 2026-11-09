@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_context.h"

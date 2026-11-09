@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/perception.h"
 
 #include <bit>
 #include <cstdint>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/motor_system.h"
 #include "evolution/sim/simulation_context.h"

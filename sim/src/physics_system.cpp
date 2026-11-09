@@ -1,10 +1,12 @@
 #include "evolution/sim/physics_system.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/perception.h"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/simulation_context.h"
 

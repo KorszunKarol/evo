@@ -1,4 +1,6 @@
 #include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
 
 #include <algorithm>
 

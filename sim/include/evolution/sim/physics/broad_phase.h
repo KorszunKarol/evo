@@ -8,11 +8,12 @@
 
 #include <entt/entt.hpp>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/math_types.h"
 #include "evolution/sim/physics/physics_types.h"
 
 namespace evolution::sim {
+
+struct ColliderComponent;
 
 /**
  * @brief Axis-aligned bounding box expressed with minimum and maximum corners.

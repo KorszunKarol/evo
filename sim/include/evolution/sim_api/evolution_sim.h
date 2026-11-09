@@ -5,7 +5,7 @@
 #include <optional>
 #include <vector>
 
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
 #include "evolution/sim_api/sim_command.h"
 #include "evolution/sim_api/sim_config.h"
 #include "evolution/sim_api/sim_inspection.h"

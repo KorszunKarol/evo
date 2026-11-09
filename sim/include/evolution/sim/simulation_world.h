@@ -5,7 +5,7 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/action_observation.h"
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
 #include "evolution/sim/energy_economy.h"
 
 namespace evolution::sim {

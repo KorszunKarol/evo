@@ -1,9 +1,15 @@
 #include "evolution/sim/creature_death_settlement.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
 #include <numeric>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"

@@ -1,4 +1,6 @@
 #include <algorithm>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 #include <cmath>
 #include <vector>
 

@@ -1,11 +1,12 @@
 #include <algorithm>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
 #include <map>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 
 using namespace evolution::sim;

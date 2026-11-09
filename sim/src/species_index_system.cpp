@@ -1,4 +1,5 @@
 #include "evolution/sim/species_index_system.h"
+#include "evolution/sim/components/core.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +7,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/telemetry_system.h"
 #include "evolution/sim/simulation_context.h"
 

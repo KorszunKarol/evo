@@ -1,4 +1,5 @@
 #include "test_fixtures.h"
+#include "evolution/sim/components/plant.h"
 
 #include <gtest/gtest.h>
 

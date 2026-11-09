@@ -1,4 +1,6 @@
 #include "evolution/sim/environment/patch_ecology.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 
 #include <algorithm>
 #include <cmath>

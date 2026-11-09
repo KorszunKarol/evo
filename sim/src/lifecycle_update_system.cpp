@@ -1,10 +1,14 @@
 #include "evolution/sim/lifecycle_update_system.h"
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include <limits>
 
 #include <spdlog/spdlog.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {

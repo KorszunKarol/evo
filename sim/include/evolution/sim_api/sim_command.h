@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim_api {

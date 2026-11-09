@@ -7,7 +7,8 @@
 #include <entt/entt.hpp>
 
 #include "evolution/genetics/genome_types.h"
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
 
 namespace evolution::sim {
 

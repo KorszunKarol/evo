@@ -1,4 +1,14 @@
 #include "evolution/genetics/phenotype_builder.h"
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
 #include <limits>
@@ -9,7 +19,6 @@
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/sim/action_observation.h"
-#include "evolution/sim/components.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/simulation_world.h"
 

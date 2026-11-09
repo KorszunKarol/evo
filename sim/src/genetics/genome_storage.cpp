@@ -1,4 +1,5 @@
 #include "evolution/genetics/genome_storage.h"
+#include "evolution/sim/components/physics.h"
 
 #include <algorithm>
 #include <array>

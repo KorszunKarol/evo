@@ -3,7 +3,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"

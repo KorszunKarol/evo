@@ -1,9 +1,11 @@
 #include <cstddef>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 
 #include <gtest/gtest.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/plant_spatial_query.h"
 
 using namespace evolution::sim;
 

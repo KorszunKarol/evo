@@ -1,4 +1,6 @@
 #include <memory>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 
 #include <gtest/gtest.h>
 #include "evolution/genetics/genome_storage.h"

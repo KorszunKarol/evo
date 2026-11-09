@@ -1,4 +1,8 @@
 #include <algorithm>
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 #include <cmath>
 #include <vector>
 #include <tuple>
@@ -7,7 +11,6 @@
 #include <gtest/gtest.h>
 
 #include "evolution/genetics/genome_storage.h"
-#include "evolution/sim/components.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/feeding_system.h"

@@ -1,4 +1,14 @@
 #include "evolution/sim/state_digest.h"
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
 #include <iomanip>
@@ -6,7 +16,6 @@
 #include <stdexcept>
 #include <unordered_set>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/population_monitor.h"

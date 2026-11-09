@@ -1,4 +1,5 @@
 #include <unordered_set>
+#include "evolution/sim/components/core.h"
 #include <vector>
 
 #include <gtest/gtest.h>

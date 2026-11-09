@@ -6,7 +6,7 @@
 
 #include <entt/entt.hpp>
 
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
 
 namespace evolution::sim {
 

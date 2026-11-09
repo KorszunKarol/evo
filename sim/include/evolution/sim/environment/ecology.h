@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/environment/environment.h"
 
 namespace evolution::sim {

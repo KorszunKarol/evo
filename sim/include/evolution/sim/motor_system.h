@@ -7,7 +7,6 @@
 
 #include <string_view>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/scheduler.h"
 #include "evolution/sim/scenario.h"
 

@@ -1,4 +1,9 @@
 #include <gtest/gtest.h>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include <memory>
 

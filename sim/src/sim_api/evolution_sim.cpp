@@ -1,4 +1,11 @@
 #include "evolution/sim_api/evolution_sim.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 
 #include "evolution/genetics/body_plan.h"
 

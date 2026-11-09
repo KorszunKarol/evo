@@ -1,4 +1,11 @@
 #include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/hot/creature_phase_queries.h"
 
 #include <algorithm>

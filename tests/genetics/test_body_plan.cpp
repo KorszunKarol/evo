@@ -1,4 +1,6 @@
 #include <algorithm>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/locomotion.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -12,7 +14,6 @@
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/phenotype_builder.h"
-#include "evolution/sim/components.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/simulation_app.h"
 

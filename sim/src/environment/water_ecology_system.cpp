@@ -1,4 +1,8 @@
 #include "evolution/sim/environment/water_ecology_system.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/locomotion.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +10,6 @@
 
 #include <entt/entt.hpp>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/soil_volume.h"

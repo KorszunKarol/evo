@@ -1,4 +1,6 @@
 #include <memory>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/plant.h"
 #include <string_view>
 #include <vector>
 

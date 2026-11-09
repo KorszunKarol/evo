@@ -1,4 +1,12 @@
 #include "evolution/sim/reproduction_system.h"
+#include "evolution/sim/environment/plant_spatial_query.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/hot/creature_frame_query.h"
 
 #include <algorithm>

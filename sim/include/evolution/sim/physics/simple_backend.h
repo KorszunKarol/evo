@@ -13,6 +13,8 @@
 
 namespace evolution::sim {
 
+struct RigidbodyComponent;
+
 /**
  * @brief Configuration bundle for the simple CPU-based physics backend.
  */

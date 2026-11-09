@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <unordered_map>
 
-#include "evolution/sim/components.h"
+#include "evolution/genetics/genome_types.h"
+#include "evolution/sim/components/core.h"
 
 namespace evolution::sim {
 
 class StateDigestBuilder;
+struct EcologicalFitnessLedgerComponent;
 
 struct LineageSummary {
     LineageId lineage_id{0};

@@ -4,11 +4,12 @@
 
 #include <entt/entt.hpp>
 
-#include "evolution/sim/components.h"
-#include "evolution/sim/environment/environment.h"
 #include "evolution/sim/physics/physics_types.h"
 
 namespace evolution::sim {
+
+struct ColliderComponent;
+class Terrain;
 
 /**
  * @brief Populates a contact manifold for sphere-sphere collisions.

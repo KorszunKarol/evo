@@ -6,6 +6,7 @@
 #include <entt/entity/registry.hpp>
 
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/runtime_contracts.h"
 

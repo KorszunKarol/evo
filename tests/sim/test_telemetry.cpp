@@ -1,4 +1,9 @@
 #include <chrono>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
@@ -7,7 +12,6 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/scenario_resolution.h"

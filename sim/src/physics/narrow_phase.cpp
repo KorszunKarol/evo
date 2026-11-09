@@ -1,4 +1,6 @@
 #include "evolution/sim/physics/narrow_phase.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/environment/environment.h"
 
 #include <algorithm>
 #include <cmath>

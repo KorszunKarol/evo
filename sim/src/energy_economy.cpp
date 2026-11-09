@@ -1,4 +1,6 @@
 #include "evolution/sim/energy_economy.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 
 #include <algorithm>
 #include <cctype>
@@ -6,7 +8,6 @@
 #include <limits>
 #include <string>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/soil_volume.h"
 
 namespace evolution::sim {

@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "evolution/sim/components.h"
+#include "evolution/sim/components/core.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/math_types.h"
 

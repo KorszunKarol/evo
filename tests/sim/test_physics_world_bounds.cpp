@@ -1,9 +1,10 @@
 #include <memory>
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/physics.h"
 #include <cmath>
 
 #include <gtest/gtest.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/physics/simple_backend.h"
 #include "evolution/sim/physics_system.h"

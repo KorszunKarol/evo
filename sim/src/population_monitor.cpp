@@ -1,9 +1,10 @@
 #include "evolution/sim/population_monitor.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 
 #include <algorithm>
 #include <cmath>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/simulation_context.h"

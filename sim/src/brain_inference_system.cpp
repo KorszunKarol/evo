@@ -1,4 +1,13 @@
 #include "evolution/sim/brain_inference_system.h"
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/brain_neural_kernel.h"
 
 #include "evolution/sim/evolution_tuning.h"
@@ -14,7 +23,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include "evolution/sim/components.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/environment.h"

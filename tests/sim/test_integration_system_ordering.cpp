@@ -1,4 +1,8 @@
 #include "test_fixtures.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/plant.h"
 
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
