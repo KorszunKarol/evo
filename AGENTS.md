@@ -120,11 +120,14 @@ GDExtension build or viewer probe when changed. The viewer paces itself
 
 ## Collaboration between agents
 
-Claude orchestrates and owns architecture and correctness-critical code. Codex handles
-well-specified mechanical work, research and validation runs from a written prompt; its output
-is reviewed and verified (build, digest, tests) before commit. Cheap subagents do broad,
-read-only searches. Their claims are inputs to verify, not facts. Only one agent uses the build
-tree or runs heavy jobs at a time.
+- **Owner** decides what to work on.
+- **Claude** writes the simulation source code, makes architecture decisions, writes the
+  prompts for Codex, and fact-checks Codex output against the code before anyone relies on it.
+- **Codex** runs all experiments (microcosm arenas, ecology screens, OEE runs, sweeps),
+  research and literature reviews, validation runs, test writing and mechanical refactors,
+  from a written prompt that states the question, prediction, setup and how to read outcomes.
+- Cheap subagents do broad, read-only searches. Their claims are inputs to verify, not facts.
+- Only one agent uses the build tree or runs heavy jobs at a time.
 
 ## Repository
 
