@@ -576,7 +576,8 @@ void setup_scenario(SimulationApp& app,
                                 std::make_unique<PlantGrowthSystem>(scenario.plant_growth_scale,
                                                                     scenario.water_ecology.plant_water,
                                                                     scenario.primary_production),
-                                SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks, .interval_ticks = 6});
+                                SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks,
+                                                   .interval_ticks = std::max<std::uint32_t>(1, scenario.plant_growth_interval_ticks)});
     if (scenario.patch_ecology.enabled) {
         // Growth consumes the previous tick's derived light/space cache. The
         // refreshed cache then feeds this tick's brain inputs and telemetry.

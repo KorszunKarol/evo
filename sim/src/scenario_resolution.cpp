@@ -170,6 +170,8 @@ void apply_raw_override(SimulationScenario& scenario,
             scenario.environment.terrain.height_cells = static_cast<int>(std::max<std::size_t>(8, static_cast<std::size_t>(v)));
             record(applied, r);
         });
+    } else if (n == "EVOL_PLANT_GROWTH_INTERVAL_TICKS") {
+        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.plant_growth_interval_ticks = static_cast<std::uint32_t>(std::max<std::uint64_t>(1, v)); record(applied, r); });
     } else if (n == "SIM_INITIAL_POPULATION") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.initial_population = static_cast<std::size_t>(v); record(applied, r); });
     } else if (n == "SIM_INITIAL_PLANTS") {
@@ -538,7 +540,7 @@ ScenarioRequest ScenarioRequest::from_environment() {
         "SIM_PLANT_SOFT_CAPACITY", "SIM_PLANT_HIGH_PRESSURE_CAPACITY",
         "SIM_OUTPUT_DIR", "SIM_RUN_ID", "SIM_TELEMETRY_BRAIN_SAMPLE_RATE", "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES",
-        "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES", "SIM_TELEMETRY_SNAPSHOT_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",
+        "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES", "EVOL_PLANT_GROWTH_INTERVAL_TICKS", "SIM_TELEMETRY_SNAPSHOT_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE", "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD",
         "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD", "SIM_SPECIES_INDEX_MAX_GENOMES_PER_TICK",
         "EVOL_VISION_INTERVAL_TICKS", "EVOL_BRAIN_INTERVAL_TICKS", "EVOL_MAX_PERCEPTION_AGE_S",

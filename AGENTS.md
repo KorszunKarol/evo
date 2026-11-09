@@ -28,6 +28,15 @@ progress. Optimise the development loop as seriously as the simulation.
 4. A full-ecosystem run only confirms a prediction at a milestone. It isn't for discovery.
 Prefer measurement over intuition, and a model over trial and error.
 
+**Design fast experiments that answer one question.** Designing them is a core skill here:
+- State the question and the prediction (with its reasoning) before running anything.
+- Use the smallest setup that can answer it: a microcosm (`SIM_INITIAL_POPULATION=0`, few
+  plants, one mechanism), a short horizon, a same-seed A/B, a switch exposed as an override.
+- It should run in seconds to a couple of minutes and give a number, not a picture.
+- Decide in advance what each outcome would mean, so the result settles the question.
+- Prefer experiments that split hypotheses (e.g. integration error vs. interaction) over ones
+  that only confirm something changed.
+
 ## Verification tiers
 
 | When | What | Cost |
