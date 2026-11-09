@@ -41,6 +41,7 @@
       "binaryDir": "${sourceDir}/build/linux-dev-fast",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -DNDEBUG",
         "EVOLUTION_USE_CCACHE": "ON",
         "EVOLUTION_UNITY_BUILD": "OFF",
         "EVOLUTION_PRECOMPILE_HEADERS": "ON"

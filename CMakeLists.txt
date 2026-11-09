@@ -341,24 +341,17 @@ target_link_libraries(sim_api PUBLIC
     sim_core
 )
 
+# Stable, widely used headers only (std, EnTT, spdlog): a project header here would make
+# every edit to it rebuild whole targets. dev-fast enables this; release does not.
+set(EVOLUTION_PCH_HEADERS
+    <algorithm> <array> <atomic> <chrono> <cmath> <cstddef> <cstdint> <functional> <limits>
+    <map> <memory> <mutex> <numeric> <optional> <random> <span> <stdexcept> <string>
+    <string_view> <unordered_map> <unordered_set> <utility> <vector>
+    <entt/entt.hpp> <spdlog/spdlog.h>)
 if(EVOLUTION_PRECOMPILE_HEADERS)
     foreach(_evolution_target IN ITEMS sim_genetics sim_runtime sim_environment sim_physics
                                       sim_telemetry sim_ecology sim_api)
-        target_precompile_headers(${_evolution_target} PRIVATE
-            <algorithm>
-            <array>
-            <cmath>
-            <cstddef>
-            <cstdint>
-            <limits>
-            <memory>
-            <string>
-            <string_view>
-            <utility>
-            <vector>
-            <entt/entt.hpp>
-            <spdlog/spdlog.h>
-        )
+        target_precompile_headers(${_evolution_target} PRIVATE ${EVOLUTION_PCH_HEADERS})
     endforeach()
 endif()
 
@@ -522,6 +515,10 @@ add_executable(sim_tests
     tests/sim/ecology/test_patch_ecology.cpp
     tests/sim/ecology/test_niche_ecology.cpp
 )
+
+if(EVOLUTION_PRECOMPILE_HEADERS)
+    target_precompile_headers(sim_tests PRIVATE ${EVOLUTION_PCH_HEADERS} <gtest/gtest.h>)
+endif()
 
 target_link_libraries(sim_tests PRIVATE
     sim_core
