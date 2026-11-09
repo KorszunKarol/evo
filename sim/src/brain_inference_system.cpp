@@ -249,8 +249,12 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
 
         write_feature(threat_signal);
 
-        write_feature(pursuit_proximity);
-        write_feature(pursuit_bearing);
+        // Pursuit target as an egocentric vector (positive lateral = left), like the mate
+        // and distant-food senses: a linear policy then points its desired direction at the
+        // prey, including behind it, so the decoder brakes and turns instead of orbiting.
+        const double pursuit_angle = pursuit_bearing * kPi;
+        write_feature(pursuit_proximity * std::cos(pursuit_angle));
+        write_feature(pursuit_proximity * std::sin(pursuit_angle));
 
         const auto* tuning = world.evolution_tuning();
         const auto* diet = registry.try_get<DietComponent>(entity);

@@ -97,6 +97,8 @@ struct LocomotionCommand {
     double desired_speed{0.0};
 };
 
+constexpr double kTurnGain = 4.0;
+
 [[nodiscard]] LocomotionCommand CommandFromWorldImpulse(const Vec3& heading_forward,
                                                         double impulse_x,
                                                         double impulse_z) noexcept {
@@ -107,8 +109,10 @@ struct LocomotionCommand {
     const Vec3 desired{impulse_x / magnitude, 0.0, impulse_z / magnitude};
     const double bearing = WorldToHeadingBearing(heading_forward, desired);
     const double forward_dot = std::clamp(heading_forward.x * desired.x + heading_forward.z * desired.z, -1.0, 1.0);
+    // Full turn rate from 45 deg of heading error (bearing/pi alone gave 0.25 at 45 deg, so
+    // steering saturated only for targets behind; Codex arena 2: best tested gain, k = 4).
     return LocomotionCommand{
-        .turn = bearing,
+        .turn = std::clamp(bearing * kTurnGain, -1.0, 1.0),
         .throttle = std::clamp(magnitude * std::max(0.0, forward_dot), 0.0, 1.0),
         .brake = std::clamp(magnitude * std::max(0.0, -forward_dot), 0.0, 1.0),
         .strafe = std::clamp(bearing * magnitude, -1.0, 1.0),

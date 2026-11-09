@@ -83,8 +83,10 @@ constexpr std::size_t kReachableFoodStrengthInput = 84;
 constexpr std::size_t kReachableFoodDistInput = 85;
 constexpr std::size_t kReachableFoodConfidenceInput = 86;
 constexpr std::size_t kHungerInput = 1;
-constexpr std::size_t kPursuitProximityInput = 13;
-constexpr std::size_t kPursuitBearingInput = 14;
+// Pursuit target as an egocentric vector (proximity x cos/sin of bearing), like the mate
+// and distant-food senses, so a linear instinct points the desired direction at the prey.
+constexpr std::size_t kPursuitForwardInput = 13;
+constexpr std::size_t kPursuitLateralInput = 14;
 constexpr std::size_t kAttackOutput = 4;
 constexpr std::size_t kLocalPatchCapacityInput = 113;
 constexpr std::size_t kLocalPatchGrazingInput = 114;
@@ -191,13 +193,13 @@ void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp) {
         add_weight(output_layer, 5, kPatchScoreInput, 0.55f);
         add_weight(output_layer, 6, kEcologicalDepletionCostInput, 0.65f);
         add_weight(output_layer, 7, kPatchScoreInput, 0.75f);
-        // Hunting instinct, mirroring the foraging one: hunger plus a close
-        // pursuit target raise attack intent; the target's bearing steers.
-        add_weight(output_layer, kAttackOutput, kPursuitProximityInput, 3.00f);
+        // Hunting instinct, mirroring the foraging one: hunger plus a close target ahead
+        // raise attack intent; the target vector steers (forward and lateral components).
+        add_weight(output_layer, kAttackOutput, kPursuitForwardInput, 3.00f);
         add_weight(output_layer, kAttackOutput, kHungerInput, 1.50f);
         adjust_bias(output_layer, kAttackOutput, -2.40f);
-        add_weight(output_layer, 0, kPursuitProximityInput, 2.00f);
-        add_weight(output_layer, 1, kPursuitBearingInput, 4.00f);
+        add_weight(output_layer, 0, kPursuitForwardInput, 3.00f);
+        add_weight(output_layer, 1, kPursuitLateralInput, 6.00f);
         return;
     }
 
@@ -247,11 +249,11 @@ void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp) {
     add_weight(0, kMateStrengthChannel, kReadyMateForwardInput, 2.25f);
     add_weight(0, kDistantFoodBearingChannel, kDistantFoodLateralInput, 3.50f);
     add_weight(0, kDistantFoodStrengthChannel, kDistantFoodForwardInput, 3.00f);
-    // Pursuit proximity is 0 without a target, so the negative bias makes channel 0
-    // a near-prey detector for the hunting instinct below.
-    add_weight(0, kGradientForwardChannel, kPursuitProximityInput, 3.00f);
+    // The pursuit vector is 0 without a target, so the negative bias makes channel 0 a
+    // near-prey-ahead detector for the hunting instinct below.
+    add_weight(0, kGradientForwardChannel, kPursuitForwardInput, 3.00f);
     adjust_bias(0, kGradientForwardChannel, -1.80f);
-    add_weight(0, kGradientLateralChannel, kPursuitBearingInput, 1.40f);
+    add_weight(0, kGradientLateralChannel, kPursuitLateralInput, 1.40f);
 
     for (std::size_t layer = 1; layer < output_layer; ++layer) {
         for (std::size_t channel = 0; channel <= kDepletionChannel; ++channel) {
@@ -345,10 +347,10 @@ void AddNeatFounderForagingPrior(evolution::genome::NEATT& neat) {
     add_conn_weight(7, kHungerInput, 0.35f);
 
     // Hunting instinct (attack output bias is set in PopulateNeat).
-    add_conn_weight(kAttackOutput, kPursuitProximityInput, 3.00f);
+    add_conn_weight(kAttackOutput, kPursuitForwardInput, 3.00f);
     add_conn_weight(kAttackOutput, kHungerInput, 1.50f);
-    add_conn_weight(0, kPursuitProximityInput, 2.00f);
-    add_conn_weight(1, kPursuitBearingInput, 4.00f);
+    add_conn_weight(0, kPursuitForwardInput, 3.00f);
+    add_conn_weight(1, kPursuitLateralInput, 6.00f);
 }
 
 void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
@@ -410,10 +412,10 @@ void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn) {
     add_output_weight(9, kPositiveFoodConfidenceInput, -0.25f);
 
     // Hunting instinct (attack output bias is set in PopulateEvoRnn).
-    add_output_weight(kAttackOutput, kPursuitProximityInput, 3.00f);
+    add_output_weight(kAttackOutput, kPursuitForwardInput, 3.00f);
     add_output_weight(kAttackOutput, kHungerInput, 1.50f);
-    add_output_weight(0, kPursuitProximityInput, 2.00f);
-    add_output_weight(1, kPursuitBearingInput, 4.00f);
+    add_output_weight(0, kPursuitForwardInput, 3.00f);
+    add_output_weight(1, kPursuitLateralInput, 6.00f);
 }
 
 void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng) {
