@@ -204,6 +204,9 @@ private:
     std::vector<std::vector<entt::entity>> grid_;
     std::vector<Vec3> positions_by_index_;
     std::vector<std::uint8_t> position_valid_;
+    // Live plants (view order) at the last rebuild; an unchanged list skips the rebuild.
+    std::vector<std::pair<entt::entity, Vec3>> last_live_;
+    std::size_t last_entity_capacity_{0};
     std::size_t grid_size_{0};
 };
 

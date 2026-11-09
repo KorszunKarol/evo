@@ -155,6 +155,13 @@ SoilVoxel SoilVolume::sample(const Vec3& pos) const {
         return res;
     };
 
+    // Runtime soil is one layer: ty == 0 and the upper corners repeat the lower ones, so the
+    // bilinear result equals the trilinear one exactly at half the reads and lerps.
+    if (config_.height == 1) {
+        return lerp_voxel(lerp_voxel(at(x0, 0, z0), at(x1, 0, z0), tx),
+                          lerp_voxel(at(x0, 0, z1), at(x1, 0, z1), tx), tz);
+    }
+
     const SoilVoxel c000 = at(x0, y0, z0);
     const SoilVoxel c100 = at(x1, y0, z0);
     const SoilVoxel c010 = at(x0, y1, z0);

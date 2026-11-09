@@ -565,10 +565,13 @@ void setup_scenario(SimulationApp& app,
         app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
                                    std::make_unique<SoilWaterSystem>(scenario.water_ecology.plant_water));
     }
+    // Plant growth acts on minute timescales; 10 Hz with the accumulated dt keeps its budget
+    // while costing a sixth of the per-tick work (4k+ plants).
     app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
                                 std::make_unique<PlantGrowthSystem>(scenario.plant_growth_scale,
                                                                     scenario.water_ecology.plant_water,
-                                                                    scenario.primary_production));
+                                                                    scenario.primary_production),
+                                SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks, .interval_ticks = 6});
     if (scenario.patch_ecology.enabled) {
         // Growth consumes the previous tick's derived light/space cache. The
         // refreshed cache then feeds this tick's brain inputs and telemetry.

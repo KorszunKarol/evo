@@ -180,23 +180,41 @@ void PlantSpatialIndex::clear() noexcept {
     }
     positions_by_index_.clear();
     position_valid_.clear();
+    last_live_.clear();
+    last_entity_capacity_ = 0;
 }
 
 void PlantSpatialIndex::rebuild(entt::registry& registry) {
+    // Plants rarely appear, die or move, so most ticks the live list matches the last
+    // rebuild and the grid (65k cells) is kept as is. Same list => same cell order.
+    thread_local std::vector<std::pair<entt::entity, Vec3>> live;
+    live.clear();
+    auto view = registry.view<TransformComponent, struct PlantComponent>();
+    for (auto entity : view) {
+        if (view.get<PlantComponent>(entity).alive) {
+            live.emplace_back(entity, view.get<TransformComponent>(entity).position);
+        }
+    }
+    const std::size_t capacity = registry.storage<entt::entity>().size();
+    const auto same = [](const auto& a, const auto& b) {
+        return a.first == b.first && a.second.x == b.second.x && a.second.y == b.second.y &&
+               a.second.z == b.second.z;
+    };
+    if (capacity == last_entity_capacity_ && live.size() == last_live_.size() &&
+        std::equal(live.begin(), live.end(), last_live_.begin(), same)) {
+        return;
+    }
+    last_live_ = live;
+    last_entity_capacity_ = capacity;
+
     for (auto& cell : grid_) {
         cell.clear();
     }
-    positions_by_index_.assign(registry.storage<entt::entity>().size(), Vec3{});
+    positions_by_index_.assign(capacity, Vec3{});
     position_valid_.assign(positions_by_index_.size(), 0U);
-    auto view = registry.view<TransformComponent, struct PlantComponent>();
     std::size_t inserted = 0;
-    for (auto entity : view) {
-        const auto& transform = view.get<TransformComponent>(entity);
-        const auto& plant = view.get<PlantComponent>(entity);
-        if (!plant.alive) {
-            continue;
-        }
-        insert(entity, transform.position);
+    for (const auto& [entity, position] : live) {
+        insert(entity, position);
         ++inserted;
     }
     if (inserted == 0) {
