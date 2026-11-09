@@ -54,6 +54,9 @@ def run_seed(batch, run_id, seed, steps, persistence_seconds, worker_count, para
         "SIM_RUN_ID": run_id, "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE": "0",
         "SIM_TELEMETRY_BRAIN_SAMPLE_RATE": "0", "EVOL_LOG_LEVEL": "warn",
         "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE": "0",
+        # Streams the scorer never reads (~70% of a sampled DB); dropping them lets runs go ~3x longer.
+        "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE": "0", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES": "0",
+        "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES": "0",
         "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD": "1e30",
         "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD": "1e30",
         "EVOL_WORKER_COUNT": str(worker_count), "EVOL_GENOME_SEED": str(seed),

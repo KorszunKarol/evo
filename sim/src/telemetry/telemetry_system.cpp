@@ -1851,7 +1851,7 @@ void TelemetrySystem::emit_brain_output(double sim_time,
 
 void TelemetrySystem::emit_brain_prediction_sample(
     double sim_time, const BrainPredictionSampleData &d) {
-  if (impl_ == nullptr || !config_.enabled ||
+  if (impl_ == nullptr || !config_.enabled || !config_.brain_prediction_samples ||
       config_.event_mode == TelemetryCaptureMode::Off ||
       config_.event_mode == TelemetryCaptureMode::Important) {
     return;
@@ -2510,7 +2510,7 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
     }
   }
 
-  if (config_.profile == TelemetryProfile::Lean) {
+  if (config_.profile == TelemetryProfile::Lean || !config_.plant_patch_summaries) {
     return;
   }
 

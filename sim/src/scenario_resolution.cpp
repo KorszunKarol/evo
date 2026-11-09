@@ -230,6 +230,12 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_double(r, warnings, [&](double v) { scenario.telemetry.brain_trace_sample_rate = std::clamp(v, 0.0, 1.0); record(applied, r); });
     } else if (n == "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE") {
         parse_double(r, warnings, [&](double v) { scenario.telemetry.movement_trace_sample_rate = std::clamp(v, 0.0, 1.0); record(applied, r); });
+    } else if (n == "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES") {
+        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.telemetry.plant_patch_summaries = v != 0; record(applied, r); });
+    } else if (n == "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES") {
+        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.telemetry.brain_prediction_samples = v != 0; record(applied, r); });
+    } else if (n == "SIM_TELEMETRY_SNAPSHOT_INTERVAL_TICKS") {
+        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.telemetry.entity_snapshot_interval_ticks = v; record(applied, r); });
     } else if (n == "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.telemetry.flush_interval_ticks = v; record(applied, r); });
     } else if (n == "SIM_TELEMETRY_PROFILE") {
@@ -531,7 +537,8 @@ ScenarioRequest ScenarioRequest::from_environment() {
         "EVOL_SEXUAL_OFFSPRING_START_ENERGY_FRAC",
         "SIM_PLANT_SOFT_CAPACITY", "SIM_PLANT_HIGH_PRESSURE_CAPACITY",
         "SIM_OUTPUT_DIR", "SIM_RUN_ID", "SIM_TELEMETRY_BRAIN_SAMPLE_RATE", "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE",
-        "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",
+        "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES",
+        "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES", "SIM_TELEMETRY_SNAPSHOT_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE", "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD",
         "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD", "SIM_SPECIES_INDEX_MAX_GENOMES_PER_TICK",
         "EVOL_VISION_INTERVAL_TICKS", "EVOL_BRAIN_INTERVAL_TICKS", "EVOL_MAX_PERCEPTION_AGE_S",

@@ -93,6 +93,10 @@ struct TelemetryConfig {
   double rare_event_damage_threshold{0.25};
   double brain_trace_sample_rate{0.02};
   double movement_trace_sample_rate{0.02};
+  // Bulky analysis streams (tools/behaviour reads them; the OEE scorer does not):
+  // per-patch plant summaries (~half of a sampled DB) and brain prediction samples.
+  bool plant_patch_summaries{true};
+  bool brain_prediction_samples{true};
   std::uint64_t flush_interval_ticks{60};
   std::size_t max_buffered_events{10000};
   bool fail_on_db_error{false};
