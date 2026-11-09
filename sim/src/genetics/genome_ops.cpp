@@ -881,57 +881,45 @@ namespace {
         return 1.0;
     }
 
-    std::unordered_map<std::uint32_t, float> innovations_a;
-    std::unordered_map<std::uint32_t, float> innovations_b;
-
-    for (const auto* conn : *conns_a) {
-        if (conn && conn->enabled()) {
-            innovations_a[conn->innovation()] = conn->weight();
+    // Enabled genes as (innovation, weight), sorted, then merged: no per-comparison hash maps
+    // (two fresh unordered_maps per call were 36% of a post-extinction profile, Codex C).
+    thread_local std::vector<std::pair<std::uint32_t, float>> genes_a;
+    thread_local std::vector<std::pair<std::uint32_t, float>> genes_b;
+    const auto collect = [](const auto& conns, std::vector<std::pair<std::uint32_t, float>>& out) {
+        out.clear();
+        out.reserve(conns.size());
+        for (const auto* conn : conns) {
+            if (conn && conn->enabled()) out.emplace_back(conn->innovation(), conn->weight());
         }
-    }
-
-    for (const auto* conn : *conns_b) {
-        if (conn && conn->enabled()) {
-            innovations_b[conn->innovation()] = conn->weight();
-        }
-    }
+        std::sort(out.begin(), out.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    };
+    collect(*conns_a, genes_a);
+    collect(*conns_b, genes_b);
 
     std::size_t excess = 0;
     std::size_t disjoint = 0;
     double weight_diff_sum = 0.0;
     std::size_t matching = 0;
-
-    const std::uint32_t max_innov_a = innovations_a.empty() ? 0 :
-        std::max_element(innovations_a.begin(), innovations_a.end(),
-                        [](const auto& p1, const auto& p2) { return p1.first < p2.first; })->first;
-    const std::uint32_t max_innov_b = innovations_b.empty() ? 0 :
-        std::max_element(innovations_b.begin(), innovations_b.end(),
-                        [](const auto& p1, const auto& p2) { return p1.first < p2.first; })->first;
-    const std::uint32_t max_innov = std::max(max_innov_a, max_innov_b);
-
-    for (const auto& [innov, weight_a] : innovations_a) {
-        const auto it_b = innovations_b.find(innov);
-        if (it_b != innovations_b.end()) {
-            weight_diff_sum += std::abs(static_cast<double>(weight_a - it_b->second));
-            ++matching;
-        } else if (innov > max_innov_b) {
-            ++excess;
+    const std::uint32_t max_innov_a = genes_a.empty() ? 0 : genes_a.back().first;
+    const std::uint32_t max_innov_b = genes_b.empty() ? 0 : genes_b.back().first;
+    std::size_t ia = 0;
+    std::size_t ib = 0;
+    while (ia < genes_a.size() || ib < genes_b.size()) {
+        if (ib == genes_b.size() || (ia < genes_a.size() && genes_a[ia].first < genes_b[ib].first)) {
+            (genes_a[ia].first > max_innov_b ? excess : disjoint) += 1;
+            ++ia;
+        } else if (ia == genes_a.size() || genes_b[ib].first < genes_a[ia].first) {
+            (genes_b[ib].first > max_innov_a ? excess : disjoint) += 1;
+            ++ib;
         } else {
-            ++disjoint;
+            weight_diff_sum += std::abs(static_cast<double>(genes_a[ia].second - genes_b[ib].second));
+            ++matching;
+            ++ia;
+            ++ib;
         }
     }
 
-    for (const auto& [innov, weight_b] : innovations_b) {
-        if (innovations_a.find(innov) == innovations_a.end()) {
-            if (innov > max_innov_a) {
-                ++excess;
-            } else {
-                ++disjoint;
-            }
-        }
-    }
-
-    const double n = static_cast<double>(std::max(innovations_a.size(), innovations_b.size()));
+    const double n = static_cast<double>(std::max(genes_a.size(), genes_b.size()));
     const double excess_term = config.neat_excess_weight * static_cast<double>(excess) / std::max(n, 1.0);
     const double disjoint_term = config.neat_disjoint_weight * static_cast<double>(disjoint) / std::max(n, 1.0);
     const double weight_term = matching > 0 ?

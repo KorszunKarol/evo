@@ -53,12 +53,12 @@ StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& 
 StateDigestCoverage SpeciesIndexSystem::append_state_digest(StateDigestBuilder& digest) const {
     const auto& [storage, config, target, threshold, interval, elapsed, verbose,
                  budget, count, species, genomes, pending, representatives,
-                 next_id, cursor, rebuilding] = *this;
+                 next_id, cursor, rebuilding, seen_live] = *this;
     (void)storage; // Separately checkpointed; never hash its address.
     (void)verbose;
     append_reproduction_config(digest, config);
     digest.fields(target, threshold, interval, elapsed, budget, count,
-                  genomes, next_id, cursor, rebuilding);
+                  genomes, next_id, cursor, rebuilding, seen_live);
     // Retain the full clustering continuation, including published labels.
     for (const auto* map : {&species, &pending}) {
         std::vector<genetics::GenomeId> keys;

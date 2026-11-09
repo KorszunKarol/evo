@@ -142,6 +142,8 @@ private:
     SpeciesId pending_next_species_id_{1};
     std::size_t pending_cursor_{0};
     bool rebuild_in_progress_{false};
+    /// Once creatures have lived, an empty population means extinction: nothing to cluster.
+    bool seen_live_creatures_{false};
 };
 
 }  // namespace evolution::sim

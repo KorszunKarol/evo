@@ -46,9 +46,12 @@ void SpeciesIndexSystem::tick(SimulationContext& context) {
     for (auto entity : creature_view) {
         genome_list_.push_back(creature_view.get<GenomeHandleComponent>(entity).id);
     }
-    // Fallback: if no living creatures with genomes, use all genomes in storage
-    // (supports isolated unit tests that don't create ECS entities)
-    if (genome_list_.empty()) {
+    // Storage fallback only for worlds that never had creatures (isolated unit tests).
+    // After an extinction it re-clustered the whole genome archive on every pass (38.9% of
+    // tick time in Codex C's post-extinction profile).
+    if (!genome_list_.empty()) {
+        seen_live_creatures_ = true;
+    } else if (!seen_live_creatures_) {
         genome_list_ = storage_.ids();
     }
     std::sort(genome_list_.begin(), genome_list_.end());
