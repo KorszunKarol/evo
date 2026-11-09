@@ -39,6 +39,10 @@ def windows_build_running():
     return int(result.stdout.strip()) > 0
 
 
+# Simulation overrides from --env KEY=VALUE (SIM_/EVOL_ variables of the caller are dropped).
+EXTRA_ENV = {}
+
+
 def run_seed(batch, run_id, seed, steps, persistence_seconds, worker_count, parallel=False):
     from score import score_run, write_scoreboard
 
@@ -64,6 +68,7 @@ def run_seed(batch, run_id, seed, steps, persistence_seconds, worker_count, para
         "EVOL_EXPORT_ALIVE_GENOME_COHORT": str(cohort),
         "EVOL_EXPORT_ALIVE_GENOME_COHORT_MAX": "0",
     })
+    env.update(EXTRA_ENV)
     started = time.monotonic()
     peak_bytes = 0
     process = None
@@ -127,6 +132,9 @@ def main():
     parser.add_argument("--minutes", type=float, default=10)
     parser.add_argument("--parallel", type=int, default=1, metavar="JOBS")
     parser.add_argument("--persistence-seconds", type=float, default=60)
+    parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
+                        help="simulation override passed to every run (repeatable), e.g. EVOL_PLANT_EVOLUTION=0")
+    parser.add_argument("--name", default="", help="batch directory suffix, for readable result folders")
     args = parser.parse_args()
     if args.seeds < 1 or args.minutes <= 0 or args.parallel < 1 or args.persistence_seconds <= 0:
         parser.error("seeds, minutes, parallel and persistence-seconds must be positive")
@@ -135,7 +143,13 @@ def main():
         parser.error("Build sim_app first: cmake --build build/linux-release -j8")
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     os.environ["MPLCONFIGDIR"] = str(OUTPUT_ROOT / "matplotlib")
-    batch = OUTPUT_ROOT / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    for item in args.env:
+        key, sep, value = item.partition("=")
+        if not sep or not key.startswith(("SIM_", "EVOL_")):
+            parser.error(f"--env expects SIM_*/EVOL_* KEY=VALUE, got {item!r}")
+        EXTRA_ENV[key] = value
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    batch = OUTPUT_ROOT / (f"{stamp}_{args.name}" if args.name else stamp)
     batch.mkdir()
     pinned_binary = batch / "sim_app"
     shutil.copy2(binary, pinned_binary)
