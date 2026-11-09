@@ -143,8 +143,16 @@ void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome
     };
     const auto count_neat = [&](const evolution::genome::NEAT* neat) {
         if (neat == nullptr) return;
-        if (const auto* nodes = neat->nodes()) brain.hidden_units += nodes->size();
-        if (const auto* conns = neat->conns()) brain.connections += conns->size();
+        if (const auto* nodes = neat->nodes()) {
+            for (const auto* node : *nodes) {
+                if (node->type() == evolution::genome::NodeType::Hidden) ++brain.hidden_units;
+            }
+        }
+        if (const auto* conns = neat->conns()) {
+            for (const auto* conn : *conns) {
+                if (conn->enabled()) ++brain.connections;
+            }
+        }
     };
     const auto count_rnn = [&](const evolution::genome::EvoRnn* rnn) {
         if (rnn == nullptr) return;
