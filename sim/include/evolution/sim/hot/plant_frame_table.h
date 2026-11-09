@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -38,6 +39,10 @@ struct PlantFrameTable {
     std::vector<std::uint32_t> spatial_offsets;
     std::vector<std::uint32_t> spatial_rows;
     std::vector<std::uint32_t> row_by_entity_index;
+    // Rebuild cache, kept across clear_keep_capacity: the view-order (stable id, entity)
+    // sequence and its sorted order. The sequence only changes when plants come or go.
+    std::vector<std::pair<EntityStableId, entt::entity>> keyed_view_order;
+    std::vector<entt::entity> sorted_entities;
 
     void clear_keep_capacity();
     [[nodiscard]] std::size_t size() const noexcept { return entity.size(); }

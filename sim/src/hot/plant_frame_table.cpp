@@ -22,17 +22,28 @@ void rebuild_plant_frame_table(entt::registry& registry, PlantFrameTable& table,
                                const PlantSpatialIndex* index) {
     table.clear_keep_capacity();
     auto view = registry.view<TransformComponent, PlantComponent>();
-    table.entity.reserve(view.size_hint());
+    const auto& stable_ids = registry.storage<EntityStableIdComponent>();
+    thread_local std::vector<std::pair<EntityStableId, entt::entity>> keyed;
+    keyed.clear();
+    keyed.reserve(view.size_hint());
     for (auto entity : view) {
-        table.entity.push_back(entity);
+        const EntityStableId key = stable_ids.contains(entity)
+                                       ? stable_ids.get(entity).id
+                                       : static_cast<EntityStableId>(entt::to_integral(entity));
+        keyed.emplace_back(key, entity);
     }
-    std::stable_sort(table.entity.begin(), table.entity.end(), [&](entt::entity a, entt::entity b) {
-        const auto* sid_a = registry.try_get<EntityStableIdComponent>(a);
-        const auto* sid_b = registry.try_get<EntityStableIdComponent>(b);
-        const EntityStableId id_a = sid_a != nullptr ? sid_a->id : static_cast<EntityStableId>(entt::to_integral(a));
-        const EntityStableId id_b = sid_b != nullptr ? sid_b->id : static_cast<EntityStableId>(entt::to_integral(b));
-        return id_a < id_b;
-    });
+    // Rows are in ascending stable id (ties keep view order). Re-sort only when the keyed view
+    // sequence changed since the last rebuild, i.e. a plant was added or removed.
+    if (keyed != table.keyed_view_order) {
+        table.keyed_view_order = keyed;
+        std::stable_sort(keyed.begin(), keyed.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        table.sorted_entities.clear();
+        for (const auto& [key, entity] : keyed) {
+            table.sorted_entities.push_back(entity);
+        }
+    }
+    table.entity.assign(table.sorted_entities.begin(), table.sorted_entities.end());
 
     const auto reserve = table.entity.size();
     table.stable_id.reserve(reserve);

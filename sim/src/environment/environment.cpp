@@ -178,7 +178,6 @@ void PlantSpatialIndex::clear() noexcept {
     for (auto& cell : grid_) {
         cell.clear();
     }
-    positions_.clear();
     positions_by_index_.clear();
     position_valid_.clear();
 }
@@ -187,7 +186,6 @@ void PlantSpatialIndex::rebuild(entt::registry& registry) {
     for (auto& cell : grid_) {
         cell.clear();
     }
-    positions_.clear();
     positions_by_index_.assign(registry.storage<entt::entity>().size(), Vec3{});
     position_valid_.assign(positions_by_index_.size(), 0U);
     auto view = registry.view<TransformComponent, struct PlantComponent>();
@@ -214,7 +212,6 @@ void PlantSpatialIndex::insert(entt::entity entity, const Vec3& position) {
     const int iz = static_cast<int>(std::floor(position.z * inv_cell_size_));
     const std::size_t idx = flat_index(ix, iz);
     grid_[idx].push_back(entity);
-    positions_[entity] = position;
     const auto entity_index = static_cast<std::size_t>(entt::to_entity(entity));
     if (entity_index >= positions_by_index_.size()) {
         positions_by_index_.resize(entity_index + 1U);

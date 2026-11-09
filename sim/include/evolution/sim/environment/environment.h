@@ -202,7 +202,6 @@ private:
     int grid_dim_x_{256};
     int grid_dim_z_{256};
     std::vector<std::vector<entt::entity>> grid_;
-    std::unordered_map<entt::entity, Vec3> positions_;
     std::vector<Vec3> positions_by_index_;
     std::vector<std::uint8_t> position_valid_;
     std::size_t grid_size_{0};
