@@ -27,22 +27,9 @@ namespace evolution::sim_api {
 
 namespace {
 
-[[nodiscard]] std::string_view scenario_name_from_legacy_preset(ScenarioPreset preset) {
-    switch (preset) {
-        case ScenarioPreset::Benchmark: return "benchmark";
-        case ScenarioPreset::Profile: return "profile";
-        case ScenarioPreset::MemoryAblation: return "memory_ablation";
-        case ScenarioPreset::MemoryShowcase: return "memory_showcase";
-        case ScenarioPreset::Default: return "default";
-    }
-    return "default";
-}
-
 [[nodiscard]] sim::ResolvedScenario resolve_api_scenario(const SimConfig& config) {
     sim::ScenarioRequest request{};
-    request.scenario_name = config.scenario_name.empty()
-                                ? std::string(scenario_name_from_legacy_preset(config.preset))
-                                : config.scenario_name;
+    request.scenario_name = config.scenario_name.empty() ? std::string("default") : config.scenario_name;
     request.overrides = config.overrides;
     sim::ResolvedScenario resolved = sim::resolve_scenario(request);
     if (config.telemetry_profile.has_value()) {
@@ -55,7 +42,6 @@ namespace {
     resolved.scenario.telemetry.resolved_runtime_fixed_dt = config.fixed_dt;
     resolved.scenario.telemetry.resolved_runtime_worker_count = config.worker_count;
     resolved.scenario.telemetry.resolved_runtime_serial_jobs = config.serial_jobs;
-    resolved.scenario.telemetry.resolved_runtime_deterministic_parallel = config.deterministic_parallel;
     resolved.provenance.json = sim::scenario_provenance_json(resolved.scenario, resolved.provenance);
     resolved.scenario.telemetry.resolved_scenario_json = resolved.provenance.json;
     return resolved;
@@ -66,8 +52,6 @@ namespace {
     runtime.fixed_dt = config.fixed_dt;
     runtime.jobs.worker_count = config.worker_count;
     runtime.jobs.serial_mode = config.serial_jobs;
-    runtime.jobs.deterministic_parallel = config.deterministic_parallel;
-    runtime.deterministic_parallel = config.deterministic_parallel;
     return runtime;
 }
 
@@ -112,7 +96,6 @@ struct EvolutionSim::Impl {
         sim::setup_scenario(*app, *genome_storage, resolved.scenario);
         pending_commands.clear();
         selected_entity = 0;
-        time_scale_value = 1.0;
     }
 
     [[nodiscard]] entt::entity find_entity(sim::EntityStableId id) const {
@@ -255,12 +238,6 @@ struct EvolutionSim::Impl {
                 }
                 return {ResultCode::Rejected, "target has no energy component"};
             }
-            case SimCommandType::SetTimeScale:
-                if (std::isfinite(command.amount) && command.amount >= 0.0) {
-                    time_scale_value = command.amount;
-                    return {ResultCode::Ok, "time scale updated"};
-                }
-                return {ResultCode::Rejected, "time scale must be finite and non-negative"};
             case SimCommandType::SelectEntity: {
                 const entt::entity entity = require_target();
                 if (entity == entt::null) {
@@ -277,11 +254,6 @@ struct EvolutionSim::Impl {
                 registry.emplace_or_replace<sim::NameComponent>(entity, sim::NameComponent{command.tag});
                 return {ResultCode::Ok, "entity tagged"};
             }
-            case SimCommandType::SpawnCreature:
-            case SimCommandType::ModifyTerrain:
-            case SimCommandType::ModifySoil:
-            case SimCommandType::SetClimateModifier:
-                return {ResultCode::Unsupported, "command type is reserved for a later bridge slice"};
         }
         return {ResultCode::Unsupported, "unknown command type"};
     }
@@ -301,7 +273,6 @@ struct EvolutionSim::Impl {
     std::unique_ptr<genetics::GenomeStorage> genome_storage{};
     std::vector<SimCommand> pending_commands{};
     sim::EntityStableId selected_entity{0};
-    double time_scale_value{1.0};
 };
 
 EvolutionSim::EvolutionSim(SimConfig config) : impl_(std::make_unique<Impl>(config)) {}
@@ -330,10 +301,6 @@ double EvolutionSim::time() const noexcept {
 
 std::uint64_t EvolutionSim::tick_count() const noexcept {
     return static_cast<std::uint64_t>(impl_->app->tick_count());
-}
-
-double EvolutionSim::time_scale() const noexcept {
-    return impl_->time_scale_value;
 }
 
 WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) const {
@@ -693,7 +660,6 @@ std::vector<sim::EntityStableId> EvolutionSim::query_entities(const QueryShape& 
 CommandResult EvolutionSim::submit_command(const SimCommand& command) {
     switch (command.type) {
         case SimCommandType::SpawnPlant:
-        case SimCommandType::SetTimeScale:
             impl_->pending_commands.push_back(command);
             return {ResultCode::Ok, "command queued"};
         case SimCommandType::KillEntity:
@@ -706,11 +672,6 @@ CommandResult EvolutionSim::submit_command(const SimCommand& command) {
             }
             impl_->pending_commands.push_back(command);
             return {ResultCode::Ok, "command queued"};
-        case SimCommandType::SpawnCreature:
-        case SimCommandType::ModifyTerrain:
-        case SimCommandType::ModifySoil:
-        case SimCommandType::SetClimateModifier:
-            return {ResultCode::Unsupported, "command type is reserved for a later bridge slice"};
     }
     return {ResultCode::Unsupported, "unknown command type"};
 }

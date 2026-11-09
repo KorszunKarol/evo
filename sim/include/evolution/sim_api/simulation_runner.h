@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "evolution/sim_api/command_queue.h"
+#include "evolution/sim_api/product_runtime_policy.h"
 #include "evolution/sim_api/evolution_sim.h"
 #include "evolution/sim_api/runtime_stats.h"
 #include "evolution/sim_api/snapshot_ring_buffer.h"
@@ -24,7 +25,6 @@ public:
 
     void set_paused(bool paused) noexcept;
     void request_step() noexcept;
-    void set_policy(ProductTimePolicy policy);
     [[nodiscard]] RuntimeStats stats() const;
 
 private:
@@ -39,7 +39,6 @@ private:
     CommandQueue& commands_;
     SnapshotRingBuffer& snapshots_;
 
-    mutable std::mutex policy_mutex_{};
     ProductTimePolicy policy_{};
 
     std::jthread thread_{};

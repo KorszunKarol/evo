@@ -25,10 +25,6 @@ void ProductRuntime::step_one_tick() {
     runner_.request_step();
 }
 
-void ProductRuntime::set_time_policy(ProductTimePolicy policy) {
-    runner_.set_policy(policy);
-}
-
 std::uint64_t ProductRuntime::submit_command(ProductCommand command) {
     return commands_.push(command);
 }

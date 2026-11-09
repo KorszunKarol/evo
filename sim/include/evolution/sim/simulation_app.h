@@ -36,7 +36,6 @@ struct SimulationConfig {
     /// @brief Fixed timestep duration in seconds (default: 1/60).
     double fixed_dt{1.0 / 60.0};
     JobSystemConfig jobs{};
-    bool deterministic_parallel{true};
     RuntimePerformanceConfig performance{};
 };
 

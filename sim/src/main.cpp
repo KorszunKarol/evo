@@ -108,7 +108,6 @@ int main() {
     resolved.scenario.telemetry.resolved_runtime_fixed_dt = sim_config.fixed_dt;
     resolved.scenario.telemetry.resolved_runtime_worker_count = sim_config.jobs.worker_count;
     resolved.scenario.telemetry.resolved_runtime_serial_jobs = sim_config.jobs.serial_mode;
-    resolved.scenario.telemetry.resolved_runtime_deterministic_parallel = sim_config.jobs.deterministic_parallel;
     resolved.provenance.json = scenario_provenance_json(resolved.scenario, resolved.provenance);
     resolved.scenario.telemetry.resolved_scenario_json = resolved.provenance.json;
 

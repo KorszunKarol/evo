@@ -10,14 +10,9 @@ namespace evolution::sim_api {
 
 enum class SimCommandType {
     SpawnPlant,
-    SpawnCreature,
     KillEntity,
     AddEnergy,
     RemoveEnergy,
-    ModifyTerrain,
-    ModifySoil,
-    SetClimateModifier,
-    SetTimeScale,
     SelectEntity,
     TagEntity,
 };

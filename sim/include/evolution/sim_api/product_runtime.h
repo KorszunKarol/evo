@@ -17,7 +17,6 @@ public:
 
     void set_paused(bool paused);
     void step_one_tick();
-    void set_time_policy(ProductTimePolicy policy);
 
     [[nodiscard]] std::uint64_t submit_command(ProductCommand command);
     [[nodiscard]] bool acquire_render_frame(RenderFrameView& out, double presentation_time_s = -1.0) const;

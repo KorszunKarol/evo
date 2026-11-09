@@ -28,7 +28,6 @@ struct ScenarioOverrides {
     std::optional<double> fixed_dt;
     std::optional<std::uint32_t> worker_count;
     std::optional<bool> serial_jobs;
-    std::optional<bool> deterministic_parallel;
     std::optional<double> basal_rate_scale;
     std::optional<double> plant_growth_scale;
     std::optional<double> max_age_seconds;

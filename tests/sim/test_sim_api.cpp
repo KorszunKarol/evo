@@ -42,7 +42,7 @@ namespace {
     config.telemetry_enabled = false;
 
     ProductTimePolicy policy{};
-    policy.mode = RuntimeMode::ProductPaused;
+    policy.start_paused = true;
     policy.snapshot_every_n_ticks = 1;
 
     ProductRuntime runtime;
@@ -294,7 +294,6 @@ TEST(ProductRuntime, PublishesSnapshotsWhileTickingAsynchronously) {
     config.serial_jobs = true;
 
     ProductTimePolicy policy{};
-    policy.mode = RuntimeMode::ProductRealtime;
     policy.target_sim_ticks_per_second = 120.0;
     policy.max_catchup_ticks_per_loop = 2;
     policy.snapshot_every_n_ticks = 1;
@@ -330,7 +329,7 @@ TEST(ProductRuntime, PauseAndStepAreDeterministicAtRuntimeBoundary) {
     config.serial_jobs = true;
 
     ProductTimePolicy policy{};
-    policy.mode = RuntimeMode::ProductPaused;
+    policy.start_paused = true;
 
     ProductRuntime runtime;
     ASSERT_TRUE(runtime.start(config, policy).ok());
@@ -365,7 +364,7 @@ TEST(ProductRuntime, QueuesCommandsThroughRuntimeBoundary) {
     config.serial_jobs = true;
 
     ProductTimePolicy policy{};
-    policy.mode = RuntimeMode::ProductPaused;
+    policy.start_paused = true;
 
     ProductRuntime runtime;
     ASSERT_TRUE(runtime.start(config, policy).ok());
@@ -378,7 +377,6 @@ TEST(ProductRuntime, QueuesCommandsThroughRuntimeBoundary) {
     const auto plant_count_before = before.current->world.plants.size();
 
     ProductCommand command{};
-    command.kind = ProductCommandKind::SpawnPlant;
     command.sim_command.type = SimCommandType::SpawnPlant;
     command.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
     command.sim_command.species_id = 1U;
@@ -408,7 +406,7 @@ TEST(ProductRuntime, RetainsCommandsUntilTheirTargetTick) {
     config.serial_jobs = true;
 
     ProductTimePolicy policy{};
-    policy.mode = RuntimeMode::ProductPaused;
+    policy.start_paused = true;
     policy.snapshot_every_n_ticks = 1;
 
     ProductRuntime runtime;
@@ -421,7 +419,6 @@ TEST(ProductRuntime, RetainsCommandsUntilTheirTargetTick) {
     const std::uint64_t target_tick = initial_tick + 4;
 
     ProductCommand command{};
-    command.kind = ProductCommandKind::SpawnPlant;
     command.target_tick = target_tick;
     command.sim_command.type = SimCommandType::SpawnPlant;
     command.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
@@ -515,7 +512,6 @@ TEST(ProductRuntime, SameCommandLogProducesSameSnapshotHashes) {
     std::vector<ProductCommand> commands;
 
     ProductCommand spawn_a{};
-    spawn_a.kind = ProductCommandKind::SpawnPlant;
     spawn_a.target_tick = 1;
     spawn_a.sim_command.type = SimCommandType::SpawnPlant;
     spawn_a.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
@@ -524,7 +520,6 @@ TEST(ProductRuntime, SameCommandLogProducesSameSnapshotHashes) {
     commands.push_back(spawn_a);
 
     ProductCommand spawn_b{};
-    spawn_b.kind = ProductCommandKind::SpawnPlant;
     spawn_b.target_tick = 3;
     spawn_b.sim_command.type = SimCommandType::SpawnPlant;
     spawn_b.sim_command.world_position = sim::Vec3{8.0, 0.0, 4.0};

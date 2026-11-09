@@ -10,12 +10,6 @@ namespace evolution::sim_api {
 
 namespace {
 
-[[nodiscard]] bool is_paced_mode(RuntimeMode mode) noexcept {
-    return mode == RuntimeMode::ProductRealtime || mode == RuntimeMode::ProductEcologyAccelerated ||
-           mode == RuntimeMode::ProductPaused || mode == RuntimeMode::ProductStep ||
-           mode == RuntimeMode::HeadlessDeterministic;
-}
-
 void normalize_policy(ProductTimePolicy& policy) {
     if (!std::isfinite(policy.target_sim_ticks_per_second) || policy.target_sim_ticks_per_second <= 0.0) {
         policy.target_sim_ticks_per_second = 60.0;
@@ -68,13 +62,9 @@ CommandResult SimulationRunner::start(const SimConfig& config, ProductTimePolicy
     }
 
     normalize_policy(policy);
-    {
-        std::lock_guard lock(policy_mutex_);
-        policy_ = policy;
-    }
+    policy_ = policy;  // Written before the thread starts; immutable while running.
 
-    paused_.store(policy.mode == RuntimeMode::ProductPaused || policy.mode == RuntimeMode::ProductStep,
-                  std::memory_order_release);
+    paused_.store(policy.start_paused, std::memory_order_release);
     requested_steps_.store(0, std::memory_order_release);
     tick_count_.store(0, std::memory_order_release);
     skipped_snapshots_.store(0, std::memory_order_release);
@@ -103,12 +93,6 @@ void SimulationRunner::request_step() noexcept {
     requested_steps_.fetch_add(1, std::memory_order_acq_rel);
 }
 
-void SimulationRunner::set_policy(ProductTimePolicy policy) {
-    normalize_policy(policy);
-    std::lock_guard lock(policy_mutex_);
-    policy_ = policy;
-}
-
 RuntimeStats SimulationRunner::stats() const {
     RuntimeStats out{};
     out.running = running_.load(std::memory_order_acquire);
@@ -123,21 +107,13 @@ RuntimeStats SimulationRunner::stats() const {
 
 void SimulationRunner::thread_main(SimConfig config) {
     pending_commands_.clear();
-    {
-        std::lock_guard lock(policy_mutex_);
-        config.fixed_dt = policy_.fixed_dt_s;
-    }
+    config.fixed_dt = policy_.fixed_dt_s;
     sim_ = std::make_unique<EvolutionSim>(config);
     maybe_publish_snapshot(true);
 
     auto next_tick_time = std::chrono::steady_clock::now();
     while (running_.load(std::memory_order_acquire)) {
-        ProductTimePolicy policy;
-        {
-            std::lock_guard lock(policy_mutex_);
-            policy = policy_;
-        }
-
+        const ProductTimePolicy& policy = policy_;
         const bool step_requested = requested_steps_.load(std::memory_order_acquire) > 0;
         if (paused_.load(std::memory_order_acquire) && !step_requested) {
             maybe_publish_snapshot();
@@ -152,8 +128,7 @@ void SimulationRunner::thread_main(SimConfig config) {
             continue;
         }
 
-        if (policy.mode == RuntimeMode::HeadlessMaxThroughput || !policy.sleep_to_realtime ||
-            !is_paced_mode(policy.mode)) {
+        if (!policy.sleep_to_realtime) {
             run_one_tick();
             maybe_publish_snapshot();
             continue;
@@ -207,10 +182,6 @@ void SimulationRunner::drain_commands_for_tick(std::uint64_t tick) {
         pending_commands_.begin(), pending_commands_.end(),
         [tick](const ProductCommand& command) { return command.target_tick > tick; });
     for (auto command = pending_commands_.begin(); command != first_future; ++command) {
-        if (command->kind == ProductCommandKind::SetRuntimePolicy) {
-            set_policy(command->policy);
-            continue;
-        }
         (void)sim_->submit_command(command->sim_command);
         submitted_commands_.fetch_add(1, std::memory_order_acq_rel);
     }
@@ -218,11 +189,7 @@ void SimulationRunner::drain_commands_for_tick(std::uint64_t tick) {
 }
 
 void SimulationRunner::maybe_publish_snapshot(bool force) {
-    ProductTimePolicy policy;
-    {
-        std::lock_guard lock(policy_mutex_);
-        policy = policy_;
-    }
+    const ProductTimePolicy& policy = policy_;
     if (!policy.publish_snapshots || !sim_) {
         return;
     }

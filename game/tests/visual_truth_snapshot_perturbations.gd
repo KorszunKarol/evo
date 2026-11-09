@@ -20,7 +20,7 @@ func run() -> void:
 	root.add_child(plants)
 	creatures.setup()
 	plants.setup()
-	sim.reset_sim(0, 0, true)
+	sim.reset_sim(0, true)
 	sim.set_scenario_name("product_viewer")
 	sim.set_telemetry_profile("off")
 	var raw: Dictionary = sim.get_visual_truth_snapshot()

@@ -663,8 +663,7 @@ std::string scenario_provenance_json(const SimulationScenario& scenario,
     j["ignored_or_invalid_overrides"] = warnings_json(provenance.warnings);
     j["runtime_config"] = {{"fixed_dt", scenario.telemetry.resolved_runtime_fixed_dt},
                            {"worker_count", scenario.telemetry.resolved_runtime_worker_count},
-                           {"serial_jobs", scenario.telemetry.resolved_runtime_serial_jobs},
-                           {"deterministic_parallel", scenario.telemetry.resolved_runtime_deterministic_parallel}};
+                           {"serial_jobs", scenario.telemetry.resolved_runtime_serial_jobs}};
     j["scenario"] = scenario_summary_json(scenario);
     return j.dump(2);
 }

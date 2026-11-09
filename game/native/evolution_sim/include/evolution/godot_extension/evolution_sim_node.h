@@ -23,14 +23,12 @@ public:
     EvolutionSimNode();
     ~EvolutionSimNode() override;
 
-    void reset_sim(int preset = 0, int worker_count = 0, bool serial_jobs = false);
+    void reset_sim(int worker_count = 0, bool serial_jobs = false);
     void set_scenario_name(const godot::String& scenario_name);
     void set_telemetry_profile(const godot::String& profile);
     void tick_once();
     void set_paused(bool paused) noexcept;
     [[nodiscard]] bool is_paused() const noexcept { return paused_; }
-    void set_time_scale(double scale);
-    [[nodiscard]] double get_time_scale() const noexcept { return time_scale_; }
     [[nodiscard]] godot::Dictionary start_product_runtime();
     void stop_product_runtime();
     [[nodiscard]] bool poll_render_snapshot();
@@ -91,7 +89,6 @@ private:
     godot::PackedInt64Array plant_ids_{};
     sim_api::SimConfig config_{};
     bool paused_{false};
-    double time_scale_{1.0};
 };
 
 }  // namespace evolution::godot_extension

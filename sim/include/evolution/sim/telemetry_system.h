@@ -101,7 +101,6 @@ struct TelemetryConfig {
   double resolved_runtime_fixed_dt{1.0 / 60.0};
   std::uint32_t resolved_runtime_worker_count{0};
   bool resolved_runtime_serial_jobs{false};
-  bool resolved_runtime_deterministic_parallel{true};
 };
 
 [[nodiscard]] TelemetryConfig resolve_telemetry_config(TelemetryConfig config);

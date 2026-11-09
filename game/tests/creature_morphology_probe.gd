@@ -94,7 +94,7 @@ func run() -> void:
 		return
 	var sim := EvolutionSimNode.new()
 	root.add_child(sim)
-	sim.reset_sim(0, 0, true)
+	sim.reset_sim(0, true)
 	sim.set_scenario_name("product_viewer")
 	sim.set_telemetry_profile("off")
 	var census: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://../documentation/graphics/data/genome_census_seed_default.json"))

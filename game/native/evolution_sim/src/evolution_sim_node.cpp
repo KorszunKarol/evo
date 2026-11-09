@@ -24,26 +24,6 @@ namespace {
                           static_cast<real_t>(v.z));
 }
 
-[[nodiscard]] sim_api::ScenarioPreset preset_from_int(int preset) noexcept {
-    switch (preset) {
-        case 1: return sim_api::ScenarioPreset::Benchmark;
-        case 2: return sim_api::ScenarioPreset::Profile;
-        case 3: return sim_api::ScenarioPreset::MemoryAblation;
-        case 4: return sim_api::ScenarioPreset::MemoryShowcase;
-        default: return sim_api::ScenarioPreset::Default;
-    }
-}
-
-[[nodiscard]] const char* scenario_name_from_int(int preset) noexcept {
-    switch (preset) {
-        case 1: return "benchmark";
-        case 2: return "profile";
-        case 3: return "memory_ablation";
-        case 4: return "memory_showcase";
-        default: return "default";
-    }
-}
-
 [[nodiscard]] sim::TelemetryProfile telemetry_profile_from_string(const godot::String& profile) noexcept {
     const std::string text = profile.to_lower().utf8().get_data();
     if (text == "summary") {
@@ -82,9 +62,8 @@ EvolutionSimNode::~EvolutionSimNode() = default;
 void EvolutionSimNode::_bind_methods() {
     using godot::D_METHOD;
 
-    godot::ClassDB::bind_method(D_METHOD("reset_sim", "preset", "worker_count", "serial_jobs"),
+    godot::ClassDB::bind_method(D_METHOD("reset_sim", "worker_count", "serial_jobs"),
                                 &EvolutionSimNode::reset_sim,
-                                DEFVAL(0),
                                 DEFVAL(0),
                                 DEFVAL(false));
     godot::ClassDB::bind_method(D_METHOD("set_scenario_name", "scenario_name"),
@@ -114,8 +93,6 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("get_runtime_stats"), &EvolutionSimNode::get_runtime_stats);
     godot::ClassDB::bind_method(D_METHOD("set_paused", "paused"), &EvolutionSimNode::set_paused);
     godot::ClassDB::bind_method(D_METHOD("is_paused"), &EvolutionSimNode::is_paused);
-    godot::ClassDB::bind_method(D_METHOD("set_time_scale", "scale"), &EvolutionSimNode::set_time_scale);
-    godot::ClassDB::bind_method(D_METHOD("get_time_scale"), &EvolutionSimNode::get_time_scale);
     godot::ClassDB::bind_method(D_METHOD("get_sim_time"), &EvolutionSimNode::get_sim_time);
     godot::ClassDB::bind_method(D_METHOD("get_tick_count"), &EvolutionSimNode::get_tick_count);
 
@@ -163,10 +140,8 @@ const sim_api::EvolutionSim& EvolutionSimNode::sim() const {
     return *sim_;
 }
 
-void EvolutionSimNode::reset_sim(int preset, int worker_count, bool serial_jobs) {
+void EvolutionSimNode::reset_sim(int worker_count, bool serial_jobs) {
     stop_product_runtime();
-    config_.preset = preset_from_int(preset);
-    config_.scenario_name = scenario_name_from_int(preset);
     config_.worker_count = static_cast<std::uint32_t>(std::max(0, worker_count));
     config_.serial_jobs = serial_jobs;
     sim_ = std::make_unique<sim_api::EvolutionSim>(config_);
@@ -208,7 +183,7 @@ godot::Dictionary EvolutionSimNode::start_product_runtime() {
     current_frame_ = {};
 
     sim_api::ProductTimePolicy policy{};
-    policy.mode = paused_ ? sim_api::RuntimeMode::ProductPaused : sim_api::RuntimeMode::ProductRealtime;
+    policy.start_paused = paused_;
     // Product presentation is intentionally slower than wall-clock so organisms
     // remain readable while the fixed simulation timestep stays deterministic.
     policy.target_sim_ticks_per_second = 20.0;
@@ -700,20 +675,6 @@ void EvolutionSimNode::tick_once() {
     sim().tick();
 }
 
-void EvolutionSimNode::set_time_scale(double scale) {
-    if (!std::isfinite(scale) || scale < 0.0) {
-        return;
-    }
-    time_scale_ = scale;
-    if (runtime_) {
-        return;
-    }
-    sim_api::SimCommand command{};
-    command.type = sim_api::SimCommandType::SetTimeScale;
-    command.amount = scale;
-    (void)sim().submit_command(command);
-}
-
 double EvolutionSimNode::get_sim_time() const noexcept {
     if (runtime_) {
         return runtime_->stats().sim_time_s;
@@ -829,28 +790,9 @@ godot::Dictionary EvolutionSimNode::submit_command(const sim_api::SimCommand& co
     if (runtime_) {
         sim_api::ProductCommand product_command{};
         product_command.sim_command = command;
-        switch (command.type) {
-            case sim_api::SimCommandType::SpawnPlant:
-                product_command.kind = sim_api::ProductCommandKind::SpawnPlant;
-                break;
-            case sim_api::SimCommandType::KillEntity:
-                product_command.kind = sim_api::ProductCommandKind::KillEntity;
-                break;
-            case sim_api::SimCommandType::AddEnergy:
-                product_command.kind = sim_api::ProductCommandKind::AddEnergy;
-                break;
-            case sim_api::SimCommandType::RemoveEnergy:
-                product_command.kind = sim_api::ProductCommandKind::RemoveEnergy;
-                break;
-            case sim_api::SimCommandType::TagEntity:
-                product_command.kind = sim_api::ProductCommandKind::TagEntity;
-                break;
-            default:
-                product_command.kind = sim_api::ProductCommandKind::SelectEntity;
-                break;
-        }
         const auto sequence = runtime_->submit_command(product_command);
         godot::Dictionary out;
+        // Queued for the runner thread; the per-command result is not reported back yet.
         out["ok"] = sequence != 0;
         out["code"] = 0;
         out["message"] = godot::String();

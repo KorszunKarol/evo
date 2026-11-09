@@ -20,7 +20,6 @@ namespace evolution::sim {
 
 struct JobSystemConfig {
     std::uint32_t worker_count{0};
-    bool deterministic_parallel{true};
     bool serial_mode{false};
 };
 

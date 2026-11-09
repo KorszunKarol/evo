@@ -30,7 +30,6 @@ public:
 
     [[nodiscard]] double time() const noexcept;
     [[nodiscard]] std::uint64_t tick_count() const noexcept;
-    [[nodiscard]] double time_scale() const noexcept;
 
     [[nodiscard]] WorldSnapshot build_world_snapshot(const SnapshotConfig& config = {}) const;
     [[nodiscard]] std::optional<EntityInspection> inspect_entity(sim::EntityStableId id) const;

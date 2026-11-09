@@ -35,7 +35,7 @@ func run() -> void:
 	if not "--synthetic-only" in OS.get_cmdline_user_args():
 		var sim := EvolutionSimNode.new()
 		root.add_child(sim)
-		sim.reset_sim(0, 0, true)
+		sim.reset_sim(0, true)
 		sim.set_scenario_name("product_viewer")
 		sim.set_telemetry_profile("off")
 		for target in GOLDEN_TICKS:
