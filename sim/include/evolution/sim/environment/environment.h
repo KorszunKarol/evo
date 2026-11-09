@@ -489,7 +489,25 @@ private:
 /**
  * @brief Aggregated environment telemetry updated by stats systems/viewer.
  */
+/// Cumulative plant demography (telemetry only, never reset): seeding attempts and why they
+/// failed, how seeds established, and plant deaths by cause. Reported in tick snapshots.
+struct PlantDemography {
+    std::uint64_t seed_attempts{0};
+    std::uint64_t rejected_crowded{0};
+    std::uint64_t rejected_terrain{0};       ///< Slope or biome/water zone.
+    std::uint64_t rejected_capacity{0};      ///< Patch carrying capacity.
+    std::uint64_t rejected_establishment{0}; ///< Establishment roll (incl. habitat match).
+    std::uint64_t rejected_soil{0};
+    std::uint64_t wind_established{0};
+    std::uint64_t gut_seeds_carried{0};
+    std::uint64_t gut_established{0};
+    std::uint64_t gut_failed{0};
+    std::uint64_t deaths_drought{0};
+    std::uint64_t deaths_other{0};
+};
+
 struct EnvironmentStats {
+    PlantDemography demography{};  ///< Not cleared by reset().
     std::array<double, 4> biome_biomass{};
     std::array<std::uint32_t, 8> species_counts{};
     double total_biomass{0.0};

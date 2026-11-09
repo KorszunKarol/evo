@@ -8,9 +8,9 @@ struct PlantEvolutionConfig {
     bool enabled{true};               ///< false: founders only, no mutation, no fruit (fixed species).
     double mutation_probability{0.35};///< Per gene per seed.
     double mutation_scale{0.06};      ///< Gaussian sigma as a fraction of each gene's range.
-    /// Growth cost of defence: production x (1 - cost * load), load = 0.40 toxicity +
-    /// 0.25 thorns/0.6 + 0.20 hardness + 0.15 (1 - digestibility) (growth-defence trade-off;
-    /// full defence ~halves growth).
+    /// Growth cost of defence: production x (1 - cost * load), load in [0,1] = 0.40 toxicity +
+    /// 0.25 thorns + 0.20 hardness + 0.15 indigestibility, each normalised to its gene range
+    /// (growth-defence trade-off; full defence ~halves growth).
     double defence_growth_cost{0.5};
     double toxin_nitrogen_cost{0.6};  ///< Tissue N per energy x (1 + cost * toxicity).
     /// Production x (height/template height)^-exponent: taller plants pay for structure and

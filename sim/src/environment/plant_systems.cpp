@@ -460,6 +460,9 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         evolution_tuning != nullptr ? evolution_tuning->plant_evolution : PlantEvolutionConfig{};
     const auto& genome_storage = registry.storage<PlantGenome>();
     const auto& stable_storage = registry.storage<EntityStableIdComponent>();
+    PlantDemography no_stats{};
+    PlantDemography& demography =
+        world.environment_stats() != nullptr ? world.environment_stats()->demography : no_stats;
     pending_patch_seed_energy_.assign(
         patch_grid != nullptr ? patch_grid->patch_count() : 0U, 0.0);
 
@@ -482,6 +485,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         }
 
         plant.seed_timer = 0.0;
+        ++demography.seed_attempts;
 
         if (spawn_budget == 0) {
             continue;
@@ -508,11 +512,15 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
                 [&too_crowded](entt::entity, double) {
                     too_crowded = true;
                 });
-            if (too_crowded) continue;
+            if (too_crowded) {
+                ++demography.rejected_crowded;
+                continue;
+            }
         }
 
         const Vec3 normal = terrain.normal(world_x, world_z);
         if (normal.y < 0.45) {
+            ++demography.rejected_terrain;
             continue;
         }
         const auto patch_id = patch_grid != nullptr ? patch_grid->patch_at(Vec3{world_x, 0.0, world_z})
@@ -533,6 +541,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
             const double child_shoot_energy = 0.5 * seed_energy;
             if (patch.total_biomass + pending + child_shoot_energy >
                 patch_grid->config().carrying_capacity_per_patch) {
+                ++demography.rejected_capacity;
                 continue;
             }
         }
@@ -564,12 +573,14 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         const double effective_establish_probability =
             std::clamp(params.establish_probability * seeding_multiplier * patch_seeding_multiplier * habitat_suitability, 0.0, 1.0);
         if (probability(rng_) > effective_establish_probability) {
+            ++demography.rejected_establishment;
             continue;
         }
 
         const float soil_sample = volume->sample(Vec3{world_x, transform.position.y, world_z}).nitrogen;
 
         if (soil_sample < 0.5F) {
+            ++demography.rejected_soil;
             continue;
         }
 
@@ -585,6 +596,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
 
         const PlantSpecies& parent_species = species_registry->get(plant.species_id);
         if (!species_allows_location(parent_species, biome, zone, depth, shore_distance)) {
+            ++demography.rejected_terrain;
             continue;
         }
 
@@ -664,6 +676,7 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
         }
         --spawn_budget;
         ++active_plants;
+        ++demography.wind_established;
     }
 
     world.energy_economy().record_storage_effect(
@@ -691,6 +704,9 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
     const auto* spatial_index = world.plant_spatial_index();
     auto* patch_grid = world.eco_patch_grid();
     const std::uint64_t tick = context.tick_count();
+    PlantDemography no_stats{};
+    PlantDemography& demography =
+        world.environment_stats() != nullptr ? world.environment_stats()->demography : no_stats;
     double germinated_energy = 0.0;
     double germinated_nitrogen = 0.0;
 
@@ -704,6 +720,7 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
                 gut.packets[kept++] = packet;
                 continue;
             }
+            ++demography.gut_failed;  // Undone below if the seed establishes.
             const PlantSpecies& form = species_registry->get(packet.species_id);
             const double x = std::clamp(drop.x, 0.0, static_cast<double>(terrain->width() - 1) * terrain->cell_size());
             const double z = std::clamp(drop.z, 0.0, static_cast<double>(terrain->height_cells() - 1) * terrain->cell_size());
@@ -756,6 +773,8 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
             child.cleanup_delay = 8.0;
             split_funded_plant_stock(child, packet.energy, packet.nitrogen);
             germinated_energy += child.energy + child.resprout_reserve_energy;
+            --demography.gut_failed;
+            ++demography.gut_established;
             germinated_nitrogen += packet.nitrogen;
             context.commands().queue_plant_spawn(
                 [site, child, params, genome = packet.genome,
@@ -793,6 +812,9 @@ void PlantCleanupSystem::tick(SimulationContext& context) {
         }
         if (plant.time_since_depleted >= plant.cleanup_delay) {
             to_destroy.push_back(entity);
+            if (auto* stats = context.world().environment_stats()) {
+                ++(plant.death_cause == 2 ? stats->demography.deaths_drought : stats->demography.deaths_other);
+            }
         }
     }
 

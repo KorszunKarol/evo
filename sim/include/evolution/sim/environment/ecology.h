@@ -133,9 +133,15 @@ struct FeedingCompatibility {
         compute_v2_assimilation_efficiency(creature, plant);
 
     out.gross_gain = out.base_transfer * assimilation_efficiency;
+    // Handling time is spent on food actually handled: a bite limited by a sliver of regrowth
+    // costs that fraction of the tick, not all of it (a full tick per bite made cost depend on
+    // how often plants regrow rather than on how much is eaten).
+    const double bite_capacity = potential_harvest * harvest_access;
+    const double handled_fraction =
+        bite_capacity > 0.0 ? std::clamp(out.base_transfer / bite_capacity, 0.0, 1.0) : 0.0;
     out.handling_cost = std::max(0.0, plant.handling_time) *
                         std::max(0.0, plant.hardness - creature.bite_force) *
-                        std::max(0.0, dt) * out.access;
+                        std::max(0.0, dt) * out.access * handled_fraction;
     out.toxin_damage = std::max(0.0, plant.toxicity) *
                        std::max(0.0, plant.toxicity - creature.detox_capacity) *
                        out.base_transfer;
@@ -145,6 +151,16 @@ struct FeedingCompatibility {
         out.base_transfer,
         std::max(0.0, out.gross_gain - out.handling_cost));
     return out;
+}
+
+/// Herbivores ignore plant defences (EVOL_PLANT_DEFENSE_COSTS=0): the control in which
+/// defence costs the plant growth but buys nothing. Feeding, digestion and vision all use it.
+[[nodiscard]] inline PlantSpeciesTraits without_plant_defences(PlantSpeciesTraits plant) noexcept {
+    plant.hardness = 0.0;
+    plant.toxicity = 0.0;
+    plant.thorn_damage = 0.0;
+    plant.handling_time = 0.0;
+    return plant;
 }
 
 [[nodiscard]] inline double competition_multiplier(double pressure,

@@ -31,12 +31,12 @@ struct PlantSpeciesTraits {
  *        per lineage; it sets biome/zone limits, crown shape and the viewer archetype.
  */
 struct PlantGenome {
-    double toxicity{0.0};        ///< Chemical defence [0,1]; costs growth and nitrogen.
-    double thorn_damage{0.0};    ///< Mechanical defence (damage per energy bitten) [0,0.6].
-    double hardness{0.0};        ///< Tissue toughness [0,1]; costs growth, raises handling.
-    double digestibility{1.0};   ///< Tissue quality [0.2,1]; cheaper tissue is less digestible.
+    double toxicity{0.0};        ///< Chemical defence [0,1.5]; costs growth and nitrogen.
+    double thorn_damage{0.0};    ///< Mechanical defence (damage per energy bitten) [0,1.5].
+    double hardness{0.0};        ///< Tissue toughness [0,1.6]; costs growth, raises handling.
+    double digestibility{1.0};   ///< Tissue quality [0.2,1.5]; indigestible tissue is defence.
     double energy_density{1.0};  ///< Energy per bite volume; inherited, not mutated (no cost model yet).
-    double height{0.5};          ///< Mature height (m); buys light, costs structure.
+    double height{0.5};          ///< Mature height (m) [0.05,3]; buys light, costs structure.
     double water_affinity{0.0};  ///< Preferred water availability [0,1].
     double seed_provision{1.0};  ///< Seed size multiplier [0.25,4]: x cost and interval.
     double fruit_investment{0.0};///< Share of production put into fruit [0,0.6].

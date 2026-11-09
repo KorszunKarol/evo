@@ -1,4 +1,5 @@
 #include "evolution/sim/digestion_system.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
@@ -31,6 +32,8 @@ void DigestionSystem::tick(SimulationContext& context) {
     const auto* species_registry = context.world().plant_species_registry();
     const EcologicalTraitComponent default_ecology{};
     const PlantSpeciesTraits default_plant{};
+    const auto* tuning = context.world().evolution_tuning();
+    const bool plant_defences = tuning == nullptr || tuning->enable_plant_defense_costs;
     double digestion_storage_delta = 0.0;
     double assimilated_energy = 0.0;
     double returned_nitrogen = 0.0;
@@ -59,10 +62,12 @@ void DigestionSystem::tick(SimulationContext& context) {
             }
             double& substrate = digestion.substrate_by_plant_species[species_id];
             double& nitrogen = digestion.nitrogen_by_plant_species[species_id];
-            const PlantSpeciesTraits& plant =
+            const PlantSpeciesTraits& template_plant =
                 species_registry != nullptr
                     ? species_registry->get(static_cast<std::uint8_t>(species_id)).traits
                     : default_plant;
+            const PlantSpeciesTraits plant =
+                plant_defences ? template_plant : without_plant_defences(template_plant);
             const double lane_efficiency = digestion.efficiency_by_plant_species[species_id];
             const double efficiency = lane_efficiency > 0.0
                                           ? lane_efficiency

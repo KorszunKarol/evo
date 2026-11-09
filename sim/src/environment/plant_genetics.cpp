@@ -11,19 +11,26 @@ namespace evolution::sim {
 
 namespace {
 
-constexpr double kThornRange = 0.6;
+// Gene ranges contain every growth form's template (toxicity up to 1.2, thorns 1.15,
+// hardness 1.35, digestibility 0.72-1.3, height 0.08-1.65), so mutation never clips a founder.
+constexpr double kToxinMax = 1.5;
+constexpr double kThornMax = 1.5;
+constexpr double kHardnessMax = 1.6;
+constexpr double kDigestibilityMin = 0.2;
+constexpr double kDigestibilityMax = 1.5;
 constexpr double kMinHeight = 0.05;
 
-// Defence load in [0,1]: share of tissue investment that is defence rather than growth.
+// Defence load in [0,1]: share of tissue investment that is defence rather than growth, each
+// term normalised to its gene range.
 [[nodiscard]] double defence_load(double toxicity, double thorns, double hardness, double digestibility) noexcept {
-    return 0.40 * toxicity + 0.25 * (thorns / kThornRange) + 0.20 * hardness +
-           0.15 * (1.0 - digestibility);
+    return 0.40 * (toxicity / kToxinMax) + 0.25 * (thorns / kThornMax) + 0.20 * (hardness / kHardnessMax) +
+           0.15 * ((kDigestibilityMax - digestibility) / (kDigestibilityMax - kDigestibilityMin));
 }
 
 [[nodiscard]] double growth_factor(double toxicity, double thorns, double hardness, double digestibility,
                                    double height, const PlantEvolutionConfig& config) noexcept {
-    const double defence = 1.0 - std::clamp(config.defence_growth_cost, 0.0, 0.95) *
-                                     defence_load(toxicity, thorns, hardness, digestibility);
+    const double defence = std::max(0.05, 1.0 - std::clamp(config.defence_growth_cost, 0.0, 0.95) *
+                                                   defence_load(toxicity, thorns, hardness, digestibility));
     return defence * std::pow(std::max(kMinHeight, height), -config.stature_growth_exponent);
 }
 
@@ -34,11 +41,11 @@ struct GeneRange {
 };
 
 constexpr GeneRange kLinearGenes[] = {
-    {&PlantGenome::toxicity, 0.0, 1.0},
-    {&PlantGenome::thorn_damage, 0.0, kThornRange},
-    {&PlantGenome::hardness, 0.0, 1.0},
-    {&PlantGenome::digestibility, 0.2, 1.0},
-    {&PlantGenome::height, 0.1, 3.0},
+    {&PlantGenome::toxicity, 0.0, kToxinMax},
+    {&PlantGenome::thorn_damage, 0.0, kThornMax},
+    {&PlantGenome::hardness, 0.0, kHardnessMax},
+    {&PlantGenome::digestibility, kDigestibilityMin, kDigestibilityMax},
+    {&PlantGenome::height, kMinHeight, 3.0},
     {&PlantGenome::water_affinity, 0.0, 1.0},
     {&PlantGenome::fruit_investment, 0.0, 0.6},
     {&PlantGenome::seed_coat, 0.0, 1.0},

@@ -47,10 +47,10 @@ TEST(PlantGenetics, MutationIsDeterministicBoundedAndCountsGenerations) {
         EXPECT_EQ(std::memcmp(&a, &b, sizeof(PlantGenome)), 0);
         EXPECT_EQ(a.generation, founder.generation + 1U);
         EXPECT_EQ(a.lineage, founder.lineage);
-        EXPECT_GE(a.toxicity, 0.0); EXPECT_LE(a.toxicity, 1.0);
-        EXPECT_GE(a.thorn_damage, 0.0); EXPECT_LE(a.thorn_damage, 0.6);
-        EXPECT_GE(a.digestibility, 0.2); EXPECT_LE(a.digestibility, 1.0);
-        EXPECT_GE(a.height, 0.1); EXPECT_LE(a.height, 3.0);
+        EXPECT_GE(a.toxicity, 0.0); EXPECT_LE(a.toxicity, 1.5);
+        EXPECT_GE(a.thorn_damage, 0.0); EXPECT_LE(a.thorn_damage, 1.5);
+        EXPECT_GE(a.digestibility, 0.2); EXPECT_LE(a.digestibility, 1.5);
+        EXPECT_GE(a.height, 0.05); EXPECT_LE(a.height, 3.0);
         EXPECT_GE(a.fruit_investment, 0.0); EXPECT_LE(a.fruit_investment, 0.6);
         EXPECT_GE(a.seed_provision, 0.25); EXPECT_LE(a.seed_provision, 4.0);
     }
@@ -60,13 +60,30 @@ TEST(PlantGenetics, MutationIsDeterministicBoundedAndCountsGenerations) {
     EXPECT_EQ(unchanged.seed_provision, founder.seed_provision);
 }
 
+TEST(PlantGenetics, EveryFounderLiesInsideTheGeneRanges) {
+    const PlantSpeciesRegistry forms;
+    PlantEvolutionConfig config{};
+    config.mutation_probability = 1.0;
+    config.mutation_scale = 0.0;  // Mutation draws but moves nothing: only clipping could change a gene.
+    for (std::size_t id = 0; id < forms.count(); ++id) {
+        const PlantGenome founder = founder_plant_genome(forms.get(static_cast<std::uint8_t>(id)), 1U);
+        const PlantGenome child = mutate_plant_genome(founder, config, 42U);
+        EXPECT_EQ(child.toxicity, founder.toxicity) << id;
+        EXPECT_EQ(child.thorn_damage, founder.thorn_damage) << id;
+        EXPECT_EQ(child.hardness, founder.hardness) << id;
+        EXPECT_EQ(child.digestibility, founder.digestibility) << id;
+        EXPECT_EQ(child.height, founder.height) << id;
+        EXPECT_EQ(child.water_affinity, founder.water_affinity) << id;
+    }
+}
+
 TEST(PlantGenetics, DefenceAndStatureCostGrowthAndToxinsCostNitrogen) {
     const PlantSpeciesRegistry forms;
     const PlantEvolutionConfig config{};
     const PlantSpecies& form = forms.get(0);
     PlantGenome defended = founder_plant_genome(form, 1U);
     defended.toxicity = std::min(1.0, defended.toxicity + 0.5);
-    defended.thorn_damage = std::min(0.6, defended.thorn_damage + 0.3);
+    defended.thorn_damage = std::min(1.5, defended.thorn_damage + 0.3);
     const auto defended_traits = derive_plant_traits(form, defended, config);
     EXPECT_LT(defended_traits.growth_multiplier, 1.0);
     EXPECT_GT(defended_traits.nitrogen_per_energy_multiplier, 1.0);

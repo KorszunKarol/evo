@@ -2494,7 +2494,8 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
         ++drought_count;
     }
 
-    if (hydration_count > 0 || plant_water_count > 0) {
+    const auto* environment_stats = context.world().environment_stats();
+    if (hydration_count > 0 || plant_water_count > 0 || environment_stats != nullptr) {
       Json payload{
           {"mean_hydration",
            hydration_count > 0
@@ -2513,6 +2514,23 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
                : 0.0},
           {"drought_stressed_plants", drought_count},
       };
+      if (environment_stats != nullptr) {
+        const auto& d = environment_stats->demography;  // Cumulative since tick 0.
+        payload["plant_demography"] = {
+            {"seed_attempts", d.seed_attempts},
+            {"rejected_crowded", d.rejected_crowded},
+            {"rejected_terrain", d.rejected_terrain},
+            {"rejected_capacity", d.rejected_capacity},
+            {"rejected_establishment", d.rejected_establishment},
+            {"rejected_soil", d.rejected_soil},
+            {"wind_established", d.wind_established},
+            {"gut_seeds_carried", d.gut_seeds_carried},
+            {"gut_established", d.gut_established},
+            {"gut_failed", d.gut_failed},
+            {"deaths_drought", d.deaths_drought},
+            {"deaths_other", d.deaths_other},
+        };
+      }
       record_event(TelemetryEventType::TICK_SNAPSHOT, context.tick_count(),
                    context.simulation_time(), 0, 0, 0, 0, "info",
                    payload.dump());
@@ -2932,6 +2950,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     std::optional<PatchSnapshotValues> patch;
     std::optional<PlantGenome> genome;
     double fruit_energy{0.0};
+    std::uint8_t death_cause{0};
   };
   struct SnapshotRow {
     std::uint32_t entity_id;
@@ -3319,6 +3338,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           {"regrowth_efficiency", traits.regrowth_efficiency},
       };
     }
+    payload["death_cause"] = data.death_cause;  // 0 living, 1 depletion, 2 drought.
     if (data.genome) {
       const auto& g = *data.genome;
       payload["genome"] = {
@@ -3407,12 +3427,13 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
         payload.traits = plant_ecology_traits(registry, entity, species->get(plant.species_id));
       }
       payload.genome = copy_component.operator()<PlantGenome>(entity);
+      payload.death_cause = plant.death_cause;
       if (const auto* own = registry.try_get<PlantTraitsComponent>(entity)) {
         payload.fruit_energy = own->fruit_energy;
       }
       rows.push_back(SnapshotRow{
           EntityId(entity), true, 0, plant.species_id, transform.position,
-          Vec3{0.0, 0.0, 0.0}, plant.energy, 0.0, 0, plant.alive, std::move(payload)});
+          Vec3{0.0, 0.0, 0.0}, plant.energy, plant.age_seconds, 0, plant.alive, std::move(payload)});
     }
   }
   if (rows.empty()) {

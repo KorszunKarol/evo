@@ -698,10 +698,7 @@ void FeedingSystem::tick(SimulationContext& context) {
                 PlantSpeciesTraits feeding_traits =
                     own == nullptr ? species.traits : (fruit_bite ? fruit_traits(own->ecology) : own->ecology);
                 if (!enable_plant_defense_costs) {
-                    feeding_traits.hardness = 0.0;
-                    feeding_traits.toxicity = 0.0;
-                    feeding_traits.thorn_damage = 0.0;
-                    feeding_traits.handling_time = 0.0;
+                    feeding_traits = without_plant_defences(feeding_traits);
                 }
                 const double effective_feeding_rate = intent.rate * local_competition_multiplier;
                 FeedingCompatibility feeding = compute_v2_trait_mediated_feeding(
@@ -1021,10 +1018,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             own == nullptr ? species.traits : (fruit_bite ? fruit_traits(own->ecology) : own->ecology);
         PlantSpeciesTraits feeding_traits = bite_traits;
         if (!enable_plant_defense_costs) {
-            feeding_traits.hardness = 0.0;
-            feeding_traits.toxicity = 0.0;
-            feeding_traits.thorn_damage = 0.0;
-            feeding_traits.handling_time = 0.0;
+            feeding_traits = without_plant_defences(feeding_traits);
         }
         const double effective_feeding_rate =
             queued_claim.intent_rate * queued_claim.local_competition_multiplier;
@@ -1081,12 +1075,15 @@ void FeedingSystem::tick(SimulationContext& context) {
                     };
                     seed_dispersal_energy += seed_energy;
                     seed_dispersal_nitrogen += seed_nitrogen;
+                    if (auto* stats = context.world().environment_stats()) {
+                        ++stats->demography.gut_seeds_carried;
+                    }
                 }
             }
             // Each gut lane keeps the energy-weighted assimilation efficiency of what it holds,
             // since plants of one growth form now differ (unchanged when it matches).
             const double ingested = applied_transfer - seed_energy;
-            const double efficiency = compute_v2_assimilation_efficiency(*ecology_traits, bite_traits);
+            const double efficiency = compute_v2_assimilation_efficiency(*ecology_traits, feeding_traits);
             double& lane_efficiency = digestion->efficiency_by_plant_species[species_lane];
             const double lane_before = digestion->substrate_by_plant_species[species_lane];
             if (lane_before <= 0.0 || lane_efficiency <= 0.0) {

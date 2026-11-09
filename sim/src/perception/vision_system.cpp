@@ -169,7 +169,7 @@ struct VisionWorkResult {
     const WaterMap *water_map, const PlantSpeciesRegistry *species_registry,
     const EcologicalMemoryField *ecological_memory,
     const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
-    std::size_t frame_row, bool enable_food_payoff_sensors,
+    std::size_t frame_row, bool enable_food_payoff_sensors, bool plant_defences,
     std::size_t tick_count) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
@@ -421,6 +421,11 @@ struct VisionWorkResult {
             if (has_fruit) {
               fruit = fruit_traits(*traits_ptr);
               traits_ptr = &fruit;
+            }
+            PlantSpeciesTraits undefended;
+            if (!plant_defences) {  // Control: herbivores ignore defences everywhere.
+              undefended = without_plant_defences(*traits_ptr);
+              traits_ptr = &undefended;
             }
             const auto &traits = *traits_ptr;
             // own_traits is null for plants matching their form (frame table), so founders
@@ -972,6 +977,7 @@ void VisionSystem::tick(SimulationContext &context) {
         creature_table,
         frame_rows.contains(items[i].entity) ? frame_rows.at(items[i].entity) : std::numeric_limits<std::size_t>::max(),
         enable_food_payoff_sensors,
+        tuning == nullptr || tuning->enable_plant_defense_costs,
         context.tick_count());
   };
 
