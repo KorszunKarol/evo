@@ -11,9 +11,11 @@ namespace evolution::genetics {
 namespace {
 
 // Neural maintenance is linear in expressed brain size, so every grown link and neuron has a
-// selectable cost. Calibrated so the median founder (raw cost ~4.1) pays the same 0.05/s the
-// former cap (half of the 0.1 body floor) charged every founder regardless of brain size.
-constexpr double kNeuralMaintenancePerCostUnit = 0.012;
+// selectable cost. Calibrated on evolved populations, not founders: surviving genomes after 10
+// simulated minutes carry raw cost ~6.7 (founder median 4.1), and pay the 0.05/s the former
+// cap (half the 0.1 body floor) charged every creature regardless of brain size. Calibrating
+// on founders (0.012) raised typical upkeep ~20% and cut populations in every seed.
+constexpr double kNeuralMaintenancePerCostUnit = 0.0075;
 
 [[nodiscard]] double ComputeBasalMaintenance(double mass,
                                              double raw_brain_cost) noexcept {

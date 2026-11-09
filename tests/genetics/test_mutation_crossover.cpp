@@ -47,7 +47,7 @@ TEST(DerivedTraits, NativeAndPackedRepresentationsAgreeWithinCachePrecision) {
 
     const double body_maintenance =
         std::max(0.1, 0.025 * std::pow(std::max(0.05, packed_traits.mass), 0.75));
-    EXPECT_NEAR(packed_traits.basal_rate, body_maintenance + packed_traits.brain_cost * 0.012, 1e-9);
+    EXPECT_NEAR(packed_traits.basal_rate, body_maintenance + packed_traits.brain_cost * 0.0075, 1e-9);
     EXPECT_GT(packed_traits.brain_cost, 0.0);
 }
 

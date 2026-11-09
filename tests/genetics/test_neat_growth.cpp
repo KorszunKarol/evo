@@ -246,7 +246,7 @@ TEST(DerivedTraits, NeuralMaintenanceIsLinearInExpressedNeatStructure) {
     neat.conns.push_back(Link(0x00200000U, neat.input_count, 1.0f));
     const DerivedTraits grown = ComputeDerivedTraits(genome);
     EXPECT_GT(grown.brain_cost, before.brain_cost);
-    EXPECT_NEAR(grown.basal_rate - before.basal_rate, (grown.brain_cost - before.brain_cost) * 0.012, 1e-12);
+    EXPECT_NEAR(grown.basal_rate - before.basal_rate, (grown.brain_cost - before.brain_cost) * 0.0075, 1e-12);
 
     neat.conns.back()->enabled = false;  // silenced genes cost nothing
     const DerivedTraits silenced = ComputeDerivedTraits(genome);
