@@ -1,0 +1,5 @@
+{
+  "note": "PROVISIONAL from Codex A round 1 (seed 1, 10 min); replace with round-2 measurements. a = 0.614 kills/predator-min / ~150 prey; e = 412 births / 786 kills; m = ln(304/37)/5 min; r = ln(220/48)/1 min; K ~ Codex C peak; h ~ 6 s contact+cooldown.",
+  "params": {"a": 0.0041, "h": 0.1, "e": 0.52, "m": 0.42, "r": 1.5, "K": 790, "extinct_below": 1.0},
+  "H0": 48, "P0": 12, "minutes": 30
+}
