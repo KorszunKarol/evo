@@ -23,6 +23,9 @@ struct PlantBootstrapConfig {
     double patch_radius{12.0};        ///< Spawn radius around each patch center when patch_count > 0.
     double patch_margin_fraction{0.15}; ///< Fractional border margin used when choosing patch centers.
     std::vector<std::uint8_t> patch_species_ids{}; ///< Optional per-patch species roles for controlled microcosms.
+    /// Multiplies each seeded plant's shoot (grazeable) energy and nitrogen after the reserve
+    /// split; capacities and the resprout reserve are unchanged. Start-condition experiments.
+    double initial_shoot_scale{1.0};
 };
 
 /**
