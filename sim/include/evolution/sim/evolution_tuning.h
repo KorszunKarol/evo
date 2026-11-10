@@ -42,6 +42,8 @@ struct EvolutionTuning {
     bool enable_food_payoff_sensors{false};
     bool enable_plant_defense_costs{true};
     PlantEvolutionConfig plant_evolution{};
+    /// false: no animal develops the carnivore diet (founders or mutants). Herbivore-only control.
+    bool carnivores_allowed{true};
 };
 
 }  // namespace evolution::sim

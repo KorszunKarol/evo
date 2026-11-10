@@ -108,6 +108,7 @@ struct SimulationScenario {
     /// Experiment switches (persisting predator-prey baseline). Defaults keep current behaviour.
     bool cross_diet_mating{true};         ///< When false, a herbivore and a carnivore cannot mate.
     bool predation_carnivore_prey{false}; ///< When true, carnivores can be hunted like any other animal.
+    bool carnivores_allowed{true};        ///< When false, no animal develops the carnivore diet.
     double attack_cooldown_scale{1.0}; ///< Scalar for attack cooldown.
     double basal_rate_scale{2.0}; ///< Multiplier on basal metabolic drain (higher = faster starvation).
     double plant_growth_scale{0.18}; ///< Multiplier on potential external-light capture by plants.

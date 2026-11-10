@@ -268,8 +268,10 @@ TEST(ScenarioResolution, PredatorPreyBaselineSwitchesDefaultToCurrentBehaviour) 
     EXPECT_FALSE(product.asexual_fallback);
     EXPECT_TRUE(product.cross_diet_mating);
     EXPECT_FALSE(product.predation_carnivore_prey);
+    EXPECT_TRUE(product.carnivores_allowed);
 
     ScopedEnv preset("SIM_PRESET", "product_viewer");
+    ScopedEnv no_carnivores("EVOL_ALLOW_CARNIVORES", "0");
     ScopedEnv asexual("EVOL_ASEXUAL_FALLBACK", "1");
     ScopedEnv cross_diet("EVOL_CROSS_DIET_MATING", "0");
     ScopedEnv carnivore_prey("EVOL_PREDATION_CARNIVORE_PREY", "1");
@@ -281,6 +283,8 @@ TEST(ScenarioResolution, PredatorPreyBaselineSwitchesDefaultToCurrentBehaviour) 
     EXPECT_TRUE(tuning.at("asexual_fallback").get<bool>());
     EXPECT_FALSE(tuning.at("cross_diet_mating").get<bool>());
     EXPECT_TRUE(tuning.at("predation_carnivore_prey").get<bool>());
+    EXPECT_FALSE(result.scenario.carnivores_allowed);
+    EXPECT_FALSE(tuning.at("carnivores_allowed").get<bool>());
 }
 
 TEST(ScenarioResolution, SolarDayLengthOverrideDefaultsToPresetAndZeroDisablesTheCycle) {

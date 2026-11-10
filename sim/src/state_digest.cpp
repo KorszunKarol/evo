@@ -90,13 +90,26 @@ DIGEST_FIELDS(PlantEvolutionConfig,
     enabled, mutation_probability, mutation_scale, defence_growth_cost, toxin_nitrogen_cost,
     stature_growth_exponent, fruit_cap_fraction, fruit_seed_energy_share,
     gut_transit_s, gut_survival_base, coat_germination_penalty)
-DIGEST_FIELDS(EvolutionTuning,
-    basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
-    reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
-    sexual_offspring_start_energy_fraction, heritable_diet, forage_radius,
-    niche_competition_alpha, enable_personal_patch_memory, enable_option_persistence,
-    enable_patch_sensors, enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
-    enable_plant_defense_costs, morphology_neutral, plant_evolution)
+void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& record) {
+    const auto& [basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
+                 reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
+                 sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
+                 forage_radius, niche_competition_alpha, enable_personal_patch_memory,
+                 enable_option_persistence, enable_patch_sensors,
+                 enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
+                 enable_plant_defense_costs, plant_evolution, carnivores_allowed] = record;
+    writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
+                  reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
+                  sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
+                  forage_radius, niche_competition_alpha, enable_personal_patch_memory,
+                  enable_option_persistence, enable_patch_sensors,
+                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
+                  enable_plant_defense_costs, plant_evolution);
+    // Appended experiment switch: the default keeps the fingerprint byte-compatible.
+    if (!carnivores_allowed) {
+        writer.fields(carnivores_allowed);
+    }
+}
 
 DIGEST_FIELDS(ImmunityComponent, receptors, investment)
 DIGEST_FIELDS(PathogenStrain, antigen, virulence, transmissibility, lineage, generation)

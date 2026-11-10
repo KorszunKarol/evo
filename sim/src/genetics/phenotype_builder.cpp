@@ -606,8 +606,11 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     fitness.offspring_count = 0;
 
     const bool is_carnivore = [&]() {
-        if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
-            tuning && tuning->heritable_diet) {
+        const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
+        if (tuning != nullptr && !tuning->carnivores_allowed) {
+            return false;
+        }
+        if (tuning != nullptr && tuning->heritable_diet) {
             const auto* body = genome->body();
             return body != nullptr && body->mass_density() > 780.0f;
         }
