@@ -443,6 +443,9 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_double(r, warnings, [&](double v) { scenario.predation_conversion_efficiency_scale = std::clamp(v, 0.1, 5.0); record(applied, r); });
     } else if (n == "EVOL_PREDATION_ENGAGE_SCALE") {
         parse_double(r, warnings, [&](double v) { scenario.predation_engage_distance_scale = std::clamp(v, 0.05, 4.0); record(applied, r); });
+    } else if (n == "EVOL_SOLAR_DAY_LENGTH_S") {
+        // 0 disables the day/night cycle: plants then receive constant full light.
+        parse_double(r, warnings, [&](double v) { scenario.primary_production.solar_day_length_s = std::max(0.0, v); record(applied, r); });
     } else if (n == "EVOL_PLANT_EVOLUTION") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.plant_evolution.enabled = v != 0; record(applied, r); });
     } else if (n == "EVOL_PLANT_GROWTH_INTERVAL_TICKS") {
@@ -821,7 +824,7 @@ ScenarioRequest ScenarioRequest::from_environment() {
         "SIM_OUTPUT_DIR", "SIM_RUN_ID", "SIM_TELEMETRY_BRAIN_SAMPLE_RATE", "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES",
         "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES", "EVOL_PLANT_GROWTH_INTERVAL_TICKS", "EVOL_PLANT_EVOLUTION", "EVOL_FOUNDER_CARNIVORES", "EVOL_PREDATION_CONVERSION_SCALE",
-        "EVOL_ASEXUAL_FALLBACK", "EVOL_CROSS_DIET_MATING", "EVOL_PREDATION_CARNIVORE_PREY",
+        "EVOL_ASEXUAL_FALLBACK", "EVOL_CROSS_DIET_MATING", "EVOL_PREDATION_CARNIVORE_PREY", "EVOL_SOLAR_DAY_LENGTH_S",
         "EVOL_PREDATION_ENGAGE_SCALE", "EVOL_PLANT_MUTATION_PROBABILITY", "EVOL_PLANT_MUTATION_SCALE", "SIM_TELEMETRY_SNAPSHOT_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE", "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD",
         "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD", "SIM_SPECIES_INDEX_MAX_GENOMES_PER_TICK",

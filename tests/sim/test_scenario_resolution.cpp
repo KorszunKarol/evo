@@ -1,5 +1,6 @@
 #include "evolution/sim/scenario_registry.h"
 #include "evolution/sim/scenario_resolution.h"
+#include "evolution/sim/environment/plant_systems.h"
 
 #include <cstdlib>
 #include <string>
@@ -280,6 +281,25 @@ TEST(ScenarioResolution, PredatorPreyBaselineSwitchesDefaultToCurrentBehaviour) 
     EXPECT_TRUE(tuning.at("asexual_fallback").get<bool>());
     EXPECT_FALSE(tuning.at("cross_diet_mating").get<bool>());
     EXPECT_TRUE(tuning.at("predation_carnivore_prey").get<bool>());
+}
+
+TEST(ScenarioResolution, SolarDayLengthOverrideDefaultsToPresetAndZeroDisablesTheCycle) {
+    const SimulationScenario product = make_registered_scenario("product_viewer");
+    EXPECT_DOUBLE_EQ(product.primary_production.solar_day_length_s, 600.0);
+
+    ScopedEnv preset("SIM_PRESET", "product_viewer");
+    {
+        ScopedEnv day("EVOL_SOLAR_DAY_LENGTH_S", "120");
+        const auto result = resolve_scenario(ScenarioRequest::from_environment());
+        EXPECT_DOUBLE_EQ(result.scenario.primary_production.solar_day_length_s, 120.0);
+        const auto production =
+            nlohmann::json::parse(result.provenance.json).at("scenario").at("primary_production");
+        EXPECT_DOUBLE_EQ(production.at("solar_day_length_s").get<double>(), 120.0);
+    }
+    ScopedEnv day("EVOL_SOLAR_DAY_LENGTH_S", "0");
+    const auto result = resolve_scenario(ScenarioRequest::from_environment());
+    EXPECT_DOUBLE_EQ(result.scenario.primary_production.solar_day_length_s, 0.0);
+    EXPECT_DOUBLE_EQ(solar_daylight(result.scenario.primary_production, 300.0), 1.0);
 }
 
 }  // namespace evolution::sim
