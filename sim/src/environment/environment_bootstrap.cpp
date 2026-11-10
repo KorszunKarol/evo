@@ -257,6 +257,10 @@ void seed_initial_plants(entt::registry& registry,
             plant_component.energy *= config.plants.initial_shoot_scale;
             plant_component.nitrogen *= config.plants.initial_shoot_scale;
         }
+        if (config.plants.initial_reserve_fill != 1.0) {
+            plant_component.resprout_reserve_energy *= config.plants.initial_reserve_fill;
+            plant_component.resprout_reserve_nitrogen *= config.plants.initial_reserve_fill;
+        }
         plant_component.cleanup_delay = 8.0;
         registry.emplace<PlantComponent>(plant, plant_component);
 

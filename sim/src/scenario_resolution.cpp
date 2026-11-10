@@ -439,6 +439,8 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.cross_diet_mating = v != 0; record(applied, r); });
     } else if (n == "EVOL_INITIAL_SHOOT_SCALE") {
         parse_double(r, warnings, [&](double v) { scenario.environment.plants.initial_shoot_scale = std::clamp(v, 0.01, 1.0); record(applied, r); });
+    } else if (n == "EVOL_INITIAL_RESERVE_FILL") {
+        parse_double(r, warnings, [&](double v) { scenario.environment.plants.initial_reserve_fill = std::clamp(v, 0.0, 1.0); record(applied, r); });
     } else if (n == "EVOL_ALLOW_CARNIVORES") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.carnivores_allowed = v != 0; record(applied, r); });
     } else if (n == "EVOL_PREDATION_CARNIVORE_PREY") {
@@ -784,7 +786,7 @@ void apply_raw_override(SimulationScenario& scenario,
             {"soil", {{"width_cells", s.environment.soil.width_cells}, {"height_cells", s.environment.soil.height_cells}, {"cell_size", s.environment.soil.cell_size}, {"max_nutrient", s.environment.soil.max_nutrient}, {"diffusion_rate", s.environment.soil.diffusion_rate}, {"regeneration_rate", s.environment.soil.regeneration_rate}, {"baseline_nutrient", s.environment.soil.baseline_nutrient}}},
             {"biome", {{"width_cells", s.environment.biome.width_cells}, {"height_cells", s.environment.biome.height_cells}, {"seed", s.environment.biome.seed}, {"biome_count", s.environment.biome.biome_count}, {"base_frequency", s.environment.biome.base_frequency}, {"elevation_bias", s.environment.biome.elevation_bias}}},
             {"water", {{"width_cells", s.environment.water.width_cells}, {"height_cells", s.environment.water.height_cells}, {"seed", s.environment.water.seed}, {"water_level_percentile", s.environment.water.water_level_percentile}, {"min_flow_accumulation", s.environment.water.min_flow_accumulation}, {"river_depth_scale", s.environment.water.river_depth_scale}, {"river_width_sigma", s.environment.water.river_width_sigma}, {"shore_band_max", s.environment.water.shore_band_max}}},
-            {"plants", {{"initial_count", s.environment.plants.initial_count}, {"min_initial_energy", s.environment.plants.min_initial_energy}, {"max_initial_energy", s.environment.plants.max_initial_energy}, {"seed", s.environment.plants.seed}, {"patch_count", s.environment.plants.patch_count}, {"patch_radius", s.environment.plants.patch_radius}, {"patch_species_ids", s.environment.plants.patch_species_ids}, {"initial_shoot_scale", s.environment.plants.initial_shoot_scale}}},
+            {"plants", {{"initial_count", s.environment.plants.initial_count}, {"min_initial_energy", s.environment.plants.min_initial_energy}, {"max_initial_energy", s.environment.plants.max_initial_energy}, {"seed", s.environment.plants.seed}, {"patch_count", s.environment.plants.patch_count}, {"patch_radius", s.environment.plants.patch_radius}, {"patch_species_ids", s.environment.plants.patch_species_ids}, {"initial_shoot_scale", s.environment.plants.initial_shoot_scale}, {"initial_reserve_fill", s.environment.plants.initial_reserve_fill}}},
         }},
         {"population", {{"initial_population", s.initial_population}, {"monitoring_enabled", s.enable_population_system}, {"min_viable_population", s.population.min_viable_population}, {"max_carry_capacity", s.population.max_carry_capacity}, {"hard_cap", s.population.hard_cap}, {"target_cap", s.population.target_cap}, {"plant_soft_capacity", s.population.plant_soft_capacity}, {"plant_high_pressure_capacity", s.population.plant_high_pressure_capacity}}},
         {"seeds", {{"genome_seed", s.genome_seed}, {"reproduction_seed", s.reproduction_seed}, {"terrain_seed", s.environment.terrain.seed}, {"biome_seed", s.environment.biome.seed}, {"water_seed", s.environment.water.seed}, {"plant_seed", s.environment.plants.seed}}},
@@ -828,7 +830,7 @@ ScenarioRequest ScenarioRequest::from_environment() {
         "SIM_OUTPUT_DIR", "SIM_RUN_ID", "SIM_TELEMETRY_BRAIN_SAMPLE_RATE", "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES",
         "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES", "EVOL_PLANT_GROWTH_INTERVAL_TICKS", "EVOL_PLANT_EVOLUTION", "EVOL_FOUNDER_CARNIVORES", "EVOL_PREDATION_CONVERSION_SCALE",
-        "EVOL_ASEXUAL_FALLBACK", "EVOL_CROSS_DIET_MATING", "EVOL_PREDATION_CARNIVORE_PREY", "EVOL_ALLOW_CARNIVORES", "EVOL_INITIAL_SHOOT_SCALE", "EVOL_SOLAR_DAY_LENGTH_S",
+        "EVOL_ASEXUAL_FALLBACK", "EVOL_CROSS_DIET_MATING", "EVOL_PREDATION_CARNIVORE_PREY", "EVOL_ALLOW_CARNIVORES", "EVOL_INITIAL_SHOOT_SCALE", "EVOL_INITIAL_RESERVE_FILL", "EVOL_SOLAR_DAY_LENGTH_S",
         "EVOL_PREDATION_ENGAGE_SCALE", "EVOL_PLANT_MUTATION_PROBABILITY", "EVOL_PLANT_MUTATION_SCALE", "SIM_TELEMETRY_SNAPSHOT_INTERVAL_TICKS", "SIM_TELEMETRY_PROFILE", "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE",
         "SIM_TELEMETRY_FEEDING_EVENT_SAMPLE_RATE", "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD",
         "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD", "SIM_SPECIES_INDEX_MAX_GENOMES_PER_TICK",

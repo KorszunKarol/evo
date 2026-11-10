@@ -26,6 +26,9 @@ struct PlantBootstrapConfig {
     /// Multiplies each seeded plant's shoot (grazeable) energy and nitrogen after the reserve
     /// split; capacities and the resprout reserve are unchanged. Start-condition experiments.
     double initial_shoot_scale{1.0};
+    /// Fill of each seeded plant's resprout reserve (capacity unchanged). Below 1 the reserve is
+    /// not full, so a grazed-out plant does not resprout until growth refills it.
+    double initial_reserve_fill{1.0};
 };
 
 /**
