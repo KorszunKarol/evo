@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -100,8 +101,20 @@ public:
     void set_require_brain_attributed_feeds(bool enabled) noexcept {
         require_brain_attributed_feeds_ = enabled;
     }
+    /// Seconds between "[repro-state]" log lines (cumulative adult time per breeding state and
+    /// diet); 0 = off. Read-only diagnostics: never changes results.
+    void set_state_log_interval(double seconds) noexcept {
+        state_log_interval_s_ = seconds;
+        next_state_log_s_ = seconds;
+    }
 
 private:
+    /// Where an adult's breeding is held up this tick, first failing gate wins.
+    enum BreedState : std::size_t {
+        kCooldown, kFeedGate, kUnfunded, kFundedNoMateInReach, kFundedMateInReach, kFundedBred,
+        kBreedStateCount
+    };
+    void LogBreedStates(entt::registry& registry, double sim_time) const;
     struct CandidateMate {
         entt::entity entity{entt::null};
         double distance{0.0};
@@ -163,6 +176,11 @@ private:
     std::uint32_t min_recent_successful_feeds_{0};
     std::uint32_t successful_feed_window_ticks_{0};
     bool require_brain_attributed_feeds_{false};
+    double state_log_interval_s_{0.0};
+    double next_state_log_s_{0.0};
+    // [diet: 0 herbivore, 1 carnivore][BreedState] adult seconds; juvenile seconds per diet.
+    std::array<std::array<double, kBreedStateCount>, 2> breed_state_s_{};
+    std::array<double, 2> juvenile_s_{};
     std::vector<CandidateMate> candidate_buffer_{};
     mutable std::vector<double> preference_input_buffer_{};
     mutable std::vector<double> preference_output_buffer_{};

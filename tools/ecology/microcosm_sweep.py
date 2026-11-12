@@ -19,6 +19,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = dict(size=160, plants=4200, patches=28, founders=60)
 STATS = re.compile(r'\[t=([\d.]+)s\] entities=\d+ metabolism=(\d+) .*? herbivores=(\d+) ')
+# Cumulative adult seconds per breeding state, by diet (ReproductionSystem, same cadence as STATS).
+REPRO = re.compile(r'\[repro-state t=[\d.]+s\] carn (.*?) \| herb (.*)')
+BREED_STATES = ('cooldown', 'feed_gate', 'unfunded', 'funded_no_mate', 'funded_mate_near', 'funded_bred')
+
+
+def breed_states(text):
+    rows = REPRO.findall(text)
+    if not rows:
+        return None
+    parse = lambda part: {k: float(v) for k, v in (kv.split('=') for kv in part.split())}
+    return dict(zip(('carn', 'herb'), map(parse, rows[-1])))
 
 
 def scaled_world(size):
@@ -38,7 +49,8 @@ def run(binary, name, seed, overrides, size, minutes, out):
     t0 = time.time()
     proc = subprocess.run([str(binary)], env=env, capture_output=True, text=True)
     census = [(float(t), int(h), int(m) - int(h)) for t, m, h in STATS.findall(proc.stdout + proc.stderr)]
-    return dict(config=name, seed=seed, wall_s=time.time() - t0, rc=proc.returncode, census=census)
+    return dict(config=name, seed=seed, wall_s=time.time() - t0, rc=proc.returncode, census=census,
+                breed=breed_states(proc.stdout + proc.stderr))
 
 
 def judge(census, lo_min, hi_min, area_scale):
@@ -98,6 +110,17 @@ def main():
         alive = sum(j['H_gone'] is None and j['P_gone'] is None for j in js)
         print(f"  {n:>14s}: pass {sum(j['passed'] for j in js)}/{len(js)}, coexist {alive}/{len(js)}, "
               f"H {st.median(j['H_hm'] for j in js):.0f}, P {st.median(j['P_hm'] for j in js):.1f}")
+    rows = [r for r in results if r.get('breed')]
+    if rows:
+        print('adult time by breeding state, all seeds pooled (% of adult seconds; first failing gate wins)')
+        for n in by:
+            for diet in ('carn', 'herb'):
+                tot = {k: sum(r['breed'][diet][k] for r in rows if r['config'] == n) for k in BREED_STATES}
+                adult = sum(tot.values()) or 1.0
+                body = [r['breed'][diet] for r in rows if r['config'] == n and 'adult_mass' in r['breed'][diet]]
+                extra = (f" | adult mass {st.median(b['adult_mass'] for b in body):.3f}"
+                         f" cmax {st.median(b['adult_cmax'] for b in body):.0f}") if body else ''
+                print(f"  {n:>14s} {diet}: " + ' '.join(f"{k} {100 * v / adult:4.1f}" for k, v in tot.items()) + extra)
 
 
 if __name__ == '__main__':

@@ -500,6 +500,13 @@ void ReproductionSystem::tick(SimulationContext& context) {
     // published cell membership. Readiness and energy stay live during commits.
     creature_queries_.refresh(registry, creature_index, world.creature_frame_table());
 
+    const bool log_states = state_log_interval_s_ > 0.0;
+    std::array<std::size_t, 2> funded_count{};
+    std::array<std::size_t, 2> funded_classified{};
+    const auto diet_of = [&](entt::entity e) -> std::size_t {
+        return registry.all_of<CarnivoreTag>(e) ? 1U : 0U;
+    };
+
     // Collect eligible parents
     for (auto entity : view) {
         auto& readiness = registry.get_or_emplace<ReproductionReadinessComponent>(entity);
@@ -509,6 +516,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
         readiness.lifecycle_allowed =
             lifecycle == nullptr || lifecycle->reproduction_allowed;
         if (!readiness.lifecycle_allowed) {
+            if (log_states) juvenile_s_[diet_of(entity)] += dt;
             continue;
         }
         auto& repro = view.get<ReproductionComponent>(entity);
@@ -599,6 +607,13 @@ void ReproductionSystem::tick(SimulationContext& context) {
         if (readiness.mate_signal_ready) {
             ready_parents.push_back(entity);
         }
+        if (log_states) {
+            const std::size_t diet = diet_of(entity);
+            if (!readiness.timer_ready) breed_state_s_[diet][kCooldown] += dt;
+            else if (!readiness.feeding_ready) breed_state_s_[diet][kFeedGate] += dt;
+            else if (!readiness.energy_ready) breed_state_s_[diet][kUnfunded] += dt;
+            else ++funded_count[diet];  // classified when it seeks a mate below
+        }
     }
 
 
@@ -628,8 +643,12 @@ void ReproductionSystem::tick(SimulationContext& context) {
             repro_a.mate_radius,
             creature_index,
             context.tick_count());
+        const bool classify = log_states && current_readiness->ready;
+        const std::size_t diet_a = classify ? diet_of(parent_a) : 0U;
+        if (classify) ++funded_classified[diet_a];
 
         if (candidates.empty()) {
+            if (classify) breed_state_s_[diet_a][kFundedNoMateInReach] += dt;
             if (asexual_fallback_) {
                 ++attempt_count;
                 const std::uint64_t event_seed =
@@ -905,6 +924,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
         genetics::Pcg32 rng(genetics::derive_seed(
             global_seed_, handle_a.id, 0x4D415445, static_cast<std::uint32_t>(parent_a)));
 
+        bool bred = false;
         for (const auto& candidate : candidates) {
             if (candidate.acceptance_prob > 0.1) {
                 ++attempt_count;
@@ -916,12 +936,26 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                         context.simulation_time());
                 if (result == ReproductionAttemptResult::Success) {
                     ++success_count;
+                    bred = true;
                     break;  // Successfully reproduced
                 }
                 if (result == ReproductionAttemptResult::BlockedEnergy) {
                     ++blocked_energy_count;
                 }
             }
+        }
+        if (classify) breed_state_s_[diet_a][bred ? kFundedBred : kFundedMateInReach] += dt;
+    }
+
+    if (log_states) {
+        // Funded parents never classified above bred this tick as someone else's partner.
+        for (std::size_t diet = 0; diet < 2; ++diet) {
+            breed_state_s_[diet][kFundedBred] +=
+                static_cast<double>(funded_count[diet] - funded_classified[diet]) * dt;
+        }
+        if (context.simulation_time() + 1e-9 >= next_state_log_s_) {
+            LogBreedStates(registry, context.simulation_time());
+            next_state_log_s_ = context.simulation_time() + state_log_interval_s_;
         }
     }
 
@@ -936,6 +970,31 @@ void ReproductionSystem::tick(SimulationContext& context) {
         counters->reproduction_blocked_energy_total += blocked_energy_count;
         counters->reproduction_blocked_feeding_total += blocked_feeding_count;
     }
+}
+
+void ReproductionSystem::LogBreedStates(entt::registry& registry, double sim_time) const {
+    // Current adults: mean body mass and energy capacity per diet (child cost scales with both).
+    std::array<double, 2> adults{}, mass{}, capacity{};
+    auto view = registry.view<ReproductionComponent, MetabolismComponent, KinematicsComponent>();
+    for (auto entity : view) {
+        const auto* lifecycle = registry.try_get<LifecycleComponent>(entity);
+        if (lifecycle != nullptr && !lifecycle->reproduction_allowed) continue;
+        const std::size_t d = registry.all_of<CarnivoreTag>(entity) ? 1U : 0U;
+        adults[d] += 1.0;
+        mass[d] += 1.0 / std::max(1e-9, view.get<KinematicsComponent>(entity).inverse_mass);
+        capacity[d] += view.get<MetabolismComponent>(entity).max_energy;
+    }
+    const auto row = [&](std::size_t d) {
+        const auto& s = breed_state_s_[d];
+        const double n = std::max(1.0, adults[d]);
+        return fmt::format("juvenile={:.0f} cooldown={:.0f} feed_gate={:.0f} unfunded={:.0f} "
+                           "funded_no_mate={:.0f} funded_mate_near={:.0f} funded_bred={:.0f} "
+                           "adult_mass={:.3f} adult_cmax={:.1f}",
+                           juvenile_s_[d], s[kCooldown], s[kFeedGate], s[kUnfunded],
+                           s[kFundedNoMateInReach], s[kFundedMateInReach], s[kFundedBred],
+                           mass[d] / n, capacity[d] / n);
+    };
+    spdlog::info("[repro-state t={:.1f}s] carn {} | herb {}", sim_time, row(1), row(0));
 }
 
 std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidates(

@@ -520,6 +520,7 @@ void setup_scenario(SimulationApp& app,
         tuning.plant_evolution = scenario.plant_evolution;
         tuning.carnivores_allowed = scenario.carnivores_allowed;
         tuning.ray_prey_sense = scenario.ray_prey_sense;
+        tuning.juveniles_are_prey = scenario.juveniles_are_prey;
         tuning.ray_mate_cue = scenario.ray_mate_cue;
         tuning.repair_rate_per_min = scenario.repair_rate_per_min;
         tuning.ray_food_sense = scenario.ray_food_sense;
@@ -695,6 +696,7 @@ void setup_scenario(SimulationApp& app,
     reproduction_system->set_courtship_action(scenario.courtship_action);
     reproduction_system->set_freeze_evolution(scenario.freeze_evolution);
     reproduction_system->set_density_gate_enabled(scenario.enable_reproduction_density_gate);
+    reproduction_system->set_state_log_interval(scenario.stats_interval_s);
     reproduction_system->set_min_successful_feeds(scenario.min_successful_feeds_for_reproduction);
     reproduction_system->set_recent_successful_feed_gate(
         scenario.min_recent_successful_feeds_for_reproduction,

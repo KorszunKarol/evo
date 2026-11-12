@@ -2,6 +2,7 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/plant.h"
 #include "evolution/sim/components/reproduction.h"
@@ -1103,6 +1104,36 @@ TEST(VisionSystem, RayPreySenseSeesOnlyCreaturesNotHiddenBehindPlants) {
       EXPECT_TRUE(herb_snap->threat_present);
       EXPECT_LT(herb_snap->threat_direction.x, -0.99);  // toward the predator
     }
+  }
+}
+
+TEST(VisionSystem, RayPreySenseTargetsTheNearestHuntableHerbivore) {
+  // A protected juvenile 3 m ahead and an adult 6 m out at 30 degrees, on different rays. The
+  // chase goes to the adult; once juveniles are prey it goes to the nearer juvenile.
+  for (const bool juveniles_are_prey : {false, true}) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    auto tuning = std::make_unique<EvolutionTuning>();
+    tuning->ray_prey_sense = true;
+    tuning->juveniles_are_prey = juveniles_are_prey;
+    world.set_evolution_tuning(std::move(tuning));
+
+    const entt::entity predator = make_creature(registry, Vec3{0.0, 0.0, 0.0}, true);
+    const entt::entity juvenile = make_creature(registry, Vec3{3.0, 0.0, 0.0}, false);
+    registry.emplace<LifecycleComponent>(juvenile).reproduction_allowed = false;
+    const entt::entity adult = make_creature(registry, Vec3{5.196, 0.0, 3.0}, false);
+    registry.emplace<LifecycleComponent>(adult).reproduction_allowed = true;
+    refresh_derived_state(registry, &world);
+
+    VisionSystem system;
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                              FramePhase::RefreshDerivedState, nullptr, &world);
+    system.tick(context);
+
+    const auto *snap = context.perception().try_get(predator);
+    ASSERT_NE(snap, nullptr);
+    EXPECT_EQ(snap->sight.prey, juveniles_are_prey ? juvenile : adult);
   }
 }
 

@@ -1,3 +1,4 @@
+#include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/perception/vision_system.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
@@ -171,7 +172,8 @@ struct VisionWorkResult {
     const EcologicalMemoryField *ecological_memory,
     const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
     std::size_t frame_row, bool enable_food_payoff_sensors, bool plant_defences,
-    std::size_t tick_count, bool ray_prey_sense, bool ray_mate_cue, bool ray_food_sense) {
+    std::size_t tick_count, bool ray_prey_sense, bool ray_mate_cue, bool ray_food_sense,
+    bool juveniles_are_prey) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -778,6 +780,12 @@ struct VisionWorkResult {
         if (hit.entity == entt::null) continue;
         const auto &ray = snap.vision_rays[i];
         if (ray.hit_type == VisionHitType::Herbivore && ray.distance_normalized < prey_d) {
+          // The chase goes to the nearest herbivore that can be hunted: a protected juvenile
+          // in front does not hide the adult behind it.
+          const auto *lifecycle = registry.try_get<LifecycleComponent>(hit.entity);
+          if (!juveniles_are_prey && lifecycle != nullptr && !lifecycle->reproduction_allowed) {
+            continue;
+          }
           prey_d = ray.distance_normalized;
           snap.sight.prey = hit.entity;
         } else if (ray.hit_type == VisionHitType::Carnivore && ray.distance_normalized < predator_d) {
@@ -1032,7 +1040,8 @@ void VisionSystem::tick(SimulationContext &context) {
         context.tick_count(),
         tuning != nullptr && tuning->ray_prey_sense,
         tuning != nullptr && tuning->ray_mate_cue,
-        tuning != nullptr && tuning->ray_food_sense);
+        tuning != nullptr && tuning->ray_food_sense,
+        tuning != nullptr && tuning->juveniles_are_prey);
   };
 
   JobSystem *jobs = context.jobs();
