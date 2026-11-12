@@ -77,6 +77,8 @@ def main():
     with ThreadPoolExecutor(a.parallel) as pool:
         results = list(pool.map(lambda j: run(a.binary, j[0], j[1], j[2], a.size, a.minutes, out), jobs))
     (out / 'results.json').write_text(json.dumps(results))
+    if all(not r['census'] for r in results):
+        sys.exit('no run printed a census: the binary predates SIM_STATS_INTERVAL_S (19999c5)')
     window = (a.minutes / 2, a.minutes)
     print(f'{len(jobs)} runs, {a.size} m world ({area_scale:.2f} of product area), {a.minutes:g} min, '
           f'wall {time.time() - t0:.0f} s. Head counts scaled to the product area; bar judged over '
