@@ -840,11 +840,13 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             // controller can suppress every macro action.
             return std::clamp(2.0 * probability - 1.0, 0.0, 1.0);
         };
+        // EVOL_SCRIPTED_DRIVES=0: no hand-written steering is added after the network.
+        const bool scripted_drives = tuning == nullptr || tuning->scripted_drives;
         const double travel_drive = positive_option_drive(travel_option);
         const double leave_drive = positive_option_drive(leave_option);
         const double explore_drive = positive_option_drive(explore_option);
 
-        if (heading != nullptr) {
+        if (heading != nullptr && scripted_drives) {
             // Travel targets a remembered patch other than the current one; pulling
             // toward the current patch while "leave" pushed away made bodies dither.
             const bool best_is_elsewhere =
@@ -890,7 +892,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             }
         }
 
-        if (perception_is_usable) {
+        if (perception_is_usable && scripted_drives) {
             if (const auto* ecological_memory = world.ecological_memory();
                 ecological_memory != nullptr && ecological_memory->enabled()) {
                 const double influence =

@@ -48,6 +48,7 @@ struct EvolutionTuning {
     bool ray_mate_cue{false};    ///< the ready-mate cue comes from the animal's own rays
     double repair_rate_per_min{0.0};  ///< health regained per minute, paid at body-building cost
     bool ray_food_sense{false};  ///< plant traits only from plants in view or reach; no biomass compass
+    bool scripted_drives{true};  ///< hand-written steering drives and the graze brace
 };
 
 }  // namespace evolution::sim

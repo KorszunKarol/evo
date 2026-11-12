@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/telemetry_system.h"
@@ -251,7 +252,9 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
       }
     }
 
-    if (want_eat && item.has_diet && item.diet.type == DietType::Herbivore &&
+    const auto *motor_tuning = world.evolution_tuning();
+    if ((motor_tuning == nullptr || motor_tuning->scripted_drives) &&
+        want_eat && item.has_diet && item.diet.type == DietType::Herbivore &&
         item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
         item.has_perception && item.perception.reachable_food_confidence > 0.05) {
       const double graze_brace =
