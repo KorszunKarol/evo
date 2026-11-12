@@ -36,6 +36,8 @@ struct ReproConfig {
     double immune_receptor_bit_mutation_probability{0.0001};
     double immune_investment_mutation_probability{0.2};
     double immune_investment_mutation_sigma{0.02};
+    /// Additive mutation of the reserve horizon gene (seconds), reflected at 0. Zero keeps it fixed.
+    double reserve_horizon_mutation_sd_s{0.0};
 };
 
 /// Legacy genomes express id-derived receptors without rewriting their stored bytes.

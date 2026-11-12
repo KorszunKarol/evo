@@ -173,6 +173,9 @@ table Genome {
   life_stages: [LifeStage];
   cached: TraitsCache;
   immunity: Immunity;       // absent in legacy genomes; deterministic id-derived phenotype
+  // Seconds of full-effort spending a parent keeps back when it breeds. Negative (the default,
+  // so not stored): the legacy rule, max(cooldown, feed window) capped by the energy threshold.
+  reserve_horizon_s: float = -1.0;
 }
 
 root_type Genome;

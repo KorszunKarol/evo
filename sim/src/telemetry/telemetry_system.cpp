@@ -3157,6 +3157,9 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     if (reproduction.has_value()) {
       payload["repro_timer"] = reproduction->timer;
       payload["repro_threshold"] = reproduction->energy_threshold;
+      if (reproduction->reserve_horizon_s >= 0.0) {
+        payload["reserve_horizon_s"] = reproduction->reserve_horizon_s;
+      }
     }
     if (actuation.has_value()) {
       payload["eat"] = actuation->eat;

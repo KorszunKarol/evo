@@ -935,3 +935,57 @@ TEST(ReproductionDeterminism, CrossDietPairMatesOnlyWhenCrossDietMatingIsAllowed
                   cross_diet_mating ? 1U : 0U);
     }
 }
+
+TEST(ReproductionDeterminism, ReserveHorizonGeneSetsProtectedReserveUpToSixTenthsOfMaxEnergy) {
+    // Required energy = protected reserve + parent share; only the reserve depends on the horizon.
+    const auto required_energy = [](double horizon_s) {
+        SimulationFixture fixture;
+        auto& registry = fixture.app().registry();
+        const entt::entity parent = fixture.spawn_herbivore(Vec3{0, 0, 0}, fixture.create_test_genome(33333));
+        mark_reproductively_mature(registry, parent);
+        registry.get<ReproductionComponent>(parent).reserve_horizon_s = horizon_s;
+        ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+        SimulationContext context(registry, 0.016, 0.0);
+        system.tick(context);
+        return std::pair{registry.get<ReproductionReadinessComponent>(parent).required_energy,
+                         registry.get<MetabolismComponent>(parent).max_energy};
+    };
+    const auto [at_zero, max_energy] = required_energy(0.0);
+    const auto [at_150, unused_a] = required_energy(150.0);
+    const auto [at_huge, unused_b] = required_energy(1.0e6);
+    EXPECT_GT(at_150, at_zero);
+    EXPECT_NEAR(at_huge - at_zero, 0.6 * max_energy, 1e-9);
+}
+
+TEST(ReproductionDeterminism, ReserveHorizonGeneInheritsFromAParentAndMutatesReflectedAtZero) {
+    SimulationFixture fixture;
+    evolution::genome::GenomeT a;
+    fixture.storage().get(fixture.create_test_genome(44444))->UnPackTo(&a);
+    evolution::genome::GenomeT b;
+    fixture.storage().get(fixture.create_test_genome(55555))->UnPackTo(&b);
+
+    ReproConfig config;
+    EXPECT_EQ(mutate(a, config, 1).reserve_horizon_s, -1.0f);  // legacy genome gains no gene
+
+    a.reserve_horizon_s = 10.0f;
+    b.reserve_horizon_s = 20.0f;
+    config.reserve_horizon_mutation_sd_s = 0.0;
+    std::unordered_set<float> inherited;
+    for (std::uint64_t seed = 1; seed <= 64; ++seed) {
+        const float child = crossover(a, b, config, seed).reserve_horizon_s;
+        EXPECT_TRUE(child == 10.0f || child == 20.0f);
+        inherited.insert(child);
+        EXPECT_EQ(mutate(a, config, seed).reserve_horizon_s, 10.0f);
+    }
+    EXPECT_EQ(inherited.size(), 2U);
+
+    config.reserve_horizon_mutation_sd_s = 50.0;
+    a.reserve_horizon_s = 1.0f;
+    bool changed = false;
+    for (std::uint64_t seed = 1; seed <= 64; ++seed) {
+        const float mutated = mutate(a, config, seed).reserve_horizon_s;
+        EXPECT_GE(mutated, 0.0f);
+        changed = changed || mutated != 1.0f;
+    }
+    EXPECT_TRUE(changed);
+}

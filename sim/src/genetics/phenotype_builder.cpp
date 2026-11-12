@@ -533,6 +533,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
 
     auto& reproduction = registry.emplace_or_replace<sim::ReproductionComponent>(entity);
     ConfigureReproduction(reproduction, result.traits);
+    reproduction.reserve_horizon_s = static_cast<double>(genome->reserve_horizon_s());
     if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
         reproduction.energy_threshold *= std::clamp(tuning->reproduction_energy_threshold_scale, 0.10, 4.0);
     }

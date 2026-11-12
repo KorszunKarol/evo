@@ -318,6 +318,19 @@ void seed_initial_population(entt::registry& registry,
                      scenario.imported_genome_cohort.string());
     }
 
+    // The reserve gene draws from its own stream so the founders' other genes are unchanged.
+    const bool founder_reserve_gene = scenario.reserve_horizon_founder_max_s >= 0.0;
+    std::mt19937_64 reserve_rng(scenario.genome_seed ^ 0x510E527FADE682D1ULL);
+    const auto with_founder_reserve = [&](genetics::GenomeId id) {
+        const double lo = std::max(0.0, scenario.reserve_horizon_founder_min_s);
+        const double hi = std::max(lo, scenario.reserve_horizon_founder_max_s);
+        const double unit = static_cast<double>(reserve_rng() >> 11U) * 0x1.0p-53;
+        evolution::genome::GenomeT genome;
+        storage.get(id)->UnPackTo(&genome);
+        genome.reserve_horizon_s = static_cast<float>(lo + (hi - lo) * unit);
+        return storage.insert(std::move(genome));
+    };
+
     std::size_t spawned = 0;
     if (founder_genomes.empty()) {
         for (std::size_t i = 0; i < scenario.initial_population; ++i) {
@@ -336,6 +349,9 @@ void seed_initial_population(entt::registry& registry,
                     (!control_diet || carnivore == want_carnivore)) {
                     break;
                 }
+            }
+            if (founder_reserve_gene && storage.get(genome_id) != nullptr) {
+                genome_id = with_founder_reserve(genome_id);
             }
             if (spawn_founder_creature(registry,
                                        world,

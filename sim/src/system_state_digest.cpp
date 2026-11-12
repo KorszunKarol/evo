@@ -24,7 +24,7 @@ namespace {
 void append_reproduction_config(StateDigestBuilder& digest, const genetics::ReproConfig& config) {
     const auto& [structure, parameter, sigma, rate_scale, sigma_scale,
                  excess, disjoint, weight, body, immune_bits, immune_investment,
-                 immune_sigma] = config;
+                 immune_sigma, reserve_sd] = config;
     digest.fields(structure, parameter, sigma, rate_scale, sigma_scale,
                   excess, disjoint, weight, body);
     // The appended disease mutation controls are absent from legacy behavior.
@@ -33,6 +33,7 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
     if (immune_bits != 0.0001 || immune_investment != 0.2 || immune_sigma != 0.02) {
         digest.fields(immune_bits, immune_investment, immune_sigma);
     }
+    if (reserve_sd != 0.0) digest.fields(reserve_sd);
 }
 }
 

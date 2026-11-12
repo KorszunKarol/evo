@@ -416,6 +416,13 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
         }
     }
 
+    if (genome.reserve_horizon_s >= 0.0f && config.reserve_horizon_mutation_sd_s > 0.0) {
+        Pcg32 reserve_rng(seed ^ 0x3C6EF372FE94F82BULL);
+        genome.reserve_horizon_s = static_cast<float>(std::abs(
+            static_cast<double>(genome.reserve_horizon_s) +
+            reserve_rng.normal(0.0, config.reserve_horizon_mutation_sd_s)));
+    }
+
     // Body mutations
     if (genome.body) {
         if (rng.next_unit() < mutate_rate_struct) {
@@ -748,6 +755,11 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
         }
         child.immunity->investment =
             immune_rng.unit() < 0.5 ? immune_a.investment : immune_b.investment;
+    }
+    if (a.reserve_horizon_s >= 0.0f || b.reserve_horizon_s >= 0.0f) {
+        Pcg32 reserve_rng(seed ^ 0xA54FF53A5F1D36F1ULL);
+        child.reserve_horizon_s =
+            reserve_rng.next_unit() < 0.5 ? a.reserve_horizon_s : b.reserve_horizon_s;
     }
 
     // Body: primary parent

@@ -82,6 +82,8 @@ struct ReproductionComponent {
     std::uint32_t min_recent_successful_feeds{0};
     /// @brief Recency window for the recent feeding gate, in ticks. Zero disables recency.
     std::uint32_t successful_feed_window_ticks{0};
+    /// Heritable seconds of full-effort spending kept back at breeding; negative: legacy rule.
+    double reserve_horizon_s{-1.0};
 };
 
 /// Latest reproduction gate evaluation published by ReproductionSystem.

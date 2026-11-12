@@ -107,6 +107,10 @@ struct SimulationScenario {
     int founder_carnivores{-1};
     /// Experiment switches (persisting predator-prey baseline). Defaults keep current behaviour.
     bool cross_diet_mating{true};         ///< When false, a herbivore and a carnivore cannot mate.
+    /// Founders' reserve horizon gene, uniform in [min, max] seconds. Max < 0 (default): founders
+    /// carry no gene and parents keep the legacy reserve.
+    double reserve_horizon_founder_min_s{-1.0};
+    double reserve_horizon_founder_max_s{-1.0};
     bool predation_carnivore_prey{false}; ///< When true, carnivores can be hunted like any other animal.
     bool carnivores_allowed{true};        ///< When false, no animal develops the carnivore diet.
     double attack_cooldown_scale{1.0}; ///< Scalar for attack cooldown.

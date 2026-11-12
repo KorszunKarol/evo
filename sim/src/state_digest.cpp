@@ -280,10 +280,18 @@ DIGEST_FIELDS(BrainComponent,
 DIGEST_FIELDS(LifecycleComponent,
     age, base_max_energy, base_basal_rate, energy_scale, size_scale,
     max_stage_age, stage_index, reproduction_allowed, gate_multipliers)
-DIGEST_FIELDS(ReproductionComponent,
-    cooldown, timer, successful_birth_sequence, mate_radius, energy_threshold,
-    density_sensitivity, ideal_local_density, density_query_radius, critical_density_pressure, min_successful_feeds,
-    min_recent_successful_feeds, successful_feed_window_ticks)
+void append_state_digest(StateDigestBuilder& writer, const ReproductionComponent& record) {
+    const auto& [cooldown, timer, successful_birth_sequence, mate_radius, energy_threshold,
+                 density_sensitivity, ideal_local_density, density_query_radius,
+                 critical_density_pressure, min_successful_feeds, min_recent_successful_feeds,
+                 successful_feed_window_ticks, reserve_horizon_s] = record;
+    writer.fields(cooldown, timer, successful_birth_sequence, mate_radius, energy_threshold,
+                  density_sensitivity, ideal_local_density, density_query_radius,
+                  critical_density_pressure, min_successful_feeds, min_recent_successful_feeds,
+                  successful_feed_window_ticks);
+    // Appended gene: absent (legacy rule) keeps the fingerprint byte-compatible.
+    if (reserve_horizon_s >= 0.0) writer.fields(reserve_horizon_s);
+}
 DIGEST_FIELDS(ReproductionReadinessComponent,
     evaluation_tick, required_energy, available_energy, lifecycle_allowed, density_allowed,
     timer_ready, energy_ready, feeding_ready, mate_signal_ready, ready)

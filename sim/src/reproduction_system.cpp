@@ -39,6 +39,7 @@ namespace evolution::sim {
 namespace {
 
 constexpr double kOffspringInvestmentEfficiency = 1.00;
+constexpr double kMaxReserveFractionOfMaxEnergy = 0.60;
 constexpr double kMinOffspringStartEnergyFraction = 0.05;
 constexpr double kMaxOffspringStartEnergyFraction = 1.00;
 constexpr double kMaximumWaterLocomotionCostMultiplier = 1.35;
@@ -268,11 +269,13 @@ struct ParentSeedState {
     const MetabolismComponent& metabolism,
     std::uint32_t system_feed_window_ticks,
     double fixed_dt) noexcept {
+    const bool heritable_horizon = reproduction.reserve_horizon_s >= 0.0;
     const double feed_horizon_s =
         static_cast<double>(EffectiveFeedWindowTicks(reproduction, system_feed_window_ticks)) *
         std::max(0.0, fixed_dt);
     const double survival_horizon_s =
-        std::max(std::max(0.0, reproduction.cooldown), feed_horizon_s);
+        heritable_horizon ? reproduction.reserve_horizon_s
+                          : std::max(std::max(0.0, reproduction.cooldown), feed_horizon_s);
 
     double locomotion_cost_rate = 0.0;
     if (const auto* locomotion = registry.try_get<LocomotionTraitsComponent>(parent)) {
@@ -287,6 +290,11 @@ struct ParentSeedState {
     }
     const double computed = survival_horizon_s *
            (std::max(0.0, metabolism.basal_rate) + locomotion_cost_rate);
+    if (heritable_horizon) {
+        // Breeding needs the reserve plus a parent share of about 0.2 Cmax; a reserve above 0.6 Cmax
+        // would put that past 0.8 Cmax, where an animal practically never breeds.
+        return std::min(computed, kMaxReserveFractionOfMaxEnergy * std::max(0.0, metabolism.max_energy));
+    }
     // Preserve the genome's explicit energy gate as the upper bound for protected reserve.
     // This keeps reserve protection proportional to the declared reproductive contract.
     return std::min(computed, std::max(0.0, reproduction.energy_threshold));
