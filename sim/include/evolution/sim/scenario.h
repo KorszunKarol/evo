@@ -112,6 +112,7 @@ struct SimulationScenario {
     bool ray_prey_sense{false};    ///< Predator target and prey threat from own rays, not the engine.
     bool juveniles_are_prey{false}; ///< When true, juveniles can be hunted.
     bool ray_mate_cue{false};       ///< Ready-mate cue only from mates the animal's rays end on.
+    double repair_rate_per_min{0.0}; ///< Health regained per minute at body-building energy cost.
     double reserve_horizon_founder_min_s{-1.0};
     double reserve_horizon_founder_max_s{-1.0};
     bool predation_carnivore_prey{false}; ///< When true, carnivores can be hunted like any other animal.

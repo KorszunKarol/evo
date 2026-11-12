@@ -1367,3 +1367,33 @@ TEST(EnergyEconomy, DiseaseDissipationClosesEnergyWithoutChangingNitrogen) {
 }
 
 }  // namespace evolution::sim
+
+namespace evolution::sim {
+TEST(EnergyEconomy, RepairRegainsHealthAtBodyBuildingCostAndNeverPastFullOrEmpty) {
+    // 60 health per minute = 1 per second; cost = max energy / max health = 70 / 40 = 1.75 EU each.
+    for (const double energy : {50.0, 0.7}) {
+        entt::registry registry;
+        SimulationWorld world{registry};
+        auto tuning = std::make_unique<EvolutionTuning>();
+        tuning->repair_rate_per_min = 60.0;
+        world.set_evolution_tuning(std::move(tuning));
+        const entt::entity e = registry.create();
+        registry.emplace<MetabolismComponent>(
+            e, MetabolismComponent{.energy = energy, .max_energy = 70.0, .basal_rate = 0.0});
+        registry.emplace<HealthComponent>(
+            e, HealthComponent{.health = 20.0, .max_health = 40.0, .regen_rate = 1.0});
+        MetabolismSystem system(false);
+        SimulationContext context(registry, 1.0, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+        system.tick(context);
+        const auto& health = registry.get<HealthComponent>(e);
+        const auto& metabolism = registry.get<MetabolismComponent>(e);
+        if (energy > 10.0) {
+            EXPECT_NEAR(health.health, 21.0, 1e-12);
+            EXPECT_NEAR(metabolism.energy, energy - 1.75, 1e-12);
+        } else {  // only 0.4 health is affordable
+            EXPECT_NEAR(health.health, 20.4, 1e-12);
+            EXPECT_NEAR(metabolism.energy, 0.0, 1e-12);
+        }
+    }
+}
+}  // namespace evolution::sim

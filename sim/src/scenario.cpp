@@ -519,6 +519,7 @@ void setup_scenario(SimulationApp& app,
         tuning.carnivores_allowed = scenario.carnivores_allowed;
         tuning.ray_prey_sense = scenario.ray_prey_sense;
         tuning.ray_mate_cue = scenario.ray_mate_cue;
+        tuning.repair_rate_per_min = scenario.repair_rate_per_min;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
                      tuning.basal_rate_scale, scenario.plant_growth_scale,

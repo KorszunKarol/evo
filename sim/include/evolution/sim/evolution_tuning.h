@@ -46,6 +46,7 @@ struct EvolutionTuning {
     bool carnivores_allowed{true};
     bool ray_prey_sense{false};  ///< prey and threat come from the animal's own rays
     bool ray_mate_cue{false};    ///< the ready-mate cue comes from the animal's own rays
+    double repair_rate_per_min{0.0};  ///< health regained per minute, paid at body-building cost
 };
 
 }  // namespace evolution::sim

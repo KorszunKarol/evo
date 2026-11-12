@@ -539,6 +539,9 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
     auto& health = registry.emplace_or_replace<sim::HealthComponent>(entity);
     ConfigureHealth(health, result.traits);
+    if (const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr) {
+        health.regen_rate = std::max(0.0, tuning->repair_rate_per_min) / 60.0;
+    }
 
     auto& lifecycle = registry.emplace_or_replace<sim::LifecycleComponent>(entity);
     lifecycle.age = 0.0;

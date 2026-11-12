@@ -1,9 +1,12 @@
 #include "evolution/sim/metabolism_system.h"
+
+#include <algorithm>
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
 
 #include "evolution/sim/creature_death_settlement.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
@@ -17,6 +20,8 @@ void MetabolismSystem::tick(SimulationContext& context) {
     const double dt = context.fixed_dt();
 
     recycle_deaths_.clear();
+    const auto* tuning = world.evolution_tuning();
+    const bool repair_enabled = tuning != nullptr && tuning->repair_rate_per_min > 0.0;
     double metabolic_energy_delta = 0.0;
 
     auto view = registry.view<MetabolismComponent>();
@@ -24,6 +29,19 @@ void MetabolismSystem::tick(SimulationContext& context) {
         const double stored_before = metabolism.energy;
         if (dt > 0.0 && metabolism.basal_rate != 0.0) {
             metabolism.energy -= metabolism.basal_rate * dt;
+        }
+        // Repair: regain health at regen_rate, paid at the cost of building the body
+        // (max energy per max health), from whatever energy the animal has.
+        if (auto* health = repair_enabled ? registry.try_get<HealthComponent>(entity) : nullptr;
+            dt > 0.0 && health != nullptr && health->regen_rate > 0.0 &&
+            health->health > 0.0 && health->health < health->max_health && metabolism.energy > 0.0) {
+            const double cost_per_health =
+                std::max(1e-6, metabolism.max_energy) / std::max(1e-6, health->max_health);
+            const double repair = std::min({health->regen_rate * dt,
+                                            health->max_health - health->health,
+                                            metabolism.energy / cost_per_health});
+            health->health += repair;
+            metabolism.energy -= repair * cost_per_health;
         }
 
         if (const auto* lifecycle = registry.try_get<LifecycleComponent>(entity)) {
