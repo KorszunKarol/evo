@@ -90,7 +90,8 @@ void ObserveFeed(entt::registry& registry, entt::entity actor, entt::entity targ
 [[nodiscard]] bool is_valid_prey(entt::registry& registry,
                                  entt::entity predator,
                                  entt::entity prey,
-                                 bool carnivores_are_prey) {
+                                 bool carnivores_are_prey,
+                                 bool juveniles_are_prey = false) {
     if (prey == predator || !registry.valid(prey)) {
         return false;
     }
@@ -102,7 +103,7 @@ void ObserveFeed(entt::registry& registry, entt::entity actor, entt::entity targ
         return false;
     }
     if (const auto* lifecycle = registry.try_get<LifecycleComponent>(prey);
-        lifecycle != nullptr && !lifecycle->reproduction_allowed) {
+        !juveniles_are_prey && lifecycle != nullptr && !lifecycle->reproduction_allowed) {
         return false;
     }
     if (carnivores_are_prey) {
@@ -750,9 +751,28 @@ void FeedingSystem::tick(SimulationContext& context) {
             std::max(0.1, pursuit->engage_distance * std::clamp(tuning_.engage_distance_scale, 0.05, 4.0));
         const double engage_distance_sq = engage_distance * engage_distance;
 
-        bool has_target =
-            is_valid_prey(registry, entity, pursuit->target_entity, tuning_.carnivores_are_prey);
-        if (has_target) {
+        bool has_target = false;
+        if (tuning_.ray_prey_sense) {
+            // The target is the herbivore this predator's own rays see; out of sight, the chase ends.
+            const PerceptionSnapshot* sight_snap = context.perception().try_get(entity);
+            const entt::entity seen = sight_snap != nullptr ? sight_snap->sight.prey : entt::null;
+            if (seen == entt::null ||
+                !is_valid_prey(registry, entity, seen, tuning_.carnivores_are_prey, tuning_.juveniles_are_prey) ||
+                registry.get<MetabolismComponent>(seen).energy <= 0.0) {
+                disengage_carnivore();
+                continue;
+            }
+            if (pursuit->target_entity != seen) {
+                pursuit->target_entity = seen;
+                pursuit->pursuit_time = 0.0;
+            }
+            combat->target = seen;
+            has_target = true;
+        } else {
+            has_target = is_valid_prey(registry, entity, pursuit->target_entity,
+                                       tuning_.carnivores_are_prey, tuning_.juveniles_are_prey);
+        }
+        if (has_target && !tuning_.ray_prey_sense) {
             const auto& prey_transform = registry.get<TransformComponent>(pursuit->target_entity);
             if (planar_distance_sq(transform.position, prey_transform.position) > engage_distance_sq) {
                 has_target = false;
@@ -765,7 +785,8 @@ void FeedingSystem::tick(SimulationContext& context) {
             creature_queries_.for_each(transform.position, entity, engage_distance,
                 [&](std::size_t, entt::entity prey_entity, double distance_sq) {
                     if (registry.get<MetabolismComponent>(prey_entity).energy <= 0.0) return;
-                    if (!is_valid_prey(registry, entity, prey_entity, tuning_.carnivores_are_prey)) {
+                    if (!is_valid_prey(registry, entity, prey_entity, tuning_.carnivores_are_prey,
+                                       tuning_.juveniles_are_prey)) {
                         return;
                     }
                     if (distance_sq < nearest_dist_sq) {
@@ -791,7 +812,8 @@ void FeedingSystem::tick(SimulationContext& context) {
 
         pursuit->pursuit_time += dt;
         const double pursuit_timeout_scale = std::clamp(tuning_.pursuit_timeout_scale, 0.2, 5.0);
-        if (pursuit->pursuit_time > pursuit->max_pursuit_time * pursuit_timeout_scale) {
+        if (!tuning_.ray_prey_sense &&
+            pursuit->pursuit_time > pursuit->max_pursuit_time * pursuit_timeout_scale) {
             disengage_carnivore();
             continue;
         }
@@ -802,7 +824,7 @@ void FeedingSystem::tick(SimulationContext& context) {
         auto& prey_health = registry.get<HealthComponent>(prey);
 
         const Vec3 threat_dir = safe_direction(prey_transform.position, transform.position);
-        context.commands().queue_registry_mutation(
+        if (!tuning_.ray_prey_sense) context.commands().queue_registry_mutation(
             [prey, entity, threat_dir](entt::registry& apply_registry) {
                 if (apply_registry.valid(prey)) {
                     apply_registry.emplace_or_replace<ThreatComponent>(

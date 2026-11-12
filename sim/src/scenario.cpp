@@ -517,6 +517,7 @@ void setup_scenario(SimulationApp& app,
         tuning.enable_plant_defense_costs = scenario.enable_plant_defense_costs;
         tuning.plant_evolution = scenario.plant_evolution;
         tuning.carnivores_allowed = scenario.carnivores_allowed;
+        tuning.ray_prey_sense = scenario.ray_prey_sense;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
                      tuning.basal_rate_scale, scenario.plant_growth_scale,
@@ -649,6 +650,8 @@ void setup_scenario(SimulationApp& app,
     feeding_tuning.engage_distance_scale = scenario.predation_engage_distance_scale;
     feeding_tuning.attack_cooldown_scale = scenario.attack_cooldown_scale;
     feeding_tuning.carnivores_are_prey = scenario.predation_carnivore_prey;
+    feeding_tuning.ray_prey_sense = scenario.ray_prey_sense;
+    feeding_tuning.juveniles_are_prey = scenario.juveniles_are_prey;
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
                                std::make_unique<LifecycleUpdateSystem>(storage));
     app.scheduler().add_system(Scheduler::SystemStage::Decide,

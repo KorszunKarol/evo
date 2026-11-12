@@ -18,6 +18,13 @@ struct SnapshotMetadata {
     double age_s{0.0};
 };
 
+struct RaySight {
+    entt::entity prey{entt::null};      ///< nearest seen herbivore
+    entt::entity predator{entt::null};  ///< nearest seen carnivore
+    Vec3 predator_direction{0.0, 0.0, 0.0};  ///< unit vector toward it, planar
+    [[nodiscard]] bool empty() const noexcept { return prey == entt::null && predator == entt::null; }
+};
+
 struct PerceptionSnapshot {
     SnapshotMetadata meta{};
     Vec3 heading_forward{1.0, 0.0, 0.0};
@@ -89,6 +96,9 @@ struct PerceptionSnapshot {
     double water_gradient_magnitude{0.0};
     double terrain_slope_bearing_rel{0.0};
     double terrain_slope_magnitude{0.0};
+    /// Ray sense (EVOL_RAY_PREY_SENSE): nearest creatures inside this animal's own field of view
+    /// and range. Empty when the switch is off. Must stay the last member (digest appends it).
+    RaySight sight{};
 };
 
 struct DecisionSnapshot {

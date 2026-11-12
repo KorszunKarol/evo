@@ -566,3 +566,33 @@ TEST(AdvancedPredation, CarnivoreIsHuntedOnlyWhenCarnivorePreySwitchIsOn) {
         }
     }
 }
+
+TEST(AdvancedPredation, RayPreySenseTargetsOnlyTheHerbivoreThePredatorSees) {
+    // Two prey within reach; with the ray sense the predator takes the one in its own sight,
+    // and with nothing in sight it takes none and tells no prey it is hunted.
+    for (const bool sees_far_prey : {false, true}) {
+        entt::registry registry;
+        SimulationWorld world{registry};
+        world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+        const entt::entity predator = spawn_predator(registry, Vec3{0.0, 0.0, 0.0});
+        const entt::entity near_prey = spawn_prey(registry, Vec3{1.0, 0.0, 0.0}, 20.0);
+        const entt::entity far_prey = spawn_prey(registry, Vec3{-1.5, 0.0, 0.0}, 20.0);
+        refresh_spatial_state(registry, &world);
+
+        FeedingSystem::Tuning tuning{};
+        tuning.enable_debug = false;
+        tuning.ray_prey_sense = true;
+        FeedingSystem system(tuning);
+        SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
+        context.decisions().get_or_create(predator).attack = true;
+        if (sees_far_prey) context.perception().get_or_create(predator).sight.prey = far_prey;
+        system.tick(context);
+        context.commands().apply(registry);
+
+        const entt::entity target = registry.get<CombatComponent>(predator).target;
+        EXPECT_EQ(target, sees_far_prey ? far_prey : entt::entity{entt::null});
+        EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(near_prey).health, 20.0);
+        EXPECT_FALSE(registry.all_of<ThreatComponent>(near_prey));
+        EXPECT_FALSE(registry.all_of<ThreatComponent>(far_prey));
+    }
+}

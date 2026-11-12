@@ -23,6 +23,10 @@ public:
         double engage_distance_scale{1.0};
         double attack_cooldown_scale{1.0};
         bool carnivores_are_prey{false};
+        /// Predators chase only the herbivore their own rays see; prey get no engine threat flag.
+        bool ray_prey_sense{false};
+        /// Juveniles (non-reproductive stage) can be hunted.
+        bool juveniles_are_prey{false};
     };
 
     FeedingSystem() noexcept;

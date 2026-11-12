@@ -170,7 +170,7 @@ struct VisionWorkResult {
     const EcologicalMemoryField *ecological_memory,
     const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
     std::size_t frame_row, bool enable_food_payoff_sensors, bool plant_defences,
-    std::size_t tick_count) {
+    std::size_t tick_count, bool ray_prey_sense) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -632,6 +632,8 @@ struct VisionWorkResult {
                                      : max_range);
     double pressure = 0.0;
     entt::entity nearest_ready_mate = entt::null;
+    double seen_prey_distance = std::numeric_limits<double>::infinity();
+    double seen_predator_distance = std::numeric_limits<double>::infinity();
     const auto process_candidate = [&](entt::entity other, double distance_sq,
                                        const Vec3& other_position,
                                        const CreatureQueryState& other_state) {
@@ -697,6 +699,16 @@ struct VisionWorkResult {
           }
           if (!visible_direction) {
             return;
+          }
+          if (ray_prey_sense) {
+            if (hit_type == VisionHitType::Herbivore && distance < seen_prey_distance) {
+              seen_prey_distance = distance;
+              snap.sight.prey = other;
+            } else if (hit_type == VisionHitType::Carnivore && distance < seen_predator_distance) {
+              seen_predator_distance = distance;
+              snap.sight.predator = other;
+              snap.sight.predator_direction = Vec3{dir_x, 0.0, dir_z};
+            }
           }
           const double energy_fraction =
               other_state.energy /
@@ -834,7 +846,11 @@ struct VisionWorkResult {
     result.record_memory_sample = true;
   }
 
-  if (const auto &threat = item.threat) {
+  if (ray_prey_sense) {
+    // The threat is the nearest carnivore this animal sees, not the engine's pursuit flag.
+    snap.threat_present = snap.sight.predator != entt::null;
+    snap.threat_direction = snap.sight.predator_direction;
+  } else if (const auto &threat = item.threat) {
     snap.threat_present = true;
     snap.threat_direction = threat->threat_direction;
   } else {
@@ -978,7 +994,8 @@ void VisionSystem::tick(SimulationContext &context) {
         frame_rows.contains(items[i].entity) ? frame_rows.at(items[i].entity) : std::numeric_limits<std::size_t>::max(),
         enable_food_payoff_sensors,
         tuning == nullptr || tuning->enable_plant_defense_costs,
-        context.tick_count());
+        context.tick_count(),
+        tuning != nullptr && tuning->ray_prey_sense);
   };
 
   JobSystem *jobs = context.jobs();

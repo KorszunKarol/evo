@@ -190,7 +190,13 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             perception_is_usable ? perception_snap->pursuit_bearing : 0.0;
 
         // Update threat memory when under attack
-        if (memory != nullptr) {
+        if (memory != nullptr && perception_is_usable && perception_snap->sight.predator != entt::null) {
+            // Ray sense: remember the bearing of the carnivore this animal saw.
+            if (const auto* heading = registry.try_get<HeadingComponent>(entity)) {
+                memory->last_threat_bearing =
+                    WorldToHeadingBearing(heading->forward, perception_snap->threat_direction);
+            }
+        } else if (memory != nullptr) {
             if (const auto* threat = registry.try_get<ThreatComponent>(entity);
                 threat != nullptr && threat->attacker_entity != entt::null) {
                 const auto* heading = registry.try_get<HeadingComponent>(entity);

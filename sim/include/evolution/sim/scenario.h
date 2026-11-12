@@ -109,6 +109,8 @@ struct SimulationScenario {
     bool cross_diet_mating{true};         ///< When false, a herbivore and a carnivore cannot mate.
     /// Founders' reserve horizon gene, uniform in [min, max] seconds. Max < 0 (default): founders
     /// carry no gene and parents keep the legacy reserve.
+    bool ray_prey_sense{false};    ///< Predator target and prey threat from own rays, not the engine.
+    bool juveniles_are_prey{false}; ///< When true, juveniles can be hunted.
     double reserve_horizon_founder_min_s{-1.0};
     double reserve_horizon_founder_max_s{-1.0};
     bool predation_carnivore_prey{false}; ///< When true, carnivores can be hunted like any other animal.

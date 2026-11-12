@@ -97,7 +97,8 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  forage_radius, niche_competition_alpha, enable_personal_patch_memory,
                  enable_option_persistence, enable_patch_sensors,
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
-                 enable_plant_defense_costs, plant_evolution, carnivores_allowed] = record;
+                 enable_plant_defense_costs, plant_evolution, carnivores_allowed,
+                 ray_prey_sense] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -108,6 +109,9 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     // Appended experiment switch: the default keeps the fingerprint byte-compatible.
     if (!carnivores_allowed) {
         writer.fields(carnivores_allowed);
+    }
+    if (ray_prey_sense) {
+        writer.fields(ray_prey_sense);
     }
 }
 
@@ -300,7 +304,14 @@ DIGEST_FIELDS(ActionObservationComponent,
 
 DIGEST_FIELDS(SnapshotMetadata,
     valid, fresh_this_tick, last_update_tick, age_s)
-DIGEST_FIELDS(PerceptionSnapshot,
+// The ray-sense block is appended only when present, so the default fingerprint is unchanged.
+#define DIGEST_FIELDS_THEN_SIGHT(Type, ...) \
+    void append_state_digest(StateDigestBuilder& writer, const Type& record) { \
+        const auto& [__VA_ARGS__, sight] = record; \
+        writer.fields(__VA_ARGS__); \
+        if (!sight.empty()) writer.fields(sight.prey, sight.predator, sight.predator_direction); \
+    }
+DIGEST_FIELDS_THEN_SIGHT(PerceptionSnapshot,
     meta, heading_forward, vision_rays, vision_buffer,
     active_ray_count, contact_count_norm, contact_normal_sum, contact_force_norm,
     threat_present, threat_direction, pursuit_target, pursuit_proximity,

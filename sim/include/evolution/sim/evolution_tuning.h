@@ -44,6 +44,7 @@ struct EvolutionTuning {
     PlantEvolutionConfig plant_evolution{};
     /// false: no animal develops the carnivore diet (founders or mutants). Herbivore-only control.
     bool carnivores_allowed{true};
+    bool ray_prey_sense{false};  ///< prey and threat come from the animal's own rays
 };
 
 }  // namespace evolution::sim

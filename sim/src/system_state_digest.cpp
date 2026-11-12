@@ -103,7 +103,7 @@ StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& diges
     (void)queries;
     (void)scratch;
     const auto& [tuning_debug, tuning_interval, damage, conversion, pursuit, engage, cooldown,
-                 carnivore_prey] = tuning;
+                 carnivore_prey, ray_sense, juvenile_prey] = tuning;
     // Debug output and its reporting clock never drive feeding decisions.
     (void)debug;
     (void)debug_interval;
@@ -114,6 +114,9 @@ StateDigestCoverage FeedingSystem::append_state_digest(StateDigestBuilder& diges
     // Appended experiment switch: the default keeps the fingerprint byte-compatible.
     if (carnivore_prey) {
         digest.fields(carnivore_prey);
+    }
+    if (ray_sense || juvenile_prey) {
+        digest.fields(ray_sense, juvenile_prey);
     }
     return StateDigestCoverage::Covered;
 }
