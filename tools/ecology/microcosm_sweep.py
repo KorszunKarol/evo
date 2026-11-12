@@ -12,7 +12,7 @@ usage: microcosm_sweep.py --configs configs.json [--size 113] [--minutes 20] [--
                           [--parallel 14] [--binary build/linux-dev-fast/bin/sim_app] [--out dir]
 configs.json: {"name": {"EVOL_...": "value", ...}, ...}
 """
-import argparse, json, os, re, statistics as st, subprocess, sys, time
+import argparse, json, os, re, shutil, statistics as st, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -67,6 +67,10 @@ def main():
     lo, hi = (int(x) for x in a.seeds.split('-'))
     configs = json.loads(Path(a.configs).read_text())
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    # Run a private copy so a rebuild of the tree cannot replace the binary mid-sweep.
+    binary = out / 'sim_app'
+    shutil.copy2(a.binary, binary)
+    a.binary = str(binary)
     jobs = [(n, s, o) for n, o in configs.items() for s in range(lo, hi + 1)]
     area_scale = (a.size / PRODUCT['size']) ** 2
     t0 = time.time()

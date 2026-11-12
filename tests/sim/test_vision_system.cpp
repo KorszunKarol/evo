@@ -1105,3 +1105,34 @@ TEST(VisionSystem, RayPreySenseSeesOnlyCreaturesNotHiddenBehindPlants) {
     }
   }
 }
+
+TEST(VisionSystem, RayMateCueReportsOnlyReadyMatesTheRaysEndOn) {
+  // Default: a ready mate 32 m away (beyond the 15 m range) is reported. With the ray mate cue it
+  // is not; a ready mate 6 m ahead is, with the right bearing.
+  for (const bool ray_mate_cue : {false, true}) {
+    for (const double distance : {6.0, 30.0}) {
+      entt::registry registry;
+      SimulationWorld world{registry};
+      world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+      auto tuning = std::make_unique<EvolutionTuning>();
+      tuning->ray_mate_cue = ray_mate_cue;
+      world.set_evolution_tuning(std::move(tuning));
+      const entt::entity observer = make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+      const entt::entity mate = make_creature(registry, Vec3{distance, 0.0, 0.5}, false);
+      registry.emplace<ReproductionReadinessComponent>(
+          mate, ReproductionReadinessComponent{.evaluation_tick = 9, .timer_ready = true,
+                                               .feeding_ready = true, .mate_signal_ready = true});
+      refresh_derived_state(registry, &world);
+      VisionSystem system;
+      SimulationContext context(registry, 1.0 / 60.0, 0.0, 10,
+                                FramePhase::RefreshDerivedState, nullptr, &world);
+      system.tick(context);
+      const auto *snap = context.perception().try_get(observer);
+      ASSERT_NE(snap, nullptr);
+      const bool expect_cue = !ray_mate_cue || distance < 15.0;
+      EXPECT_EQ(snap->nearest_ready_mate_dist_norm < 1.0, expect_cue)
+          << "ray_mate_cue " << ray_mate_cue << " distance " << distance;
+      if (expect_cue) EXPECT_GT(snap->nearest_ready_mate_bearing_rel, 0.0);
+    }
+  }
+}

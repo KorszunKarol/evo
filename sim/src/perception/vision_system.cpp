@@ -171,7 +171,7 @@ struct VisionWorkResult {
     const EcologicalMemoryField *ecological_memory,
     const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
     std::size_t frame_row, bool enable_food_payoff_sensors, bool plant_defences,
-    std::size_t tick_count, bool ray_prey_sense) {
+    std::size_t tick_count, bool ray_prey_sense, bool ray_mate_cue) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -635,7 +635,10 @@ struct VisionWorkResult {
     entt::entity nearest_ready_mate = entt::null;
     // Ray sense: which creature each ray ends on. Terrain and plants are written into the rays
     // before creatures, so a creature is the ray's hit only if nothing nearer blocks it.
-    struct RayCreature { entt::entity entity{entt::null}; double dir_x{0.0}; double dir_z{0.0}; };
+    struct RayCreature {
+      entt::entity entity{entt::null}; double dir_x{0.0}; double dir_z{0.0}; bool mate_ready{false};
+    };
+    const bool track_ray_creatures = ray_prey_sense || ray_mate_cue;
     std::array<RayCreature, 64> ray_creature{};
     const auto process_candidate = [&](entt::entity other, double distance_sq,
                                        const Vec3& other_position,
@@ -655,9 +658,11 @@ struct VisionWorkResult {
           if (other_state.energy <= 0.0) {
             return;
           }
-          const bool can_signal_mate = other_state.mate_signal_ready &&
+          const bool signal_ready = other_state.mate_signal_ready &&
               other_state.readiness_tick < tick_count &&
               tick_count - other_state.readiness_tick == 1U;
+          // Ray mate cue: a ready mate is known only when this animal's rays end on it.
+          const bool can_signal_mate = signal_ready && !ray_mate_cue;
           // Competition above uses squared distance only. A distant creature
           // without a current mate signal contributes no bearing or ray hit.
           if (distance_sq > max_range_sq && !can_signal_mate) {
@@ -710,8 +715,8 @@ struct VisionWorkResult {
               relative_angle, fov_radians, start_angle, step_angle,
               ray_half_width, ray_count, [&](std::size_t i) {
                 if (try_set_hit(snap.vision_rays[i], hit_type, distance, max_range,
-                                energy_fraction) && ray_prey_sense) {
-                  ray_creature[i] = RayCreature{other, dir_x, dir_z};
+                                energy_fraction) && track_ray_creatures) {
+                  ray_creature[i] = RayCreature{other, dir_x, dir_z, signal_ready};
                 }
               });
             };
@@ -746,6 +751,19 @@ struct VisionWorkResult {
     }
     if (compute_competition) {
       snap.local_competition_pressure = std::clamp(pressure / 8.0, 0.0, 1.0);
+    }
+    if (ray_mate_cue) {
+      double mate_d = 2.0;
+      for (std::size_t i = 0; i < ray_count; ++i) {
+        const RayCreature &hit = ray_creature[i];
+        if (hit.entity == entt::null || !hit.mate_ready) continue;
+        if (snap.vision_rays[i].distance_normalized < mate_d) {
+          mate_d = snap.vision_rays[i].distance_normalized;
+          snap.nearest_ready_mate_dist_norm = mate_d;
+          snap.nearest_ready_mate_bearing_rel = std::clamp(
+              relative_angle_from_unit_direction(heading.forward, hit.dir_x, hit.dir_z) / kPi, -1.0, 1.0);
+        }
+      }
     }
     if (ray_prey_sense) {
       double prey_d = 2.0;
@@ -1007,7 +1025,8 @@ void VisionSystem::tick(SimulationContext &context) {
         enable_food_payoff_sensors,
         tuning == nullptr || tuning->enable_plant_defense_costs,
         context.tick_count(),
-        tuning != nullptr && tuning->ray_prey_sense);
+        tuning != nullptr && tuning->ray_prey_sense,
+        tuning != nullptr && tuning->ray_mate_cue);
   };
 
   JobSystem *jobs = context.jobs();
