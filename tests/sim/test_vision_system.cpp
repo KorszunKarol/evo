@@ -1062,3 +1062,46 @@ TEST(CreatureFrameTable, PhaseQueriesShareGridAndValidateGenerationsForNewObserv
   EXPECT_TRUE(std::any_of(actual.begin(), actual.end(),
       [&](const auto& item) { return item.first == replacement; }));
 }
+
+TEST(VisionSystem, RayPreySenseSeesOnlyCreaturesNotHiddenBehindPlants) {
+  // A predator looks along +x: a herbivore at 6 m in the open is seen; the same herbivore
+  // behind a plant canopy at 3 m is not. A carnivore in view is reported to the herbivore.
+  for (const bool plant_in_between : {false, true}) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    auto tuning = std::make_unique<EvolutionTuning>();
+    tuning->ray_prey_sense = true;
+    world.set_evolution_tuning(std::move(tuning));
+
+    const entt::entity predator = make_creature(registry, Vec3{0.0, 0.0, 0.0}, true);
+    const entt::entity herb = make_creature(registry, Vec3{6.0, 0.0, 0.0}, false);
+    registry.get<HeadingComponent>(herb).forward = Vec3{-1.0, 0.0, 0.0};
+    if (plant_in_between) {
+      const entt::entity plant = registry.create();
+      registry.emplace<TransformComponent>(plant, TransformComponent{Vec3{3.0, 0.0, 0.0}});
+      registry.emplace<PlantComponent>(plant, PlantComponent{.energy = 10.0, .max_energy = 20.0,
+                                                             .radius = 1.0, .alive = true});
+    }
+    refresh_derived_state(registry, &world);
+
+    VisionSystem system;
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                              FramePhase::RefreshDerivedState, nullptr, &world);
+    system.tick(context);
+
+    const auto *pred_snap = context.perception().try_get(predator);
+    const auto *herb_snap = context.perception().try_get(herb);
+    ASSERT_NE(pred_snap, nullptr);
+    ASSERT_NE(herb_snap, nullptr);
+    if (plant_in_between) {
+      EXPECT_EQ(pred_snap->sight.prey, entt::entity{entt::null});
+      EXPECT_FALSE(herb_snap->threat_present);
+    } else {
+      EXPECT_EQ(pred_snap->sight.prey, herb);
+      EXPECT_EQ(herb_snap->sight.predator, predator);
+      EXPECT_TRUE(herb_snap->threat_present);
+      EXPECT_LT(herb_snap->threat_direction.x, -0.99);  // toward the predator
+    }
+  }
+}

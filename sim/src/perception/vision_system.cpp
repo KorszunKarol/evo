@@ -78,18 +78,19 @@ constexpr double kPi = 3.14159265358979323846;
       -1.0, 1.0);
 }
 
-void try_set_hit(VisionRaySample &sample, VisionHitType hit_type,
+bool try_set_hit(VisionRaySample &sample, VisionHitType hit_type,
                  double distance, double max_range, double energy_fraction) {
   if (distance < 0.0 || distance > max_range) {
-    return;
+    return false;
   }
   const double normalized_distance = distance / std::max(1e-6, max_range);
   if (normalized_distance >= sample.distance_normalized) {
-    return;
+    return false;
   }
   sample.distance_normalized = clamp01(normalized_distance);
   sample.hit_type = hit_type;
   sample.hit_energy_fraction = clamp01(energy_fraction);
+  return true;
 }
 
 template <typename ApplyHit>
@@ -632,8 +633,10 @@ struct VisionWorkResult {
                                      : max_range);
     double pressure = 0.0;
     entt::entity nearest_ready_mate = entt::null;
-    double seen_prey_distance = std::numeric_limits<double>::infinity();
-    double seen_predator_distance = std::numeric_limits<double>::infinity();
+    // Ray sense: which creature each ray ends on. Terrain and plants are written into the rays
+    // before creatures, so a creature is the ray's hit only if nothing nearer blocks it.
+    struct RayCreature { entt::entity entity{entt::null}; double dir_x{0.0}; double dir_z{0.0}; };
+    std::array<RayCreature, 64> ray_creature{};
     const auto process_candidate = [&](entt::entity other, double distance_sq,
                                        const Vec3& other_position,
                                        const CreatureQueryState& other_state) {
@@ -700,24 +703,16 @@ struct VisionWorkResult {
           if (!visible_direction) {
             return;
           }
-          if (ray_prey_sense) {
-            if (hit_type == VisionHitType::Herbivore && distance < seen_prey_distance) {
-              seen_prey_distance = distance;
-              snap.sight.prey = other;
-            } else if (hit_type == VisionHitType::Carnivore && distance < seen_predator_distance) {
-              seen_predator_distance = distance;
-              snap.sight.predator = other;
-              snap.sight.predator_direction = Vec3{dir_x, 0.0, dir_z};
-            }
-          }
           const double energy_fraction =
               other_state.energy /
               std::max(1.0, other_state.max_energy);
           apply_directional_hit_relative(
               relative_angle, fov_radians, start_angle, step_angle,
               ray_half_width, ray_count, [&](std::size_t i) {
-                try_set_hit(snap.vision_rays[i], hit_type, distance, max_range,
-                            energy_fraction);
+                if (try_set_hit(snap.vision_rays[i], hit_type, distance, max_range,
+                                energy_fraction) && ray_prey_sense) {
+                  ray_creature[i] = RayCreature{other, dir_x, dir_z};
+                }
               });
             };
     if (frame_table != nullptr && frame_row < frame_table->size()) {
@@ -751,6 +746,23 @@ struct VisionWorkResult {
     }
     if (compute_competition) {
       snap.local_competition_pressure = std::clamp(pressure / 8.0, 0.0, 1.0);
+    }
+    if (ray_prey_sense) {
+      double prey_d = 2.0;
+      double predator_d = 2.0;
+      for (std::size_t i = 0; i < ray_count; ++i) {
+        const RayCreature &hit = ray_creature[i];
+        if (hit.entity == entt::null) continue;
+        const auto &ray = snap.vision_rays[i];
+        if (ray.hit_type == VisionHitType::Herbivore && ray.distance_normalized < prey_d) {
+          prey_d = ray.distance_normalized;
+          snap.sight.prey = hit.entity;
+        } else if (ray.hit_type == VisionHitType::Carnivore && ray.distance_normalized < predator_d) {
+          predator_d = ray.distance_normalized;
+          snap.sight.predator = hit.entity;
+          snap.sight.predator_direction = Vec3{hit.dir_x, 0.0, hit.dir_z};
+        }
+      }
     }
   }
 
