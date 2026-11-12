@@ -98,7 +98,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_option_persistence, enable_patch_sensors,
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
-                 ray_prey_sense, ray_mate_cue, repair_rate_per_min] = record;
+                 ray_prey_sense, ray_mate_cue, repair_rate_per_min, ray_food_sense] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -118,6 +118,9 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     }
     if (repair_rate_per_min != 0.0) {
         writer.fields(repair_rate_per_min);
+    }
+    if (ray_food_sense) {
+        writer.fields(ray_food_sense);
     }
 }
 

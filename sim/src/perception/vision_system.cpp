@@ -171,7 +171,7 @@ struct VisionWorkResult {
     const EcologicalMemoryField *ecological_memory,
     const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
     std::size_t frame_row, bool enable_food_payoff_sensors, bool plant_defences,
-    std::size_t tick_count, bool ray_prey_sense, bool ray_mate_cue) {
+    std::size_t tick_count, bool ray_prey_sense, bool ray_mate_cue, bool ray_food_sense) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -411,7 +411,11 @@ struct VisionWorkResult {
             }
             return relative_angle;
           };
-          if (species_registry != nullptr) {
+          // Ray food sense: a plant's traits are known only if it is in view or within reach (taste).
+          const bool food_known = !ray_food_sense ||
+              hit_coverage_angle >= kPi || heading_dot >= hit_coverage_cos ||
+              distance <= feeding_reach + plant->radius;
+          if (species_registry != nullptr && food_known) {
             const auto &species = species_registry->get(plant->species_id);
             // The plant's own tissue (or its form's template); ripe fruit is what an eater
             // sees and gets first. The access cache is keyed by species, so it only serves
@@ -504,7 +508,8 @@ struct VisionWorkResult {
                 }
               }
             }
-          } else if (enable_food_payoff_sensors && plant->energy > 1e-6) {
+          } else if (species_registry == nullptr && food_known &&
+                     enable_food_payoff_sensors && plant->energy > 1e-6) {
             const double distance_norm = clamp01(distance / max_range);
             const double payoff =
                 energy_fraction / (1.0 + std::max(0.0, distance - plant->radius));
@@ -600,7 +605,7 @@ struct VisionWorkResult {
     if (snap.positive_food_confidence > 0.0) {
       snap.distant_food_bearing_rel = snap.food_payoff_bearing_rel;
       snap.distant_food_dist_norm = 1.0 - snap.positive_food_confidence;
-    } else if (patch_grid != nullptr && patch_grid->enabled()) {
+    } else if (patch_grid != nullptr && patch_grid->enabled() && !ray_food_sense) {
       const PatchFoodGradientSignal field =
           patch_grid->food_field_gradient(transform.position);
       if (field.strength > 0.0) {
@@ -1026,7 +1031,8 @@ void VisionSystem::tick(SimulationContext &context) {
         tuning == nullptr || tuning->enable_plant_defense_costs,
         context.tick_count(),
         tuning != nullptr && tuning->ray_prey_sense,
-        tuning != nullptr && tuning->ray_mate_cue);
+        tuning != nullptr && tuning->ray_mate_cue,
+        tuning != nullptr && tuning->ray_food_sense);
   };
 
   JobSystem *jobs = context.jobs();

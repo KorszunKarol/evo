@@ -1136,3 +1136,34 @@ TEST(VisionSystem, RayMateCueReportsOnlyReadyMatesTheRaysEndOn) {
     }
   }
 }
+
+TEST(VisionSystem, RayFoodSenseKnowsOnlyPlantsInViewOrReach) {
+  // A food plant 6 m behind the observer: by default its payoff is sensed; with the ray food
+  // sense it is not. The same plant 6 m ahead is sensed either way.
+  for (const bool ray_food_sense : {false, true}) {
+    for (const double x : {-6.0, 6.0}) {
+      entt::registry registry;
+      SimulationWorld world{registry};
+      world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+      EvolutionTuning tuning{};
+      tuning.enable_food_payoff_sensors = true;
+      tuning.ray_food_sense = ray_food_sense;
+      world.set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
+      const entt::entity observer = make_creature(registry, Vec3{0.0, 0.0, 0.0}, false);
+      const entt::entity plant = registry.create();
+      registry.emplace<TransformComponent>(plant, TransformComponent{Vec3{x, 0.0, 0.0}});
+      registry.emplace<PlantComponent>(plant, PlantComponent{.energy = 20.0, .max_energy = 20.0,
+                                                             .radius = 0.5, .alive = true});
+      refresh_derived_state(registry, &world);
+      VisionSystem system;
+      SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
+                                FramePhase::RefreshDerivedState, nullptr, &world);
+      system.tick(context);
+      const auto *snap = context.perception().try_get(observer);
+      ASSERT_NE(snap, nullptr);
+      const bool expect_sensed = !ray_food_sense || x > 0.0;
+      EXPECT_EQ(snap->positive_food_confidence > 0.0, expect_sensed)
+          << "ray_food_sense " << ray_food_sense << " x " << x;
+    }
+  }
+}

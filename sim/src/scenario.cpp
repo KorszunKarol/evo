@@ -512,7 +512,9 @@ void setup_scenario(SimulationApp& app,
         tuning.enable_personal_patch_memory = scenario.enable_personal_patch_memory;
         tuning.enable_option_persistence = scenario.enable_option_persistence;
         tuning.enable_patch_sensors = scenario.enable_patch_sensors;
-        tuning.enable_patch_food_gradient_sensors = scenario.enable_patch_food_gradient_sensors;
+        // The ray food sense removes the engine's biomass gradient from the brain inputs too.
+        tuning.enable_patch_food_gradient_sensors =
+            scenario.enable_patch_food_gradient_sensors && !scenario.ray_food_sense;
         tuning.enable_food_payoff_sensors = scenario.enable_food_payoff_sensors;
         tuning.enable_plant_defense_costs = scenario.enable_plant_defense_costs;
         tuning.plant_evolution = scenario.plant_evolution;
@@ -520,6 +522,7 @@ void setup_scenario(SimulationApp& app,
         tuning.ray_prey_sense = scenario.ray_prey_sense;
         tuning.ray_mate_cue = scenario.ray_mate_cue;
         tuning.repair_rate_per_min = scenario.repair_rate_per_min;
+        tuning.ray_food_sense = scenario.ray_food_sense;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
                      tuning.basal_rate_scale, scenario.plant_growth_scale,
