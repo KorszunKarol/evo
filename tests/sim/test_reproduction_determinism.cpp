@@ -1,4 +1,5 @@
 #include "test_fixtures.h"
+#include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/ecology.h"
@@ -988,4 +989,29 @@ TEST(ReproductionDeterminism, ReserveHorizonGeneInheritsFromAParentAndMutatesRef
         changed = changed || mutated != 1.0f;
     }
     EXPECT_TRUE(changed);
+}
+
+TEST(ReproductionDeterminism, CourtshipActionPairsOnlyWhenBothBrainsCourt) {
+    // {first courts, second courts} -> expected births.
+    for (const auto [a_courts, b_courts] : {std::pair{false, false}, std::pair{true, false},
+                                           std::pair{true, true}}) {
+        SimulationFixture fixture;
+        auto& registry = fixture.app().registry();
+        const entt::entity a = fixture.spawn_herbivore(Vec3{0, 0, 0}, fixture.create_test_genome(11111));
+        const entt::entity b = fixture.spawn_herbivore(Vec3{1, 0, 0}, fixture.create_test_genome(22222));
+        for (const auto [parent, courts] : {std::pair{a, a_courts}, std::pair{b, b_courts}}) {
+            mark_reproductively_mature(registry, parent);
+            registry.get<ReproductionComponent>(parent).timer = 0.0;
+            registry.get<MetabolismComponent>(parent).energy = 10000.0;
+            registry.emplace_or_replace<BrainOptionStateComponent>(parent).forage_here = courts ? 0.9 : 0.1;
+        }
+        ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
+        system.set_courtship_action(true);
+        const auto previous_entities = genome_entity_ids(registry);
+        SimulationContext context(registry, 0.016, 0.0);
+        system.tick(context);
+        std::vector<GenomeId> offspring;
+        append_new_genome_ids(registry, previous_entities, offspring);
+        EXPECT_EQ(offspring.size(), (a_courts && b_courts) ? 1U : 0U) << a_courts << b_courts;
+    }
 }

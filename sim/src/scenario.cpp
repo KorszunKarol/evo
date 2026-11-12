@@ -692,6 +692,7 @@ void setup_scenario(SimulationApp& app,
         std::make_unique<ReproductionSystem>(storage, scenario.reproduction, scenario.reproduction_seed);
     reproduction_system->set_asexual_fallback(scenario.asexual_fallback);
     reproduction_system->set_cross_diet_mating(scenario.cross_diet_mating);
+    reproduction_system->set_courtship_action(scenario.courtship_action);
     reproduction_system->set_freeze_evolution(scenario.freeze_evolution);
     reproduction_system->set_density_gate_enabled(scenario.enable_reproduction_density_gate);
     reproduction_system->set_min_successful_feeds(scenario.min_successful_feeds_for_reproduction);

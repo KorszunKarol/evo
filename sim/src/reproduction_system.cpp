@@ -1,5 +1,6 @@
 #include "evolution/sim/reproduction_system.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
+#include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/disease.h"
 #include "evolution/sim/disease_system.h"
@@ -959,8 +960,19 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
                (diet != nullptr && diet->type == DietType::Carnivore);
     };
     const bool seeker_is_carnivore = !cross_diet_mating_ && is_carnivore(seeker);
+    // Courtship action: both animals must have their brain's courtship output on.
+    const auto courting = [&registry](entt::entity entity) {
+        const auto* options = registry.try_get<BrainOptionStateComponent>(entity);
+        return options != nullptr && options->forage_here > 0.5;
+    };
+    if (courtship_action_ && !courting(seeker)) {
+        return candidates;
+    }
     auto evaluate_candidate = [&](entt::entity candidate_entity, double dist_sq) {
         if (candidate_entity == seeker) {
+            return;
+        }
+        if (courtship_action_ && !courting(candidate_entity)) {
             return;
         }
         if (!registry.all_of<ReproductionComponent,

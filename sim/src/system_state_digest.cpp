@@ -38,7 +38,7 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
 }
 
 StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [queries, storage, config, seed, asexual, cross_diet, freeze, density, feeds,
+    const auto& [queries, storage, config, seed, asexual, cross_diet, courtship, freeze, density, feeds,
                  recent_feeds, window, brain_feeds, candidates, inputs, outputs,
                  child_energy_current, child_energy_previous] = *this;
     // Query scratch is rebuilt before use; it carries no authoritative state.
@@ -58,6 +58,9 @@ StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& 
     // Appended experiment switch: the default keeps the fingerprint byte-compatible.
     if (!cross_diet) {
         digest.fields(cross_diet);
+    }
+    if (courtship) {
+        digest.fields(courtship);
     }
     return StateDigestCoverage::Covered;
 }
