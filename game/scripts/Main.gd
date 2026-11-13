@@ -90,6 +90,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				camera_mode_label.text = "TOPOGRAPHIC"
 			KEY_HOME:
 				camera.call("reset_frame")
+			KEY_O:
+				world_renderer.scent_overlay.toggle()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		_pick_entity(event.position)
 
@@ -133,6 +135,7 @@ func _consume_latest_snapshot() -> void:
 		var soil: Dictionary = sim_controller.call("get_soil_section")
 		world_renderer.island_section.apply_soil(soil)
 		world_renderer.grass.apply_soil(soil)
+	world_renderer.scent_overlay.apply(sim_controller.call("get_scent_overlay"))
 	var hud: Dictionary = sim_controller.call("get_current_render_hud")
 	look.apply_hud(hud)
 	look.set_world_floor(float(world_renderer.get("skirtTop")))

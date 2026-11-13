@@ -205,6 +205,45 @@ TEST(SimApi, BuildsProductSnapshotWithStableIds) {
     EXPECT_EQ(inspection->id, snapshot.creatures.front().id);
 }
 
+TEST(SimApi, ScentOverlayIsFilledAndReadingItChangesNothing) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+    config.telemetry_enabled = false;
+    config.raw_overrides = {{"EVOL_SCENT", "1", "test"}, {"EVOL_CARCASSES", "1", "test"}};
+    EvolutionSim observed(config);
+    EvolutionSim unobserved(config);
+    const SnapshotConfig overlay{.include_terrain = false, .include_water = false, .include_biomes = false,
+                                 .include_scent = true};
+    for (int step = 0; step < 12; ++step) {
+        observed.tick_n(10);
+        unobserved.tick_n(10);
+        (void)observed.build_world_snapshot(overlay);
+    }
+    const WorldSnapshot a = observed.build_world_snapshot(overlay);
+    const WorldSnapshot b = unobserved.build_world_snapshot(overlay);
+    ASSERT_GT(a.scent.width, 0);
+    ASSERT_EQ(a.scent.plant_trail.size(), static_cast<std::size_t>(a.scent.width) * a.scent.depth);
+    ASSERT_EQ(a.scent.air_plant.size(), static_cast<std::size_t>(a.scent.air_width) * a.scent.air_depth);
+    EXPECT_GT(*std::max_element(a.scent.plant_trail.begin(), a.scent.plant_trail.end()), 0.0F);
+    EXPECT_EQ(a.scent.plant_trail, b.scent.plant_trail);
+    EXPECT_EQ(a.scent.meat_trail, b.scent.meat_trail);
+    EXPECT_EQ(a.scent.air_plant, b.scent.air_plant);
+    EXPECT_EQ(a.scent.wind_x, b.scent.wind_x);
+    ASSERT_EQ(a.creatures.size(), b.creatures.size());
+    for (std::size_t i = 0; i < a.creatures.size(); ++i) {
+        EXPECT_EQ(a.creatures[i].id, b.creatures[i].id);
+        EXPECT_EQ(a.creatures[i].position.x, b.creatures[i].position.x);
+        EXPECT_EQ(a.creatures[i].position.z, b.creatures[i].position.z);
+        EXPECT_EQ(a.creatures[i].energy_fraction, b.creatures[i].energy_fraction);
+    }
+    // Scent off: the overlay stays empty.
+    config.raw_overrides.clear();
+    EvolutionSim plain(config);
+    plain.tick_n(10);
+    EXPECT_TRUE(plain.build_world_snapshot(overlay).scent.plant_trail.empty());
+}
+
 TEST(SimApi, HudDaylightMatchesPlantLightClock) {
     SimConfig config{};
     config.scenario_name = "profile";

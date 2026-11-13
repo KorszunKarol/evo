@@ -27,7 +27,10 @@
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/scenario.h"
+#include "evolution/sim/scent_sensing.h"
+#include "evolution/sim/scent_system.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/simulation_app.h"
 #include "evolution/sim/species_index_system.h"
@@ -40,6 +43,7 @@ namespace {
     sim::ScenarioRequest request{};
     request.scenario_name = config.scenario_name.empty() ? std::string("default") : config.scenario_name;
     request.overrides = config.overrides;
+    request.raw_overrides = config.raw_overrides;
     sim::ResolvedScenario resolved = sim::resolve_scenario(request);
     if (config.telemetry_profile.has_value()) {
         resolved.scenario.telemetry.profile = *config.telemetry_profile;
@@ -315,6 +319,81 @@ std::uint64_t EvolutionSim::tick_count() const noexcept {
     return static_cast<std::uint64_t>(impl_->app->tick_count());
 }
 
+
+namespace {
+
+/// Pure reads of the scent fields and carcass list; the overlay never changes simulation state.
+void fill_scent_overlay(const entt::registry& registry, WorldSnapshot& snapshot) {
+    if (const auto* fields = registry.ctx().find<sim::ScentFieldsView>()) {
+        auto& out = snapshot.scent;
+        if (fields->trail != nullptr && !fields->trail->empty()) {
+            const auto& trail = *fields->trail;
+            // At most ~256 overlay cells per side; each is the mean of stride x stride trail cells.
+            const int stride = std::max(1, (std::max(trail.width(), trail.depth()) + 255) / 256);
+            out.width = (trail.width() + stride - 1) / stride;
+            out.depth = (trail.depth() + stride - 1) / stride;
+            out.cell_size = trail.cell_size() * stride;
+            const auto cells = static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.depth);
+            out.plant_trail.assign(cells, 0.0F);
+            out.meat_trail.assign(cells, 0.0F);
+            const std::uint64_t tick = snapshot.tick_count;
+            for (int iz = 0; iz < trail.depth(); ++iz) {
+                for (int ix = 0; ix < trail.width(); ++ix) {
+                    const auto i = static_cast<std::size_t>(iz / stride) * static_cast<std::size_t>(out.width) +
+                                   static_cast<std::size_t>(ix / stride);
+                    out.plant_trail[i] += static_cast<float>(trail.cell_value(sim::TrailChannel::Plant, ix, iz, tick));
+                    out.meat_trail[i] += static_cast<float>(trail.cell_value(sim::TrailChannel::Meat, ix, iz, tick));
+                }
+            }
+            const double inv = 1.0 / static_cast<double>(stride * stride);
+            const auto smell = [&](float sum) {
+                return static_cast<float>(sim::scent_receptor_response(sum * inv, sim::kGroundReceptor,
+                                                                       sim::kFixedOlfactoryAcuity));
+            };
+            for (std::size_t i = 0; i < cells; ++i) {
+                out.plant_trail[i] = smell(out.plant_trail[i]);
+                out.meat_trail[i] = smell(out.meat_trail[i]);
+            }
+        }
+        if (fields->air != nullptr && !fields->air->empty()) {
+            const auto& air = *fields->air;
+            out.air_width = air.width();
+            out.air_depth = air.depth();
+            out.air_cell_size = air.cell_size();
+            const auto cells = static_cast<std::size_t>(air.width()) * static_cast<std::size_t>(air.depth());
+            out.air_plant.resize(cells);
+            out.air_meat.resize(cells);
+            const double per_amount = 1.0 / (air.cell_size() * air.cell_size() *
+                                             (fields->config != nullptr ? fields->config->air_mixing_depth_m : 1.0));
+            for (int iz = 0; iz < air.depth(); ++iz) {
+                for (int ix = 0; ix < air.width(); ++ix) {
+                    const auto i = static_cast<std::size_t>(iz) * static_cast<std::size_t>(air.width()) +
+                                   static_cast<std::size_t>(ix);
+                    const auto smell = [&](sim::AirChannel channel) {
+                        return static_cast<float>(sim::scent_receptor_response(
+                            air.cell_amount(channel, ix, iz) * per_amount, sim::kAirReceptor,
+                            sim::kFixedOlfactoryAcuity));
+                    };
+                    out.air_plant[i] = smell(sim::AirChannel::Plant);
+                    out.air_meat[i] = smell(sim::AirChannel::Meat);
+                }
+            }
+        }
+        if (fields->wind != nullptr) {
+            out.wind_x = static_cast<float>(fields->wind->ux());
+            out.wind_z = static_cast<float>(fields->wind->uz());
+        }
+    }
+    if (const auto* const* carcasses = registry.ctx().find<sim::CarcassField*>(); carcasses != nullptr && *carcasses != nullptr) {
+        snapshot.carcasses.reserve((*carcasses)->carcasses.size());
+        for (const auto& carcass : (*carcasses)->carcasses) {
+            snapshot.carcasses.push_back({carcass.position, static_cast<float>(carcass.energy)});
+        }
+    }
+}
+
+}  // namespace
+
 WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) const {
     const auto& app = *impl_->app;
     const auto& registry = app.registry();
@@ -396,6 +475,10 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                 }
             }
         }
+    }
+
+    if (config.include_scent) {
+        fill_scent_overlay(registry, snapshot);
     }
 
     const auto* species_index = world.species_index_system();

@@ -6,6 +6,7 @@ const MAX_VISIBLE_CREATURES := 12000
 const PlantRendererScript := preload("res://scripts/PlantRenderer.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
 const WorldDressingRendererScript := preload("res://scripts/WorldDressingRenderer.gd")
+const ScentOverlayScript := preload("res://scripts/ScentOverlay.gd")
 ## Splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine); see look_terrain.gdshader.
 const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color(0, 1, 0, 1), Color(0, 0, 1, 1)]
 
@@ -34,6 +35,7 @@ var biomeCell: float = 1.0
 var skirtTop: float = 0.0
 var island_section: IslandSection
 var grass: GrassField
+var scent_overlay: ScentOverlay
 
 func set_biomes(biomes: Dictionary) -> void:
 	biomeIds = biomes.get("ids", PackedInt32Array())
@@ -66,6 +68,10 @@ func setup() -> void:
 	dressing_renderer = WorldDressingRendererScript.new()
 	dressing_renderer.name = "ShorelineDressing"
 	add_child(dressing_renderer)
+	scent_overlay = ScentOverlayScript.new()
+	scent_overlay.name = "ScentOverlay"
+	add_child(scent_overlay)
+	scent_overlay.setup(_terrain_material, sample_height)
 
 
 func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D) -> bool:

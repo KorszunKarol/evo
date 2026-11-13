@@ -12,11 +12,23 @@ func reset_product_sim() -> void:
 	var scenario_name := OS.get_environment("EVOL_VIEWER_SCENARIO")
 	if scenario_name.is_empty():
 		scenario_name = "product_viewer"
+	super.set_scenario_overrides(_scenario_overrides())
 	super.set_scenario_name(scenario_name)
 	_apply_runtime_controls(true)
 	var result: Dictionary = super.start_product_runtime()
 	if not bool(result.get("ok", false)):
 		push_error("Failed to start product runtime: %s" % String(result.get("message", "")))
+
+## NAME=VALUE switches from EVOL_VIEWER_OVERRIDES (space separated) and user args after `--`,
+## e.g. `-- EVOL_SCENT=1 EVOL_CARCASSES=1`.
+func _scenario_overrides() -> PackedStringArray:
+	var out := PackedStringArray()
+	for item in OS.get_environment("EVOL_VIEWER_OVERRIDES").split(" ", false):
+		out.append(item)
+	for item in OS.get_cmdline_user_args():
+		if item.contains("="):
+			out.append(item)
+	return out
 
 func _validate_extension_package() -> void:
 	var candidates := [

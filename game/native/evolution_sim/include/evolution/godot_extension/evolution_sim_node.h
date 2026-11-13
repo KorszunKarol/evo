@@ -25,6 +25,8 @@ public:
 
     void reset_sim(int worker_count = 0, bool serial_jobs = false);
     void set_scenario_name(const godot::String& scenario_name);
+    /// NAME=VALUE switches (EVOL_SCENT=1, ...), applied when the scenario is next built.
+    void set_scenario_overrides(const godot::PackedStringArray& overrides);
     void set_telemetry_profile(const godot::String& profile);
     void tick_once();
     void set_paused(bool paused) noexcept;
@@ -42,6 +44,7 @@ public:
     [[nodiscard]] godot::Dictionary get_current_snapshot_diff() const;
     [[nodiscard]] godot::Dictionary get_current_render_hud() const;
     [[nodiscard]] godot::Dictionary get_soil_section() const;
+    [[nodiscard]] godot::Dictionary get_scent_overlay() const;
     [[nodiscard]] godot::Dictionary get_static_terrain();
     [[nodiscard]] godot::Dictionary get_static_water();
     [[nodiscard]] godot::Dictionary get_static_biomes();

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "evolution/sim/scenario_resolution.h"
 
@@ -14,6 +15,8 @@ struct SimConfig {
     bool serial_jobs{false};
     std::string scenario_name{"default"};
     sim::ScenarioOverrides overrides{};
+    /// Named switches as the headless runs take them from the environment (EVOL_SCENT=1, ...).
+    std::vector<sim::ScenarioOverrideRecord> raw_overrides{};
     std::optional<sim::TelemetryProfile> telemetry_profile{};
     std::optional<bool> telemetry_enabled{};
     bool enable_product_commands{true};

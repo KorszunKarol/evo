@@ -8,7 +8,12 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int64_array.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/vector2.hpp>
 
 namespace evolution::godot_extension {
 
@@ -66,6 +71,8 @@ void EvolutionSimNode::_bind_methods() {
                                 &EvolutionSimNode::reset_sim,
                                 DEFVAL(0),
                                 DEFVAL(false));
+    godot::ClassDB::bind_method(D_METHOD("set_scenario_overrides", "overrides"),
+                                &EvolutionSimNode::set_scenario_overrides);
     godot::ClassDB::bind_method(D_METHOD("set_scenario_name", "scenario_name"),
                                 &EvolutionSimNode::set_scenario_name);
     godot::ClassDB::bind_method(D_METHOD("set_telemetry_profile", "profile"),
@@ -87,6 +94,7 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("get_current_render_hud"),
                                 &EvolutionSimNode::get_current_render_hud);
     godot::ClassDB::bind_method(D_METHOD("get_soil_section"), &EvolutionSimNode::get_soil_section);
+    godot::ClassDB::bind_method(D_METHOD("get_scent_overlay"), &EvolutionSimNode::get_scent_overlay);
     godot::ClassDB::bind_method(D_METHOD("get_static_terrain"), &EvolutionSimNode::get_static_terrain);
     godot::ClassDB::bind_method(D_METHOD("get_static_water"), &EvolutionSimNode::get_static_water);
     godot::ClassDB::bind_method(D_METHOD("get_static_biomes"), &EvolutionSimNode::get_static_biomes);
@@ -152,6 +160,18 @@ void EvolutionSimNode::set_scenario_name(const godot::String& scenario_name) {
     config_.scenario_name = scenario_name.utf8().get_data();
     if (sim_) {
         sim_ = std::make_unique<sim_api::EvolutionSim>(config_);
+    }
+}
+
+void EvolutionSimNode::set_scenario_overrides(const godot::PackedStringArray& overrides) {
+    config_.raw_overrides.clear();
+    for (std::int64_t i = 0; i < overrides.size(); ++i) {
+        const std::string item = overrides[i].utf8().get_data();
+        const auto eq = item.find('=');
+        if (eq == std::string::npos || eq == 0) {
+            continue;
+        }
+        config_.raw_overrides.push_back({item.substr(0, eq), item.substr(eq + 1), "viewer"});
     }
 }
 
@@ -583,6 +603,58 @@ godot::Dictionary EvolutionSimNode::get_soil_section() const {
     out["max_water"] = soil.max_water;
     out["nitrogen"] = nitrogen;
     out["water"] = water;
+    return out;
+}
+
+namespace {
+/// Two [0, 1] fields interleaved as RG8 texels, ready for Image::FORMAT_RG8.
+godot::PackedByteArray to_rg8(const std::vector<float>& r, const std::vector<float>& g) {
+    godot::PackedByteArray out;
+    const std::size_t n = std::min(r.size(), g.size());
+    out.resize(static_cast<std::int64_t>(n * 2));
+    std::uint8_t* bytes = out.ptrw();
+    for (std::size_t i = 0; i < n; ++i) {
+        bytes[i * 2] = static_cast<std::uint8_t>(std::clamp(r[i], 0.0F, 1.0F) * 255.0F + 0.5F);
+        bytes[i * 2 + 1] = static_cast<std::uint8_t>(std::clamp(g[i], 0.0F, 1.0F) * 255.0F + 0.5F);
+    }
+    return out;
+}
+}  // namespace
+
+/// Empty until a snapshot carries scent (EVOL_SCENT); the viewer keeps the last one it saw.
+godot::Dictionary EvolutionSimNode::get_scent_overlay() const {
+    godot::Dictionary out;
+    if (!current_frame_.current) {
+        return out;
+    }
+    const auto& world = current_frame_.current->world;
+    const auto& scent = world.scent;
+    if (scent.plant_trail.empty() && scent.air_plant.empty() && world.carcasses.empty()) {
+        return out;
+    }
+    out["tick"] = static_cast<std::int64_t>(current_frame_.current->header.tick);
+    out["width"] = scent.width;
+    out["depth"] = scent.depth;
+    out["cell_size"] = scent.cell_size;
+    out["trail_rg8"] = to_rg8(scent.plant_trail, scent.meat_trail);  // plant odour R, meat odour G
+    out["air_width"] = scent.air_width;
+    out["air_depth"] = scent.air_depth;
+    out["air_cell_size"] = scent.air_cell_size;
+    out["air_rg8"] = to_rg8(scent.air_plant, scent.air_meat);
+    out["wind"] = godot::Vector2(scent.wind_x, scent.wind_z);
+    godot::PackedVector3Array positions;
+    godot::PackedFloat32Array energy;
+    positions.resize(static_cast<std::int64_t>(world.carcasses.size()));
+    energy.resize(static_cast<std::int64_t>(world.carcasses.size()));
+    for (std::size_t i = 0; i < world.carcasses.size(); ++i) {
+        const auto& c = world.carcasses[i];
+        positions.set(static_cast<std::int64_t>(i), godot::Vector3(static_cast<float>(c.position.x),
+                                                                   static_cast<float>(c.position.y),
+                                                                   static_cast<float>(c.position.z)));
+        energy.set(static_cast<std::int64_t>(i), c.energy);
+    }
+    out["carcass_positions"] = positions;
+    out["carcass_energy"] = energy;
     return out;
 }
 

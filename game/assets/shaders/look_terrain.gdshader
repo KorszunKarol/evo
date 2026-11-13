@@ -25,6 +25,12 @@ uniform float water_level = 0.0;
 uniform bool albedo_bake = false;
 /// Metres covered by one texture tile.
 uniform float tile_metres = 5.0;
+// Scent overlay (ScentOverlay.gd): receptor response in [0, 1], plant odour R, meat odour G.
+uniform sampler2D scent_trail : filter_linear, repeat_disable;
+uniform sampler2D scent_air : filter_linear, repeat_disable;
+uniform vec2 scent_trail_size = vec2(1.0);
+uniform vec2 scent_air_size = vec2(1.0);
+uniform float scent_overlay = 0.0;
 
 global uniform vec3 look_rim_color;
 
@@ -172,6 +178,16 @@ void fragment() {
 	// Deep lakebed darkens toward the pond centre.
 	albedo *= mix(1.0, 0.55, smoothstep(-0.2, -2.5, above));
 
+	if (scent_overlay > 0.0) {
+		vec2 trail = texture(scent_trail, world_point.xz / scent_trail_size).rg;
+		vec2 air = texture(scent_air, world_point.xz / scent_air_size).rg;
+		vec3 tint = albedo * 0.55;
+		tint = mix(tint, vec3(0.1, 0.75, 0.7), air.x * 0.5);
+		tint = mix(tint, vec3(0.7, 0.25, 0.9), air.y * 0.6);
+		tint = mix(tint, vec3(0.6, 1.0, 0.2), trail.x * 0.9);
+		tint = mix(tint, vec3(1.0, 0.12, 0.08), trail.y * 0.95);
+		albedo = mix(albedo, tint, scent_overlay);
+	}
 	ALBEDO = albedo;
 	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), nrm, 0.6 * near);
 	float wet_surface = wet * (1.0 - under);

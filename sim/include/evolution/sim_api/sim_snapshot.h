@@ -18,6 +18,8 @@ struct SnapshotConfig {
     bool include_biomes{true};
     /// Soil columns are live but slow; the runner refreshes them every few ticks.
     bool include_soil{false};
+    /// Scent fields, wind and carcasses for the overlay; refreshed with the soil.
+    bool include_scent{false};
 };
 
 struct TerrainSnapshot {
@@ -48,6 +50,30 @@ struct SoilSnapshot {
     float max_water{0.0F};
     std::vector<float> nitrogen{};
     std::vector<float> water{};
+};
+
+/// Scent overlay (EVOL_SCENT), read-only. Each value is the receptor response in [0, 1] at the
+/// fixed olfactory acuity, so 0 is below the detection floor: trails (mean density over
+/// `cell_size` cells, row-major x then z), airborne odour per air cell, and the regional wind.
+/// Empty when scent is off.
+struct ScentSnapshot {
+    int width{0};
+    int depth{0};
+    double cell_size{0.0};
+    std::vector<float> plant_trail{};
+    std::vector<float> meat_trail{};
+    int air_width{0};
+    int air_depth{0};
+    double air_cell_size{0.0};
+    std::vector<float> air_plant{};
+    std::vector<float> air_meat{};
+    float wind_x{0.0F};
+    float wind_z{0.0F};
+};
+
+struct CarcassVisual {
+    sim::Vec3 position{};
+    float energy{0.0F};
 };
 
 struct BiomeSnapshot {
@@ -164,6 +190,8 @@ struct WorldSnapshot {
     WaterSnapshot water{};
     BiomeSnapshot biomes{};
     SoilSnapshot soil{};
+    ScentSnapshot scent{};
+    std::vector<CarcassVisual> carcasses{};  ///< filled with include_scent (EVOL_CARCASSES)
     std::vector<PlantRenderInstance> plants{};
     std::vector<CreatureRenderInstance> creatures{};
     std::vector<OverlayMetric> overlays{};
