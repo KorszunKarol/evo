@@ -226,6 +226,8 @@ DIGEST_FIELDS(MetabolismComponent,
 DIGEST_FIELDS(DigestionComponent,
     substrate_by_plant_species, nitrogen_by_plant_species, efficiency_by_plant_species, capacity,
     digestion_rate, digestion_cursor)
+DIGEST_FIELDS(MeatIntakeComponent,
+    recent_eu, tick_written)
 DIGEST_FIELDS(HeadingComponent,
     forward)
 DIGEST_FIELDS(LocomotionIntentComponent,
@@ -450,6 +452,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(CombatComponent);
     DIGEST_POOL(MetabolismComponent);
     DIGEST_POOL(DigestionComponent);
+    DIGEST_POOL(MeatIntakeComponent);
     DIGEST_POOL(HeadingComponent);
     DIGEST_POOL(LocomotionIntentComponent);
     DIGEST_POOL(LocomotionTraitsComponent);

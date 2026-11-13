@@ -26,6 +26,7 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/digestion_system.h"
 #include "evolution/sim/disease_system.h"
+#include "evolution/sim/scent_system.h"
 #include "evolution/sim/energy_accounting_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
@@ -725,6 +726,17 @@ void setup_scenario(SimulationApp& app,
         species_index_ptr = species_index.get();
     }
     app.scheduler().add_system(Scheduler::SystemStage::Physics, std::make_unique<PhysicsSystem>(std::move(backend)));
+    if (scenario.scent.enabled) {
+        const auto& terrain = scenario.environment.terrain;
+        const double cell = std::max(0.25, scenario.scent.trail_cell_m);
+        app.scheduler().add_system(
+            Scheduler::SystemStage::Physics,
+            std::make_unique<ScentSystem>(
+                scenario.scent,
+                static_cast<int>(std::ceil(terrain.width_cells * terrain.cell_size / cell)),
+                static_cast<int>(std::ceil(terrain.height_cells * terrain.cell_size / cell)),
+                app.fixed_dt()));
+    }
     app.scheduler().add_system(
         Scheduler::SystemStage::Accounting,
         std::make_unique<DerivedStateRefreshSystem>(DerivedStateRefreshSystem::Mode::SpatialAndPopulation,

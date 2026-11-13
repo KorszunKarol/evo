@@ -131,6 +131,13 @@ struct MetabolismComponent {
 
 /// Raw plant chemical energy awaiting conversion into metabolic reserve.
 /// Lane indices are authoritative plant species IDs and are digested in index order.
+/// Recent meat intake in EU, decaying with the scent config's meat memory; written at kills
+/// only when scent is on. Read as `recent_eu * exp(-(tick - tick_written) * dt / tau)`.
+struct MeatIntakeComponent {
+    double recent_eu{0.0};
+    std::uint64_t tick_written{0};
+};
+
 struct DigestionComponent {
     std::array<double, kMaxPlantSpecies> substrate_by_plant_species{};
     std::array<double, kMaxPlantSpecies> nitrogen_by_plant_species{};

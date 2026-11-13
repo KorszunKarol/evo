@@ -6,7 +6,9 @@
 
 #include <gtest/gtest.h>
 
+#include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/scheduler.h"
+#include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 namespace {

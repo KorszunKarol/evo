@@ -1,4 +1,5 @@
 #include "evolution/sim/environment/feeding_system.h"
+#include "evolution/sim/scent_system.h"
 #include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
@@ -943,6 +944,13 @@ void FeedingSystem::tick(SimulationContext& context) {
                 (prey_stored_after - prey_stored_before);
             ++fed_count;
             ObserveFeed(registry, entity, prey, context.tick_count());
+            if (const auto* scent = registry.ctx().find<ScentFieldsView>()) {
+                auto& intake = registry.get_or_emplace<MeatIntakeComponent>(entity);
+                intake.recent_eu = recent_meat_eu(intake, context.tick_count(), context.fixed_dt(),
+                                                  scent->config->meat_memory_s) +
+                                   transferable;
+                intake.tick_written = context.tick_count();
+            }
             if (auto* predator_ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
                 predator_ledger->prey_energy_gained += transferable;
                 ++predator_ledger->feeding_events;
