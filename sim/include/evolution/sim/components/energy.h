@@ -131,6 +131,20 @@ struct MetabolismComponent {
 
 /// Raw plant chemical energy awaiting conversion into metabolic reserve.
 /// Lane indices are authoritative plant species IDs and are digested in index order.
+/// Paid bodies (EVOL_PAID_BODIES; analysis/scent_v1/astra_3_reply.md). Structural tissue is
+/// built from the energy reserve at kTissueConstructionEfficiency and holds kTissueEnergyPerKg;
+/// capacity follows paid tissue (adult capacity x tissue / adult tissue), and a carcass holds the
+/// tissue energy. One kg of tissue per 140 EU of adult capacity, as capacity is defined.
+inline constexpr double kTissueEnergyPerKg = 35.0;
+inline constexpr double kTissueConstructionEfficiency = 0.8;
+inline constexpr double kCapacityPerTissueKg = 140.0;
+struct BodyBiomassComponent {
+    double tissue_kg{0.0};
+    double adult_kg{0.0};
+    double birth_kg{0.0};
+    double adult_age_s{0.0};  ///< age of the first breeding stage: growth aims to finish by then
+};
+
 /// Recent meat intake in EU, decaying with the scent config's meat memory; written at kills
 /// only when scent is on. Read as `recent_eu * exp(-(tick - tick_written) * dt / tau)`.
 struct MeatIntakeComponent {

@@ -529,6 +529,7 @@ void setup_scenario(SimulationApp& app,
         tuning.repair_rate_per_min = scenario.repair_rate_per_min;
         tuning.ray_food_sense = scenario.ray_food_sense;
         tuning.scripted_drives = scenario.scripted_drives;
+        tuning.paid_bodies = scenario.paid_bodies;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
                      tuning.basal_rate_scale, scenario.plant_growth_scale,
@@ -547,6 +548,17 @@ void setup_scenario(SimulationApp& app,
         }
     }
     seed_initial_population(app.registry(), app.world(), storage, scenario);
+    if (scenario.paid_bodies) {
+        // Founders' tissue is an endowment: it is in the opening stock, like their reserve.
+        for (auto [entity, handle, lifecycle, metabolism] :
+             app.registry().view<GenomeHandleComponent, LifecycleComponent, MetabolismComponent>().each()) {
+            if (const auto* genome = storage.get(handle.id); genome != nullptr && lifecycle.base_max_energy > 0.0) {
+                const double adult_kg = lifecycle.base_max_energy / kCapacityPerTissueKg;
+                InitPaidBody(app.registry(), entity, *genome,
+                             adult_kg * std::min(1.0, metabolism.max_energy / lifecycle.base_max_energy));
+            }
+        }
+    }
     attach_water_ecology_components(app.registry(), scenario.water_ecology);
 
     const Terrain* terrain = app.world().terrain();

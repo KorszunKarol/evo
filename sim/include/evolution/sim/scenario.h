@@ -82,6 +82,7 @@ struct SimulationScenario {
     ScentConfig scent{};                    ///< Scent v1 (off by default).
     bool founder_search{false};             ///< EVOL_FOUNDER_SEARCH: founder search prior.
     CarcassConfig carcasses{};              ///< EVOL_CARCASSES (off by default).
+    bool paid_bodies{false};                ///< EVOL_PAID_BODIES: tissue is built from the reserve.
     EnvironmentConfig environment{};        ///< Terrain/soil/plants configuration.
     genetics::ReproConfig reproduction{};   ///< Reproduction and mutation parameters.
     std::size_t initial_population{24};     ///< Number of randomly generated creatures at start.

@@ -29,9 +29,11 @@ namespace {
                                             entt::entity entity) noexcept {
     const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
     const auto* digestion = registry.try_get<DigestionComponent>(entity);
+    const auto* body = registry.try_get<BodyBiomassComponent>(entity);
     return std::max(0.0, metabolism != nullptr ? metabolism->energy : 0.0) +
            std::max(0.0,
-                    digestion != nullptr ? digestion->total_substrate() : 0.0);
+                    digestion != nullptr ? digestion->total_substrate() : 0.0) +
+           (body != nullptr ? kTissueEnergyPerKg * body->tissue_kg : 0.0);
 }
 
 void emit_death_telemetry(entt::registry& registry,

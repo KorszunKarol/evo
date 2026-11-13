@@ -1,4 +1,5 @@
 #include "evolution/sim/reproduction_system.h"
+#include "evolution/sim/lifecycle_update_system.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
@@ -209,6 +210,15 @@ struct ParentSeedState {
                : system_feed_window_ticks;
 }
 
+/// Paid bodies: a newborn holds the tissue its juvenile capacity implies (1 kg per 140 EU), built
+/// from the parents' investment at the construction efficiency.
+[[nodiscard]] double ChildTissueKg(double child_max_energy) noexcept {
+    return std::max(0.0, child_max_energy) / kCapacityPerTissueKg;
+}
+[[nodiscard]] double ChildTissueBuildCost(double child_max_energy) noexcept {
+    return kTissueEnergyPerKg * ChildTissueKg(child_max_energy) / kTissueConstructionEfficiency;
+}
+
 [[nodiscard]] double OffspringStartingEnergy(double investment_energy, double child_max_energy) noexcept {
     return std::clamp(investment_energy * kOffspringInvestmentEfficiency,
                       0.0,
@@ -324,9 +334,12 @@ struct ParentSeedState {
     double child_max_energy,
     double parent_reserve_energy,
     double parent_share_fraction = 1.0) noexcept {
-    const double offspring_investment_energy =
+    double offspring_investment_energy =
         OffspringTargetEnergy(tuning, asexual, child_max_energy) /
         std::max(0.05, kOffspringInvestmentEfficiency);
+    if (tuning != nullptr && tuning->paid_bodies) {
+        offspring_investment_energy += ChildTissueBuildCost(child_max_energy);
+    }
     const double parent_share_energy =
         std::max(0.0, offspring_investment_energy) *
         std::clamp(parent_share_fraction, 0.0, 1.0);
@@ -762,17 +775,24 @@ void ReproductionSystem::tick(SimulationContext& context) {
 	                            auto& child_repro =
 	                                apply_registry.get<ReproductionComponent>(child_entity);
 	                            child_repro.timer = child_repro.cooldown;
-	                            if (auto* child_metabolism =
-	                                    apply_registry.try_get<MetabolismComponent>(child_entity)) {
-	                                child_metabolism->energy =
-	                                    OffspringStartingEnergy(offspring_investment_energy,
-	                                                            child_metabolism->max_energy);
-	                                if (world != nullptr) {
-	                                    world->energy_economy().record_storage_effect(
-	                                        EnergyFlowKind::ReproductionConversion,
-	                                        child_metabolism->energy);
-	                                }
-	                            }
+                                if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity)) {
+                                    // Paid bodies: part of the investment builds the child's starting tissue.
+                                    const bool paid_body = world != nullptr && world->evolution_tuning() != nullptr &&
+                                                           world->evolution_tuning()->paid_bodies;
+                                    const double tissue_kg = paid_body ? ChildTissueKg(child_metabolism->max_energy) : 0.0;
+                                    const double tissue_cost = paid_body ? ChildTissueBuildCost(child_metabolism->max_energy) : 0.0;
+                                    child_metabolism->energy =
+                                        OffspringStartingEnergy(std::max(0.0, offspring_investment_energy - tissue_cost), child_metabolism->max_energy);
+                                    if (paid_body) {
+                                        if (const auto* child_genome = storage_.get(child_id)) {
+                                            InitPaidBody(apply_registry, child_entity, *child_genome, tissue_kg);
+                                        }
+                                    }
+                                    if (world != nullptr) {
+                                        world->energy_economy().record_storage_effect(
+                                            EnergyFlowKind::ReproductionConversion, child_metabolism->energy + kTissueEnergyPerKg * tissue_kg);
+                                    }
+                                }
 	                            LineageId child_lineage = 0;
                             if (world != nullptr) {
                                 world->ensure_lineage_registry();
@@ -1555,12 +1575,21 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
             auto& child_repro = apply_registry.get<ReproductionComponent>(child_entity);
             child_repro.timer = child_repro.cooldown;
             if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity)) {
+                // Paid bodies: part of the investment builds the child's starting tissue.
+                const bool paid_body = world != nullptr && world->evolution_tuning() != nullptr &&
+                                       world->evolution_tuning()->paid_bodies;
+                const double tissue_kg = paid_body ? ChildTissueKg(child_metabolism->max_energy) : 0.0;
+                const double tissue_cost = paid_body ? ChildTissueBuildCost(child_metabolism->max_energy) : 0.0;
                 child_metabolism->energy =
-                    OffspringStartingEnergy(offspring_investment_energy, child_metabolism->max_energy);
+                    OffspringStartingEnergy(std::max(0.0, offspring_investment_energy - tissue_cost), child_metabolism->max_energy);
+                if (paid_body) {
+                    if (const auto* child_genome = storage_.get(child_id)) {
+                        InitPaidBody(apply_registry, child_entity, *child_genome, tissue_kg);
+                    }
+                }
                 if (world != nullptr) {
                     world->energy_economy().record_storage_effect(
-                        EnergyFlowKind::ReproductionConversion,
-                        child_metabolism->energy);
+                        EnergyFlowKind::ReproductionConversion, child_metabolism->energy + kTissueEnergyPerKg * tissue_kg);
                 }
             }
             LineageId child_lineage = 0;

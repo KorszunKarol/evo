@@ -23,6 +23,9 @@ capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
         if (const auto* digestion = registry.try_get<DigestionComponent>(entity)) {
             snapshot.creature_gut_substrate += digestion->total_substrate();
         }
+        if (const auto* body = registry.try_get<BodyBiomassComponent>(entity)) {
+            snapshot.tissue_stored += kTissueEnergyPerKg * body->tissue_kg;
+        }
         ++snapshot.creature_count;
     }
 

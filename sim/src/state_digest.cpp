@@ -45,6 +45,7 @@ void append_state_digest(StateDigestBuilder& writer, const EnergyStockSnapshot& 
                   record.creature_count, record.plant_count);
     // Carcasses only exist with EVOL_CARCASSES; an empty stock keeps older digests byte-identical.
     if (record.carcass_stored != 0.0) writer.fields(record.carcass_stored);
+    if (record.tissue_stored != 0.0) writer.fields(record.tissue_stored);
 }
 DIGEST_FIELDS(NitrogenStockSnapshot,
     soil_mineral, plant_stored, creature_gut)
@@ -104,7 +105,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
                  ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
-                 ray_food_sense, scripted_drives] = record;
+                 ray_food_sense, scripted_drives, paid_bodies] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -118,6 +119,9 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     }
     if (ray_prey_sense) {
         writer.fields(ray_prey_sense);
+    }
+    if (paid_bodies) {
+        writer.fields(paid_bodies);
     }
     if (ray_mate_cue) {
         writer.fields(ray_mate_cue);
@@ -233,6 +237,8 @@ DIGEST_FIELDS(DigestionComponent,
     digestion_rate, digestion_cursor)
 DIGEST_FIELDS(MeatIntakeComponent,
     recent_eu, tick_written)
+DIGEST_FIELDS(BodyBiomassComponent,
+    tissue_kg, adult_kg, birth_kg, adult_age_s)
 DIGEST_FIELDS(ScentReceptorComponent,
     previous)
 DIGEST_FIELDS(SignalEmissionComponent,
@@ -464,6 +470,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     // Scent-only state: hashed only once populated, so scent-off digests stay byte-identical.
     if (registry.view<const MeatIntakeComponent>().size() != 0) DIGEST_POOL(MeatIntakeComponent);
     if (registry.view<const ScentReceptorComponent>().size() != 0) DIGEST_POOL(ScentReceptorComponent);
+    if (registry.view<const BodyBiomassComponent>().size() != 0) DIGEST_POOL(BodyBiomassComponent);
     if (registry.view<const SignalEmissionComponent>().size() != 0) DIGEST_POOL(SignalEmissionComponent);
     DIGEST_POOL(HeadingComponent);
     DIGEST_POOL(LocomotionIntentComponent);

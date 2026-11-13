@@ -7,6 +7,11 @@
 
 namespace evolution::sim {
 
+/// Paid bodies: gives a creature its tissue state from its genome's life stages. `tissue_kg` is
+/// the tissue it holds now (the caller funds or books it).
+void InitPaidBody(entt::registry& registry, entt::entity entity, const evolution::genome::Genome& genome,
+                  double tissue_kg);
+
 class LifecycleUpdateSystem final : public ISystem {
 public:
     explicit LifecycleUpdateSystem(genetics::GenomeStorage& storage) noexcept;
