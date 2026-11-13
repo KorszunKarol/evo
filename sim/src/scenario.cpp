@@ -728,14 +728,11 @@ void setup_scenario(SimulationApp& app,
     app.scheduler().add_system(Scheduler::SystemStage::Physics, std::make_unique<PhysicsSystem>(std::move(backend)));
     if (scenario.scent.enabled) {
         const auto& terrain = scenario.environment.terrain;
-        const double cell = std::max(0.25, scenario.scent.trail_cell_m);
-        app.scheduler().add_system(
-            Scheduler::SystemStage::Physics,
-            std::make_unique<ScentSystem>(
-                scenario.scent,
-                static_cast<int>(std::ceil(terrain.width_cells * terrain.cell_size / cell)),
-                static_cast<int>(std::ceil(terrain.height_cells * terrain.cell_size / cell)),
-                app.fixed_dt()));
+        auto scent = std::make_unique<ScentSystem>(scenario.scent, terrain.width_cells * terrain.cell_size,
+                                                   terrain.height_cells * terrain.cell_size, app.fixed_dt(),
+                                                   scenario.genome_seed ^ 0x5745415448455231ULL);
+        scent->publish(app.registry());
+        app.scheduler().add_system(Scheduler::SystemStage::Physics, std::move(scent));
     }
     app.scheduler().add_system(
         Scheduler::SystemStage::Accounting,

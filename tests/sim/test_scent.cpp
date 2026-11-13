@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <vector>
 
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/environment/scent_field.h"
@@ -87,6 +88,71 @@ TEST(ScentTrail, MeatShareAndIntakeDecay) {
     const MeatIntakeComponent intake{10.0, 100};
     EXPECT_DOUBLE_EQ(recent_meat_eu(intake, 100, kDt, 60.0), 10.0);
     EXPECT_NEAR(recent_meat_eu(intake, 100 + 3600, kDt, 60.0), 10.0 * std::exp(-1.0), 1e-12);
+}
+
+
+TEST(ScentAir, LedgerClosesAndStaysPositive) {
+    ScentAirGrid air;
+    air.reset(40, 40, 4.0, 1.0, 2.05, 20.0);
+    for (int t = 0; t < 600; ++t) {
+        air.deposit(AirChannel::Plant, 20.0 + 0.1 * t, 80.0, 0.01);
+        air.deposit(AirChannel::Signal1, 150.0, 150.0, 0.02);
+        air.step(0.1, 3.0, -2.0);  // strong wind toward the map edge
+    }
+    for (const auto ch : {AirChannel::Plant, AirChannel::Signal1}) {
+        EXPECT_NEAR(air.emitted(ch), air.stock(ch) + air.lost(ch) + air.outflow(ch), 1e-10);
+        EXPECT_GT(air.outflow(ch), 0.0);
+    }
+    for (int iz = 0; iz < 40; ++iz)
+        for (int ix = 0; ix < 40; ++ix) EXPECT_GE(air.cell_amount(AirChannel::Plant, ix, iz), 0.0);
+}
+
+TEST(ScentAir, PuffTravelsWithTheWind) {
+    ScentAirGrid air;
+    air.reset(60, 20, 4.0, 1.0, 0.0, 0.0);  // no diffusion, no loss: pure transport
+    air.deposit(AirChannel::Meat, 20.0, 40.0, 1.0);
+    for (int t = 0; t < 400; ++t) air.step(0.1, 1.5, 0.0);  // 40 s at 1.5 m/s: 60 m
+    double mass = 0.0, moment = 0.0;
+    for (int ix = 0; ix < 60; ++ix) {
+        const double a = air.cell_amount(AirChannel::Meat, ix, 10);
+        mass += a;
+        moment += a * (ix + 0.5) * 4.0;
+    }
+    EXPECT_NEAR(mass, 1.0, 1e-9);
+    EXPECT_NEAR(moment / mass, 22.0 + 60.0, 1e-9);  // donor cell moves the centroid exactly: cell 5 centre 22 m + 60 m
+}
+
+TEST(ScentAir, ReadsArePureAndConcentrationUsesDepth) {
+    ScentAirGrid air;
+    air.reset(10, 10, 4.0, 2.0, 1.0, 20.0);
+    air.deposit(AirChannel::Plant, 18.0, 18.0, 32.0);  // cell (4,4) centre (18,18)
+    StateDigestBuilder a;
+    air.append_state_digest(a);
+    EXPECT_NEAR(air.concentration(AirChannel::Plant, 18.0, 18.0), 32.0 / (16.0 * 2.0), 1e-12);
+    StateDigestBuilder b;
+    air.append_state_digest(b);
+    EXPECT_EQ(a.finish().hex(), b.finish().hex());
+}
+
+TEST(ScentWind, OrnsteinUhlenbeckStatisticsAndDeterminism) {
+    RegionalWind wind;
+    wind.reset(42, 1.5, 300.0, 1.0);
+    double sum_sq = 0.0, lag_sum = 0.0;
+    std::vector<double> xs;
+    for (int t = 1; t <= 200000; ++t) {
+        wind.advance_to(static_cast<double>(t));
+        xs.push_back(wind.ux());
+        sum_sq += wind.ux() * wind.ux();
+    }
+    for (std::size_t i = 0; i + 300 < xs.size(); ++i) lag_sum += xs[i] * xs[i + 300];
+    const double var = sum_sq / static_cast<double>(xs.size());
+    EXPECT_NEAR(std::sqrt(var), 1.5, 0.15);
+    EXPECT_NEAR(lag_sum / static_cast<double>(xs.size() - 300) / var, std::exp(-1.0), 0.1);
+    RegionalWind again;
+    again.reset(42, 1.5, 300.0, 1.0);
+    again.advance_to(200000.0);
+    EXPECT_EQ(again.ux(), wind.ux());
+    EXPECT_EQ(again.uz(), wind.uz());
 }
 
 }  // namespace

@@ -452,7 +452,8 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(CombatComponent);
     DIGEST_POOL(MetabolismComponent);
     DIGEST_POOL(DigestionComponent);
-    DIGEST_POOL(MeatIntakeComponent);
+    // Scent-only state: hashed only once populated, so scent-off digests stay byte-identical.
+    if (registry.view<const MeatIntakeComponent>().size() != 0) DIGEST_POOL(MeatIntakeComponent);
     DIGEST_POOL(HeadingComponent);
     DIGEST_POOL(LocomotionIntentComponent);
     DIGEST_POOL(LocomotionTraitsComponent);

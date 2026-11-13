@@ -1,6 +1,10 @@
 #pragma once
 
 #include <string_view>
+#include <utility>
+#include <vector>
+
+#include <entt/entt.hpp>
 
 #include "evolution/sim/environment/scent_field.h"
 #include "evolution/sim/scheduler.h"
@@ -13,6 +17,8 @@ struct MeatIntakeComponent;
 /// Read-only handle to the scent fields, in registry.ctx() while scent is on.
 struct ScentFieldsView {
     const ScentTrailGrid* trail{nullptr};
+    const ScentAirGrid* air{nullptr};      ///< null when air odour is off
+    const RegionalWind* wind{nullptr};
     const ScentConfig* config{nullptr};
 };
 
@@ -21,9 +27,12 @@ struct ScentFieldsView {
 /// grid and publishes it in registry.ctx() for sensing and snapshots, which only read it.
 class ScentSystem final : public ISystem {
 public:
-    ScentSystem(const ScentConfig& config, int trail_width, int trail_depth, double fixed_dt);
+    ScentSystem(const ScentConfig& config, double world_width_m, double world_depth_m, double fixed_dt,
+                std::uint64_t weather_seed);
 
     void tick(SimulationContext& context) override;
+    /// Publishes the read-only view in registry.ctx(); call at setup, before any system runs.
+    void publish(entt::registry& registry) const;
     StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
     [[nodiscard]] std::string_view name() const noexcept override { return "scent"; }
 
@@ -33,10 +42,20 @@ public:
 private:
     ScentConfig config_;
     ScentTrailGrid trail_;
-    bool published_{false};
-    int trail_width_;
-    int trail_depth_;
+    ScentAirGrid air_;
+    RegionalWind wind_;
     double fixed_dt_;
+    /// Each emitter's position after the previous tick, ascending stable id.
+    std::vector<std::pair<std::uint64_t, Vec3>> previous_positions_{};
+    struct Emitter {
+        std::uint64_t id;
+        entt::entity entity;
+    };
+    std::vector<Emitter> emitters_{};
+    // Log-only counters for the periodic [scent] audit line.
+    std::uint64_t trail_steps_{0}, skipped_airborne_{0}, skipped_water_{0};
+    double grounded_height_sum_{0.0};
+    std::uint64_t air_step_ticks_{6};
 };
 
 /// Decayed meat-intake value at `tick`.

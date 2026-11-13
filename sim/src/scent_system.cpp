@@ -4,9 +4,11 @@
 #include <cmath>
 
 #include <entt/entt.hpp>
+#include <spdlog/spdlog.h>
 
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/physics.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/simulation_world.h"
@@ -26,44 +28,121 @@ double ScentSystem::meat_share(double plant_substrate_eu, double recent_meat_eu)
     return plant + meat > 1e-12 ? meat / (plant + meat) : 0.5;
 }
 
-ScentSystem::ScentSystem(const ScentConfig& config, int trail_width, int trail_depth, double fixed_dt)
-    : config_(config), trail_width_(trail_width), trail_depth_(trail_depth), fixed_dt_(fixed_dt) {
-    trail_.reset(trail_width_, trail_depth_, config_.trail_cell_m, config_.trail_half_life_s, fixed_dt_);
+ScentSystem::ScentSystem(const ScentConfig& config, double world_width_m, double world_depth_m, double fixed_dt,
+                         std::uint64_t weather_seed)
+    : config_(config), fixed_dt_(fixed_dt) {
+    const auto cells = [](double extent, double cell) { return static_cast<int>(std::ceil(extent / cell)); };
+    const double trail_cell = std::max(0.25, config_.trail_cell_m);
+    trail_.reset(cells(world_width_m, trail_cell), cells(world_depth_m, trail_cell), trail_cell,
+                 config_.trail_half_life_s, fixed_dt_);
+    if (config_.air_enabled) {
+        const double air_cell = std::max(1.0, config_.air_cell_m);
+        air_.reset(cells(world_width_m, air_cell), cells(world_depth_m, air_cell), air_cell,
+                   config_.air_mixing_depth_m, config_.air_diffusivity_m2_s, config_.air_loss_half_life_s);
+        wind_.reset(weather_seed, config_.wind_sigma_m_s, config_.wind_tau_s, config_.wind_update_s);
+        air_step_ticks_ = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(std::llround(config_.air_step_s / fixed_dt_)));
+    }
+}
+
+void ScentSystem::publish(entt::registry& registry) const {
+    registry.ctx().insert_or_assign(ScentFieldsView{&trail_, config_.air_enabled ? &air_ : nullptr,
+                                                    config_.air_enabled ? &wind_ : nullptr, &config_});
 }
 
 void ScentSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
-    if (!published_) {
-        registry.ctx().insert_or_assign(ScentFieldsView{&trail_, &config_});
-        published_ = true;
-    }
     const std::uint64_t tick = context.tick_count();
     const double dt = context.fixed_dt();
     const auto* water = context.world().water_map();
-    auto view = registry.view<TransformComponent, KinematicsComponent, MetabolismComponent>();
-    for (auto [entity, transform, kinematics, metabolism] : view.each()) {
-        (void)metabolism;
-        if (water != nullptr && water->depth(transform.position.x, transform.position.z) >
-                                    config_.max_trail_water_depth_m) {
-            continue;
-        }
-        const double mass = kinematics.inverse_mass > 0.0 ? 1.0 / kinematics.inverse_mass : 0.0;
-        const double amount = config_.emission_per_kg_s * mass * dt;
-        if (!(amount > 0.0)) continue;
-        const auto* gut = registry.try_get<DigestionComponent>(entity);
-        const auto* meat = registry.try_get<MeatIntakeComponent>(entity);
+    const auto* terrain = context.world().terrain();
+    // Air: move what is already airborne, then add this tick's emissions.
+    if (config_.air_enabled && tick % air_step_ticks_ == 0) {
+        wind_.advance_to(context.simulation_time());
+        air_.step(static_cast<double>(air_step_ticks_) * dt, wind_.ux(), wind_.uz());
+    }
+    // Emitters in ascending stable id, so overlapping deposits sum in one fixed order.
+    emitters_.clear();
+    auto view = registry.view<EntityStableIdComponent, TransformComponent, KinematicsComponent, MetabolismComponent>();
+    for (auto [entity, stable, transform, kinematics, metabolism] : view.each()) {
+        (void)transform, (void)kinematics, (void)metabolism;
+        emitters_.push_back({stable.id, entity});
+    }
+    std::sort(emitters_.begin(), emitters_.end(), [](const Emitter& a, const Emitter& b) { return a.id < b.id; });
+    const auto deep = [&](const Vec3& p) {
+        return water != nullptr && water->depth(p.x, p.z) > config_.max_trail_water_depth_m;
+    };
+    std::vector<std::pair<std::uint64_t, Vec3>> current;
+    current.reserve(emitters_.size());
+    std::size_t prev = 0;
+    for (const Emitter& e : emitters_) {
+        const auto& transform = registry.get<TransformComponent>(e.entity);
+        const auto& kinematics = registry.get<KinematicsComponent>(e.entity);
+        current.emplace_back(e.id, transform.position);
+        while (prev < previous_positions_.size() && previous_positions_[prev].first < e.id) ++prev;
+        const bool has_previous = prev < previous_positions_.size() && previous_positions_[prev].first == e.id;
+        const auto* gut = registry.try_get<DigestionComponent>(e.entity);
+        const auto* meat = registry.try_get<MeatIntakeComponent>(e.entity);
         const double share = meat_share(gut != nullptr ? gut->total_substrate() : 0.0,
                                         meat != nullptr ? recent_meat_eu(*meat, tick, dt, config_.meat_memory_s) : 0.0);
-        const Vec3 from = transform.position - kinematics.linear_velocity * dt;
+        const double mass = kinematics.inverse_mass > 0.0 ? 1.0 / kinematics.inverse_mass : 0.0;
+        if (config_.air_enabled) {
+            const double air_amount = config_.air_emission_per_kg_s * mass * dt;
+            air_.deposit(AirChannel::Plant, transform.position.x, transform.position.z, air_amount * (1.0 - share));
+            air_.deposit(AirChannel::Meat, transform.position.x, transform.position.z, air_amount * share);
+        }
+        // A trail needs the actual step taken this tick, on the ground, with both ends dry.
+        // A newborn's first tick lays nothing.
+        if (!has_previous) continue;
+        const Vec3& from = previous_positions_[prev].second;
+        // Gap between the collider's lowest point and the ground; over 0.2 m is off the ground.
+        double bottom_offset = 0.0;
+        if (const auto* collider = registry.try_get<ColliderComponent>(e.entity)) {
+            const double half = collider->type == ShapeType::Aabb       ? collider->aabb.half_extents.y
+                                : collider->type == ShapeType::CapsuleY ? collider->capsule.half_height + collider->capsule.radius
+                                                                        : collider->sphere.radius;
+            bottom_offset = collider->offset.y - half;
+        }
+        const double height_above =
+            terrain == nullptr ? 0.0
+                               : transform.position.y + bottom_offset -
+                                     terrain->height(transform.position.x, transform.position.z);
+        if (height_above >= 0.2) {
+            ++skipped_airborne_;
+            continue;
+        }
+        if (deep(from) || deep(transform.position)) {
+            ++skipped_water_;
+            continue;
+        }
+        ++trail_steps_;
+        grounded_height_sum_ += height_above;
+        const double amount = config_.emission_per_kg_s * mass * dt;
         trail_.deposit_segment(TrailChannel::Plant, from, transform.position, amount * (1.0 - share), tick);
         trail_.deposit_segment(TrailChannel::Meat, from, transform.position, amount * share, tick);
+    }
+    previous_positions_ = std::move(current);
+    if (tick > 0 && tick % 1800 == 0) {
+        spdlog::info("[scent t={:.1f}s] trail_steps={} skipped_airborne={} skipped_water={} mean_height_above={:.3f} "
+                     "trail_plant={:.2f}/{:.2f} trail_meat={:.2f}/{:.2f} air_plant={:.2f}+{:.2f}+{:.2f}/{:.2f} "
+                     "wind={:.2f},{:.2f}",
+                     context.simulation_time(), trail_steps_, skipped_airborne_, skipped_water_,
+                     trail_steps_ > 0 ? grounded_height_sum_ / static_cast<double>(trail_steps_) : 0.0,
+                     trail_.stock(TrailChannel::Plant, tick), trail_.deposited(TrailChannel::Plant),
+                     trail_.stock(TrailChannel::Meat, tick), trail_.deposited(TrailChannel::Meat),
+                     air_.stock(AirChannel::Plant), air_.lost(AirChannel::Plant), air_.outflow(AirChannel::Plant),
+                     air_.emitted(AirChannel::Plant), wind_.ux(), wind_.uz());
     }
 }
 
 StateDigestCoverage ScentSystem::append_state_digest(StateDigestBuilder& digest) const {
     digest.fields(config_.enabled, config_.trail_cell_m, config_.trail_half_life_s, config_.emission_per_kg_s,
-                  config_.max_trail_water_depth_m, config_.meat_memory_s, trail_width_, trail_depth_);
+                  config_.max_trail_water_depth_m, config_.meat_memory_s, config_.air_enabled, air_step_ticks_);
     trail_.append_state_digest(digest);
+    for (const auto& [id, p] : previous_positions_) digest.fields(id, p.x, p.y, p.z);
+    if (config_.air_enabled) {
+        air_.append_state_digest(digest);
+        wind_.append_state_digest(digest);
+    }
     return StateDigestCoverage::Covered;
 }
 
