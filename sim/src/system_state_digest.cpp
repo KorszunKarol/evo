@@ -40,19 +40,23 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
 StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& digest) const {
     const auto& [queries, storage, config, seed, asexual, cross_diet, courtship, freeze, density, feeds,
                  recent_feeds, window, brain_feeds, state_log_interval, next_state_log,
-                 breed_state_s, juvenile_s, candidates, inputs, outputs,
-                 child_energy_current, child_energy_previous] = *this;
+                 breed_state_s, juvenile_s, deaths_by_cause, deaths_counted, death_buffer, candidates, inputs, outputs,
+                 child_energy_current, child_energy_previous, child_cache_rotate_tick] = *this;
     // Breeding-state diagnostics only feed a log line; they never change outcomes.
     (void)state_log_interval;
     (void)next_state_log;
     (void)breed_state_s;
     (void)juvenile_s;
+    (void)deaths_by_cause;
+    (void)deaths_counted;
+    (void)death_buffer;
     // Query scratch is rebuilt before use; it carries no authoritative state.
     (void)queries;
     // Child energy entries memoize a pure function of their keys; a restore
     // without them recomputes identical values, so outcomes cannot differ.
     (void)child_energy_current;
     (void)child_energy_previous;
+    (void)child_cache_rotate_tick;
     // Genome storage is checkpointed by its owner. Preference buffers are fully
     // overwritten before evaluation; candidate_buffer_ is unused.
     (void)storage;

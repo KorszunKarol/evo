@@ -16,6 +16,7 @@
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/genetics/trait_extraction.h"
 #include "evolution/genetics/brain_mlp.h"
+#include "evolution/sim/action_observation.h"
 #include "evolution/sim/scheduler.h"
 #include "evolution/sim/hot/creature_phase_queries.h"
 
@@ -114,7 +115,7 @@ private:
         kCooldown, kFeedGate, kUnfunded, kFundedNoMateInReach, kFundedMateInReach, kFundedBred,
         kBreedStateCount
     };
-    void LogBreedStates(entt::registry& registry, double sim_time) const;
+    void LogBreedStates(entt::registry& registry, SimulationContext& context);
     struct CandidateMate {
         entt::entity entity{entt::null};
         double distance{0.0};
@@ -181,6 +182,10 @@ private:
     // [diet: 0 herbivore, 1 carnivore][BreedState] adult seconds; juvenile seconds per diet.
     std::array<std::array<double, kBreedStateCount>, 2> breed_state_s_{};
     std::array<double, 2> juvenile_s_{};
+    // [diet][starvation, old age, predation, other] deaths so far, read from the death ring.
+    std::array<std::array<std::uint32_t, 4>, 2> deaths_by_cause_{};
+    std::uint64_t deaths_counted_{0};
+    std::vector<DeathObservation> death_buffer_{};
     std::vector<CandidateMate> candidate_buffer_{};
     mutable std::vector<double> preference_input_buffer_{};
     mutable std::vector<double> preference_output_buffer_{};
@@ -188,6 +193,7 @@ private:
     // tick age out, so the cache only holds pairs that are still retrying.
     mutable ChildEnergyCache child_energy_current_{};
     mutable ChildEnergyCache child_energy_previous_{};
+    std::uint64_t child_cache_rotate_tick_{0};
 };
 
 }  // namespace evolution::sim

@@ -8,12 +8,14 @@
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/plant.h"
 #include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/hot/creature_frame_query.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -476,8 +478,16 @@ void ReproductionSystem::tick(SimulationContext& context) {
     const auto* population_monitor = world.population_monitor();
     auto* counters = world.population_event_counters();
     const auto* tuning = world.evolution_tuning();
-    child_energy_previous_ = std::move(child_energy_current_);
-    child_energy_current_.clear();
+    // A cached child energy stays valid until the pair breeds (genome ids hash content; the key
+    // holds both birth sequences), so entries only age out. Rotating every tick dropped the entry
+    // of any pair that left mate range for one tick: 4.3x more child genomes built (seed 12,
+    // 10 min: 21141 vs 4921; never rotating: 4842), with identical outcomes.
+    constexpr std::uint64_t kChildCacheRetentionTicks = 600;
+    if (context.tick_count() >= child_cache_rotate_tick_) {
+        child_energy_previous_ = std::move(child_energy_current_);
+        child_energy_current_.clear();
+        child_cache_rotate_tick_ = context.tick_count() + kChildCacheRetentionTicks;
+    }
 
     auto view = registry.view<ReproductionComponent,
                               GenomeHandleComponent,
@@ -954,7 +964,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
                 static_cast<double>(funded_count[diet] - funded_classified[diet]) * dt;
         }
         if (context.simulation_time() + 1e-9 >= next_state_log_s_) {
-            LogBreedStates(registry, context.simulation_time());
+            LogBreedStates(registry, context);
             next_state_log_s_ = context.simulation_time() + state_log_interval_s_;
         }
     }
@@ -972,7 +982,22 @@ void ReproductionSystem::tick(SimulationContext& context) {
     }
 }
 
-void ReproductionSystem::LogBreedStates(entt::registry& registry, double sim_time) const {
+void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationContext& context) {
+    const double sim_time = context.simulation_time();
+    // The ring keeps the last kCapacity deaths; only the ones since the previous log are new.
+    const auto& ring = context.world().death_observations();
+    death_buffer_.clear();
+    ring.copy_after(0, death_buffer_);
+    const auto fresh = std::min<std::uint64_t>(ring.total_recorded() - deaths_counted_, death_buffer_.size());
+    for (auto it = death_buffer_.end() - static_cast<std::ptrdiff_t>(fresh); it != death_buffer_.end(); ++it) {
+        const std::size_t cause = it->cause == DeathCause::STARVATION ? 0U
+                                : it->cause == DeathCause::OLD_AGE    ? 1U
+                                : it->cause == DeathCause::PREDATION  ? 2U
+                                                                      : 3U;
+        ++deaths_by_cause_[it->diet == DietType::Carnivore ? 1U : 0U][cause];
+    }
+    deaths_counted_ = ring.total_recorded();
+
     // Current adults: mean body mass and energy capacity per diet (child cost scales with both).
     std::array<double, 2> adults{}, mass{}, capacity{};
     auto view = registry.view<ReproductionComponent, MetabolismComponent, KinematicsComponent>();
@@ -984,15 +1009,72 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, double sim_tim
         mass[d] += 1.0 / std::max(1e-9, view.get<KinematicsComponent>(entity).inverse_mass);
         capacity[d] += view.get<MetabolismComponent>(entity).max_energy;
     }
+    // Predation funnel summed over living carnivores (lifetime ledgers), and the energy a kill
+    // can pay: herbivores' current stored energy.
+    double hunt_age = 0.0, hunt_target = 0.0, hunt_reach = 0.0, hunt_intent = 0.0;
+    double kill_offered = 0.0, kill_retained = 0.0, carn_energy = 0.0, herb_energy = 0.0;
+    std::uint64_t hunt_hits = 0, hunt_kills = 0;
+    std::size_t carn_count = 0, herb_count = 0;
+    for (auto [entity, metabolism] : registry.view<MetabolismComponent>().each()) {
+        if (!registry.all_of<CarnivoreTag>(entity)) {
+            herb_energy += metabolism.energy;
+            ++herb_count;
+            continue;
+        }
+        ++carn_count;
+        carn_energy += metabolism.energy;
+        hunt_age += metabolism.age;
+        if (const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+            hunt_target += ledger->hunt_target_time;
+            hunt_reach += ledger->hunt_reach_time;
+            hunt_intent += ledger->hunt_intent_in_reach_time;
+            hunt_hits += ledger->hunt_hits;
+            hunt_kills += ledger->hunt_kills;
+            kill_offered += ledger->kill_energy_offered;
+            kill_retained += ledger->kill_energy_retained;
+        }
+    }
+    // True distance from each carnivore to its nearest herbivore, ignoring senses: tells prey
+    // that are near but unseen (cover, field of view) from prey that are far (separation).
+    std::vector<Vec3> herb_positions;
+    for (auto [entity, transform, metabolism] : registry.view<TransformComponent, MetabolismComponent>().each()) {
+        (void)metabolism;
+        if (!registry.all_of<CarnivoreTag>(entity)) herb_positions.push_back(transform.position);
+    }
+    double nearest_sum = 0.0;
+    std::size_t prey_in_vision = 0;
+    for (auto [entity, transform, metabolism] : registry.view<TransformComponent, MetabolismComponent>().each()) {
+        (void)metabolism;
+        if (!registry.all_of<CarnivoreTag>(entity)) continue;
+        double best = std::numeric_limits<double>::infinity();
+        for (const auto& p : herb_positions) {
+            const double dx = p.x - transform.position.x;
+            const double dz = p.z - transform.position.z;
+            best = std::min(best, dx * dx + dz * dz);
+        }
+        best = std::sqrt(best);
+        if (std::isfinite(best)) nearest_sum += best;
+        const auto* vision = registry.try_get<VisionComponent>(entity);
+        if (vision != nullptr && best <= vision->max_range) ++prey_in_vision;
+    }
+    spdlog::info("[prey-near t={:.1f}s] carn={} mean_nearest_m={:.1f} prey_in_vision_range={}", sim_time,
+                 carn_count, carn_count > 0 ? nearest_sum / static_cast<double>(carn_count) : 0.0,
+                 prey_in_vision);
+    spdlog::info("[hunt t={:.1f}s] carn={} age_s={:.0f} target_s={:.0f} reach_s={:.0f} intent_s={:.0f} "
+                 "hits={} kills={} offered={:.1f} retained={:.1f} carn_energy={:.1f} herb={} herb_energy={:.1f}",
+                 sim_time, carn_count, hunt_age, hunt_target, hunt_reach, hunt_intent, hunt_hits,
+                 hunt_kills, kill_offered, kill_retained, carn_energy, herb_count, herb_energy);
     const auto row = [&](std::size_t d) {
         const auto& s = breed_state_s_[d];
         const double n = std::max(1.0, adults[d]);
         return fmt::format("juvenile={:.0f} cooldown={:.0f} feed_gate={:.0f} unfunded={:.0f} "
                            "funded_no_mate={:.0f} funded_mate_near={:.0f} funded_bred={:.0f} "
-                           "adult_mass={:.3f} adult_cmax={:.1f}",
+                           "adult_mass={:.3f} adult_cmax={:.1f} "
+                           "died_starve={} died_age={} died_prey={} died_other={}",
                            juvenile_s_[d], s[kCooldown], s[kFeedGate], s[kUnfunded],
                            s[kFundedNoMateInReach], s[kFundedMateInReach], s[kFundedBred],
-                           mass[d] / n, capacity[d] / n);
+                           mass[d] / n, capacity[d] / n, deaths_by_cause_[d][0],
+                           deaths_by_cause_[d][1], deaths_by_cause_[d][2], deaths_by_cause_[d][3]);
     };
     spdlog::info("[repro-state t={:.1f}s] carn {} | herb {}", sim_time, row(1), row(0));
 }

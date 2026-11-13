@@ -25,6 +25,7 @@ STATS = re.compile(r'\[t=([\d.]+)s\] entities=\d+ metabolism=(\d+) .*? herbivore
 REPRO = re.compile(r'\[repro-state t=[\d.]+s\] carn (.*?) \| herb (.*)')
 # Living carnivores' summed hunting ledgers and herbivore stored energy, same cadence.
 HUNT = re.compile(r'\[hunt t=([\d.]+)s\] (.*)')
+NEAR = re.compile(r'\[prey-near t=([\d.]+)s\] (.*)')
 BREED_STATES = ('cooldown', 'feed_gate', 'unfunded', 'funded_no_mate', 'funded_mate_near', 'funded_bred')
 
 
@@ -55,7 +56,7 @@ def run(binary, name, seed, overrides, size, minutes, out, max_herbivores):
     # predator-free world can grow herbivores until a tick takes seconds (2026-11-13: one 60-min run
     # was still going after 4.7 h at 3.3 GB).
     proc = subprocess.Popen([str(binary)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    census, repro, hunt, stopped = [], None, [], None
+    census, repro, hunt, near, stopped = [], None, [], [], None
     # The measured lines go to a live file as they arrive, for sweep_watch.py to read mid-run.
     (out / 'live').mkdir(exist_ok=True)
     with open(out / 'live' / f'{name}_s{seed}.log', 'w') as live:
@@ -77,10 +78,13 @@ def run(binary, name, seed, overrides, size, minutes, out, max_herbivores):
             elif (m := HUNT.search(line)):
                 hunt.append({'t': float(m.group(1)), **{k: float(v) for k, v in (kv.split('=') for kv in m.group(2).split())}})
                 live.write(line); live.flush()
+            elif (m := NEAR.search(line)):
+                near.append({'t': float(m.group(1)), **{k: float(v) for k, v in (kv.split('=') for kv in m.group(2).split())}})
+                live.write(line); live.flush()
     proc.stdout.close()
     rc = proc.wait()
     result = dict(config=name, seed=seed, wall_s=time.time() - t0, rc=rc, census=census, stopped=stopped, minutes=minutes, size=size,
-                  breed=breed_states(repro or ''), hunt=hunt)
+                  breed=breed_states(repro or ''), hunt=hunt, near=near)
     with open(out / 'runs.jsonl', 'a') as f:
         f.write(json.dumps(result) + '\n')
     print(f'  done {name} s{seed}: {len(census)} census rows, {result["wall_s"]:.0f} s'
