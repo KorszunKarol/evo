@@ -990,10 +990,7 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
     ring.copy_after(0, death_buffer_);
     const auto fresh = std::min<std::uint64_t>(ring.total_recorded() - deaths_counted_, death_buffer_.size());
     for (auto it = death_buffer_.end() - static_cast<std::ptrdiff_t>(fresh); it != death_buffer_.end(); ++it) {
-        const std::size_t cause = it->cause == DeathCause::STARVATION ? 0U
-                                : it->cause == DeathCause::OLD_AGE    ? 1U
-                                : it->cause == DeathCause::PREDATION  ? 2U
-                                                                      : 3U;
+        const auto cause = std::min<std::size_t>(static_cast<std::size_t>(it->cause), 7U);
         ++deaths_by_cause_[it->diet == DietType::Carnivore ? 1U : 0U][cause];
     }
     deaths_counted_ = ring.total_recorded();
@@ -1057,6 +1054,34 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
         const auto* vision = registry.try_get<VisionComponent>(entity);
         if (vision != nullptr && best <= vision->max_range) ++prey_in_vision;
     }
+    // Net displacement over the log window of carnivores that had no prey in sight all window.
+    std::unordered_map<std::uint64_t, SearchSample> next_samples;
+    std::vector<double> idle_displacement;
+    for (auto [entity, transform, metabolism] : registry.view<TransformComponent, MetabolismComponent>().each()) {
+        (void)metabolism;
+        const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
+        const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
+        if (!registry.all_of<CarnivoreTag>(entity) || stable == nullptr || ledger == nullptr) continue;
+        if (const auto prev = search_samples_.find(stable->id);
+            prev != search_samples_.end() && ledger->hunt_target_time == prev->second.target_time) {
+            const double dx = transform.position.x - prev->second.position.x;
+            const double dz = transform.position.z - prev->second.position.z;
+            idle_displacement.push_back(std::sqrt(dx * dx + dz * dz));
+        }
+        next_samples.emplace(stable->id, SearchSample{transform.position, ledger->hunt_target_time});
+    }
+    search_samples_ = std::move(next_samples);
+    std::sort(idle_displacement.begin(), idle_displacement.end());
+    const auto idle_n = idle_displacement.size();
+    const auto idle_share = [&](double lo, double hi) {
+        return idle_n == 0 ? 0.0
+                           : static_cast<double>(std::count_if(idle_displacement.begin(), idle_displacement.end(),
+                                                               [&](double d) { return d >= lo && d < hi; })) /
+                                 static_cast<double>(idle_n);
+    };
+    spdlog::info("[search t={:.1f}s] idle_carn={} median_disp_m={:.1f} under10={:.2f} over60={:.2f}", sim_time,
+                 idle_n, idle_n > 0 ? idle_displacement[idle_n / 2] : 0.0, idle_share(0.0, 10.0),
+                 idle_share(60.0, 1e18));
     spdlog::info("[prey-near t={:.1f}s] carn={} mean_nearest_m={:.1f} prey_in_vision_range={}", sim_time,
                  carn_count, carn_count > 0 ? nearest_sum / static_cast<double>(carn_count) : 0.0,
                  prey_in_vision);
@@ -1070,11 +1095,16 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
         return fmt::format("juvenile={:.0f} cooldown={:.0f} feed_gate={:.0f} unfunded={:.0f} "
                            "funded_no_mate={:.0f} funded_mate_near={:.0f} funded_bred={:.0f} "
                            "adult_mass={:.3f} adult_cmax={:.1f} "
-                           "died_starve={} died_age={} died_prey={} died_other={}",
+                           "died_starve={} died_age={} died_prey={} died_other={} died_dehydration={} "
+                           "died_toxin={} died_thorns={} died_unknown={} died_disease={}",
                            juvenile_s_[d], s[kCooldown], s[kFeedGate], s[kUnfunded],
                            s[kFundedNoMateInReach], s[kFundedMateInReach], s[kFundedBred],
-                           mass[d] / n, capacity[d] / n, deaths_by_cause_[d][0],
-                           deaths_by_cause_[d][1], deaths_by_cause_[d][2], deaths_by_cause_[d][3]);
+                           mass[d] / n, capacity[d] / n, deaths_by_cause_[d][0], deaths_by_cause_[d][1],
+                           deaths_by_cause_[d][2],
+                           deaths_by_cause_[d][3] + deaths_by_cause_[d][4] + deaths_by_cause_[d][5] +
+                               deaths_by_cause_[d][6] + deaths_by_cause_[d][7],
+                           deaths_by_cause_[d][3], deaths_by_cause_[d][4], deaths_by_cause_[d][5],
+                           deaths_by_cause_[d][6], deaths_by_cause_[d][7]);
     };
     spdlog::info("[repro-state t={:.1f}s] carn {} | herb {}", sim_time, row(1), row(0));
 }

@@ -26,6 +26,7 @@ REPRO = re.compile(r'\[repro-state t=[\d.]+s\] carn (.*?) \| herb (.*)')
 # Living carnivores' summed hunting ledgers and herbivore stored energy, same cadence.
 HUNT = re.compile(r'\[hunt t=([\d.]+)s\] (.*)')
 NEAR = re.compile(r'\[prey-near t=([\d.]+)s\] (.*)')
+SEARCH = re.compile(r'\[search t=([\d.]+)s\] (.*)')
 BREED_STATES = ('cooldown', 'feed_gate', 'unfunded', 'funded_no_mate', 'funded_mate_near', 'funded_bred')
 
 
@@ -56,7 +57,7 @@ def run(binary, name, seed, overrides, size, minutes, out, max_herbivores):
     # predator-free world can grow herbivores until a tick takes seconds (2026-11-13: one 60-min run
     # was still going after 4.7 h at 3.3 GB).
     proc = subprocess.Popen([str(binary)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    census, repro, hunt, near, stopped = [], None, [], [], None
+    census, repro, hunt, near, search, stopped = [], None, [], [], [], None
     # The full log goes to a live file as it arrives: sweep_watch.py reads it mid-run, and lines
     # a later parser learns to read are still there after the run.
     (out / 'live').mkdir(exist_ok=True)
@@ -78,12 +79,14 @@ def run(binary, name, seed, overrides, size, minutes, out, max_herbivores):
                 repro = line
             elif (m := HUNT.search(line)):
                 hunt.append({'t': float(m.group(1)), **{k: float(v) for k, v in (kv.split('=') for kv in m.group(2).split())}})
+            elif (m := SEARCH.search(line)):
+                search.append({'t': float(m.group(1)), **{k: float(v) for k, v in (kv.split('=') for kv in m.group(2).split())}})
             elif (m := NEAR.search(line)):
                 near.append({'t': float(m.group(1)), **{k: float(v) for k, v in (kv.split('=') for kv in m.group(2).split())}})
     proc.stdout.close()
     rc = proc.wait()
     result = dict(config=name, seed=seed, wall_s=time.time() - t0, rc=rc, census=census, stopped=stopped, minutes=minutes, size=size,
-                  breed=breed_states(repro or ''), hunt=hunt, near=near)
+                  breed=breed_states(repro or ''), hunt=hunt, near=near, search=search)
     with open(out / 'runs.jsonl', 'a') as f:
         f.write(json.dumps(result) + '\n')
     print(f'  done {name} s{seed}: {len(census)} census rows, {result["wall_s"]:.0f} s'
@@ -138,7 +141,7 @@ def report(results):
                 deaths = [r['breed'][diet] for r in rows if r['config'] == n and 'died_starve' in r['breed'][diet]]
                 if deaths:
                     extra += ' | deaths ' + ' '.join(f"{k[5:]} {sum(b[k] for b in deaths):.0f}"
-                                                     for k in ('died_starve', 'died_age', 'died_prey', 'died_other'))
+                                                     for k in ('died_starve', 'died_age', 'died_prey', 'died_toxin', 'died_thorns', 'died_disease', 'died_dehydration', 'died_unknown') if k in deaths[0])
                 print(f"  {n:>14s} {diet}: " + ' '.join(f"{k} {100 * v / adult:4.1f}" for k, v in tot.items()) + extra)
 
 

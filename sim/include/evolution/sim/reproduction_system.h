@@ -182,8 +182,15 @@ private:
     // [diet: 0 herbivore, 1 carnivore][BreedState] adult seconds; juvenile seconds per diet.
     std::array<std::array<double, kBreedStateCount>, 2> breed_state_s_{};
     std::array<double, 2> juvenile_s_{};
-    // [diet][starvation, old age, predation, other] deaths so far, read from the death ring.
-    std::array<std::array<std::uint32_t, 4>, 2> deaths_by_cause_{};
+    // [diet][DeathCause] deaths so far, read from the death ring.
+    std::array<std::array<std::uint32_t, 8>, 2> deaths_by_cause_{};
+    // Carnivore position and lifetime prey-in-sight seconds at the previous breed log, by stable
+    // id: net displacement over a window with no prey in sight tells searching from milling.
+    struct SearchSample {
+        Vec3 position{};
+        double target_time{0.0};
+    };
+    std::unordered_map<std::uint64_t, SearchSample> search_samples_{};
     std::uint64_t deaths_counted_{0};
     std::vector<DeathObservation> death_buffer_{};
     std::vector<CandidateMate> candidate_buffer_{};
