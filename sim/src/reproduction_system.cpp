@@ -1057,8 +1057,8 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
     // Net displacement over the log window of carnivores that had no prey in sight all window.
     std::unordered_map<std::uint64_t, SearchSample> next_samples;
     std::vector<double> idle_displacement;
+    double idle_throttle = 0.0, idle_brake = 0.0, idle_energy_frac = 0.0;
     for (auto [entity, transform, metabolism] : registry.view<TransformComponent, MetabolismComponent>().each()) {
-        (void)metabolism;
         const auto* stable = registry.try_get<EntityStableIdComponent>(entity);
         const auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity);
         if (!registry.all_of<CarnivoreTag>(entity) || stable == nullptr || ledger == nullptr) continue;
@@ -1067,6 +1067,11 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
             const double dx = transform.position.x - prev->second.position.x;
             const double dz = transform.position.z - prev->second.position.z;
             idle_displacement.push_back(std::sqrt(dx * dx + dz * dz));
+            if (const auto* intent = registry.try_get<LocomotionIntentComponent>(entity)) {
+                idle_throttle += intent->throttle;
+                idle_brake += intent->brake;
+            }
+            idle_energy_frac += metabolism.energy / std::max(1e-9, metabolism.max_energy);
         }
         next_samples.emplace(stable->id, SearchSample{transform.position, ledger->hunt_target_time});
     }
@@ -1079,9 +1084,11 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
                                                                [&](double d) { return d >= lo && d < hi; })) /
                                  static_cast<double>(idle_n);
     };
-    spdlog::info("[search t={:.1f}s] idle_carn={} median_disp_m={:.1f} under10={:.2f} over60={:.2f}", sim_time,
+    const double idle_div = std::max<double>(1.0, static_cast<double>(idle_n));
+    spdlog::info("[search t={:.1f}s] idle_carn={} median_disp_m={:.1f} under10={:.2f} over60={:.2f} "
+                 "throttle={:.3f} brake={:.3f} energy_frac={:.3f}", sim_time,
                  idle_n, idle_n > 0 ? idle_displacement[idle_n / 2] : 0.0, idle_share(0.0, 10.0),
-                 idle_share(60.0, 1e18));
+                 idle_share(60.0, 1e18), idle_throttle / idle_div, idle_brake / idle_div, idle_energy_frac / idle_div);
     spdlog::info("[prey-near t={:.1f}s] carn={} mean_nearest_m={:.1f} prey_in_vision_range={}", sim_time,
                  carn_count, carn_count > 0 ? nearest_sum / static_cast<double>(carn_count) : 0.0,
                  prey_in_vision);

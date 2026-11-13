@@ -40,6 +40,13 @@ namespace evolution::genetics {
  * @warning Not thread-safe; synchronize externally if accessed from multiple threads.
  * @threadsafe @notthreadsafe.
  */
+/// Founder-only prior options; they change initial wiring, never mutation or inheritance.
+struct FounderPriorOptions {
+    /// Cancel the pursuit detector's no-prey brake on forward output and add a hunger drive
+    /// to it (EVOL_FOUNDER_SEARCH; analysis/scent_v1/astra_1_reply.md (b)).
+    bool search{false};
+};
+
 class GenomeStorage {
 public:
     /**
@@ -64,7 +71,7 @@ public:
      * @warning Seed collisions still yield distinct genomes due to hashing; do not assume id == seed.
      * @threadsafe @notthreadsafe.
      */
-    [[nodiscard]] GenomeId create_random(std::uint64_t seed);
+    [[nodiscard]] GenomeId create_random(std::uint64_t seed, FounderPriorOptions options = {});
 
     /**
      * @brief Insert an already-constructed genome object and materialize storage buffers.

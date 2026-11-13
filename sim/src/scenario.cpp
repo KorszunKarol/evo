@@ -342,7 +342,7 @@ void seed_initial_population(entt::registry& registry,
             const bool want_carnivore =
                 control_diet && i < static_cast<std::size_t>(scenario.founder_carnivores);
             for (int attempt = 0; attempt < (control_diet ? 512 : 64); ++attempt) {
-                genome_id = storage.create_random(rng());
+                genome_id = storage.create_random(rng(), genetics::FounderPriorOptions{.search = scenario.founder_search});
                 const auto* genome = storage.get(genome_id);
                 const bool carnivore = genome != nullptr && genome->body() != nullptr &&
                                        genome->body()->mass_density() > 780.0f;

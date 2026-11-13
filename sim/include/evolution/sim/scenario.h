@@ -79,6 +79,7 @@ struct PrimaryProductionConfig {
 struct SimulationScenario {
     DiseaseConfig disease{};
     ScentConfig scent{};                    ///< Scent v1 (off by default).
+    bool founder_search{false};             ///< EVOL_FOUNDER_SEARCH: founder search prior.
     EnvironmentConfig environment{};        ///< Terrain/soil/plants configuration.
     genetics::ReproConfig reproduction{};   ///< Reproduction and mutation parameters.
     std::size_t initial_population{24};     ///< Number of randomly generated creatures at start.
