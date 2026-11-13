@@ -45,6 +45,10 @@ struct FounderPriorOptions {
     /// Cancel the pursuit detector's no-prey brake on forward output and add a hunger drive
     /// to it (EVOL_FOUNDER_SEARCH; analysis/scent_v1/astra_1_reply.md (b)).
     bool search{false};
+    /// Founders get the scent input layout (176 inputs, 18 outputs: EVOL_SCENT_INPUTS) ...
+    bool scent_inputs{false};
+    /// ... with weak, correctly mapped scent steering weights (EVOL_SCENT_FOUNDERS=seeded).
+    bool scent_seeded{false};
 };
 
 class GenomeStorage {

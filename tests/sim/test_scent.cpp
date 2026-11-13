@@ -6,6 +6,7 @@
 
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/environment/scent_field.h"
+#include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/state_digest.h"
 
@@ -153,6 +154,42 @@ TEST(ScentWind, OrnsteinUhlenbeckStatisticsAndDeterminism) {
     again.advance_to(200000.0);
     EXPECT_EQ(again.ux(), wind.ux());
     EXPECT_EQ(again.uz(), wind.uz());
+}
+
+
+TEST(ScentSensing, ReceptorHasFloorAndSaturates) {
+    const double floor = kGroundReceptor.floor0 * (1.0 - 0.8 * 0.5);
+    EXPECT_EQ(scent_receptor_response(0.0, kGroundReceptor, 0.5), 0.0);
+    EXPECT_EQ(scent_receptor_response(floor * 0.999, kGroundReceptor, 0.5), 0.0);
+    EXPECT_GT(scent_receptor_response(floor * 1.5, kGroundReceptor, 0.5), 0.0);
+    EXPECT_DOUBLE_EQ(scent_receptor_response(floor + kGroundReceptor.sat, kGroundReceptor, 0.5), 1.0);
+    EXPECT_DOUBLE_EQ(scent_receptor_response(1e6, kGroundReceptor, 0.5), 1.0);
+    // Higher acuity lowers the floor.
+    EXPECT_GT(scent_receptor_response(floor * 0.9, kGroundReceptor, 1.0), 0.0);
+}
+
+TEST(ScentSensing, FeaturesPointToTheSideOfTheTrailAndMaskZeroes) {
+    ScentTrailGrid trail;
+    trail.reset(40, 40, 1.0, 20.0, kDt);
+    // A trail in cell row 20 (z 20-21), to the left of an animal at z = 20 facing +x (left is +z).
+    trail.deposit_segment(TrailChannel::Plant, {5.0, 0.0, 20.7}, {35.0, 0.0, 20.7}, 3.0, 10);  // in cell row 20, under the left nostril
+    ScentConfig config;
+    ScentFieldsView view{&trail, nullptr, nullptr, &config};
+    ScentReceptorComponent state;
+    std::array<double, kScentFeatureCount> out{};
+    compute_scent_features(&view, {20.0, 0.0, 20.0}, {1.0, 0.0, 0.0}, 0.5, 10, state, out);
+    EXPECT_GT(out[0], 0.0);              // ground plant mean
+    EXPECT_GT(out[1], 0.0);              // left minus right: the trail is to the left
+    EXPECT_DOUBLE_EQ(out[2], out[0]);    // first step: change from 0
+    EXPECT_EQ(out[3], 0.0);              // no meat trail
+    compute_scent_features(&view, {20.0, 0.0, 20.0}, {1.0, 0.0, 0.0}, 0.5, 10, state, out);
+    EXPECT_NEAR(out[2], 0.0, 1e-6);      // unchanged reading: no temporal change (state is float)
+    // Facing -x puts the trail on the right.
+    compute_scent_features(&view, {20.0, 0.0, 20.0}, {-1.0, 0.0, 0.0}, 0.5, 10, state, out);
+    EXPECT_LT(out[1], 0.0);
+    config.mask_inputs = true;
+    compute_scent_features(&view, {20.0, 0.0, 20.0}, {1.0, 0.0, 0.0}, 0.5, 10, state, out);
+    for (const double v : out) EXPECT_EQ(v, 0.0);
 }
 
 }  // namespace

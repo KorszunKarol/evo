@@ -32,6 +32,8 @@
 
 
 #include "evolution/sim/brain_input_features.h"
+#include "evolution/sim/scent_sensing.h"
+#include "evolution/sim/scent_system.h"
 #include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
@@ -581,6 +583,16 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
                                            : std::clamp(locomotion_state->path_efficiency_accum, 0.0, 1.0);
         write_feature(stuck_signal);
         write_feature(path_efficiency);
+        if (brain.input_count >= kScentLayoutInputCount) {
+            std::array<double, kScentFeatureCount> scent{};
+            const Vec3 forward = registry.all_of<HeadingComponent>(entity)
+                                     ? registry.get<HeadingComponent>(entity).forward
+                                     : Vec3{1.0, 0.0, 0.0};
+            compute_scent_features(registry.ctx().find<ScentFieldsView>(), transform.position, forward, 0.15,
+                                   context.tick_count(), registry.get_or_emplace<ScentReceptorComponent>(entity),
+                                   scent);
+            for (const double v : scent) write_feature(v);
+        }
 
         const auto neural_begin = std::chrono::steady_clock::now();
         const std::size_t output_count = static_cast<std::size_t>(brain.output_count);
@@ -1012,6 +1024,11 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             final_locomotion = CommandFromWorldImpulse(heading_for_command->forward, impulse_x, impulse_z);
         }
 
+        if (output_count >= kScentLayoutOutputCount) {
+            auto& signals = registry.get_or_emplace<SignalEmissionComponent>(entity);
+            signals.signal1 = static_cast<float>(std::clamp(std::tanh(SafeFinite(outputs[kSignal1Output])), 0.0, 1.0));
+            signals.signal2 = static_cast<float>(std::clamp(std::tanh(SafeFinite(outputs[kSignal2Output])), 0.0, 1.0));
+        }
         auto& decision = decisions.get_or_create(entity);
         decision.impulse_x = impulse_x;
         decision.impulse_z = impulse_z;

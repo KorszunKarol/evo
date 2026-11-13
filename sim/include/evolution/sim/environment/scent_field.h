@@ -40,6 +40,18 @@ struct ScentConfig {
     double wind_sigma_m_s{1.5};
     double wind_tau_s{300.0};
     double wind_update_s{1.0};
+
+    // Sensing and signals (phase C).
+    /// Founders get the scent brain layout (176 inputs, 18 outputs).
+    bool founder_inputs{true};
+    /// Founders' scent inputs carry weak, correctly mapped steering weights (else unwired).
+    bool founder_seeded{false};
+    /// Scent inputs read as zero (the masked treatment); fields and emission are unchanged.
+    bool mask_inputs{false};
+    /// Signal odour emitted per second at full output (detectable ~25 m downwind at 1 m/s).
+    double signal_emission_units_s{0.0530806};
+    /// Energy per second at full output, 10% of the founder prey basal rate (per channel).
+    double signal_cost_eu_s{0.00921824};
 };
 
 /// Airborne channels: body odours plus two brain-emitted signals.

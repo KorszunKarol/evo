@@ -9,6 +9,8 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/physics.h"
+#include "evolution/sim/energy_economy.h"
+#include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/simulation_world.h"
@@ -89,6 +91,19 @@ void ScentSystem::tick(SimulationContext& context) {
             const double air_amount = config_.air_emission_per_kg_s * mass * dt;
             air_.deposit(AirChannel::Plant, transform.position.x, transform.position.z, air_amount * (1.0 - share));
             air_.deposit(AirChannel::Meat, transform.position.x, transform.position.z, air_amount * share);
+            // Brain-chosen signals: emitted to the air and paid for from the animal's energy.
+            if (const auto* signals = registry.try_get<SignalEmissionComponent>(e.entity)) {
+                auto& metabolism = registry.get<MetabolismComponent>(e.entity);
+                const double level = static_cast<double>(signals->signal1) + static_cast<double>(signals->signal2);
+                const double cost = std::min(std::max(0.0, metabolism.energy), config_.signal_cost_eu_s * level * dt);
+                const double paid = level > 0.0 ? cost / (config_.signal_cost_eu_s * level * dt) : 0.0;
+                metabolism.energy -= cost;
+                signal_energy_paid_ += cost;
+                air_.deposit(AirChannel::Signal1, transform.position.x, transform.position.z,
+                             config_.signal_emission_units_s * signals->signal1 * paid * dt);
+                air_.deposit(AirChannel::Signal2, transform.position.x, transform.position.z,
+                             config_.signal_emission_units_s * signals->signal2 * paid * dt);
+            }
         }
         // A trail needs the actual step taken this tick, on the ground, with both ends dry.
         // A newborn's first tick lays nothing.
@@ -121,16 +136,20 @@ void ScentSystem::tick(SimulationContext& context) {
         trail_.deposit_segment(TrailChannel::Meat, from, transform.position, amount * share, tick);
     }
     previous_positions_ = std::move(current);
+    context.world().energy_economy().record_storage_effect(EnergyFlowKind::MetabolicDissipation,
+                                                           -(signal_energy_paid_ - signal_energy_booked_));
+    signal_energy_booked_ = signal_energy_paid_;
     if (tick > 0 && tick % 1800 == 0) {
         spdlog::info("[scent t={:.1f}s] trail_steps={} skipped_airborne={} skipped_water={} mean_height_above={:.3f} "
                      "trail_plant={:.2f}/{:.2f} trail_meat={:.2f}/{:.2f} air_plant={:.2f}+{:.2f}+{:.2f}/{:.2f} "
-                     "wind={:.2f},{:.2f}",
+                     "wind={:.2f},{:.2f} signal_eu={:.3f} air_s1={:.3f} air_s2={:.3f}",
                      context.simulation_time(), trail_steps_, skipped_airborne_, skipped_water_,
                      trail_steps_ > 0 ? grounded_height_sum_ / static_cast<double>(trail_steps_) : 0.0,
                      trail_.stock(TrailChannel::Plant, tick), trail_.deposited(TrailChannel::Plant),
                      trail_.stock(TrailChannel::Meat, tick), trail_.deposited(TrailChannel::Meat),
                      air_.stock(AirChannel::Plant), air_.lost(AirChannel::Plant), air_.outflow(AirChannel::Plant),
-                     air_.emitted(AirChannel::Plant), wind_.ux(), wind_.uz());
+                     air_.emitted(AirChannel::Plant), wind_.ux(), wind_.uz(), signal_energy_paid_,
+                     air_.emitted(AirChannel::Signal1), air_.emitted(AirChannel::Signal2));
     }
 }
 
@@ -139,6 +158,7 @@ StateDigestCoverage ScentSystem::append_state_digest(StateDigestBuilder& digest)
                   config_.max_trail_water_depth_m, config_.meat_memory_s, config_.air_enabled, air_step_ticks_);
     trail_.append_state_digest(digest);
     for (const auto& [id, p] : previous_positions_) digest.fields(id, p.x, p.y, p.z);
+    digest.fields(signal_energy_paid_);
     if (config_.air_enabled) {
         air_.append_state_digest(digest);
         wind_.append_state_digest(digest);

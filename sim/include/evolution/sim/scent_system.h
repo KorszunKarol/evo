@@ -55,6 +55,8 @@ private:
     // Log-only counters for the periodic [scent] audit line.
     std::uint64_t trail_steps_{0}, skipped_airborne_{0}, skipped_water_{0};
     double grounded_height_sum_{0.0};
+    double signal_energy_paid_{0.0};    ///< cumulative EU charged for signals (state: it changes energy)
+    double signal_energy_booked_{0.0};
     std::uint64_t air_step_ticks_{6};
 };
 

@@ -76,6 +76,22 @@ void PopulateBody(evolution::genome::BodyT& body, Pcg32& rng) {
 // 2 brain-gated ready-mate navigation signals + 2 hunger-gated distant-food
 // navigation and locomotion feedback signals = 156.
 constexpr std::uint32_t kMinBrainInputs = 156;
+// Scent layout (sim/include/evolution/sim/scent_sensing.h): 20 features after the 156.
+constexpr std::uint32_t kScentBrainInputs = 176;
+constexpr std::uint32_t kScentBrainOutputs = 18;
+constexpr std::size_t kGroundPlantLateralInput = 157;
+constexpr std::size_t kAirPlantLateralInput = 163;
+constexpr std::size_t kAirPlantTemporalInput = 164;
+constexpr std::size_t kAirMeatMeanInput = 165;
+constexpr std::size_t kAirMeatLateralInput = 166;
+
+/// What a founder brain's prior is built from: the scenario's options and the founder's diet.
+struct FounderBrainPrior {
+    FounderPriorOptions options{};
+    bool carnivore{false};
+    [[nodiscard]] std::uint32_t input_count() const noexcept { return options.scent_inputs ? kScentBrainInputs : kMinBrainInputs; }
+    [[nodiscard]] std::uint32_t output_count() const noexcept { return options.scent_inputs ? kScentBrainOutputs : 16U; }
+};
 constexpr std::size_t kFoodPayoffBearingInput = 79;
 constexpr std::size_t kFoodPayoffStrengthInput = 80;
 constexpr std::size_t kPositiveFoodConfidenceInput = 82;
@@ -142,7 +158,8 @@ struct MlpLayout {
     return layout;
 }
 
-void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp, bool search) {
+void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp, const FounderBrainPrior& prior) {
+    const bool search = prior.options.search;
     const MlpLayout layout = BuildMlpLayout(mlp);
     if (layout.sizes.size() < 2 || layout.weight_offsets.empty()) {
         return;
@@ -181,6 +198,16 @@ void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp, bool search) {
     const bool has_hidden = layout.sizes.size() > 2;
     if (!has_hidden) {
         if (search) add_weight(output_layer, 0, kHungerInput, 0.549306f);  // tanh(o) = 0.5 at full hunger
+        if (prior.options.scent_inputs && prior.options.scent_seeded) {
+            if (prior.carnivore) {  // prey smell of plants: turn up that gradient, go where it rises
+                add_weight(output_layer, 1, kGroundPlantLateralInput, 4.0f);
+                add_weight(output_layer, 1, kAirPlantLateralInput, 4.0f);
+                add_weight(output_layer, 0, kAirPlantTemporalInput, 3.0f);
+            } else {  // predators smell of meat: turn away from it, move off
+                add_weight(output_layer, 1, kAirMeatLateralInput, -4.0f);
+                add_weight(output_layer, 0, kAirMeatMeanInput, 1.0f);
+            }
+        }
         add_weight(output_layer, 0, kReadyMateForwardInput, 3.50f);
         add_weight(output_layer, 1, kReadyMateLateralInput, 5.00f);
         // Eat intent is hunger-driven: hunger is the dominant term, food presence is a
@@ -312,9 +339,22 @@ void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp, bool search) {
         adjust_bias(output_layer, 0, 1.58f + 0.24f);
         add_weight(output_layer, 0, kHungerChannel, 0.39f);
     }
+    if (prior.options.scent_inputs && prior.options.scent_seeded) {
+        // Hidden channels are all in use: scent rides the unbiased lateral pursuit channel and the
+        // distant-food strength channel, which already reach the steering outputs.
+        if (prior.carnivore) {
+            add_weight(0, kGradientLateralChannel, kGroundPlantLateralInput, 2.0f);
+            add_weight(0, kGradientLateralChannel, kAirPlantLateralInput, 2.0f);
+            add_weight(0, kDistantFoodStrengthChannel, kAirPlantTemporalInput, 2.0f);
+        } else {
+            add_weight(0, kGradientLateralChannel, kAirMeatLateralInput, -2.0f);
+            add_weight(0, kDistantFoodStrengthChannel, kAirMeatMeanInput, 1.0f);
+        }
+    }
 }
 
-void AddNeatFounderForagingPrior(evolution::genome::NEATT& neat, bool search) {
+void AddNeatFounderForagingPrior(evolution::genome::NEATT& neat, const FounderBrainPrior& prior) {
+    const bool search = prior.options.search;
     auto add_conn_weight = [&](std::size_t output, std::size_t input, float delta) {
         if (input >= neat.input_count || output >= neat.output_count) {
             return;
@@ -363,9 +403,20 @@ void AddNeatFounderForagingPrior(evolution::genome::NEATT& neat, bool search) {
     add_conn_weight(0, kPursuitForwardInput, 3.00f);
     add_conn_weight(1, kPursuitLateralInput, 6.00f);
     if (search) add_conn_weight(0, kHungerInput, 0.549306f);  // tanh(o) = 0.5 at full hunger
+    if (prior.options.scent_inputs && prior.options.scent_seeded) {
+        if (prior.carnivore) {
+            add_conn_weight(1, kGroundPlantLateralInput, 4.0f);
+            add_conn_weight(1, kAirPlantLateralInput, 4.0f);
+            add_conn_weight(0, kAirPlantTemporalInput, 3.0f);
+        } else {
+            add_conn_weight(1, kAirMeatLateralInput, -4.0f);
+            add_conn_weight(0, kAirMeatMeanInput, 1.0f);
+        }
+    }
 }
 
-void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn, bool search) {
+void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn, const FounderBrainPrior& prior) {
+    const bool search = prior.options.search;
     const std::size_t input_count = rnn.input_count;
     const std::size_t hidden_count = rnn.hidden_count;
     const std::size_t stride = input_count + hidden_count;
@@ -429,11 +480,21 @@ void AddEvoRnnFounderForagingPrior(evolution::genome::EvoRnnT& rnn, bool search)
     add_output_weight(0, kPursuitForwardInput, 3.00f);
     add_output_weight(1, kPursuitLateralInput, 6.00f);
     if (search) add_output_weight(0, kHungerInput, 0.549306f);  // tanh(o) = 0.5 at full hunger
+    if (prior.options.scent_inputs && prior.options.scent_seeded) {
+        if (prior.carnivore) {
+            add_output_weight(1, kGroundPlantLateralInput, 4.0f);
+            add_output_weight(1, kAirPlantLateralInput, 4.0f);
+            add_output_weight(0, kAirPlantTemporalInput, 3.0f);
+        } else {
+            add_output_weight(1, kAirMeatLateralInput, -4.0f);
+            add_output_weight(0, kAirMeatMeanInput, 1.0f);
+        }
+    }
 }
 
-void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng, bool search = false) {
-    mlp.input_count = kMinBrainInputs;
-    mlp.output_count = 16;
+void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng, const FounderBrainPrior& prior = {}) {
+    mlp.input_count = prior.input_count();
+    mlp.output_count = prior.output_count();
     mlp.hidden_layers = {16, 16};
     mlp.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
 
@@ -464,12 +525,12 @@ void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng, bool search = false) 
     for (auto& bias : mlp.biases) {
         bias = static_cast<float>(rng.normal(0.0, 0.03));
     }
-    AddMlpFounderForagingPrior(mlp, search);
+    AddMlpFounderForagingPrior(mlp, prior);
 }
 
-void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng, bool search = false) {
-    neat.input_count = kMinBrainInputs;
-    neat.output_count = 16;
+void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng, const FounderBrainPrior& prior = {}) {
+    neat.input_count = prior.input_count();
+    neat.output_count = prior.output_count();
     neat.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
 
     std::uint32_t next_id = 0;
@@ -506,7 +567,7 @@ void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng, bool search = fals
             neat.conns.push_back(std::move(conn));
         }
     }
-    AddNeatFounderForagingPrior(neat, search);
+    AddNeatFounderForagingPrior(neat, prior);
 
     // Eat output node bias: strongly negative so that, even when reachable_food_confidence
     // saturates near 1.0 and several gated modules sum together, a satiated creature's
@@ -525,9 +586,9 @@ void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng, bool search = fals
     }
 }
 
-void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng, bool search = false) {
-    rnn.input_count = kMinBrainInputs;
-    rnn.output_count = 16;
+void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng, const FounderBrainPrior& prior = {}) {
+    rnn.input_count = prior.input_count();
+    rnn.output_count = prior.output_count();
     rnn.hidden_count = 12;
     rnn.update_rate_hz = RandomBetween(rng, 3.0f, 10.0f);
 
@@ -597,7 +658,7 @@ void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng, bool search = f
     if (rnn.output_biases.size() > 9) {
         rnn.output_biases[9] = static_cast<float>(rng.normal(0.35, 0.12));  // explore
     }
-    AddEvoRnnFounderForagingPrior(rnn, search);
+    AddEvoRnnFounderForagingPrior(rnn, prior);
 }
 
 flatbuffers::DetachedBuffer PackGenome(const evolution::genome::GenomeT& genome) {
@@ -683,6 +744,8 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed, FounderPriorOptions op
         JitterFounderPlan(plan, plan_rng);
         genome.body->plan = MakeBodyPlanT(plan);
     }
+    // Heritable diet: carnivore when body mass density exceeds 780 (as founder seeding reads it).
+    const FounderBrainPrior founder_prior{options, genome.body->mass_density > 780.0f};
 
     constexpr std::uint32_t kContextSize = 6;
     const std::size_t module_count = 1 + static_cast<std::size_t>(rng.next_u32() % 3);
@@ -698,19 +761,19 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed, FounderPriorOptions op
                                            : evolution::genome::BrainKind::EvoRnn;
         if (module->kind == evolution::genome::BrainKind::MLP) {
             auto mlp = std::make_unique<evolution::genome::MLPT>();
-            PopulateMlp(*mlp, rng, options.search);
+            PopulateMlp(*mlp, rng, founder_prior);
             module->mlp = std::move(mlp);
             module->neat.reset();
             module->evornn.reset();
         } else if (module->kind == evolution::genome::BrainKind::NEAT) {
             auto neat = std::make_unique<evolution::genome::NEATT>();
-            PopulateNeat(*neat, rng, options.search);
+            PopulateNeat(*neat, rng, founder_prior);
             module->neat = std::move(neat);
             module->mlp.reset();
             module->evornn.reset();
         } else {
             auto rnn = std::make_unique<evolution::genome::EvoRnnT>();
-            PopulateEvoRnn(*rnn, rng, options.search);
+            PopulateEvoRnn(*rnn, rng, founder_prior);
             module->evornn = std::move(rnn);
             module->mlp.reset();
             module->neat.reset();

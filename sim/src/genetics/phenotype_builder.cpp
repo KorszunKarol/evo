@@ -1,3 +1,4 @@
+#include "evolution/sim/scent_sensing.h"
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
@@ -60,6 +61,9 @@ constexpr std::size_t kCurrentFounderInputCount = 156U;
 
 [[nodiscard]] constexpr std::size_t FixedSensorFeatureCount(
     std::uint32_t brain_input_count) noexcept {
+    if (brain_input_count >= sim::kScentLayoutInputCount) {
+        return kCurrentFixedSensorFeatureCount + sim::kScentFeatureCount;
+    }
     if (brain_input_count >= kCurrentFounderInputCount) {
         return kCurrentFixedSensorFeatureCount;
     }

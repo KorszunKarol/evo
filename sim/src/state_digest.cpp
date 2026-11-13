@@ -1,3 +1,4 @@
+#include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/disease.h"
@@ -228,6 +229,10 @@ DIGEST_FIELDS(DigestionComponent,
     digestion_rate, digestion_cursor)
 DIGEST_FIELDS(MeatIntakeComponent,
     recent_eu, tick_written)
+DIGEST_FIELDS(ScentReceptorComponent,
+    previous)
+DIGEST_FIELDS(SignalEmissionComponent,
+    signal1, signal2)
 DIGEST_FIELDS(HeadingComponent,
     forward)
 DIGEST_FIELDS(LocomotionIntentComponent,
@@ -454,6 +459,8 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(DigestionComponent);
     // Scent-only state: hashed only once populated, so scent-off digests stay byte-identical.
     if (registry.view<const MeatIntakeComponent>().size() != 0) DIGEST_POOL(MeatIntakeComponent);
+    if (registry.view<const ScentReceptorComponent>().size() != 0) DIGEST_POOL(ScentReceptorComponent);
+    if (registry.view<const SignalEmissionComponent>().size() != 0) DIGEST_POOL(SignalEmissionComponent);
     DIGEST_POOL(HeadingComponent);
     DIGEST_POOL(LocomotionIntentComponent);
     DIGEST_POOL(LocomotionTraitsComponent);

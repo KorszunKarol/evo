@@ -251,6 +251,7 @@ add_library(sim_telemetry
 add_library(sim_ecology
     sim/src/disease_system.cpp
     sim/src/scent_system.cpp
+    sim/src/scent_sensing.cpp
     sim/src/environment/scent_field.cpp
     sim/src/energy_accounting_system.cpp
     sim/src/digestion_system.cpp
