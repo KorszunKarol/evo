@@ -1,5 +1,10 @@
 #include "evolution/sim/energy_accounting_system.h"
 
+#include <algorithm>
+#include <cmath>
+
+#include <spdlog/spdlog.h>
+
 #include "evolution/sim/energy_economy.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/simulation_world.h"
@@ -26,6 +31,13 @@ void EnergyAccountingSystem::tick(SimulationContext& context) {
                     context.registry()));
         }
         economy.finalize_tick(stocks, nitrogen);
+        if (const auto* frame = economy.frame()) {
+            max_closure_error_ = std::max(max_closure_error_, std::abs(frame->closure_error));
+        }
+        if (context.tick_count() > 0 && context.tick_count() % 1800 == 0) {
+            spdlog::info("[energy-audit t={:.1f}s] max_closure_error={:.3e}", context.simulation_time(),
+                         max_closure_error_);
+        }
     }
 }
 

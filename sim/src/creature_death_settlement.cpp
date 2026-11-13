@@ -1,4 +1,5 @@
 #include "evolution/sim/creature_death_settlement.h"
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
@@ -123,8 +124,16 @@ void settle_creature_death(entt::registry& registry,
                            double sim_time,
                            SimulationWorld& world) {
     const double residual_energy = residual_stored_energy(registry, entity);
-    world.energy_economy().record_storage_effect(EnergyFlowKind::DeathExport,
-                                                  -residual_energy);
+    // With carcasses, the stored energy stays in the world where the body fell (it moves from
+    // the creature stock to the carcass stock, so nothing is booked); otherwise it leaves.
+    auto* const* carcasses = registry.ctx().find<CarcassField*>();
+    const auto* body_position = registry.try_get<TransformComponent>(entity);
+    if (carcasses != nullptr && disposition == CreatureDeathDisposition::BiologicalCorpse &&
+        body_position != nullptr) {
+        (*carcasses)->add(body_position->position, residual_energy, tick);
+    } else {
+        world.energy_economy().record_storage_effect(EnergyFlowKind::DeathExport, -residual_energy);
+    }
 
     const bool biological =
         disposition == CreatureDeathDisposition::BiologicalCorpse;

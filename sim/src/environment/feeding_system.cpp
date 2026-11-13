@@ -1,5 +1,6 @@
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/scent_system.h"
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
@@ -913,7 +914,10 @@ void FeedingSystem::tick(SimulationContext& context) {
         // A kill is a carcass meal, not a grazing bite: the predator eats what fits
         // in its remaining capacity. The per-tick grazing rate (remaining_transfer)
         // used to cap it at ~0.1 EU per kill, so predators starved while killing.
-        const double transferable = std::min(remaining_capacity, harvestable);
+        // With carcasses the kill pays nothing now: the prey's energy becomes its carcass at
+        // settlement, and the predator eats from it at its feeding rate (CarcassSystem).
+        const bool carcasses = registry.ctx().contains<CarcassField*>();
+        const double transferable = carcasses ? 0.0 : std::min(remaining_capacity, harvestable);
         if (hunter_ledger != nullptr) {
             ++hunter_ledger->hunt_kills;
             hunter_ledger->kill_energy_offered += harvestable;

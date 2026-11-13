@@ -20,6 +20,7 @@ public:
     [[nodiscard]] std::string_view name() const noexcept override;
 
 private:
+    double max_closure_error_{0.0};  ///< log only: worst per-tick energy audit gap so far
     Pass pass_{Pass::BeginTick};
 };
 

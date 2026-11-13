@@ -15,7 +15,8 @@ StateDigestCoverage DigestionSystem::append_state_digest(StateDigestBuilder&) co
 }
 
 StateDigestCoverage EnergyAccountingSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [pass] = *this;
+    const auto& [max_closure_error, pass] = *this;
+    (void)max_closure_error;  // log-only audit statistic
     digest.add(pass);
     return StateDigestCoverage::Covered;
 }

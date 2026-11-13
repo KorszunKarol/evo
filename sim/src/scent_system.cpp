@@ -11,6 +11,7 @@
 #include "evolution/sim/components/physics.h"
 #include "evolution/sim/energy_economy.h"
 #include "evolution/sim/scent_sensing.h"
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/simulation_world.h"
@@ -136,6 +137,15 @@ void ScentSystem::tick(SimulationContext& context) {
         trail_.deposit_segment(TrailChannel::Meat, from, transform.position, amount * share, tick);
     }
     previous_positions_ = std::move(current);
+    // Carcasses smell of meat, in proportion to the meat left on them.
+    if (config_.air_enabled) {
+        if (const auto* carcasses = registry.ctx().find<CarcassField*>()) {
+            for (const Carcass& c : (*carcasses)->carcasses) {
+                air_.deposit(AirChannel::Meat, c.position.x, c.position.z,
+                             config_.air_emission_per_kg_s * c.energy / (*carcasses)->config.energy_per_kg * dt);
+            }
+        }
+    }
     context.world().energy_economy().record_storage_effect(EnergyFlowKind::MetabolicDissipation,
                                                            -(signal_energy_paid_ - signal_energy_booked_));
     signal_energy_booked_ = signal_energy_paid_;

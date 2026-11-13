@@ -40,8 +40,12 @@ std::string StateDigest::hex() const {
         writer.fields(__VA_ARGS__); \
     }
 
-DIGEST_FIELDS(EnergyStockSnapshot,
-    creature_metabolic, creature_gut_substrate, plant_stored, creature_count, plant_count)
+void append_state_digest(StateDigestBuilder& writer, const EnergyStockSnapshot& record) {
+    writer.fields(record.creature_metabolic, record.creature_gut_substrate, record.plant_stored,
+                  record.creature_count, record.plant_count);
+    // Carcasses only exist with EVOL_CARCASSES; an empty stock keeps older digests byte-identical.
+    if (record.carcass_stored != 0.0) writer.fields(record.carcass_stored);
+}
 DIGEST_FIELDS(NitrogenStockSnapshot,
     soil_mineral, plant_stored, creature_gut)
 void append_state_digest(StateDigestBuilder& writer, const EnergyAccountingFrame& record) {

@@ -9,6 +9,7 @@
 #include <string>
 
 #include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/carcass_system.h"
 
 namespace evolution::sim {
 
@@ -32,6 +33,9 @@ capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
             std::max(0.0, plant.energy) +
             std::max(0.0, plant.resprout_reserve_energy);
         ++snapshot.plant_count;
+    }
+    if (const auto* carcasses = registry.ctx().find<CarcassField*>()) {
+        snapshot.carcass_stored = (*carcasses)->stock();
     }
     return snapshot;
 }

@@ -678,6 +678,11 @@ void setup_scenario(SimulationApp& app,
                                                              scenario.predation_locomotion_pursuit_blend));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<FeedingSystem>(feeding_tuning));
+    if (scenario.carcasses.enabled) {
+        auto carcasses = std::make_unique<CarcassSystem>(scenario.carcasses);
+        carcasses->publish(app.registry());
+        app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::move(carcasses));
+    }
     if (scenario.disease.enabled) {
         SystemTimingPolicy timing{};
         timing.mode = CadenceMode::FixedIntervalTicks;

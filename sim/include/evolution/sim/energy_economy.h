@@ -42,11 +42,12 @@ struct EnergyStockSnapshot {
     double creature_metabolic{0.0};
     double creature_gut_substrate{0.0};
     double plant_stored{0.0};
+    double carcass_stored{0.0};
     std::uint64_t creature_count{0};
     std::uint64_t plant_count{0};
 
     [[nodiscard]] double total_stored() const noexcept {
-        return creature_metabolic + creature_gut_substrate + plant_stored;
+        return creature_metabolic + creature_gut_substrate + plant_stored + carcass_stored;
     }
 };
 
