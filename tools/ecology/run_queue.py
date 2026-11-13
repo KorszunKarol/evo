@@ -13,7 +13,7 @@ A job is one (config, seed). `add` snapshots the binary by content hash under .l
 rebuild never changes a queued job. Jobs run oldest first; --front puts a batch ahead of the rest.
 A restarted server requeues the jobs that were running when it stopped.
 """
-import argparse, hashlib, json, os, shutil, sys, threading, time
+import argparse, hashlib, json, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -51,11 +51,16 @@ def add(a):
     print(f'queued {n} jobs -> {out} (binary {binary.name})')
 
 
+def exec_job(a):
+    job = json.loads(Path(a.job).read_text())
+    sweep.run(job['binary'], job['name'], job['seed'], job['overrides'], job['size'],
+              job['minutes'], Path(job['out']), job['max_herbivores'])
+
+
 def execute(job_file, active):
-    job = json.loads(job_file.read_text())
+    # A fresh interpreter per job, so edits to the sweep's parsing apply to the next job.
     try:
-        sweep.run(job['binary'], job['name'], job['seed'], job['overrides'], job['size'],
-                  job['minutes'], Path(job['out']), job['max_herbivores'])
+        subprocess.run([sys.executable, __file__, 'exec', str(job_file)])
     finally:
         job_file.rename(DONE / job_file.name)
         active.discard(job_file.name)
@@ -116,10 +121,12 @@ def main():
     s.add_argument('--max-herbivores', type=int, default=2500)
     s.add_argument('--front', action='store_true')
     sub.add_parser('status')
+    s = sub.add_parser('exec')
+    s.add_argument('job')
     s = sub.add_parser('report')
     s.add_argument('dir')
     a = ap.parse_args()
-    {'serve': serve, 'add': add, 'status': status, 'report': report}[a.cmd](a)
+    {'serve': serve, 'add': add, 'status': status, 'report': report, 'exec': exec_job}[a.cmd](a)
 
 
 if __name__ == '__main__':

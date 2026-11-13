@@ -57,14 +57,16 @@ def run(binary, name, seed, overrides, size, minutes, out, max_herbivores):
     # was still going after 4.7 h at 3.3 GB).
     proc = subprocess.Popen([str(binary)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     census, repro, hunt, near, stopped = [], None, [], [], None
-    # The measured lines go to a live file as they arrive, for sweep_watch.py to read mid-run.
+    # The full log goes to a live file as it arrives: sweep_watch.py reads it mid-run, and lines
+    # a later parser learns to read are still there after the run.
     (out / 'live').mkdir(exist_ok=True)
     with open(out / 'live' / f'{name}_s{seed}.log', 'w') as live:
         for line in proc.stdout:
+            live.write(line)
             if (m := STATS.search(line)):
+                live.flush()
                 t, total, h = m.groups()
                 census.append((float(t), int(h), int(total) - int(h)))
-                live.write(line); live.flush()
                 if census[-1][1] == 0 or census[-1][2] == 0:
                     stopped = 'extinct'
                 elif census[-1][1] > max_herbivores * (size / PRODUCT['size']) ** 2:
@@ -74,13 +76,10 @@ def run(binary, name, seed, overrides, size, minutes, out, max_herbivores):
                     break
             elif REPRO.search(line):
                 repro = line
-                live.write(line); live.flush()
             elif (m := HUNT.search(line)):
                 hunt.append({'t': float(m.group(1)), **{k: float(v) for k, v in (kv.split('=') for kv in m.group(2).split())}})
-                live.write(line); live.flush()
             elif (m := NEAR.search(line)):
                 near.append({'t': float(m.group(1)), **{k: float(v) for k, v in (kv.split('=') for kv in m.group(2).split())}})
-                live.write(line); live.flush()
     proc.stdout.close()
     rc = proc.wait()
     result = dict(config=name, seed=seed, wall_s=time.time() - t0, rc=rc, census=census, stopped=stopped, minutes=minutes, size=size,
