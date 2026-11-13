@@ -13,7 +13,7 @@ A job is one (config, seed). `add` snapshots the binary by content hash under .l
 rebuild never changes a queued job. Jobs run oldest first; --front puts a batch ahead of the rest.
 A restarted server requeues the jobs that were running when it stopped.
 """
-import argparse, hashlib, json, shutil, subprocess, sys, threading, time
+import argparse, hashlib, json, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,6 +52,8 @@ def add(a):
 
 
 def exec_job(a):
+    # Lowest CPU priority: the owner plays the game on this machine while runs go.
+    os.nice(19)
     job = json.loads(Path(a.job).read_text())
     sweep.run(job['binary'], job['name'], job['seed'], job['overrides'], job['size'],
               job['minutes'], Path(job['out']), job['max_herbivores'])

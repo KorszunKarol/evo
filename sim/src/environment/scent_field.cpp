@@ -31,7 +31,7 @@ double ScentTrailGrid::cell_value(TrailChannel channel, int ix, int iz, std::uin
 }
 
 double ScentTrailGrid::sample(TrailChannel channel, double x, double z, std::uint64_t tick) const noexcept {
-    if (!std::isfinite(x) || !std::isfinite(z)) return 0.0;
+    if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 1e7 || std::abs(z) > 1e7) return 0.0;
     // Cell centres sit at (i + 0.5) * cell_size; bilinear between the four nearest.
     const double fx = x / cell_size_ - 0.5;
     const double fz = z / cell_size_ - 0.5;
@@ -63,11 +63,36 @@ void ScentTrailGrid::deposit_segment(TrailChannel channel, const Vec3& from, con
     const auto c = static_cast<std::size_t>(channel);
     if (!std::isfinite(from.x) || !std::isfinite(from.z) || !std::isfinite(to.x) || !std::isfinite(to.z)) return;
     const auto clamp_cell = [](double v, int n) { return std::clamp(static_cast<int>(std::floor(v)), 0, n - 1); };
-    // Cell-space coordinates, clipped into the map: the walk stays bounded, and an animal held
-    // at the boundary lays its trail where it stands.
-    const auto clip = [](double v, int n) { return std::clamp(v, 0.0, std::nextafter(static_cast<double>(n), 0.0)); };
-    const double x0 = clip(from.x / cell_size_, width_), z0 = clip(from.z / cell_size_, depth_);
-    const double x1 = clip(to.x / cell_size_, width_), z1 = clip(to.z / cell_size_, depth_);
+    // Cell-space segment, clipped to the map (Liang-Barsky); only the in-map share is laid.
+    double x0 = from.x / cell_size_, z0 = from.z / cell_size_;
+    double x1 = to.x / cell_size_, z1 = to.z / cell_size_;
+    {
+        const double ex = x1 - x0, ez = z1 - z0;
+        if (std::hypot(ex, ez) >= 1e-6) {
+            double t0 = 0.0, t1 = 1.0;
+            const double xmax = std::nextafter(static_cast<double>(width_), 0.0);
+            const double zmax = std::nextafter(static_cast<double>(depth_), 0.0);
+            const double p[4] = {-ex, ex, -ez, ez};
+            const double q[4] = {x0, xmax - x0, z0, zmax - z0};
+            for (int k = 0; k < 4; ++k) {
+                if (p[k] == 0.0) {
+                    if (q[k] < 0.0) return;
+                } else {
+                    const double r = q[k] / p[k];
+                    if (p[k] < 0.0) t0 = std::max(t0, r); else t1 = std::min(t1, r);
+                }
+            }
+            if (t0 >= t1) return;
+            amount *= t1 - t0;
+            const double nx0 = x0 + t0 * ex, nz0 = z0 + t0 * ez;
+            x1 = x0 + t1 * ex;
+            z1 = z0 + t1 * ez;
+            x0 = nx0;
+            z0 = nz0;
+        } else if (x1 < 0.0 || z1 < 0.0 || x1 >= width_ || z1 >= depth_) {
+            return;
+        }
+    }
     const double dx = x1 - x0, dz = z1 - z0;
     const double length = std::sqrt(dx * dx + dz * dz);
     if (length < 1e-6) {
@@ -181,7 +206,8 @@ void ScentAirGrid::reset(int width, int depth, double cell_size, double mixing_d
 }
 
 void ScentAirGrid::deposit(AirChannel channel, double x, double z, double amount) {
-    if (q_.empty() || !(amount > 0.0)) return;
+    if (q_.empty() || !(amount > 0.0) || !std::isfinite(x) || !std::isfinite(z)) return;
+    if (x < 0.0 || z < 0.0 || x >= width_ * cell_size_ || z >= depth_ * cell_size_) return;
     const int ix = std::clamp(static_cast<int>(std::floor(x / cell_size_)), 0, width_ - 1);
     const int iz = std::clamp(static_cast<int>(std::floor(z / cell_size_)), 0, depth_ - 1);
     const auto c = static_cast<std::size_t>(channel);
@@ -244,6 +270,7 @@ double ScentAirGrid::cell_amount(AirChannel channel, int ix, int iz) const noexc
 }
 
 double ScentAirGrid::concentration(AirChannel channel, double x, double z) const noexcept {
+    if (!std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 1e7 || std::abs(z) > 1e7) return 0.0;
     const double fx = x / cell_size_ - 0.5;
     const double fz = z / cell_size_ - 0.5;
     const int ix = static_cast<int>(std::floor(fx));

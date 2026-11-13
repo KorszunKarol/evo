@@ -4,7 +4,9 @@
 #include <numbers>
 #include <vector>
 
+#include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/components/energy.h"
+#include "genome_generated.h"
 #include "evolution/sim/environment/scent_field.h"
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/scent_system.h"
@@ -190,6 +192,102 @@ TEST(ScentSensing, FeaturesPointToTheSideOfTheTrailAndMaskZeroes) {
     config.mask_inputs = true;
     compute_scent_features(&view, {20.0, 0.0, 20.0}, {1.0, 0.0, 0.0}, 0.5, 10, state, out);
     for (const double v : out) EXPECT_EQ(v, 0.0);
+}
+
+
+TEST(ScentTrail, SegmentsAreClippedToTheMap) {
+    ScentTrailGrid grid;
+    grid.reset(10, 10, 1.0, 20.0, kDt);
+    grid.deposit_segment(TrailChannel::Plant, {-5.0, 0.0, 2.5}, {-1.0, 0.0, 2.5}, 1.0, 0);  // all outside
+    EXPECT_EQ(grid.deposited(TrailChannel::Plant), 0.0);
+    grid.deposit_segment(TrailChannel::Plant, {-2.0, 0.0, 2.5}, {2.0, 0.0, 2.5}, 1.0, 0);   // half inside
+    EXPECT_NEAR(grid.deposited(TrailChannel::Plant), 0.5, 1e-9);
+    EXPECT_NEAR(grid.stock(TrailChannel::Plant, 0), 0.5, 1e-9);
+    grid.deposit_segment(TrailChannel::Meat, {1e300, 0.0, 2.0}, {3.0, 0.0, 2.0}, 1.0, 0);  // huge but finite
+    EXPECT_LE(grid.deposited(TrailChannel::Meat), 1.0);
+}
+
+TEST(ScentFounders, DiscoverFoundersHaveNoScentWiringAndSilentSignals) {
+    genetics::GenomeStorage storage;
+    const genetics::FounderPriorOptions options{.search = false, .scent_inputs = true, .scent_seeded = false};
+    std::array<int, 3> seen{};
+    for (std::uint64_t seed = 1; seed < 60; ++seed) {
+        const auto genome = storage.get(storage.create_random(seed, options))->UnPack();
+        for (const auto& module : genome->modules) {
+            if (module->mlp) {
+                const auto& mlp = *module->mlp;
+                ASSERT_EQ(mlp.input_count, 176U);
+                ASSERT_EQ(mlp.output_count, 18U);
+                const std::size_t first_hidden = mlp.hidden_layers.empty() ? mlp.output_count : mlp.hidden_layers[0];
+                for (std::size_t to = 0; to < first_hidden; ++to)
+                    for (std::size_t from = 156; from < 176; ++from) EXPECT_EQ(mlp.weights[to * 176 + from], 0.0f);
+                ++seen[0];
+            } else if (module->neat) {
+                for (const auto& conn : module->neat->conns) {
+                    if (conn->in >= 156 || conn->out >= 176 + 16) EXPECT_EQ(conn->weight, 0.0f);
+                }
+                ++seen[1];
+            } else if (module->evornn) {
+                const auto& rnn = *module->evornn;
+                const std::size_t stride = rnn.input_count + rnn.hidden_count;
+                for (std::size_t i = 0; i < stride; ++i) {
+                    EXPECT_EQ(rnn.output_weights[16 * stride + i], 0.0f);
+                    EXPECT_EQ(rnn.output_weights[17 * stride + i], 0.0f);
+                }
+                EXPECT_LT(rnn.output_biases[16], 0.0f);
+                ++seen[2];
+            }
+        }
+    }
+    EXPECT_GT(seen[0], 0);
+    EXPECT_GT(seen[1], 0);
+    EXPECT_GT(seen[2], 0);
+}
+
+// A walker lays a curving trail at about 1 m/s for 60 s. A follower that starts 0.2 m beside
+// the trail where it is 25 s old (A0: trails read about 30 m back), facing along it, and
+// steers only by its ground left-right difference must close on the walker. Masked, the
+// same controller holds its heading and drifts off the curve.
+double trail_z(double x) { return 80.0 + 15.0 * std::sin((x - 20.0) / 15.0); }
+
+double follow_trail(bool masked, double kOffset) {
+    ScentTrailGrid trail;
+    trail.reset(160, 160, 1.0, 20.0, kDt);
+    ScentConfig config;
+    config.mask_inputs = masked;
+    const ScentFieldsView view{&trail, nullptr, nullptr, &config};
+    const double mass = 2.0;  // founder prey mean mass
+    Vec3 walker{20.0, 0.0, trail_z(20.0)};
+    std::uint64_t tick = 0;
+    for (; tick < 60 * 60; ++tick) {
+        const double x = walker.x + kDt;
+        const Vec3 next{x, 0.0, trail_z(x)};
+        trail.deposit_segment(TrailChannel::Plant, walker, next, config.emission_per_kg_s * mass * kDt, tick);
+        walker = next;
+    }
+    const double x0 = walker.x - 25.0;
+    const double slope = std::cos((x0 - 20.0) / 15.0);
+    double heading = std::atan2(slope, 1.0);
+    Vec3 follower{x0 - kOffset * std::sin(heading), 0.0, trail_z(x0) + kOffset * std::cos(heading)};
+    ScentReceptorComponent state;
+    std::array<double, kScentFeatureCount> out{};
+    double closest = std::hypot(follower.x - walker.x, follower.z - walker.z);
+    for (int step = 0; step < 20 * 20; ++step, tick += 3) {  // 20 s, brain every 3 ticks
+        compute_scent_features(&view, follower, {std::cos(heading), 0.0, std::sin(heading)}, 0.15, tick, state, out);
+        heading += 4.0 * out[1] * 0.05;  // turn toward the stronger nostril
+        follower.x += 2.0 * std::cos(heading) * 0.05;
+        follower.z += 2.0 * std::sin(heading) * 0.05;
+        closest = std::min(closest, std::hypot(follower.x - walker.x, follower.z - walker.z));
+    }
+    return closest;
+}
+
+TEST(ScentSensing, TrailFollowerClosesOnTheWalkerOnlyWhenItCanSmell) {
+    const double smelled = follow_trail(false, 0.2);
+    const double masked = follow_trail(true, 0.2);
+    // Measured: 0.37 m smelling, 4.26 m masked.
+    EXPECT_LT(smelled, 1.0);
+    EXPECT_GT(masked, 3.0);
 }
 
 }  // namespace

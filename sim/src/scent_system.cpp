@@ -156,6 +156,12 @@ void ScentSystem::tick(SimulationContext& context) {
 StateDigestCoverage ScentSystem::append_state_digest(StateDigestBuilder& digest) const {
     digest.fields(config_.enabled, config_.trail_cell_m, config_.trail_half_life_s, config_.emission_per_kg_s,
                   config_.max_trail_water_depth_m, config_.meat_memory_s, config_.air_enabled, air_step_ticks_);
+    // Everything else that changes future outcomes (Astra review 2, P5).
+    digest.fields(config_.air_cell_m, config_.air_mixing_depth_m, config_.air_emission_per_kg_s,
+                  config_.air_diffusivity_m2_s, config_.air_loss_half_life_s, config_.air_step_s,
+                  config_.wind_sigma_m_s, config_.wind_tau_s, config_.wind_update_s, config_.founder_inputs,
+                  config_.founder_seeded, config_.mask_inputs, config_.signal_emission_units_s,
+                  config_.signal_cost_eu_s);
     trail_.append_state_digest(digest);
     for (const auto& [id, p] : previous_positions_) digest.fields(id, p.x, p.y, p.z);
     digest.fields(signal_energy_paid_);

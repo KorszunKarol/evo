@@ -158,6 +158,60 @@ struct MlpLayout {
     return layout;
 }
 
+// The scent layout's new inputs (156+) and signal outputs (16, 17) start unconnected and
+// silent: zero weights (still mutable) and a negative signal bias, so the "discover" founders
+// neither sense scent nor pay for signals until mutation wires them (Astra review 2, P1).
+constexpr std::size_t kFirstScentInput = kMinBrainInputs;
+constexpr std::size_t kFirstSignalOutput = 16;
+constexpr float kSilentSignalBias = -1.0f;
+
+void UnwireScentLayout(evolution::genome::MLPT& mlp) {
+    const MlpLayout layout = BuildMlpLayout(mlp);
+    if (layout.weight_offsets.empty()) return;
+    const std::size_t out_layer = layout.weight_offsets.size() - 1;
+    for (std::size_t to = 0; to < layout.sizes[1]; ++to) {
+        for (std::size_t from = kFirstScentInput; from < layout.sizes[0]; ++from) {
+            mlp.weights[layout.weight_offsets[0] + to * layout.sizes[0] + from] = 0.0f;
+        }
+    }
+    for (std::size_t to = kFirstSignalOutput; to < layout.sizes[out_layer + 1]; ++to) {
+        for (std::size_t from = 0; from < layout.sizes[out_layer]; ++from) {
+            mlp.weights[layout.weight_offsets[out_layer] + to * layout.sizes[out_layer] + from] = 0.0f;
+        }
+        mlp.biases[layout.bias_offsets[out_layer] + to] = kSilentSignalBias;
+    }
+}
+
+void UnwireScentLayout(evolution::genome::NEATT& neat) {
+    for (auto& conn : neat.conns) {
+        if (conn && (conn->in >= kFirstScentInput || conn->out >= neat.input_count + kFirstSignalOutput)) {
+            conn->weight = 0.0f;
+        }
+    }
+    for (auto& node : neat.nodes) {
+        if (node && node->id >= neat.input_count + kFirstSignalOutput && node->id < neat.input_count + neat.output_count) {
+            node->bias = kSilentSignalBias;
+        }
+    }
+}
+
+void UnwireScentLayout(evolution::genome::EvoRnnT& rnn) {
+    const std::size_t inputs = rnn.input_count;
+    const std::size_t stride = inputs + rnn.hidden_count;
+    for (std::size_t h = 0; h < rnn.hidden_count; ++h) {
+        for (std::size_t i = kFirstScentInput; i < inputs; ++i) {
+            rnn.input_weights[h * inputs + i] = 0.0f;
+            rnn.gate_input_weights[h * inputs + i] = 0.0f;
+        }
+    }
+    for (std::size_t o = 0; o < rnn.output_count; ++o) {
+        for (std::size_t i = 0; i < stride; ++i) {
+            if (o >= kFirstSignalOutput || (i >= kFirstScentInput && i < inputs)) rnn.output_weights[o * stride + i] = 0.0f;
+        }
+        if (o >= kFirstSignalOutput) rnn.output_biases[o] = kSilentSignalBias;
+    }
+}
+
 void AddMlpFounderForagingPrior(evolution::genome::MLPT& mlp, const FounderBrainPrior& prior) {
     const bool search = prior.options.search;
     const MlpLayout layout = BuildMlpLayout(mlp);
@@ -525,6 +579,7 @@ void PopulateMlp(evolution::genome::MLPT& mlp, Pcg32& rng, const FounderBrainPri
     for (auto& bias : mlp.biases) {
         bias = static_cast<float>(rng.normal(0.0, 0.03));
     }
+    if (prior.options.scent_inputs) UnwireScentLayout(mlp);
     AddMlpFounderForagingPrior(mlp, prior);
 }
 
@@ -567,6 +622,7 @@ void PopulateNeat(evolution::genome::NEATT& neat, Pcg32& rng, const FounderBrain
             neat.conns.push_back(std::move(conn));
         }
     }
+    if (prior.options.scent_inputs) UnwireScentLayout(neat);
     AddNeatFounderForagingPrior(neat, prior);
 
     // Eat output node bias: strongly negative so that, even when reachable_food_confidence
@@ -658,6 +714,7 @@ void PopulateEvoRnn(evolution::genome::EvoRnnT& rnn, Pcg32& rng, const FounderBr
     if (rnn.output_biases.size() > 9) {
         rnn.output_biases[9] = static_cast<float>(rng.normal(0.35, 0.12));  // explore
     }
+    if (prior.options.scent_inputs) UnwireScentLayout(rnn);
     AddEvoRnnFounderForagingPrior(rnn, prior);
 }
 

@@ -37,7 +37,10 @@ struct ScentReceptorConstants {
     double half;    ///< response scale
     double sat;     ///< saturation
 };
-inline constexpr ScentReceptorConstants kGroundReceptor{0.0538198, 0.0322919, 0.322919};    // units/m^2
+// Ground: A0's values / 3. A0 calibrated a straight trail through cell centres; a curving trail
+// spreads over several 1 m cells and bilinear reads halve it, so A0's floor left a 25 s-old trail
+// unreadable even on its line (tests/sim/test_scent.cpp trail follower).
+inline constexpr ScentReceptorConstants kGroundReceptor{0.0538198 / 3.0, 0.0322919 / 3.0, 0.322919 / 3.0};  // units/m^2
 inline constexpr ScentReceptorConstants kAirReceptor{0.00144815, 0.000868891, 0.00868891};  // units/m^3
 /// v1 uses one fixed acuity; the heritable acuity gene is a follow-up (needs a genome field).
 inline constexpr double kFixedOlfactoryAcuity = 0.5;
