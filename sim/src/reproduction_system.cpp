@@ -634,7 +634,10 @@ void ReproductionSystem::tick(SimulationContext& context) {
             const std::size_t diet = diet_of(entity);
             if (!readiness.timer_ready) breed_state_s_[diet][kCooldown] += dt;
             else if (!readiness.feeding_ready) breed_state_s_[diet][kFeedGate] += dt;
-            else if (!readiness.energy_ready) breed_state_s_[diet][kUnfunded] += dt;
+            else if (!readiness.energy_ready) {
+                breed_state_s_[diet][kUnfunded] += dt;
+                if (readiness.required_energy > metabolism.max_energy) unreachable_s_[diet] += dt;
+            }
             else ++funded_count[diet];  // classified when it seeks a mate below
         }
     }
@@ -1123,7 +1126,7 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
                            "funded_no_mate={:.0f} funded_mate_near={:.0f} funded_bred={:.0f} "
                            "adult_mass={:.3f} adult_cmax={:.1f} "
                            "died_starve={} died_age={} died_prey={} died_other={} died_dehydration={} "
-                           "died_toxin={} died_thorns={} died_unknown={} died_disease={}",
+                           "died_toxin={} died_thorns={} died_unknown={} died_disease={} unreachable={:.0f}",
                            juvenile_s_[d], s[kCooldown], s[kFeedGate], s[kUnfunded],
                            s[kFundedNoMateInReach], s[kFundedMateInReach], s[kFundedBred],
                            mass[d] / n, capacity[d] / n, deaths_by_cause_[d][0], deaths_by_cause_[d][1],
@@ -1131,7 +1134,7 @@ void ReproductionSystem::LogBreedStates(entt::registry& registry, SimulationCont
                            deaths_by_cause_[d][3] + deaths_by_cause_[d][4] + deaths_by_cause_[d][5] +
                                deaths_by_cause_[d][6] + deaths_by_cause_[d][7],
                            deaths_by_cause_[d][3], deaths_by_cause_[d][4], deaths_by_cause_[d][5],
-                           deaths_by_cause_[d][6], deaths_by_cause_[d][7]);
+                           deaths_by_cause_[d][6], deaths_by_cause_[d][7], unreachable_s_[d]);
     };
     spdlog::info("[repro-state t={:.1f}s] carn {} | herb {}", sim_time, row(1), row(0));
 }

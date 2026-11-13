@@ -182,6 +182,7 @@ private:
     // [diet: 0 herbivore, 1 carnivore][BreedState] adult seconds; juvenile seconds per diet.
     std::array<std::array<double, kBreedStateCount>, 2> breed_state_s_{};
     std::array<double, 2> juvenile_s_{};
+    std::array<double, 2> unreachable_s_{};  ///< unfunded while reserve + share exceeds capacity
     // [diet][DeathCause] deaths so far, read from the death ring.
     std::array<std::array<std::uint32_t, 8>, 2> deaths_by_cause_{};
     // Carnivore position and lifetime prey-in-sight seconds at the previous breed log, by stable
