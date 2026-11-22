@@ -204,6 +204,10 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
     const double dt = context.effective_dt();
     double plant_growth_input = 0.0;
     double plant_nitrogen_uptake = 0.0;
+    // Log only: where production is lost between the growth law and realised growth.
+    double npp_base = 0.0, npp_potential = 0.0, npp_headroom = 0.0, npp_water = 0.0, npp_light = 0.0,
+           npp_mineral = 0.0;
+    std::size_t live_plants = 0, full_plants = 0;
 
     auto view = registry.view<TransformComponent, PlantComponent>();
     const auto* species_registry = world.plant_species_registry();
@@ -306,6 +310,16 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             const double mineral_limitation =
                 soil_nitrogen / (soil_nitrogen + nitrogen_half_saturation);
             const double dormant_multiplier = plant.alive ? 1.0 : 0.65;
+            {
+                const double base = std::max(0.0, plant.growth_rate) * std::max(0.0, regrowth_efficiency) *
+                                    std::max(0.0, solar_capture_scale_) * daylight * dormant_multiplier * dt *
+                                    (genetics != nullptr ? genetics->growth_multiplier : 1.0);
+                npp_base += base;
+                npp_water += base * std::clamp(water_multiplier, 0.0, 1.5);
+                npp_light += base * std::clamp(light_space_multiplier, 0.0, 1.0);
+                npp_mineral += base * mineral_limitation;
+                ++live_plants;
+            }
             const double potential_npp =
                 std::max(0.0, plant.growth_rate) *
                 std::max(0.0, regrowth_efficiency) *
@@ -326,6 +340,9 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
                     plant.resprout_reserve_energy);
             double energy_gain = std::min(
                 potential_npp, shoot_headroom + reserve_headroom);
+            npp_potential += potential_npp;
+            npp_headroom += energy_gain;
+            if (shoot_headroom + reserve_headroom <= 1e-9) ++full_plants;
 
             const int ix = std::clamp(static_cast<int>(transform.position.x / volume->voxel_size()),
                                       0, volume->width() - 1);
@@ -384,6 +401,16 @@ void PlantGrowthSystem::tick(SimulationContext& context) {
             EnergyFlowKind::ExternalInput, plant_growth_input);
         world.energy_economy().record_primary_production(
             plant_growth_input, plant_nitrogen_uptake);
+        const double now = context.simulation_time();
+        if (dt > 0.0 && std::floor(now / 30.0) != std::floor((now - dt) / 30.0)) {
+            const double per_min = 60.0 / dt;  // this step's rates, in EU/min
+            spdlog::info("[npp t={:.0f}s] plants={} full={} base={:.0f} water_x={:.2f} light_x={:.2f} "
+                         "mineral_x={:.2f} potential={:.0f} after_headroom={:.0f} realised={:.0f}",
+                         now, live_plants, full_plants, npp_base * per_min,
+                         npp_base > 0 ? npp_water / npp_base : 0.0, npp_base > 0 ? npp_light / npp_base : 0.0,
+                         npp_base > 0 ? npp_mineral / npp_base : 0.0, npp_potential * per_min,
+                         npp_headroom * per_min, plant_growth_input * per_min);
+        }
         return;
     }
 }
