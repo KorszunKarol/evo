@@ -36,6 +36,11 @@ public:
     StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
     [[nodiscard]] std::string_view name() const noexcept override { return "scent"; }
 
+    // External airborne sources share the same transport grid as animal emissions.
+    void deposit_air(AirChannel channel, const Vec3& position, double amount) {
+        air_.deposit(channel, position.x, position.z, amount);
+    }
+
     /// Meat share of body odour in [0, 1] from gut plant substrate and decayed meat intake.
     [[nodiscard]] static double meat_share(double plant_substrate_eu, double recent_meat_eu) noexcept;
 
