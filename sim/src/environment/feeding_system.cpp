@@ -22,6 +22,8 @@
 #include <limits>
 #include <numbers>
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -377,6 +379,83 @@ void sort_candidates_deterministic(std::vector<PlantFeedCandidate>& candidates) 
 
 }  // namespace
 
+namespace {
+
+/// EVOL_FEED_TRACE=<csv path>: every 30 ticks, one row per herbivore with what it could bite at
+/// that instant (individual harm per EU, as feeding computes it). Log only; reads, never writes.
+void TraceHerbivoreAccess(entt::registry& registry, SimulationContext& context, const PlantSpatialIndex& plants) {
+    static std::ofstream* out = [] {
+        const char* path = std::getenv("EVOL_FEED_TRACE");
+        if (path == nullptr || *path == '\0') return static_cast<std::ofstream*>(nullptr);
+        auto* f = new std::ofstream(path);
+        *f << "t,id,energy,max_energy,gut_room,adult,eat,n_reach,nearest_harm,nearest_energy,safe_eu,harmful_eu,"
+              "health,speed,safe_dist,safe_within10\n";
+        return f;
+    }();
+    if (out == nullptr || context.tick_count() % 30 != 0) return;
+    const auto& world = context.world();
+    const auto* species = world.plant_species_registry();
+    static const PlantSpeciesTraits fallback{};
+    const double t = context.simulation_time();
+    for (auto [e, diet, transform, intent, metabolism, eco] :
+         registry.view<DietComponent, TransformComponent, FeedingIntent, MetabolismComponent, EcologicalTraitComponent>()
+             .each()) {
+        if (diet.type != DietType::Herbivore) continue;
+        const auto* digestion = registry.try_get<DigestionComponent>(e);
+        const auto* stable = registry.try_get<EntityStableIdComponent>(e);
+        const auto* life = registry.try_get<LifecycleComponent>(e);
+        const auto* health = registry.try_get<HealthComponent>(e);
+        const auto* decision = context.decisions().try_get(e);
+        double nearest_sq = std::numeric_limits<double>::max(), nearest_harm = -1.0, nearest_energy = 0.0;
+        double safe = 0.0, harmful = 0.0, safe_dist = -1.0, safe_within10 = 0.0;
+        int n = 0;
+        plants.for_each_entity_in_radius(registry, transform.position, 10.0, [&](entt::entity pe, double dist_sq) {
+            const auto* plant = registry.try_get<PlantComponent>(pe);
+            if (plant == nullptr || !plant->alive || plant->energy < 0.5) return;
+            const auto* own = registry.try_get<PlantTraitsComponent>(pe);
+            const PlantSpeciesTraits& tr = own != nullptr ? own->ecology
+                                           : (species != nullptr ? species->get(plant->species_id).traits : fallback);
+            const double harm = std::max(0.0, tr.toxicity) * std::max(0.0, tr.toxicity - eco.detox_capacity) +
+                                std::max(0.0, tr.thorn_damage) * std::max(0.0, 1.0 - eco.armor);
+            if (harm >= 0.02) return;
+            safe_within10 += plant->energy;
+            const double d = std::sqrt(dist_sq);
+            if (safe_dist < 0.0 || d < safe_dist) safe_dist = d;
+        });
+        plants.for_each_entity_in_radius(registry, transform.position, intent.reach + 2.0,
+            [&](entt::entity pe, double dist_sq) {
+                const auto* plant = registry.try_get<PlantComponent>(pe);
+                if (plant == nullptr || !plant->alive || plant->energy <= 1e-9) return;
+                const double limit = intent.reach + plant->radius;
+                if (dist_sq > limit * limit) return;
+                const auto* own = registry.try_get<PlantTraitsComponent>(pe);
+                const PlantSpeciesTraits& tr = own != nullptr ? own->ecology
+                                               : (species != nullptr ? species->get(plant->species_id).traits : fallback);
+                const double harm = std::max(0.0, tr.toxicity) * std::max(0.0, tr.toxicity - eco.detox_capacity) +
+                                    std::max(0.0, tr.thorn_damage) * std::max(0.0, 1.0 - eco.armor);
+                ++n;
+                (harm < 0.02 ? safe : harmful) += plant->energy;
+                if (dist_sq < nearest_sq) {
+                    nearest_sq = dist_sq;
+                    nearest_harm = harm;
+                    nearest_energy = plant->energy;
+                }
+            });
+        *out << t << ',' << (stable != nullptr ? stable->id : 0) << ',' << metabolism.energy << ','
+             << metabolism.max_energy << ','
+             << (digestion != nullptr ? std::max(0.0, digestion->capacity - digestion->total_substrate()) : 0.0) << ','
+             << (life != nullptr && life->reproduction_allowed) << ',' << (decision != nullptr && decision->eat) << ','
+             << n << ',' << nearest_harm << ',' << nearest_energy << ',' << safe << ',' << harmful << ','
+             << (health != nullptr ? health->health : 0.0) << ','
+             << [&] { const auto* k = registry.try_get<KinematicsComponent>(e);
+                      return k != nullptr ? std::hypot(k->linear_velocity.x, k->linear_velocity.z) : 0.0; }()
+             << ',' << safe_dist << ',' << safe_within10 << '\n';
+        if (context.tick_count() % 1800 == 0) out->flush();
+    }
+}
+
+}  // namespace
+
 // Capacity and validated spatial row lists persist. Decision inputs/outputs
 // are reset each tick; workers never resize these outer arrays.
 struct FeedingSystem::Scratch {
@@ -398,6 +477,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     auto* stats = world.feeding_statistics();
     auto* telemetry = world.telemetry_system();
     const auto* species_index = world.species_index_system();
+    if (plant_index != nullptr) TraceHerbivoreAccess(registry, context, *plant_index);
     auto* ecological_memory = world.ecological_memory();
     auto* patch_grid = world.eco_patch_grid();
     const auto* tuning = world.evolution_tuning();
