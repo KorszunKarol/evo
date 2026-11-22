@@ -61,6 +61,12 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         std::clamp(static_cast<double>(registry.storage<entt::entity>().in_use()) / 250.0, 0.0, 1.0);
         const double fixed_dt = context.fixed_dt();
 
+    // Compiled NEAT runtimes are keyed by entity; drop those of dead entities so the cache (and the
+    // state digest that walks it) does not grow with every death over a run.
+    if (context.tick_count() % 600 == 0) {
+        std::erase_if(neat_runtimes_, [&](const auto& entry) { return !registry.valid(entry.first.entity); });
+    }
+
     std::vector<PreparedNeuralModule> prepared_modules;
     // Most entities use a single module; reserve enough for the common cohort
     // up front so preparation never reallocates while walking the registry.
