@@ -408,6 +408,8 @@ target_link_libraries(plant_community_probe PRIVATE sim_core)
 
 add_executable(predation_arena tools/ecology/predation_arena.cpp)
 target_link_libraries(predation_arena PRIVATE sim_core)
+add_executable(forage_arena tools/ecology/forage_arena.cpp)
+target_link_libraries(forage_arena PRIVATE sim_core)
 
 add_executable(genome_census tools/ecology/genome_census.cpp)
 target_link_libraries(genome_census PRIVATE sim_core)
