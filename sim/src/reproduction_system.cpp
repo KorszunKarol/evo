@@ -15,6 +15,7 @@
 #include "evolution/sim/hot/creature_frame_query.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -499,7 +500,16 @@ ReproductionSystem::ReproductionSystem(genetics::GenomeStorage& storage,
     , config_(config)
     , global_seed_(global_seed) {}
 
+namespace {
+struct ReproSectionTimes { double refresh = 0, readiness = 0, parents = 0, rest = 0, find = 0; std::uint64_t start = 0, builds = 0, attempts = 0; };
+ReproSectionTimes g_repro_times;
+double MsSince(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+}
+}  // namespace
+
 void ReproductionSystem::tick(SimulationContext& context) {
+    auto tsec = std::chrono::steady_clock::now();
     auto& registry = context.registry();
     const double dt = context.fixed_dt();
     auto& world = context.world();
@@ -540,6 +550,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
     // Capture current positions after motor/metabolism while preserving the
     // published cell membership. Readiness and energy stay live during commits.
     creature_queries_.refresh(registry, creature_index, world.creature_frame_table());
+    g_repro_times.refresh += MsSince(tsec); tsec = std::chrono::steady_clock::now();
 
     const bool log_states = state_log_interval_s_ > 0.0;
     std::array<std::size_t, 2> funded_count{};
@@ -661,6 +672,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
     }
 
 
+    g_repro_times.readiness += MsSince(tsec); tsec = std::chrono::steady_clock::now();
     // Process each eligible parent
     for (entt::entity parent_a : ready_parents) {
         const auto* current_readiness =
@@ -680,6 +692,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
         }
 
         // Find candidate mates
+        const auto tfind = std::chrono::steady_clock::now();
         auto candidates = FindCandidates(
             registry,
             parent_a,
@@ -687,6 +700,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
             repro_a.mate_radius,
             creature_index,
             context.tick_count());
+        g_repro_times.find += MsSince(tfind);
         const bool classify = log_states && current_readiness->ready;
         const std::size_t diet_a = classify ? diet_of(parent_a) : 0U;
         if (classify) ++funded_classified[diet_a];
@@ -999,6 +1013,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
         if (classify) breed_state_s_[diet_a][bred ? kFundedBred : kFundedMateInReach] += dt;
     }
 
+    g_repro_times.parents += MsSince(tsec); tsec = std::chrono::steady_clock::now();
     if (log_states) {
         // Funded parents never classified above bred this tick as someone else's partner.
         for (std::size_t diet = 0; diet < 2; ++diet) {
@@ -1021,6 +1036,14 @@ void ReproductionSystem::tick(SimulationContext& context) {
         counters->reproduction_blocked_mate_total += blocked_mate_count;
         counters->reproduction_blocked_energy_total += blocked_energy_count;
         counters->reproduction_blocked_feeding_total += blocked_feeding_count;
+    }
+    g_repro_times.rest += MsSince(tsec);
+    if (context.tick_count() >= g_repro_times.start + 1800) {
+        spdlog::info("[repro-timing t={:.0f}s] refresh={:.0f} readiness={:.0f} parents={:.0f} (find={:.0f}) rest={:.0f} ready_parents={} attempts={} child_builds={}",
+                     context.simulation_time(), g_repro_times.refresh, g_repro_times.readiness,
+                     g_repro_times.parents, g_repro_times.find, g_repro_times.rest, ready_parents.size(),
+                     g_repro_times.attempts, g_repro_times.builds);
+        g_repro_times = {.start = context.tick_count()};
     }
 }
 
@@ -1249,7 +1272,17 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
             return;
         }
 
-        double acceptance = EvaluatePreference(*genome_seeker, *genome_candidate);
+        double acceptance = 0.0;
+        {
+            const auto key = std::make_pair(handle_seeker.id, handle_candidate.id);
+            if (const auto hit = preference_cache_.find(key); hit != preference_cache_.end()) {
+                acceptance = hit->second;
+            } else {
+                if (preference_cache_.size() > 200000) preference_cache_.clear();
+                acceptance = EvaluatePreference(*genome_seeker, *genome_candidate);
+                preference_cache_.emplace(key, acceptance);
+            }
+        }
 
         // Distance weighting: closer = higher acceptance
         const double distance = std::sqrt(dist_sq);
@@ -1373,6 +1406,7 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
     entt::entity parent_b,
     std::uint64_t /*seed*/,
     double sim_time) const {
+    ++g_repro_times.attempts;
 
     auto& registry = context.registry();
 
@@ -1444,6 +1478,7 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         }
     }
 
+    ++g_repro_times.builds;
     std::unique_ptr<evolution::genome::GenomeT> genome_a_obj(genome_a->UnPack());
     std::unique_ptr<evolution::genome::GenomeT> genome_b_obj(genome_b->UnPack());
     if (const auto* disease = registry.ctx().find<DiseaseConfig>();

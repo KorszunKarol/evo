@@ -196,6 +196,15 @@ private:
     std::vector<DeathObservation> death_buffer_{};
     std::vector<CandidateMate> candidate_buffer_{};
     mutable std::vector<double> preference_input_buffer_{};
+    /// Mate preference is a pure function of the two genomes (ids hash content), evaluated for
+    /// every nearby pair on every tick; memoized by (evaluator, candidate) id.
+    struct GenomePairHash {
+        std::size_t operator()(const std::pair<genetics::GenomeId, genetics::GenomeId>& k) const noexcept {
+            return static_cast<std::size_t>(k.first * 0x9E3779B97F4A7C15ULL ^ (k.second + 0x632BE59BD9B4E019ULL));
+        }
+    };
+    mutable std::unordered_map<std::pair<genetics::GenomeId, genetics::GenomeId>, double, GenomePairHash>
+        preference_cache_{};
     mutable std::vector<double> preference_output_buffer_{};
     // Energy-blocked pairs retry every tick. Entries not looked up for a whole
     // tick age out, so the cache only holds pairs that are still retrying.

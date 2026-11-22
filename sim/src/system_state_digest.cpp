@@ -41,7 +41,7 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
 StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& digest) const {
     const auto& [queries, storage, config, seed, asexual, cross_diet, courtship, freeze, density, feeds,
                  recent_feeds, window, brain_feeds, state_log_interval, next_state_log,
-                 breed_state_s, juvenile_s, unreachable_s, deaths_by_cause, search_samples, deaths_counted, death_buffer, candidates, inputs, outputs,
+                 breed_state_s, juvenile_s, unreachable_s, deaths_by_cause, search_samples, deaths_counted, death_buffer, candidates, inputs, preference_cache, outputs,
                  child_energy_current, child_energy_previous, child_cache_rotate_tick] = *this;
     // Breeding-state diagnostics only feed a log line; they never change outcomes.
     (void)state_log_interval;
@@ -60,6 +60,8 @@ StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& 
     (void)child_energy_current;
     (void)child_energy_previous;
     (void)child_cache_rotate_tick;
+    // Mate preferences memoize a pure function of two genome ids, like the child energy cache.
+    (void)preference_cache;
     // Genome storage is checkpointed by its owner. Preference buffers are fully
     // overwritten before evaluation; candidate_buffer_ is unused.
     (void)storage;

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
+#include <string>
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/job_system.h"
@@ -161,6 +163,27 @@ void Scheduler::tick_systems(SimulationContext &context) {
       context.telemetry().record_system_timing(
           phase, system->name(), ms,
           context.jobs() != nullptr ? &jobs_delta : nullptr);
+      // Wall-time share per system over each 30 s of sim time, for profiling (log only).
+      {
+        static std::map<std::string, double, std::less<>> totals;
+        static std::uint64_t window_start = 0;
+        auto it = totals.find(system->name());
+        if (it == totals.end()) it = totals.emplace(std::string(system->name()), 0.0).first;
+        it->second += ms;
+        if (context.tick_count() >= window_start + 1800) {
+          std::vector<std::pair<double, std::string>> top;
+          double sum = 0.0;
+          for (const auto& [name, t] : totals) { top.emplace_back(t, name); sum += t; }
+          std::sort(top.rbegin(), top.rend());
+          std::string line;
+          for (std::size_t i = 0; i < std::min<std::size_t>(8, top.size()); ++i)
+            line += fmt::format(" {}={:.0f}", top[i].second, top[i].first);
+          spdlog::info("[timing t={:.0f}s] total_ms={:.0f} ms_per_tick={:.2f}{}", context.simulation_time(), sum,
+                       sum / 1800.0, line);
+          totals.clear();
+          window_start = context.tick_count();
+        }
+      }
       // Log abnormally slow systems for profiling; threshold avoids spam.
       if (ms > 5.0) {
         spdlog::warn("[SLOW SYSTEM] {} took {:.2f} ms", system->name(), ms);
