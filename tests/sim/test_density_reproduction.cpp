@@ -166,6 +166,51 @@ TEST(DensityReproduction, AtomicAsexualFundingPreservesParentReserve) {
     EXPECT_LT(child_energy, 45.0);
 }
 
+TEST(DensityReproduction, PartFundedAsexualPaidBodyChildHoldsNoUnpaidEnergy) {
+    DensityReproductionFixture fixture;
+    fixture.Initialize();
+
+    auto& registry = fixture.app().registry();
+    auto& world = fixture.app().world();
+    auto tuning = std::make_unique<EvolutionTuning>();
+    tuning->paid_bodies = true;
+    world.set_evolution_tuning(std::move(tuning));
+
+    const auto gid = fixture.create_test_genome(2052);
+    const entt::entity parent = fixture.spawn_herbivore({0.0, 0.0, 0.0}, gid);
+    registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
+    auto& parent_repro = registry.get<ReproductionComponent>(parent);
+    parent_repro.timer = 0.0;
+    parent_repro.energy_threshold = 40.0;
+    parent_repro.critical_density_pressure = 10.0;
+    auto& parent_met = registry.get<MetabolismComponent>(parent);
+    parent_met.energy = 20.0;  // below the child's tissue cost (~0.31 x its ~126 EU capacity)
+    parent_met.max_energy = 100.0;
+    refresh_spatial_state(registry, &world);
+
+    ReproductionSystem system(fixture.storage(), evolution::genetics::ReproConfig{}, 42);
+    system.set_asexual_fallback(true);
+    FrameCommandBuffer commands;
+    SimulationContext ctx(registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, &commands, &world);
+    system.tick(ctx);
+    commands.apply(registry);
+
+    const double parent_spent = 20.0 - registry.get<MetabolismComponent>(parent).energy;
+    double child_stock = 0.0;
+    std::size_t children = 0;
+    for (const entt::entity entity : registry.view<MetabolismComponent>()) {
+        if (entity == parent) continue;
+        ++children;
+        child_stock += registry.get<MetabolismComponent>(entity).energy;
+        if (const auto* body = registry.try_get<BodyBiomassComponent>(entity)) {
+            child_stock += kTissueEnergyPerKg * body->tissue_kg;
+        }
+    }
+    ASSERT_EQ(children, 1U);
+    EXPECT_GT(parent_spent, 0.0);
+    EXPECT_LE(child_stock, parent_spent + 1e-9);
+}
+
 TEST(DensityReproduction, FeedingExperienceGateBlocksReserveOnlyAsexualFallback) {
     DensityReproductionFixture fixture;
     fixture.Initialize();

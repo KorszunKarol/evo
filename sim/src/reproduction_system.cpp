@@ -225,6 +225,24 @@ struct ParentSeedState {
                       std::max(0.0, child_max_energy));
 }
 
+struct ChildEndowment {
+    double tissue_kg{0.0};
+    double reserve{0.0};
+};
+
+/// Splits a funded investment into the newborn's tissue and reserve. Tissue never exceeds what the
+/// investment pays for, so the child's stock (reserve + tissue energy) never exceeds the investment.
+[[nodiscard]] ChildEndowment EndowChild(double investment_energy, double child_max_energy, bool paid_body) noexcept {
+    const double investment = std::max(0.0, investment_energy);
+    const double tissue_kg =
+        paid_body ? std::min(ChildTissueKg(child_max_energy),
+                             investment * kTissueConstructionEfficiency / kTissueEnergyPerKg)
+                  : 0.0;
+    const double tissue_cost = kTissueEnergyPerKg * tissue_kg / kTissueConstructionEfficiency;
+    return {.tissue_kg = tissue_kg,
+            .reserve = OffspringStartingEnergy(std::max(0.0, investment - tissue_cost), child_max_energy)};
+}
+
 [[nodiscard]] double EnergyFraction(const MetabolismComponent* metabolism) noexcept {
     if (metabolism == nullptr || metabolism->max_energy <= 0.0) {
         return 0.0;
@@ -709,6 +727,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                                      parent_reserve_energy);
                     const double target_investment_energy =
                         energy_budget.offspring_investment_energy;
+                    // Asexual births may be part-funded; EndowChild builds only the tissue paid for.
                     const double offspring_investment_energy =
                         std::min(target_investment_energy,
                                  AvailableReproductiveEnergy(
@@ -782,10 +801,10 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                     // Paid bodies: part of the investment builds the child's starting tissue.
                                     const bool paid_body = world != nullptr && world->evolution_tuning() != nullptr &&
                                                            world->evolution_tuning()->paid_bodies;
-                                    const double tissue_kg = paid_body ? ChildTissueKg(child_metabolism->max_energy) : 0.0;
-                                    const double tissue_cost = paid_body ? ChildTissueBuildCost(child_metabolism->max_energy) : 0.0;
-                                    child_metabolism->energy =
-                                        OffspringStartingEnergy(std::max(0.0, offspring_investment_energy - tissue_cost), child_metabolism->max_energy);
+                                    const ChildEndowment endowment =
+                                        EndowChild(offspring_investment_energy, child_metabolism->max_energy, paid_body);
+                                    const double tissue_kg = endowment.tissue_kg;
+                                    child_metabolism->energy = endowment.reserve;
                                     if (paid_body) {
                                         if (const auto* child_genome = storage_.get(child_id)) {
                                             InitPaidBody(apply_registry, child_entity, *child_genome, tissue_kg);
@@ -1581,10 +1600,10 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
                 // Paid bodies: part of the investment builds the child's starting tissue.
                 const bool paid_body = world != nullptr && world->evolution_tuning() != nullptr &&
                                        world->evolution_tuning()->paid_bodies;
-                const double tissue_kg = paid_body ? ChildTissueKg(child_metabolism->max_energy) : 0.0;
-                const double tissue_cost = paid_body ? ChildTissueBuildCost(child_metabolism->max_energy) : 0.0;
-                child_metabolism->energy =
-                    OffspringStartingEnergy(std::max(0.0, offspring_investment_energy - tissue_cost), child_metabolism->max_energy);
+                const ChildEndowment endowment =
+                    EndowChild(offspring_investment_energy, child_metabolism->max_energy, paid_body);
+                const double tissue_kg = endowment.tissue_kg;
+                child_metabolism->energy = endowment.reserve;
                 if (paid_body) {
                     if (const auto* child_genome = storage_.get(child_id)) {
                         InitPaidBody(apply_registry, child_entity, *child_genome, tissue_kg);
