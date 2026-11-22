@@ -34,7 +34,8 @@ constexpr float kMinMouth = 0.10f;
 // surcharge. Only the scaling exponents come from the cited laws.
 constexpr double kReferenceHip = 0.27;
 constexpr double kReferenceSpeed = 11.5;
-constexpr double kReferenceStrengthToWeight = 0.00664;
+// Muscle area per kg of the reference body (0.00664 per kg^(2/3) at 1.573 kg).
+constexpr double kReferenceStrengthToWeight = 0.0057094;
 // ~1.2 g for the reference body: small runners reach about 1-1.5 g (was 3 g,
 // which read as instant dashes).
 constexpr double kReferenceAcceleration = 12.0;
@@ -64,12 +65,14 @@ constexpr double kVolumeToMass = 1.2 * 0.001 / (kBodyLengthScale * kBodyLengthSc
     return m.leg_pairs > 0 ? m.hip_height : 0.25 * m.max_girth;
 }
 
-/// Muscle cross-section proxy relative to mass^(2/3) (square-cube strength-to-weight).
+/// Muscle cross-section per unit mass: force scales with area (L^2) and mass with L^3, so
+/// acceleration falls as mass^(-1/3) for similar bodies (square-cube law). Dividing by
+/// mass^(2/3) cancelled size, so small prey could not out-accelerate large predators.
 [[nodiscard]] double StrengthToWeight(const DerivedMorphology& m) noexcept {
     const double muscle = m.leg_pairs > 0
                               ? m.leg_pairs * m.mean_leg_thickness * m.mean_leg_thickness
                               : 0.04 * m.max_girth * m.max_girth;
-    return muscle / std::pow(std::max(kMinimumMass, m.mass), 2.0 / 3.0);
+    return muscle / std::max(kMinimumMass, m.mass);
 }
 
 [[nodiscard]] float LogStep(float value, Pcg32& rng, double sigma, float lo, float hi) noexcept {

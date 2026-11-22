@@ -33,9 +33,17 @@ namespace evolution::sim {
 /// Fruit is undefended, easily digested tissue.
 [[nodiscard]] PlantSpeciesTraits fruit_traits(const PlantSpeciesTraits& plant) noexcept;
 
+/// Water availability a plant grows best at. Affinity places it on the inland-to-aquatic
+/// gradient: 0 = inland soil at field capacity (about 0.35, where rained soil settles), 1 =
+/// standing water. Read as the optimum itself, affinity 0 put dryland plants' optimum below their
+/// own drought threshold, and normal rain stressed them.
+[[nodiscard]] inline double preferred_water_availability(double water_affinity) noexcept {
+    return 0.35 + 0.65 * std::clamp(water_affinity, 0.0, 1.0);
+}
+
 /// Habitat match of a site for a plant preferring `water_affinity` (1 = ideal).
 [[nodiscard]] inline double water_habitat_match(double availability, double water_affinity) noexcept {
-    const double mismatch = (availability - water_affinity) / 0.42;
+    const double mismatch = (availability - preferred_water_availability(water_affinity)) / 0.42;
     return std::exp(-2.0 * mismatch * mismatch);
 }
 

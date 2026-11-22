@@ -164,7 +164,7 @@ namespace {
                                             double water_affinity,
                                             const PlantWaterEcologyConfig& config) noexcept {
     const double tolerance = 0.42;
-    const double stress = clamp01_local(std::abs(availability - std::clamp(water_affinity, 0.0, 1.0)) / tolerance);
+    const double stress = clamp01_local(std::abs(availability - preferred_water_availability(water_affinity)) / tolerance);
     const double multiplier = config.max_growth_multiplier -
                               stress * (config.max_growth_multiplier - config.min_growth_multiplier);
     return std::clamp(multiplier, config.min_growth_multiplier, config.max_growth_multiplier);
@@ -182,7 +182,7 @@ void update_plant_water_component(entt::registry& registry,
     water.availability = availability;
     const double affinity = traits != nullptr ? traits->water_affinity : 0.0;
     const double minimum_water = traits != nullptr ? traits->minimum_water : 0.10;
-    water.stress = clamp01_local(std::abs(water.availability - affinity) / 0.42);
+    water.stress = clamp01_local(std::abs(water.availability - preferred_water_availability(affinity)) / 0.42);
     water.growth_multiplier = multiplier;
     if (water.availability < minimum_water) {
         water.drought_time += dt;
