@@ -1466,7 +1466,8 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         context.fixed_dt());
     // A pair blocked on energy retries every tick and would rebuild the same
     // child each time; its cached energy need decides the block without it.
-    if (const double* cached = freeze_evolution_ ? nullptr : FindCachedChildEnergy(child_key)) {
+    // The clone control's child is also a pure function of the key (a seeded coin picks the parent).
+    if (const double* cached = FindCachedChildEnergy(child_key)) {
         const double target = MakeReproductionEnergyBudget(tuning, false, *cached, reserve_a, 0.5)
                                   .offspring_investment_energy;
         const FundedOffspringInvestment funded =
@@ -1522,9 +1523,7 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         AvailableReproductiveEnergy(metabolism_b, budget_b.parent_reserve_energy));
     const double offspring_investment_energy = funded.investment_energy;
     if (offspring_investment_energy + 1e-9 < target_investment_energy) {
-        if (!freeze_evolution_) {
-            child_energy_current_.insert_or_assign(child_key, child_max_energy_estimate);
-        }
+        child_energy_current_.insert_or_assign(child_key, child_max_energy_estimate);
         return ReproductionAttemptResult::BlockedEnergy;
     }
     const double effective_reproduction_threshold =
