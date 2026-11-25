@@ -509,9 +509,9 @@ void TelemetrySystem::Impl::open(const std::filesystem::path &path) {
   try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_enqueue_wait_ms REAL NOT NULL DEFAULT 0;");
   try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_writer_busy_ms REAL NOT NULL DEFAULT 0;");
   try_exec("ALTER TABLE runtime_metrics ADD COLUMN telemetry_sampled_out INTEGER NOT NULL DEFAULT 0;");
-  const std::string schema_sql =
-      "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '" +
-      std::to_string(TELEMETRY_SCHEMA_VERSION) + "');";
+  std::string schema_sql = "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '";
+  schema_sql += std::to_string(TELEMETRY_SCHEMA_VERSION);
+  schema_sql += "');";
   exec(schema_sql.c_str());
   prepare_statements();
   begin();

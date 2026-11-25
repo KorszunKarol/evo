@@ -18,7 +18,7 @@ using namespace evolution::sim;
 TEST(SpeciesIndexCadence, RunsOnlyWhenIntervalElapses) {
     evolution::genetics::GenomeStorage storage;
     for (std::uint64_t seed = 1; seed <= 4; ++seed) {
-        storage.create_random(seed);
+        (void)storage.create_random(seed);
     }
 
     evolution::genetics::ReproConfig config{};

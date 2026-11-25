@@ -241,8 +241,7 @@ std::optional<double> SpeciesIndexSystem::AffinityBehavioralDistanceOf(genetics:
     if (config_.affinity_distance_mode != genetics::AffinityDistanceMode::Behavioral) return std::nullopt;
     const auto* aff_a = a.affinity();
     const auto* aff_b = b.affinity();
-    if (a.brain_kind() != evolution::genome::BrainKind::Affinity ||
-        b.brain_kind() != evolution::genome::BrainKind::Affinity || aff_a == nullptr || aff_b == nullptr) {
+    if (aff_a == nullptr || aff_b == nullptr) {
         return std::nullopt;
     }
     // Copy the first signature: inserting the second may rehash and move the first.

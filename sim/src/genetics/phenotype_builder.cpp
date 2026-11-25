@@ -30,48 +30,6 @@ namespace evolution::genetics {
 
 namespace {
 
-constexpr std::size_t kCoreProprioFeatureCount = 8;
-constexpr std::size_t kContactFeatureCount = 4;
-constexpr std::size_t kThreatFeatureCount = 1;
-constexpr std::size_t kPursuitFeatureCount = 2;
-constexpr std::size_t kAggregateFeatureCount = 24;
-constexpr std::size_t kMemoryFeatureCount = 18;
-constexpr std::size_t kPatchMemoryFeatureCount = 8;
-constexpr std::size_t kPatchEcologyFeatureCount = 10;
-constexpr std::size_t kEcoInformationalFeatureCount = 10;
-constexpr std::size_t kWaterEcologyFeatureCount = 15;
-constexpr std::size_t kPatchFoodGradientFeatureCount = 2;
-constexpr std::size_t kBaseFixedSensorFeatureCount = kCoreProprioFeatureCount +
-                                                     kContactFeatureCount +
-                                                     kThreatFeatureCount +
-                                                     kPursuitFeatureCount +
-                                                     kAggregateFeatureCount +
-                                                     kMemoryFeatureCount +
-                                                     kPatchMemoryFeatureCount +
-                                                     kPatchEcologyFeatureCount +
-                                                     kEcoInformationalFeatureCount +
-                                                     kWaterEcologyFeatureCount +
-                                                     kPatchFoodGradientFeatureCount;
-constexpr std::size_t kLegacyNavigationFeatureCount = 4;
-constexpr std::size_t kNavigationCueFeatureCount = 2;
-constexpr std::size_t kLegacyFixedSensorFeatureCount =
-    kBaseFixedSensorFeatureCount + kLegacyNavigationFeatureCount;
-constexpr std::size_t kCurrentFixedSensorFeatureCount =
-    kLegacyFixedSensorFeatureCount + kNavigationCueFeatureCount;
-constexpr std::size_t kCurrentFounderInputCount = 156U;
-
-[[nodiscard]] constexpr std::size_t FixedSensorFeatureCount(
-    std::uint32_t brain_input_count) noexcept {
-    if (brain_input_count >= sim::kScentLayoutInputCount) {
-        return kCurrentFixedSensorFeatureCount + sim::kScentFeatureCount;
-    }
-    if (brain_input_count >= kCurrentFounderInputCount) {
-        return kCurrentFixedSensorFeatureCount;
-    }
-    return brain_input_count >= 154U ? kLegacyFixedSensorFeatureCount
-                                     : kBaseFixedSensorFeatureCount;
-}
-
 [[nodiscard]] DerivedTraits TraitsFromCache(const evolution::genome::TraitsCache* cache) noexcept {
     if (cache == nullptr) {
         return {};
@@ -89,11 +47,6 @@ constexpr std::size_t kCurrentFounderInputCount = 156U;
         }
     }
     return traits;
-}
-
-[[nodiscard]] double SafeUpdateInterval(float rate_hz) noexcept {
-    const double hz = std::max(1.0f, rate_hz);
-    return 1.0 / hz;
 }
 
 void ConfigureCollider(sim::ColliderComponent& collider, const DerivedMorphology& body) {
@@ -118,95 +71,15 @@ void ConfigureCollider(sim::ColliderComponent& collider, const DerivedMorphology
 }
 
 void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome::Genome& genome) {
-    switch (genome.brain_kind()) {
-        case evolution::genome::BrainKind::MLP: {
-            brain.kind = sim::BrainComponent::Kind::MLP;
-            const auto* mlp = genome.mlp();
-            brain.input_count = mlp ? mlp->input_count() : 0;
-            brain.output_count = mlp ? mlp->output_count() : 0;
-            brain.update_interval = mlp ? SafeUpdateInterval(mlp->update_rate_hz()) : 0.2;
-            break;
-        }
-        case evolution::genome::BrainKind::NEAT:
-        {
-            brain.kind = sim::BrainComponent::Kind::NEAT;
-            const auto* neat = genome.neat();
-            brain.input_count = neat ? neat->input_count() : 0;
-            brain.output_count = neat ? neat->output_count() : 0;
-            brain.update_interval = neat ? SafeUpdateInterval(neat->update_rate_hz()) : 0.2;
-            break;
-        }
-        case evolution::genome::BrainKind::Affinity: {
-            brain.kind = sim::BrainComponent::Kind::Affinity;
-            const auto* aff = genome.affinity();
-            brain.input_count = aff ? aff->input_count() : sim::kBilateralInputCount;
-            brain.output_count = aff ? aff->output_count() : sim::kBilateralOutputCount;
-            brain.update_interval = 0.1;
-            break;
-        }
-        case evolution::genome::BrainKind::EvoRnn:
-        default: {
-            brain.kind = sim::BrainComponent::Kind::EvoRnn;
-            const auto* rnn = genome.evornn();
-            brain.input_count = rnn ? rnn->input_count() : 0;
-            brain.output_count = rnn ? rnn->output_count() : 0;
-            brain.update_interval = rnn ? SafeUpdateInterval(rnn->update_rate_hz()) : 0.2;
-            break;
-        }
-    }
+    const auto* affinity = genome.affinity();
+    const auto stats = ComputeAffinityBrainStats(affinity);
+    brain.input_count = affinity ? affinity->input_count() : sim::kBilateralInputCount;
+    brain.output_count = affinity ? affinity->output_count() : sim::kBilateralOutputCount;
+    brain.update_interval = 0.1;
     brain.accumulator = brain.update_interval;
-    brain.storage_index = 0;
-    // Structural size for complexity telemetry: every module the genome carries
-    // (the top-level brain when it has no module table).
-    const auto count_mlp = [&](const evolution::genome::MLP* mlp) {
-        if (mlp == nullptr) return;
-        if (const auto* layers = mlp->hidden_layers()) {
-            for (const auto units : *layers) brain.hidden_units += units;
-        }
-        if (const auto* weights = mlp->weights()) brain.connections += weights->size();
-    };
-    const auto count_neat = [&](const evolution::genome::NEAT* neat) {
-        if (neat == nullptr) return;
-        if (const auto* nodes = neat->nodes()) {
-            for (const auto* node : *nodes) {
-                if (node->type() == evolution::genome::NodeType::Hidden) ++brain.hidden_units;
-            }
-        }
-        if (const auto* conns = neat->conns()) {
-            for (const auto* conn : *conns) {
-                if (conn->enabled()) ++brain.connections;
-            }
-        }
-    };
-    const auto count_rnn = [&](const evolution::genome::EvoRnn* rnn) {
-        if (rnn == nullptr) return;
-        brain.hidden_units += rnn->hidden_count();
-        for (const auto* weights : {rnn->input_weights(), rnn->recurrent_weights(), rnn->gate_input_weights(),
-                                    rnn->gate_hidden_weights(), rnn->output_weights()}) {
-            if (weights != nullptr) brain.connections += weights->size();
-        }
-    };
-    brain.modules = 0;
-    brain.hidden_units = 0;
-    brain.connections = 0;
-    if (genome.brain_kind() == evolution::genome::BrainKind::Affinity && genome.affinity() != nullptr) {
-        const auto stats = ComputeAffinityBrainStats(genome.affinity());
-        brain.modules = 1;
-        brain.hidden_units = stats.hidden_units;
-        brain.connections = stats.physical_synapses;
-    } else if (const auto* modules = genome.modules(); modules != nullptr && modules->size() > 0) {
-        for (const auto* module : *modules) {
-            ++brain.modules;
-            count_mlp(module->mlp());
-            count_neat(module->neat());
-            count_rnn(module->evornn());
-        }
-    } else {
-        brain.modules = 1;
-        count_mlp(genome.mlp());
-        count_neat(genome.neat());
-        count_rnn(genome.evornn());
-    }
+    brain.modules = 1;
+    brain.hidden_units = stats.hidden_units;
+    brain.connections = stats.physical_synapses;
 }
 
 void ConfigureMetabolism(sim::MetabolismComponent& metabolism, const DerivedTraits& traits) {
@@ -537,18 +410,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     ConfigureBrainComponent(brain, *genome);
     auto& vision = registry.emplace_or_replace<sim::VisionComponent>(entity);
     ConfigureVision(vision, result.traits);
-    // Clamp rays so total sensors fit within the genome's actual input budget.
-    // Total sensors = fixed proprio/contact/threat/pursuit/aggregate/memory features + rays*3.
-    const std::size_t fixed_sensor_features = FixedSensorFeatureCount(brain.input_count);
-    if (brain.kind == sim::BrainComponent::Kind::Affinity) {
-        vision.num_rays = std::min(vision.num_rays, 16U);
-    } else {
-        const std::size_t max_rays =
-            (static_cast<std::size_t>(brain.input_count) > fixed_sensor_features)
-                ? (static_cast<std::size_t>(brain.input_count) - fixed_sensor_features) / 3
-                : 8;
-        vision.num_rays = std::min(vision.num_rays, static_cast<std::uint32_t>(max_rays));
-    }
+    vision.num_rays = std::min(vision.num_rays, 16U);
     registry.emplace_or_replace<sim::VisionResult>(entity);
     registry.emplace_or_replace<sim::HeadingComponent>(entity);
     registry.emplace_or_replace<sim::ContactSenseComponent>(entity);
@@ -574,7 +436,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     lifecycle.max_stage_age = 60.0;
     lifecycle.stage_index = 0;
     lifecycle.reproduction_allowed = true;
-    lifecycle.gate_multipliers.clear();
 
     const auto* life_stages = genome->life_stages();
     if (life_stages != nullptr && life_stages->size() > 0) {
@@ -582,12 +443,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
             lifecycle.energy_scale = stage0->energy_scale();
             lifecycle.size_scale = stage0->size_scale();
             lifecycle.reproduction_allowed = stage0->reproduction_allowed();
-            if (const auto* gates = stage0->gate_multipliers()) {
-                lifecycle.gate_multipliers.reserve(gates->size());
-                for (const float value : *gates) {
-                    lifecycle.gate_multipliers.push_back(static_cast<double>(value));
-                }
-            }
         }
         if (const auto* last_stage = life_stages->Get(life_stages->size() - 1)) {
             lifecycle.max_stage_age =
@@ -595,9 +450,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         }
     }
 
-    if (lifecycle.gate_multipliers.empty()) {
-        lifecycle.gate_multipliers.assign(1, 1.0);
-    }
     metabolism.max_energy = lifecycle.base_max_energy * lifecycle.energy_scale;
     metabolism.basal_rate = std::max(
         0.01,
@@ -614,20 +466,11 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
 
     registry.emplace_or_replace<sim::MemoryComponent>(entity);
-    if (genome->brain_kind() == evolution::genome::BrainKind::Affinity) {
+    if (genome->affinity() != nullptr) {
         registry.emplace_or_replace<sim::AffinityBrainStateComponent>(entity);
         registry.emplace_or_replace<sim::SignalEmissionComponent>(entity);
-    } else {
-        registry.emplace_or_replace<sim::BrainRuntimeMemoryComponent>(entity);
-        registry.emplace_or_replace<sim::BrainPredictionMemoryComponent>(entity);
     }
     const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
-    const bool legacy_brain = genome->brain_kind() != evolution::genome::BrainKind::Affinity;
-    if (legacy_brain && (tuning == nullptr || tuning->enable_option_persistence)) {
-        registry.emplace_or_replace<sim::BrainOptionStateComponent>(entity);
-    } else {
-        registry.remove<sim::BrainOptionStateComponent>(entity);
-    }
     if (tuning == nullptr || tuning->enable_personal_patch_memory) {
         registry.emplace_or_replace<sim::PatchMemoryComponent>(entity);
     } else {
@@ -664,16 +507,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
                                                         sim::DietComponent{sim::DietType::Herbivore});
         registry.remove<sim::CombatComponent>(entity);
         registry.remove<sim::PursuitComponent>(entity);
-    }
-
-    if (brain.kind != sim::BrainComponent::Kind::Affinity) {
-        const std::size_t required_inputs = fixed_sensor_features + (vision.num_rays * 3);
-        brain.input_count = static_cast<std::uint32_t>(
-            std::max<std::size_t>(static_cast<std::size_t>(brain.input_count), required_inputs));
-
-        constexpr std::size_t kMinActionOutputs = 16;
-        brain.output_count = static_cast<std::uint32_t>(
-            std::max<std::size_t>(static_cast<std::size_t>(brain.output_count), kMinActionOutputs));
     }
 
     result.ok = true;

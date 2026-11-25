@@ -46,7 +46,7 @@ TEST_F(IntegrationInvariantsTest, EnergyConserved) {
     for (int i = 0; i < 20; ++i) {
         double x = (i % 5) * 8.0 - 4.0;
         double z = (i / 5) * 8.0 - 4.0;
-        auto plant = fixture.spawn_plant({x, 0.0, z}, 0, 10.0);
+        (void)fixture.spawn_plant({x, 0.0, z}, 0, 10.0);
         total_plant_energy += 10.0;
     }
     
@@ -71,7 +71,7 @@ TEST_F(IntegrationInvariantsTest, PopulationWithinBounds) {
     for (int i = 0; i < 50; ++i) {
         double angle = i * 6.28 / 50.0;
         double radius = 3.0;
-        fixture.spawn_herbivore({
+        (void)fixture.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -81,7 +81,7 @@ TEST_F(IntegrationInvariantsTest, PopulationWithinBounds) {
     for (int i = 0; i < 100; ++i) {
         double x = (i % 10) * 8.0 - 4.0;
         double z = (i / 10) * 8.0 - 4.0;
-        fixture.spawn_plant({x, 0.0, z}, 0, 5.0);
+        (void)fixture.spawn_plant({x, 0.0, z}, 0, 5.0);
     }
     
     fixture.run_steps(100);
@@ -124,7 +124,7 @@ TEST_F(IntegrationInvariantsTest, ResourcesNonNegative) {
     for (int i = 0; i < 20; ++i) {
         double angle = i * 6.28 / 20.0;
         double radius = 3.0;
-        fixture.spawn_herbivore({
+        (void)fixture.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -134,7 +134,7 @@ TEST_F(IntegrationInvariantsTest, ResourcesNonNegative) {
     for (int i = 0; i < 30; ++i) {
         double x = (i % 6) * 10.0 - 5.0;
         double z = (i / 6) * 10.0 - 5.0;
-        fixture.spawn_plant({x, 0.0, z}, 0, 8.0);
+        (void)fixture.spawn_plant({x, 0.0, z}, 0, 8.0);
     }
     
     fixture.run_steps(20);
@@ -206,12 +206,7 @@ TEST_F(IntegrationInvariantsTest, SpeciesIdsStable) {
     
     // Create entities
     auto genome = fixture.create_test_genome(11000);
-    auto h1 = fixture.spawn_herbivore({0.0, 0.0, 0.0}, genome);
-    
-    // Track initial species count
-    auto& registry = fixture.app().registry();
-    auto fitness1 = registry.get<FitnessComponent>(h1);
-    std::uint32_t initial_offspring = fitness1.offspring_count;
+    (void)fixture.spawn_herbivore({0.0, 0.0, 0.0}, genome);
     
     fixture.run_steps(50);
     
@@ -225,7 +220,6 @@ TEST_F(IntegrationInvariantsTest, SoilNutrientsWithinValidRange) {
     fixture.Initialize();
     
     auto snap1 = fixture.take_snapshot();
-    double initial_soil = snap1.mean_soil;
     
     // Run many ticks to test soil regeneration
     fixture.run_steps(200);
@@ -241,7 +235,7 @@ TEST_F(IntegrationInvariantsTest, SoilNutrientsWithinValidRange) {
     IntegrationFixture fixture2;
     fixture2.Initialize();
     auto genome2 = fixture2.create_test_genome(11000);
-    fixture2.spawn_herbivore({0.0, 0.0, 0.0}, genome2);
+    (void)fixture2.spawn_herbivore({0.0, 0.0, 0.0}, genome2);
     fixture2.run_steps(200);
     auto snap3 = fixture2.take_snapshot();
     EXPECT_EQ(snap2.mean_soil, snap3.mean_soil) << "Soil regeneration not deterministic";

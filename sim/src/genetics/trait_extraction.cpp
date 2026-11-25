@@ -31,40 +31,11 @@ constexpr double kMaxBrainParams = 10000.0;
     double params = 0.0;
     if (const auto* cache = genome.cached()) {
         params = static_cast<double>(cache->brain_params());
-    } else {
-        // Fallback: estimate from brain structure
-        if (genome.brain_kind() == evolution::genome::BrainKind::MLP) {
-            if (const auto* mlp = genome.mlp()) {
-                const auto* weights = mlp->weights();
-                const auto* biases = mlp->biases();
-                params = static_cast<double>((weights ? weights->size() : 0) +
-                                             (biases ? biases->size() : 0));
-            }
-        } else if (genome.brain_kind() == evolution::genome::BrainKind::EvoRnn) {
-            if (const auto* rnn = genome.evornn()) {
-                params = static_cast<double>(
-                    (rnn->input_weights() ? rnn->input_weights()->size() : 0) +
-                    (rnn->recurrent_weights() ? rnn->recurrent_weights()->size() : 0) +
-                    (rnn->gate_input_weights() ? rnn->gate_input_weights()->size() : 0) +
-                    (rnn->gate_hidden_weights() ? rnn->gate_hidden_weights()->size() : 0) +
-                    (rnn->hidden_biases() ? rnn->hidden_biases()->size() : 0) +
-                    (rnn->gate_biases() ? rnn->gate_biases()->size() : 0) +
-                    (rnn->output_weights() ? rnn->output_weights()->size() : 0) +
-                    (rnn->output_biases() ? rnn->output_biases()->size() : 0));
-            }
-        } else if (genome.brain_kind() == evolution::genome::BrainKind::Affinity) {
-            if (const auto* aff = genome.affinity()) {
-                params = static_cast<double>((aff->in_tx() ? aff->in_tx()->size() : 0) +
-                                             (aff->hid_tx() ? aff->hid_tx()->size() : 0) +
-                                             (aff->hid_rx() ? aff->hid_rx()->size() : 0) +
-                                             (aff->out_rx() ? aff->out_rx()->size() : 0));
-            }
-        } else if (const auto* neat = genome.neat()) {
-            const auto* conns = neat->conns();
-            const auto* nodes = neat->nodes();
-            params = static_cast<double>((conns ? conns->size() : 0) +
-                                         (nodes ? nodes->size() : 0));
-        }
+    } else if (const auto* aff = genome.affinity()) {
+        params = static_cast<double>((aff->in_tx() ? aff->in_tx()->size() : 0) +
+                                     (aff->hid_tx() ? aff->hid_tx()->size() : 0) +
+                                     (aff->hid_rx() ? aff->hid_rx()->size() : 0) +
+                                     (aff->out_rx() ? aff->out_rx()->size() : 0));
     }
     return Normalize(params, kMinBrainParams, kMaxBrainParams);
 }
@@ -109,27 +80,10 @@ std::array<double, 8> ExtractTraitVector(const evolution::genome::GenomeT& genom
 
     if (const auto* cache = genome.cached.get()) {
         traits[7] = Normalize(static_cast<double>(cache->brain_params), kMinBrainParams, kMaxBrainParams);
-    } else {
-        double params = 0.0;
-        if (genome.brain_kind == evolution::genome::BrainKind::MLP && genome.mlp) {
-            params = static_cast<double>(genome.mlp->weights.size() + genome.mlp->biases.size());
-        } else if (genome.brain_kind == evolution::genome::BrainKind::EvoRnn && genome.evornn) {
-            params = static_cast<double>(genome.evornn->input_weights.size() +
-                                         genome.evornn->recurrent_weights.size() +
-                                         genome.evornn->gate_input_weights.size() +
-                                         genome.evornn->gate_hidden_weights.size() +
-                                         genome.evornn->hidden_biases.size() +
-                                         genome.evornn->gate_biases.size() +
-                                         genome.evornn->output_weights.size() +
-                                         genome.evornn->output_biases.size());
-        } else if (genome.brain_kind == evolution::genome::BrainKind::Affinity && genome.affinity) {
-            params = static_cast<double>(genome.affinity->in_tx.size() +
-                                         genome.affinity->hid_tx.size() +
-                                         genome.affinity->hid_rx.size() +
-                                         genome.affinity->out_rx.size());
-        } else if (genome.neat) {
-            params = static_cast<double>(genome.neat->conns.size() + genome.neat->nodes.size());
-        }
+    } else if (genome.affinity) {
+        const auto& brain = *genome.affinity;
+        const double params = static_cast<double>(brain.in_tx.size() + brain.hid_tx.size() +
+                                                  brain.hid_rx.size() + brain.out_rx.size());
         traits[7] = Normalize(params, kMinBrainParams, kMaxBrainParams);
     }
 

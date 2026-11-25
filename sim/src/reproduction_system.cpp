@@ -1210,49 +1210,51 @@ double ReproductionSystem::EvaluatePreference(
     const evolution::genome::Genome& candidate_genome) const noexcept {
 
     const auto* preference = evaluator_genome.preference();
-    if (preference == nullptr) {
-        // Fallback: simple trait similarity
-        const auto traits_eval = genetics::ExtractTraitVector(evaluator_genome);
-        const auto traits_cand = genetics::ExtractTraitVector(candidate_genome);
-        const double similarity = 1.0 - genetics::TraitCosineDistance(traits_eval, traits_cand);
-        return std::max(0.3, similarity);  // Minimum 30% acceptance
-    }
-
-    const auto* mlp = preference->mlp();
-    if (mlp == nullptr) {
-        // Fallback if MLP is missing
-        const auto traits_eval = genetics::ExtractTraitVector(evaluator_genome);
-        const auto traits_cand = genetics::ExtractTraitVector(candidate_genome);
-        const double similarity = 1.0 - genetics::TraitCosineDistance(traits_eval, traits_cand);
-        return std::max(0.3, similarity);
-    }
-
-    // Extract candidate trait vector
+    const auto* mlp = preference != nullptr ? preference->mlp() : nullptr;
     const auto traits = genetics::ExtractTraitVector(candidate_genome);
-
-    // Prepare input buffer
-    const std::size_t input_count = static_cast<std::size_t>(mlp->input_count());
-    preference_input_buffer_.resize(std::max(input_count, traits.size()));
-    std::fill(preference_input_buffer_.begin(), preference_input_buffer_.end(), 0.0);
-
-    for (std::size_t i = 0; i < traits.size() && i < input_count; ++i) {
-        preference_input_buffer_[i] = traits[i];
+    if (mlp == nullptr) {
+        const auto evaluator_traits = genetics::ExtractTraitVector(evaluator_genome);
+        return std::max(0.3, 1.0 - genetics::TraitCosineDistance(evaluator_traits, traits));
     }
 
-    // Evaluate preference network
-    preference_output_buffer_.resize(1);
-    preference_output_buffer_[0] = 0.0;
+    const auto* weights = mlp->weights();
+    const auto* biases = mlp->biases();
+    if (weights == nullptr || biases == nullptr || mlp->output_count() != 1) {
+        return 0.5;
+    }
+    const auto sanitize = [](double value) noexcept {
+        return std::isfinite(value) ? std::clamp(value, -1000.0, 1000.0) : 0.0;
+    };
+    preference_input_buffer_.assign(mlp->input_count(), 0.0);
+    for (std::size_t i = 0; i < std::min(traits.size(), preference_input_buffer_.size()); ++i) {
+        preference_input_buffer_[i] = sanitize(traits[i]);
+    }
 
-    // Evaluate using BrainMlp directly with the MLP from preference
-    const auto input_span = std::span<const double>(preference_input_buffer_.data(), input_count);
-    auto output_span = std::span<double>(preference_output_buffer_.data(), 1);
-
-    genetics::BrainMlp::Evaluate(*mlp, input_span, output_span);
-
-    // Sigmoid to get probability
-    const double raw_output = preference_output_buffer_[0];
-    const double probability = 1.0 / (1.0 + std::exp(-raw_output));
-    return std::clamp(probability, 0.0, 1.0);
+    const auto* layers = mlp->hidden_layers();
+    const std::size_t hidden_layers = layers == nullptr ? 0 : layers->size();
+    std::size_t weight_offset = 0;
+    std::size_t bias_offset = 0;
+    for (std::size_t layer = 0; layer <= hidden_layers; ++layer) {
+        const std::size_t width = layer < hidden_layers ? layers->Get(layer) : 1;
+        const std::size_t inputs = preference_input_buffer_.size();
+        if (width > biases->size() - bias_offset ||
+            (inputs != 0 && width > (weights->size() - weight_offset) / inputs)) {
+            return 0.5;
+        }
+        preference_output_buffer_.resize(width);
+        for (std::size_t neuron = 0; neuron < width; ++neuron) {
+            double sum = sanitize(biases->Get(bias_offset + neuron));
+            for (std::size_t i = 0; i < inputs; ++i) {
+                const double weight = sanitize(weights->Get(weight_offset + neuron * inputs + i));
+                sum = sanitize(sum + preference_input_buffer_[i] * weight);
+            }
+            preference_output_buffer_[neuron] = std::tanh(sum);
+        }
+        weight_offset += inputs * width;
+        bias_offset += width;
+        preference_input_buffer_.swap(preference_output_buffer_);
+    }
+    return 1.0 / (1.0 + std::exp(-preference_input_buffer_.front()));
 }
 
 ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReproduction(

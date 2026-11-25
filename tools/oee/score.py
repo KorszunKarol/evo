@@ -170,7 +170,7 @@ def _affinity_counts(brain):
 def _brain_counts(kind, mlp, neat, rnn, affinity=None):
     """(hidden units, expressed connections, NEAT hidden nodes, NEAT grown links); matches
     BrainComponent telemetry: inputs/outputs are not hidden units, disabled NEAT genes don't count."""
-    if kind == 3 and affinity:
+    if affinity is not None:
         return (*_affinity_counts(affinity), 0, 0)
     if kind == 0 and mlp:
         return sum(mlp.vector(2)), len(mlp.vector(3)), 0, 0

@@ -39,7 +39,6 @@ struct CreatureFrameTable {
     std::vector<float> radius, inverse_mass;
     std::vector<float> vision_range, fov_degrees;
     std::vector<genetics::GenomeId> genome_id;
-    std::vector<std::uint8_t> brain_type;
     std::vector<std::uint8_t> diet;
     std::vector<float> sensory_acuity, niche_width, resource_specialization;
     std::vector<std::uint8_t> reproduction_ready, mate_signal_ready;

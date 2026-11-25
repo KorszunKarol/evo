@@ -20,6 +20,7 @@
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/perception/vision_system.h"
 #include "evolution/sim/reproduction_system.h"
+#include "evolution/genetics/brain_affinity.h"
 #include "genome_generated.h"
 
 using namespace evolution::sim;
@@ -32,7 +33,7 @@ public:
     void Initialize() { SetUp(); }
 };
 
-evolution::genetics::GenomeId create_reachable_food_eat_mlp_genome(
+evolution::genetics::GenomeId create_reachable_food_eat_genome(
     evolution::genetics::GenomeStorage& storage) {
     evolution::genome::GenomeT genome{};
     genome.version = 1;
@@ -50,18 +51,9 @@ evolution::genetics::GenomeId create_reachable_food_eat_mlp_genome(
     genome.body->color->y = 0.70f;
     genome.body->color->z = 0.25f;
 
-    auto mlp = std::make_unique<evolution::genome::MLPT>();
-    mlp->input_count = 150;
-    mlp->output_count = 16;
-    mlp->update_rate_hz = 60.0f;
-    mlp->weights.assign(static_cast<std::size_t>(mlp->input_count) * mlp->output_count, 0.0f);
-    mlp->biases.assign(mlp->output_count, 0.0f);
-    constexpr std::size_t kEatOutput = 3;
-    constexpr std::size_t kReachableFoodConfidenceInput = 86;
-    mlp->weights[kEatOutput * static_cast<std::size_t>(mlp->input_count) +
-                 kReachableFoodConfidenceInput] = 4.0f;
-    genome.brain_kind = evolution::genome::BrainKind::MLP;
-    genome.mlp = std::move(mlp);
+    evolution::genetics::Pcg32 rng(genome.rng_seed);
+    genome.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
+        evolution::genetics::CreateFounderAffinityBrain(rng, false));
 
     auto juvenile = std::make_unique<evolution::genome::LifeStageT>();
     juvenile->age = 0.0f;
@@ -131,7 +123,7 @@ TEST(OffspringFirstFeed, BrainAttributedFirstFeedRateStaysHealthyWithScaffoldOff
     tuning->starting_energy_fraction = 0.75;
     fixture.app().world().set_evolution_tuning(std::move(tuning));
 
-    const auto genome_id = create_reachable_food_eat_mlp_genome(fixture.storage());
+    const auto genome_id = create_reachable_food_eat_genome(fixture.storage());
     constexpr int kParents = 6;
     std::vector<entt::entity> parents;
     parents.reserve(kParents);

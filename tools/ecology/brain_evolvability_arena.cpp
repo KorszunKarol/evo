@@ -52,7 +52,7 @@ SimulationConfig SerialConfig() {
     return config;
 }
 
-SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen, bool affinity) {
+SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen) {
     SimulationScenario s{};
     auto& env = s.environment;
     env.terrain.width_cells = env.terrain.height_cells = kWidth + 1;
@@ -65,7 +65,6 @@ SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen, bool affinity)
     s.genome_seed = seed;
     s.reproduction_seed = seed ^ 0x524550524fULL;
     s.initial_population = 64;
-    s.initial_brain_kind = affinity ? InitialBrainKind::Affinity : InitialBrainKind::Any;
     s.founder_carnivores = 0;
     s.carnivores_allowed = false;
     s.asexual_fallback = false;
@@ -79,7 +78,7 @@ SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen, bool affinity)
     s.telemetry.profile = TelemetryProfile::Off;
     s.vision_interval_ticks = s.brain_interval_ticks = 6;
     s.enable_feeding_debug = false;
-    s.scent.enabled = s.scent.air_enabled = s.scent.founder_inputs = true;
+    s.scent.enabled = s.scent.air_enabled = true;
     s.scent.founder_seeded = false;
     s.scent.air_cell_m = 2.0;
     s.scent.air_diffusivity_m2_s = 6.0;
@@ -327,27 +326,17 @@ void Evaluate(Json& row, const SimulationApp& app, genetics::GenomeStorage& geno
         sizes.push_back(genomes.serialized(handle.id).size());
         links += brain.connections;
         max_links = std::max(max_links, std::size_t(brain.connections));
-        std::size_t individual_hidden = 0;
-        const auto* gptr = genomes.get(handle.id);
-        if (gptr->brain_kind() == evolution::genome::BrainKind::Affinity) {
-            individual_hidden = brain.hidden_units;
-        } else if (const auto* mods = gptr->modules()) {
-            for (const auto* module : *mods)
-                if (const auto* neat = module->neat())
-                    for (const auto* node : *neat->nodes())
-                        individual_hidden += node->type() == evolution::genome::NodeType::Hidden;
-        }
-        hidden += individual_hidden;
-        max_hidden = std::max(max_hidden, individual_hidden);
+        hidden += brain.hidden_units;
+        max_hidden = std::max(max_hidden, std::size_t(brain.hidden_units));
     }
     row["final_pop"] = all.size();
     row["surviving_descendants"] = descendants.size();
     row["median_genome_bytes"] = sizes.empty() ? Json(nullptr) : Json(Median(sizes));
     row["max_genome_bytes"] = sizes.empty() ? Json(nullptr) : Json(*std::max_element(sizes.begin(), sizes.end()));
     row["max_links"] = sizes.empty() ? Json(nullptr) : Json(max_links);
-    row["max_neat_hidden"] = sizes.empty() ? Json(nullptr) : Json(max_hidden);
+    row["max_hidden_units"] = sizes.empty() ? Json(nullptr) : Json(max_hidden);
     row["mean_links"] = sizes.empty() ? Json(nullptr) : Json(double(links) / sizes.size());
-    row["mean_neat_hidden"] = sizes.empty() ? Json(nullptr) : Json(double(hidden) / sizes.size());
+    row["mean_hidden_units"] = sizes.empty() ? Json(nullptr) : Json(double(hidden) / sizes.size());
     auto& pool = descendants.empty() ? all : descendants;
     std::sort(pool.begin(), pool.end());
     std::mt19937_64 rng(seed ^ 0x50524f4245ULL);
@@ -392,11 +381,10 @@ int main(int argc, char** argv) {
         if (condition != "evolving" && condition != "frozen" && condition != "reference")
             throw std::runtime_error("unknown condition");
         bool sham = false;
-        bool affinity = false;
         for (int i = 4; i < argc; ++i) {
             const std::string_view opt = argv[i];
             if (opt == "--sham") sham = true;
-            else if (opt == "--affinity") affinity = true;
+            else if (opt == "--affinity") continue;  // Older scripts pass this flag.
             else throw std::runtime_error("unknown option");
         }
         std::uint64_t seed{};
@@ -411,14 +399,14 @@ int main(int argc, char** argv) {
         genetics::GenomeStorage genomes;
         SimulationApp app(SerialConfig());
         const bool reference = condition == "reference";
-        auto s = ArenaScenario(seed, condition != "evolving", affinity);
+        auto s = ArenaScenario(seed, condition != "evolving");
         // Install the scenario's scent system here so the patch source can deposit directly into it.
         auto setup = s;
         setup.initial_population = 0;
         setup.scent.enabled = false;
         setup_scenario(app, genomes, setup);
         seed_initial_population(app.registry(), app.world(), genomes, s);
-        const std::uint32_t expected_inputs = affinity ? kBilateralInputCount : kScentLayoutInputCount;
+        const std::uint32_t expected_inputs = kBilateralInputCount;
         std::unordered_set<GenomeId> founder_genomes;
         for (auto [e, brain, handle, life, diet] :
              app.registry().view<BrainComponent, GenomeHandleComponent, LifecycleComponent, DietComponent>().each()) {
@@ -427,8 +415,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("invalid arena founder: repro=" + std::to_string(life.reproduction_allowed) +
                                          " diet=" + std::to_string(static_cast<int>(diet.type)) +
                                          " inputs=" + std::to_string(brain.input_count) +
-                                         " expected=" + std::to_string(expected_inputs) +
-                                         " kind=" + std::to_string(static_cast<int>(brain.kind)));
+                                         " expected=" + std::to_string(expected_inputs));
             founder_genomes.insert(handle.id);
         }
         if (app.registry().view<BrainComponent>().size() != s.initial_population)
@@ -447,7 +434,7 @@ int main(int argc, char** argv) {
         const double animal_minutes = cost.animal_ticks * app.fixed_dt() / 60.0;
         const auto& economy = *app.world().energy_economy().frame();
         Json row{{"condition", condition},
-                 {"brain", affinity ? "affinity" : "legacy"},
+                 {"brain", "affinity"},
                  {"seed", seed},
                  {"ticks", ticks},
                  {"sham", sham},

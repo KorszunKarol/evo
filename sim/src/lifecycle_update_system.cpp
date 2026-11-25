@@ -19,27 +19,13 @@ namespace evolution::sim {
 
 namespace {
 
-void EnsureGateMultipliers(LifecycleComponent& lifecycle, std::size_t module_count) noexcept {
-    if (lifecycle.gate_multipliers.size() != module_count) {
-        lifecycle.gate_multipliers.assign(module_count, 1.0);
-    }
-}
-
 void ApplyLifeStage(const evolution::genome::LifeStage& stage,
                     LifecycleComponent& lifecycle,
                     MetabolismComponent& metabolism,
-                    std::size_t module_count,
                     bool paid_body) {
     lifecycle.energy_scale = stage.energy_scale();
     lifecycle.size_scale = stage.size_scale();
     lifecycle.reproduction_allowed = stage.reproduction_allowed();
-    lifecycle.gate_multipliers.assign(module_count, 1.0);
-    if (const auto* gates = stage.gate_multipliers()) {
-        const std::size_t count = std::min<std::size_t>(gates->size(), module_count);
-        for (std::size_t i = 0; i < count; ++i) {
-            lifecycle.gate_multipliers[i] = std::clamp(static_cast<double>((*gates)[i]), 0.0, 2.0);
-        }
-    }
     if (lifecycle.base_max_energy > 0.0 && !paid_body) {  // paid bodies: capacity follows tissue
         const double stored_energy = metabolism.energy;
         metabolism.max_energy = std::max(1.0, lifecycle.base_max_energy * lifecycle.energy_scale);
@@ -139,12 +125,6 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
             continue;
         }
 
-        const auto* modules_fb = genome->modules();
-        const std::size_t module_count =
-            (modules_fb != nullptr && modules_fb->size() > 0)
-                ? modules_fb->size()
-                : 1;
-
         // Biological aging proceeds every tick, independent of brain update cadence.
         if (lifecycle.base_basal_rate <= 0.0) {
             lifecycle.base_basal_rate = metabolism.basal_rate;
@@ -163,17 +143,15 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
                     desired_index = idx;
                 }
             }
-            if (desired_index != lifecycle.stage_index || lifecycle.gate_multipliers.empty()) {
+            if (desired_index != lifecycle.stage_index) {
                 lifecycle.stage_index = desired_index;
                 const auto* stage = life_stages->Get(desired_index);
                 if (stage != nullptr) {
                     const double energy_before = metabolism.energy;
-                    ApplyLifeStage(*stage, lifecycle, metabolism, module_count, paid_bodies);
+                    ApplyLifeStage(*stage, lifecycle, metabolism, paid_bodies);
                     lifecycle_energy_adjustment += metabolism.energy - energy_before;
                 }
             }
-        } else {
-            EnsureGateMultipliers(lifecycle, module_count);
         }
 
         if (paid_bodies) {

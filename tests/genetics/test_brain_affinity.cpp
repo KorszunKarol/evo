@@ -611,14 +611,13 @@ TEST(BrainAffinity, FirstOrderDtConvergence) {
 
 TEST(BrainAffinity, CompactGenomeSerializationAndFastCsrStep) {
     GenomeStorage storage;
-    const auto id = storage.create_random(12345ULL, FounderPriorOptions{.affinity_brain = true});
+    const auto id = storage.create_random(12345ULL);
     const auto bytes = storage.serialized(id);
     EXPECT_GT(bytes.size(), 500U);
     EXPECT_LT(bytes.size(), 4000U) << "Serialized Affinity genome too large: " << bytes.size();
 
     const auto* g = storage.get(id);
     ASSERT_NE(g, nullptr);
-    ASSERT_EQ(g->brain_kind(), evolution::genome::BrainKind::Affinity);
     ASSERT_NE(g->affinity(), nullptr);
 
     // Mutate and crossover through GenomeOps end-to-end
@@ -688,7 +687,6 @@ AffinityRun RunAffinityWorld(sim::JobSystemConfig jobs) {
     s.genome_seed = 7;
     s.reproduction_seed = 11;
     s.initial_population = 64;
-    s.initial_brain_kind = sim::InitialBrainKind::Affinity;
     s.founder_carnivores = 8;
     s.telemetry.enabled = false;
     s.telemetry.profile = sim::TelemetryProfile::Off;
@@ -706,7 +704,7 @@ AffinityRun RunAffinityWorld(sim::JobSystemConfig jobs) {
     app.run_for_steps(600);
 
     for (auto [e, brain] : app.registry().view<sim::BrainComponent>().each()) {
-        run.affinity_brains += brain.kind == sim::BrainComponent::Kind::Affinity ? 1U : 0U;
+        run.affinity_brains += app.registry().all_of<sim::AffinityBrainStateComponent>(e) ? 1U : 0U;
     }
     sim::StateDigestBuilder digest;
     for (const auto& sections : {sim::digest_registry_state(app.registry()),

@@ -11,7 +11,7 @@ using GenomeId = evolution::genetics::GenomeId;
 TEST(RngSeedDerivation, DeterministicSameInputs) {
     const std::uint64_t global_seed = 12345;
     const std::uint64_t genome_seed = 67890;
-    const std::uint32_t op_tag = 0x524550524F;  // REPRO
+    const std::uint32_t op_tag = static_cast<std::uint32_t>(0x524550524FULL);  // REPRO
     const std::uint32_t counter = 42;
 
     const std::uint64_t seed1 = derive_seed(global_seed, genome_seed, op_tag, counter);
@@ -25,8 +25,8 @@ TEST(RngSeedDerivation, DifferentOpTagsProduceDifferentSeeds) {
     const std::uint64_t genome_seed = 67890;
     const std::uint32_t counter = 42;
 
-    const std::uint64_t seed_repro = derive_seed(global_seed, genome_seed, 0x524550524F, counter);
-    const std::uint64_t seed_cross = derive_seed(global_seed, genome_seed, 0x43524F5353, counter);
+    const std::uint64_t seed_repro = derive_seed(global_seed, genome_seed, static_cast<std::uint32_t>(0x524550524FULL), counter);
+    const std::uint64_t seed_cross = derive_seed(global_seed, genome_seed, static_cast<std::uint32_t>(0x43524F5353ULL), counter);
     const std::uint64_t seed_mutate = derive_seed(global_seed, genome_seed, 0x4D555441, counter);
 
     EXPECT_NE(seed_repro, seed_cross);
@@ -37,7 +37,7 @@ TEST(RngSeedDerivation, DifferentOpTagsProduceDifferentSeeds) {
 TEST(RngSeedDerivation, DifferentCountersProduceDifferentSeeds) {
     const std::uint64_t global_seed = 12345;
     const std::uint64_t genome_seed = 67890;
-    const std::uint32_t op_tag = 0x524550524F;
+    const std::uint32_t op_tag = static_cast<std::uint32_t>(0x524550524FULL);
 
     std::unordered_set<std::uint64_t> seeds;
     for (std::uint32_t counter = 0; counter < 100; ++counter) {
@@ -49,7 +49,7 @@ TEST(RngSeedDerivation, DifferentCountersProduceDifferentSeeds) {
 
 TEST(RngSeedDerivation, DifferentGenomeSeedsProduceDifferentSeeds) {
     const std::uint64_t global_seed = 12345;
-    const std::uint32_t op_tag = 0x524550524F;
+    const std::uint32_t op_tag = static_cast<std::uint32_t>(0x524550524FULL);
     const std::uint32_t counter = 42;
 
     std::unordered_set<std::uint64_t> seeds;
@@ -62,7 +62,7 @@ TEST(RngSeedDerivation, DifferentGenomeSeedsProduceDifferentSeeds) {
 
 TEST(RngSeedDerivation, PairKeyStability) {
     const std::uint64_t global_seed = 12345;
-    const std::uint32_t op_tag = 0x524550524F;
+    const std::uint32_t op_tag = static_cast<std::uint32_t>(0x524550524FULL);
 
     // Test that min/max ordering produces same seed
     const std::uint64_t parent_a = 100;
@@ -97,7 +97,7 @@ TEST(RngSeedDerivation, LargeSeedsHandled) {
 TEST(RngSeedDerivation, CadenceIndexIncrements) {
     const std::uint64_t global_seed = 12345;
     const std::uint64_t genome_seed = 67890;
-    const std::uint32_t op_tag = 0x524550524F;
+    const std::uint32_t op_tag = static_cast<std::uint32_t>(0x524550524FULL);
 
     std::vector<std::uint64_t> seeds;
     for (std::uint32_t cadence = 0; cadence < 10; ++cadence) {

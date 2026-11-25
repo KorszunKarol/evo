@@ -4,9 +4,6 @@
 namespace evolution.genome;
 
 enum ShapeType : ubyte { Sphere = 0, CapsuleY = 1, Box = 2 }
-enum BrainKind : ubyte { MLP = 0, NEAT = 1, EvoRnn = 2, Affinity = 3 }
-enum NodeType : ubyte { Input = 0, Hidden = 1, Output = 2 }
-enum Activation : ubyte { Linear = 0, Tanh = 1, Relu = 2, Sigmoid = 3 }
 
 table Vec3F {
   x: float;
@@ -40,6 +37,7 @@ table Body {
   plan: BodyPlan;
 }
 
+// Feed-forward mate preference network; evaluated only during candidate selection.
 table MLP {
   input_count: uint32;
   output_count: uint32;
@@ -47,45 +45,6 @@ table MLP {
   weights: [float];         // packed row-major for all layers
   biases: [float];          // packed biases for all layers
   update_rate_hz: float;    // controller update frequency
-}
-
-table NeatNode {
-  id: uint32;
-  type: NodeType;
-  bias: float;
-  act: Activation;
-}
-
-table NeatConn {
-  in: uint32;
-  out: uint32;
-  weight: float;
-  enabled: bool;
-  innovation: uint32;
-  recurrent: bool;
-}
-
-table NEAT {
-  input_count: uint32;
-  output_count: uint32;
-  nodes: [NeatNode];
-  conns: [NeatConn];
-  update_rate_hz: float;
-}
-
-table EvoRnn {
-  input_count: uint32;
-  output_count: uint32;
-  hidden_count: uint32 = 16;
-  input_weights: [float];       // hidden_count x input_count
-  recurrent_weights: [float];   // hidden_count x hidden_count
-  gate_input_weights: [float];  // hidden_count x input_count
-  gate_hidden_weights: [float]; // hidden_count x hidden_count
-  hidden_biases: [float];       // hidden_count
-  gate_biases: [float];         // hidden_count
-  output_weights: [float];      // output_count x (input_count + hidden_count)
-  output_biases: [float];       // output_count
-  update_rate_hz: float;
 }
 
 // Developmental receptor-ligand bilateral CTRNN with dominant-channel neuromodulation
@@ -118,27 +77,6 @@ table AffinityBrain {
   curl_anti: [float];           // 6, antisymmetric channels 4..7 (pair indices offset by affinity_dim / 2)
 }
 
-table ModulePlasticity {
-  bias_coeffs: [float];
-  scale_coeffs: [float];
-  trace_gain: float = 0.0;
-  trace_decay: float = 0.0;
-}
-
-table BrainModule {
-  kind: BrainKind;
-  mlp: MLP;
-  neat: NEAT;
-  evornn: EvoRnn;
-  plasticity: ModulePlasticity;
-}
-
-table BrainGating {
-  context_size: uint32 = 0;
-  epsilon: float = 0.05;
-  mlp: MLP;
-}
-
 table PreferenceNet {
   mlp: MLP;
   trait_scale: float = 1.0;
@@ -153,7 +91,7 @@ table Mutator {
 
 table LifeStage {
   age: float;
-  gate_multipliers: [float];
+  gate_multipliers: [float] (deprecated);
   energy_scale: float = 1.0;
   size_scale: float = 1.0;
   reproduction_allowed: bool = true;
@@ -191,12 +129,13 @@ table Genome {
   rng_seed: uint64;
   body: Body;
   plant_traits: PlantTraits;
-  brain_kind: BrainKind;
-  mlp: MLP;
-  neat: NEAT;
-  evornn: EvoRnn;
-  modules: [BrainModule];
-  gating: BrainGating;
+  // Reserved slots from the retired creature controllers. Keep later field offsets stable.
+  brain_kind: ubyte (deprecated);
+  mlp: ubyte (deprecated);
+  neat: ubyte (deprecated);
+  evornn: ubyte (deprecated);
+  modules: ubyte (deprecated);
+  gating: ubyte (deprecated);
   preference: PreferenceNet;
   mutator: Mutator;
   hotspots: [uint32];

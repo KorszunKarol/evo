@@ -8,7 +8,6 @@
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/plant.h"
 #include "evolution/sim/components/reproduction.h"
-#include "evolution/sim/brain_neural_kernel.h"
 #include "evolution/sim/carcass_system.h"
 
 #include "evolution/sim/evolution_tuning.h"

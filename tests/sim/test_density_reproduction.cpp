@@ -32,13 +32,6 @@ void refresh_spatial_state(entt::registry& registry, SimulationWorld* world = nu
     refresh.tick(context);
 }
 
-void use_low_offspring_cost_tuning(SimulationWorld& world) {
-    auto tuning = std::make_unique<EvolutionTuning>();
-    tuning->asexual_offspring_start_energy_fraction = 0.05;
-    tuning->sexual_offspring_start_energy_fraction = 0.05;
-    world.set_evolution_tuning(std::move(tuning));
-}
-
 }  // namespace
 
 TEST(DensityReproduction, HighDensityIncreasesThresholdAndBlocksReproduction) {

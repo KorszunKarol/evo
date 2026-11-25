@@ -16,6 +16,7 @@
 #include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/reproduction_system.h"
+#include "evolution/genetics/brain_affinity.h"
 #include "genome_generated.h"
 
 using namespace evolution::sim::test;
@@ -70,19 +71,9 @@ void append_new_genome_ids(entt::registry& registry,
     genome.body->color->y = 0.65f;
     genome.body->color->z = 0.25f;
 
-    auto mlp = std::make_unique<evolution::genome::MLPT>();
-    mlp->input_count = 150;
-    mlp->output_count = 16;
-    mlp->update_rate_hz = 60.0f;
-    mlp->weights.assign(static_cast<std::size_t>(mlp->input_count) * mlp->output_count, 0.0f);
-    mlp->biases.assign(mlp->output_count, 0.0f);
-    constexpr std::size_t kEatOutput = 3;
-    constexpr std::size_t kReproductionReadinessInput = 130;
-    mlp->biases[kEatOutput] = -1.0f;
-    mlp->weights[kEatOutput * static_cast<std::size_t>(mlp->input_count) +
-                 kReproductionReadinessInput] = 2.0f;
-    genome.brain_kind = evolution::genome::BrainKind::MLP;
-    genome.mlp = std::move(mlp);
+    evolution::genetics::Pcg32 rng(genome.rng_seed);
+    genome.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
+        evolution::genetics::CreateFounderAffinityBrain(rng, false));
     return storage.insert(std::move(genome));
 }
 
@@ -822,8 +813,7 @@ TEST(ReproductionDeterminism, BrainReadsPublishedReadinessInsteadOfLegacyThresho
     const auto* decision = ai_state.decisions.try_get(creature);
     ASSERT_NE(decision, nullptr);
     EXPECT_TRUE(decision->valid);
-    EXPECT_TRUE(decision->eat);
-    EXPECT_EQ(decision->eat_source, ActionSource::Brain);
+    EXPECT_TRUE(decision->courtship);
 }
 
 TEST(ReproductionDeterminism, EnergyBlockedRetriesProduceTheSameChildAsAFirstFundedAttempt) {

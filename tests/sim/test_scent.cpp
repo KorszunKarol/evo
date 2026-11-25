@@ -1,3 +1,4 @@
+#include "evolution/genetics/brain_affinity.h"
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -209,39 +210,21 @@ TEST(ScentTrail, SegmentsAreClippedToTheMap) {
 
 TEST(ScentFounders, DiscoverFoundersHaveNoScentWiringAndSilentSignals) {
     genetics::GenomeStorage storage;
-    const genetics::FounderPriorOptions options{.search = false, .scent_inputs = true, .scent_seeded = false};
-    std::array<int, 3> seen{};
     for (std::uint64_t seed = 1; seed < 60; ++seed) {
-        const auto genome = storage.get(storage.create_random(seed, options))->UnPack();
-        for (const auto& module : genome->modules) {
-            if (module->mlp) {
-                const auto& mlp = *module->mlp;
-                ASSERT_EQ(mlp.input_count, 176U);
-                ASSERT_EQ(mlp.output_count, 18U);
-                const std::size_t first_hidden = mlp.hidden_layers.empty() ? mlp.output_count : mlp.hidden_layers[0];
-                for (std::size_t to = 0; to < first_hidden; ++to)
-                    for (std::size_t from = 156; from < 176; ++from) EXPECT_EQ(mlp.weights[to * 176 + from], 0.0f);
-                ++seen[0];
-            } else if (module->neat) {
-                for (const auto& conn : module->neat->conns) {
-                    if (conn->in >= 156 || conn->out >= 176 + 16) EXPECT_EQ(conn->weight, 0.0f);
-                }
-                ++seen[1];
-            } else if (module->evornn) {
-                const auto& rnn = *module->evornn;
-                const std::size_t stride = rnn.input_count + rnn.hidden_count;
-                for (std::size_t i = 0; i < stride; ++i) {
-                    EXPECT_EQ(rnn.output_weights[16 * stride + i], 0.0f);
-                    EXPECT_EQ(rnn.output_weights[17 * stride + i], 0.0f);
-                }
-                EXPECT_LT(rnn.output_biases[16], 0.0f);
-                ++seen[2];
-            }
+        const auto* genome = storage.get(storage.create_random(seed));
+        ASSERT_NE(genome->affinity(), nullptr);
+        const auto brain = genetics::CompileAffinityBrain(*genome->affinity());
+        for (const auto& edge : brain.edges) {
+            EXPECT_FALSE(edge.src >= static_cast<std::uint16_t>(InputPort::ScentGroundPlantL) &&
+                         edge.src <= static_cast<std::uint16_t>(InputPort::ScentAirSignal2R));
         }
+        std::array<float, kBilateralInputCount> inputs{};
+        std::array<float, kBilateralOutputCount> outputs{};
+        genetics::AffinityBrainState state{};
+        genetics::StepAffinityBrain(brain, state, inputs, 0.1f, outputs);
+        EXPECT_LE(outputs[static_cast<std::size_t>(OutputPort::Signal1)], 0.0f);
+        EXPECT_LE(outputs[static_cast<std::size_t>(OutputPort::Signal2)], 0.0f);
     }
-    EXPECT_GT(seen[0], 0);
-    EXPECT_GT(seen[1], 0);
-    EXPECT_GT(seen[2], 0);
 }
 
 // A walker lays a curving trail at about 1 m/s for 60 s. A follower that starts 0.2 m beside

@@ -12,7 +12,6 @@
 
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/genetics/genome_storage.h"
-#include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
@@ -131,45 +130,6 @@ TEST(EcologicalMemorySystems, PerceptionReceivesMemoryFeatures) {
     ASSERT_NE(snap, nullptr);
     EXPECT_GT(snap->memory_local_danger, 0.0);
     EXPECT_LT(snap->memory_nearest_danger_dist_norm, 1.0);
-}
-
-TEST(EcologicalMemorySystems, BehaviorInfluenceSteersAwayFromDanger) {
-    entt::registry registry;
-    evolution::genetics::GenomeStorage storage;
-    SimulationWorld world(registry);
-    auto config = test_config();
-    config.behavior_influence = 1.0;
-    auto memory = std::make_unique<EcologicalMemoryField>(config);
-    memory->deposit(EcologicalMemoryTrace::Danger, Vec3{2.0, 0.0, 3.0}, 4.0);
-    world.set_ecological_memory(std::move(memory));
-
-    const auto genome_id = storage.create_random(1234);
-    const auto creature = registry.create();
-    registry.emplace<TransformComponent>(creature, TransformComponent{Vec3{2.0, 0.0, 2.0}});
-    registry.emplace<KinematicsComponent>(creature);
-    auto& metabolism = registry.emplace<MetabolismComponent>(creature);
-    metabolism.energy = 20.0;
-    metabolism.max_energy = 100.0;
-    registry.emplace<LifecycleComponent>(creature);
-    registry.emplace<GenomeHandleComponent>(creature, GenomeHandleComponent{genome_id});
-    auto& brain = registry.emplace<BrainComponent>(creature);
-    brain.output_count = 0;
-    brain.update_interval = 0.0;
-    registry.emplace<VisionComponent>(creature);
-    registry.emplace<HeadingComponent>(creature).forward = Vec3{1.0, 0.0, 0.0};
-    registry.emplace<DietComponent>(creature, DietComponent{.type = DietType::Herbivore});
-
-    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &world);
-    VisionSystem vision;
-    vision.tick(context);
-
-    BrainInferenceSystem brain_system(storage, BrainInferenceSystem::Timing{});
-    brain_system.tick(context);
-
-    const auto* decision = context.decisions().try_get(creature);
-    ASSERT_NE(decision, nullptr);
-    EXPECT_TRUE(decision->valid);
-    EXPECT_LT(decision->impulse_z, -0.1);
 }
 
 TEST(EcologicalMemorySystems, PlantGrowthDependsOnDaylightAndSoilNitrogen) {

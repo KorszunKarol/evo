@@ -24,10 +24,10 @@ StateDigestCoverage EnergyAccountingSystem::append_state_digest(StateDigestBuild
 namespace {
 void append_reproduction_config(StateDigestBuilder& digest, const genetics::ReproConfig& config) {
     const auto& [structure, parameter, sigma, rate_scale, sigma_scale,
-                 excess, disjoint, weight, body, immune_bits, immune_investment,
+                 body, immune_bits, immune_investment,
                  immune_sigma, reserve_sd, affinity_curl, affinity_distance_mode] = config;
     digest.fields(structure, parameter, sigma, rate_scale, sigma_scale,
-                  excess, disjoint, weight, body);
+                  body);
     // The appended disease mutation controls are absent from legacy behavior.
     // Keep the off/default fingerprint byte-for-byte compatible; hash them only
     // when a caller deliberately changes one of the new controls.

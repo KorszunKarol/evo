@@ -966,7 +966,7 @@ void FeedingSystem::tick(SimulationContext& context) {
             // meals satisfy the same feeding-experience gate as frequent grazing.
             auto& predator_experience =
                 registry.get_or_emplace<FeedingExperienceComponent>(entity);
-            predator_experience.record_ingested_energy(
+            (void)predator_experience.record_ingested_energy(
                 transferable,
                 kSuccessfulFeedEnergyQuantum,
                 context.tick_count(),

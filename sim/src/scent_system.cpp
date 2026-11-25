@@ -178,7 +178,7 @@ StateDigestCoverage ScentSystem::append_state_digest(StateDigestBuilder& digest)
     // Everything else that changes future outcomes (Astra review 2, P5).
     digest.fields(config_.air_cell_m, config_.air_mixing_depth_m, config_.air_emission_per_kg_s,
                   config_.air_diffusivity_m2_s, config_.air_loss_half_life_s, config_.air_step_s,
-                  config_.wind_sigma_m_s, config_.wind_tau_s, config_.wind_update_s, config_.founder_inputs,
+                  config_.wind_sigma_m_s, config_.wind_tau_s, config_.wind_update_s,
                   config_.founder_seeded, config_.mask_inputs, config_.signal_emission_units_s,
                   config_.signal_cost_eu_s);
     // Hashed only when switched on, so digests with all three off stay byte-identical.

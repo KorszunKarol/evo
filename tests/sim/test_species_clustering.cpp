@@ -63,7 +63,7 @@ TEST(SpeciesClustering, ThresholdAdjustment) {
 
     // Create many diverse genomes
     for (int i = 0; i < 20; ++i) {
-        storage.create_random(static_cast<std::uint64_t>(i * 1000));
+        (void)storage.create_random(static_cast<std::uint64_t>(i * 1000));
     }
 
     SpeciesIndexSystem system(storage, config, 5, 3.0);  // Target 5 species
@@ -71,11 +71,9 @@ TEST(SpeciesClustering, ThresholdAdjustment) {
     SimulationFixture fixture;
     SimulationContext context(fixture.app().registry(), 0.016, 0.0);
 
-    const double initial_threshold = system.threshold();
 
     system.tick(context);
 
-    const double after_threshold = system.threshold();
     const std::size_t species_count = system.species_count();
 
     // Threshold should adjust toward target
@@ -154,7 +152,7 @@ TEST(SpeciesClustering, LargePopulationScales) {
 
     // Create 100 genomes
     for (int i = 0; i < 100; ++i) {
-        storage.create_random(static_cast<std::uint64_t>(i));
+        (void)storage.create_random(static_cast<std::uint64_t>(i));
     }
 
     SpeciesIndexSystem system(storage, config, 10, 3.0);
@@ -173,7 +171,7 @@ TEST(SpeciesClustering, SpeciesCountStability) {
     ReproConfig config{};
 
     for (int i = 0; i < 20; ++i) {
-        storage.create_random(static_cast<std::uint64_t>(i * 1000));
+        (void)storage.create_random(static_cast<std::uint64_t>(i * 1000));
     }
 
     SpeciesIndexSystem first(storage, config, 5, 3.0);

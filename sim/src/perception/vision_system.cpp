@@ -37,16 +37,6 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-[[nodiscard]] Vec3 normalize_xz(const Vec3 &v, const Vec3 &fallback = Vec3{
-                                                   1.0, 0.0, 0.0}) noexcept {
-  const double len_sq = v.x * v.x + v.z * v.z;
-  if (len_sq <= 1e-9) {
-    return fallback;
-  }
-  const double inv_len = 1.0 / std::sqrt(len_sq);
-  return Vec3{v.x * inv_len, 0.0, v.z * inv_len};
-}
-
 [[nodiscard]] double clamp01(double v) noexcept {
   return std::clamp(v, 0.0, 1.0);
 }

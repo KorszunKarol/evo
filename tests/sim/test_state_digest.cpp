@@ -21,7 +21,6 @@
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/evolution_tuning.h"
-#include "evolution/genetics/brain_neat.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/scheduler.h"
@@ -63,18 +62,18 @@ TEST(StateDigest, IgnoresCapacityButDetectsNestedMemoryChanges) {
     entt::registry registry;
     const auto entity = registry.create();
     registry.emplace<EntityStableIdComponent>(entity, EntityStableId{42});
-    auto& lifecycle = registry.emplace<LifecycleComponent>(entity);
-    lifecycle.gate_multipliers = {0.1, 0.2};
+    auto& name = registry.emplace<NameComponent>(entity);
+    name.value = "affinity";
     auto& memory = registry.emplace<PatchMemoryComponent>(entity);
     memory.slots[3].last_position.x = 0.1;
-    auto& brain = registry.emplace<BrainRuntimeMemoryComponent>(entity);
-    brain.hidden[7] = 0.3;
+    auto& brain = registry.emplace<AffinityBrainStateComponent>(entity);
+    brain.x[7] = 0.3F;
     const auto expected = digest_registry_state(registry);
-    lifecycle.gate_multipliers.reserve(100);
+    name.value.reserve(100);
     EXPECT_EQ(digest_registry_state(registry), expected);
-    brain.hidden[7] = std::nextafter(0.3, 1.0);
+    brain.x[7] = std::nextafter(0.3F, 1.0F);
     EXPECT_NE(digest_registry_state(registry), expected);
-    brain.hidden[7] = 0.3;
+    brain.x[7] = 0.3F;
     memory.slots[3].last_position.x = std::nextafter(0.1, 1.0);
     EXPECT_NE(digest_registry_state(registry), expected);
 }
@@ -268,9 +267,9 @@ TEST(WorldControlStateDigest, DetectsConfigurationAndPresence) {
     world.set_evolution_tuning(std::make_unique<EvolutionTuning>());
     EXPECT_NE(digest_world_control_state(world), initial);
     const auto configured = digest_world_control_state(world);
-    world.evolution_tuning()->enable_option_persistence = false;
+    world.evolution_tuning()->enable_personal_patch_memory = false;
     EXPECT_NE(digest_world_control_state(world), configured);
-    world.evolution_tuning()->enable_option_persistence = true;
+    world.evolution_tuning()->enable_personal_patch_memory = true;
 }
 
 TEST(WorldControlStateDigest, PreservesAllocatorWithoutInitializingIt) {
@@ -290,32 +289,6 @@ TEST(WorldControlStateDigest, PreservesAllocatorWithoutInitializingIt) {
     first_registry.destroy(first_entity);
     second_registry.destroy(second_entity);
     EXPECT_NE(digest_world_control_state(first), digest_world_control_state(second));
-}
-
-TEST(SystemStateDigest, RetainsRecurrentBrainValuesAndReset) {
-    using namespace evolution::genome;
-    flatbuffers::FlatBufferBuilder builder;
-    std::vector<flatbuffers::Offset<NeatNode>> nodes{
-        CreateNeatNode(builder, 0, NodeType::Input, 0.0F, Activation::Linear),
-        CreateNeatNode(builder, 1, NodeType::Output, 0.0F, Activation::Linear)};
-    std::vector<flatbuffers::Offset<NeatConn>> connections{
-        CreateNeatConn(builder, 0, 1, 1.0F, true, 0, false),
-        CreateNeatConn(builder, 1, 1, 0.5F, true, 1, true)};
-    const auto network = CreateNEAT(builder, 1, 1, builder.CreateVector(nodes),
-                                    builder.CreateVector(connections), 60.0F);
-    builder.Finish(network);
-    evolution::genetics::BrainNeat first(*flatbuffers::GetRoot<NEAT>(builder.GetBufferPointer()));
-    evolution::genetics::BrainNeat second = first;
-    const auto initial = environment_digest(first);
-    std::array<double, 1> input{1.0}, output{};
-    first.evaluate(input, output);
-    EXPECT_DOUBLE_EQ(output[0], 1.0);
-    EXPECT_NE(environment_digest(first), initial);
-    first.evaluate(input, output);
-    EXPECT_DOUBLE_EQ(output[0], 1.5);
-    EXPECT_NE(environment_digest(first), environment_digest(second));
-    first.reset_state();
-    EXPECT_EQ(environment_digest(first), initial);
 }
 
 TEST(SystemStateDigest, RetainsSeedingEngineAndSoilConfiguration) {
@@ -550,7 +523,7 @@ TEST(SystemStateDigest, PhysicsRetainsConfigurationAndGravityOverrides) {
     backend.set_ground_height(0.0);
     backend.configure({.solver_iterations = 12});
     EXPECT_NE(initial, environment_digest(backend));
-    EXPECT_NE(initial, environment_digest(SimplePhysicsBackend({.enable_heightfield = false})));
+    EXPECT_NE(initial, environment_digest(SimplePhysicsBackend({.core = {}, .enable_heightfield = false})));
 }
 
 TEST(SystemStateDigest, PhysicsRetainsContactsAcrossTicksAndDropsRebuiltScratch) {
@@ -559,7 +532,7 @@ TEST(SystemStateDigest, PhysicsRetainsContactsAcrossTicksAndDropsRebuiltScratch)
     const auto entity = registry.create();
     registry.emplace<TransformComponent>(entity).position = {0.0, 0.25, 0.0};
     registry.emplace<ColliderComponent>(entity).sphere.radius = 0.5;
-    SimplePhysicsBackend backend({.gravity = 0.0, .enable_heightfield = false});
+    SimplePhysicsBackend backend({.gravity = 0.0, .core = {}, .enable_heightfield = false});
     const auto initial = environment_digest(backend);
     backend.sync_from_registry(registry, world);
     EXPECT_EQ(initial, environment_digest(backend));

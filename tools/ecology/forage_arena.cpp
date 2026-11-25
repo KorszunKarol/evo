@@ -148,11 +148,6 @@ entt::entity SpawnAdult(SimulationApp& app, genetics::GenomeStorage& genomes, ge
         life.energy_scale = stage->energy_scale();
         life.size_scale = stage->size_scale();
         life.reproduction_allowed = false;
-        life.gate_multipliers.assign(g->modules()->size(), 1.0);
-        if (stage->gate_multipliers()) {
-            for (unsigned j = 0; j < std::min(stage->gate_multipliers()->size(), g->modules()->size()); ++j)
-                life.gate_multipliers[j] = std::clamp(double(stage->gate_multipliers()->Get(j)), 0.0, 2.0);
-        }
         m.max_energy = std::max(1.0, life.base_max_energy * life.energy_scale);
         m.basal_rate = std::max(.01, life.base_basal_rate * std::clamp(life.energy_scale * life.size_scale, .35, 1.25));
         m.energy = 0.5 * m.max_energy;

@@ -1163,7 +1163,9 @@ TEST(VisionSystem, RayMateCueReportsOnlyReadyMatesTheRaysEndOn) {
       const bool expect_cue = !ray_mate_cue || distance < 15.0;
       EXPECT_EQ(snap->nearest_ready_mate_dist_norm < 1.0, expect_cue)
           << "ray_mate_cue " << ray_mate_cue << " distance " << distance;
-      if (expect_cue) EXPECT_GT(snap->nearest_ready_mate_bearing_rel, 0.0);
+      if (expect_cue) {
+          EXPECT_GT(snap->nearest_ready_mate_bearing_rel, 0.0);
+      }
     }
   }
 }
@@ -1311,7 +1313,9 @@ TEST(VisionSystem, CanopyStealthOpticalMicrocosmForBothDiets) {
             arena.registry.emplace<PursuitComponent>(
                 observer, PursuitComponent{.target_entity = target, .engage_distance = 64.0});
           }
-          if (cover > 0.0) EXPECT_NEAR(arena.set_cover(target_pos, cover), cover, 1e-12);
+          if (cover > 0.0) {
+              EXPECT_NEAR(arena.set_cover(target_pos, cover), cover, 1e-12);
+          }
           const auto &snap = arena.see(observer);
           const bool expected = front && (cover == 0.0 || fraction == 0.25);
           SCOPED_TRACE(::testing::Message() << "carnivore=" << observer_carnivore << " front="

@@ -187,8 +187,6 @@ add_library(sim_genetics
     sim/src/genetics/phenotype_builder.cpp
     sim/src/genetics/genome_ops.cpp
     sim/src/genetics/body_plan.cpp
-    sim/src/genetics/brain_mlp.cpp
-    sim/src/genetics/brain_neat.cpp
     sim/src/genetics/brain_affinity.cpp
     sim/src/genetics/trait_extraction.cpp
 )
@@ -270,9 +268,7 @@ add_library(sim_ecology
     sim/src/lifecycle_update_system.cpp
     sim/src/metabolism_system.cpp
     sim/src/brain_inference_system.cpp
-    sim/src/brain/legacy_brain_step.cpp
     sim/src/brain/affinity_brain_step.cpp
-    sim/src/brain_neural_kernel.cpp
     sim/src/brain_inference_runtime.cpp
     sim/src/perception/vision_system.cpp
     sim/src/motor_system.cpp
@@ -495,14 +491,12 @@ add_executable(sim_tests
     tests/sim/test_disease_sir.cpp
     tests/physics/test_narrow_phase.cpp
     tests/physics/test_simple_backend.cpp
-    tests/genetics/test_brain_mlp.cpp
     tests/genetics/test_brain_affinity.cpp
     tests/genetics/test_founder_eat_modulation.cpp
     tests/genetics/test_genome_storage.cpp
     tests/genetics/test_trait_extraction.cpp
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
-    tests/genetics/test_neat_growth.cpp
     tests/sim/test_plant_evolution.cpp
     tests/genetics/test_body_plan.cpp
     tests/sim/test_maturity_tracking.cpp
@@ -559,7 +553,7 @@ endif()
 
 # Files whose file-local helpers share names with a batch neighbour; compiled on their own.
 set_source_files_properties(
-    sim/src/genetics/brain_neat.cpp sim/src/motor_system.cpp sim/src/sim_api/snapshot_hash.cpp
+    sim/src/motor_system.cpp sim/src/sim_api/snapshot_hash.cpp
     sim/src/genetics/trait_extraction.cpp tests/sim/test_density_reproduction.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 

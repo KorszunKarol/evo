@@ -22,14 +22,6 @@
 
 namespace evolution::sim {
 
-enum class InitialBrainKind : std::uint8_t {
-    Any,
-    MLP,
-    NEAT,
-    EvoRnn,
-    Affinity,
-};
-
 struct CreatureHydrationConfig {
     bool enabled{false};
     double max_water{100.0};
@@ -81,7 +73,6 @@ struct PrimaryProductionConfig {
 struct SimulationScenario {
     DiseaseConfig disease{};
     ScentConfig scent{};                    ///< Scent v1 (off by default).
-    bool founder_search{false};             ///< EVOL_FOUNDER_SEARCH: founder search prior.
     CarcassConfig carcasses{};              ///< EVOL_CARCASSES (off by default).
     bool paid_bodies{false};                ///< EVOL_PAID_BODIES: tissue is built from the reserve.
     EnvironmentConfig environment{};        ///< Terrain/soil/plants configuration.
@@ -92,7 +83,6 @@ struct SimulationScenario {
     std::uint64_t genome_seed{2025};        ///< Seed for initial genome generation.
     std::uint64_t reproduction_seed{0xBEEFu}; ///< Global reproduction system seed.
     bool freeze_evolution{false};             ///< Exact-clone offspring control: disables crossover and mutation.
-    InitialBrainKind initial_brain_kind{InitialBrainKind::Any}; ///< Optional seed-population brain-family filter.
     bool enable_species_index{true};        ///< Run species clustering system.
     bool enable_population_system{true};    ///< Run population monitoring/control system.
     PopulationConfig population{};          ///< Population dynamics and safety-net configuration.
@@ -143,7 +133,6 @@ struct SimulationScenario {
     double forage_radius{128.0}; ///< Search radius for herbivore plant foraging (meters).
     double niche_competition_alpha{0.08}; ///< Strength of same-niche feeding competition (0 disables ablation).
     bool enable_personal_patch_memory{true}; ///< Attach bounded per-creature patch memory to new phenotypes.
-    bool enable_option_persistence{true}; ///< Attach persistent option state to new phenotypes.
     bool enable_patch_sensors{true}; ///< Expose EcoPatchGrid signals to brain inputs.
     bool enable_patch_food_gradient_sensors{true}; ///< Expose patch-grid food opportunity gradient to brain inputs.
     bool enable_food_payoff_sensors{false}; ///< Expose reachable plant payoff gradients to brain inputs.

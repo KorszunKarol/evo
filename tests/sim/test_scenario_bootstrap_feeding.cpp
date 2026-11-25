@@ -184,7 +184,7 @@ TEST(ScenarioBootstrapFeeding, FeedingTransfersEnergyAfterBootstrap) {
     EXPECT_GT(stats->energy_transferred_last_tick, 0.0);
 }
 
-TEST(ScenarioBootstrapFeeding, InitialBrainKindFilterCanSeedEvoRnnOnlyPopulation) {
+TEST(ScenarioBootstrapFeeding, SeedsOnlyAffinityBrains) {
     SimulationApp app;
     evolution::genetics::GenomeStorage storage;
 
@@ -200,7 +200,6 @@ TEST(ScenarioBootstrapFeeding, InitialBrainKindFilterCanSeedEvoRnnOnlyPopulation
     scenario.environment.plants.seed = 20260426;
     scenario.initial_population = 12;
     scenario.genome_seed = 20260427;
-    scenario.initial_brain_kind = InitialBrainKind::EvoRnn;
 
     initialize_environment(app.registry(), app.world(), scenario.environment);
     seed_initial_plants(app.registry(), app.world(), scenario.environment);
@@ -213,9 +212,9 @@ TEST(ScenarioBootstrapFeeding, InitialBrainKindFilterCanSeedEvoRnnOnlyPopulation
         const auto& brain = view.get<BrainComponent>(entity);
         const auto* genome = storage.get(handle.id);
         ASSERT_NE(genome, nullptr);
-        EXPECT_EQ(brain.kind, BrainComponent::Kind::EvoRnn);
-        EXPECT_EQ(genome->brain_kind(), evolution::genome::BrainKind::EvoRnn);
-        EXPECT_NE(genome->evornn(), nullptr);
+        ASSERT_NE(genome->affinity(), nullptr);
+        EXPECT_EQ(brain.input_count, genome->affinity()->input_count());
+        EXPECT_TRUE(app.registry().all_of<AffinityBrainStateComponent>(entity));
         ++creature_count;
     }
 

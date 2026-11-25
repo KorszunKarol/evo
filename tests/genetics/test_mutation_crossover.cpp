@@ -16,17 +16,6 @@ using namespace evolution::genetics;
 
 namespace {
 
-GenomeId create_evornn_genome(GenomeStorage& storage, std::uint64_t base_seed) {
-    for (std::uint64_t seed = 1; seed < 500; ++seed) {
-        const GenomeId id = storage.create_random(base_seed + seed);
-        const auto* genome = storage.get(id);
-        if (genome != nullptr && genome->brain_kind() == evolution::genome::BrainKind::EvoRnn) {
-            return id;
-        }
-    }
-    return 0;
-}
-
 }  // namespace
 
 TEST(HostImmunity, LegacyFallbackAgreesAcrossRepresentationsAndIsHeritable) {
@@ -205,13 +194,7 @@ TEST(Mutation, Determinism) {
     auto mutated2 = mutate(*genome_obj, config, seed);
 
     // Same seed should produce same mutation
-    EXPECT_EQ(mutated1.brain_kind, mutated2.brain_kind);
-    if (mutated1.mlp && mutated2.mlp) {
-        EXPECT_EQ(mutated1.mlp->weights.size(), mutated2.mlp->weights.size());
-        for (std::size_t i = 0; i < mutated1.mlp->weights.size(); ++i) {
-            EXPECT_FLOAT_EQ(mutated1.mlp->weights[i], mutated2.mlp->weights[i]);
-        }
-    }
+    EXPECT_EQ(storage.insert(std::move(mutated1)), storage.insert(std::move(mutated2)));
 }
 
 TEST(Mutation, BodyPlanMutatesWhileLegacyPrimitiveStaysInert) {
@@ -261,8 +244,7 @@ TEST(Crossover, Determinism) {
     auto child2 = crossover(*obj_a, *obj_b, config, seed);
 
     // Same parents + seed should produce same child
-    EXPECT_EQ(child1.brain_kind, child2.brain_kind);
-    EXPECT_EQ(child1.generation, child2.generation);
+    EXPECT_EQ(storage.insert(std::move(child1)), storage.insert(std::move(child2)));
 }
 
 TEST(Crossover, ParentIds) {
@@ -355,39 +337,4 @@ TEST(Mutation, ScenarioScalesMutatorGeneEffects) {
     EXPECT_FLOAT_EQ(mutated.body->color->y, 0.4f);
     EXPECT_FLOAT_EQ(mutated.body->color->z, 0.6f);
     EXPECT_FLOAT_EQ(mutated.mutator->mutate_rate_param, 1.0f);
-}
-
-TEST(EvoRnnGenome, GeneratedMutatedAndCrossedAsFirstClassBrainKind) {
-    GenomeStorage storage;
-    const GenomeId id_a = create_evornn_genome(storage, 900000);
-    const GenomeId id_b = create_evornn_genome(storage, 910000);
-    ASSERT_NE(id_a, 0U);
-    ASSERT_NE(id_b, 0U);
-    ASSERT_NE(id_a, id_b);
-
-    const auto* genome_a = storage.get(id_a);
-    const auto* genome_b = storage.get(id_b);
-    ASSERT_NE(genome_a, nullptr);
-    ASSERT_NE(genome_b, nullptr);
-    ASSERT_EQ(genome_a->brain_kind(), evolution::genome::BrainKind::EvoRnn);
-    ASSERT_NE(genome_a->evornn(), nullptr);
-    EXPECT_EQ(genome_a->evornn()->output_count(), 16U);
-    EXPECT_GT(genome_a->evornn()->hidden_count(), 0U);
-    EXPECT_GT(genome_a->evornn()->input_weights()->size(), 0U);
-
-    auto obj_a = genome_a->UnPack();
-    auto mutated = mutate(*obj_a, ReproConfig{}, 1234567);
-    ASSERT_NE(mutated.evornn, nullptr);
-    EXPECT_EQ(mutated.brain_kind, evolution::genome::BrainKind::EvoRnn);
-    EXPECT_EQ(mutated.evornn->output_count, 16U);
-
-    auto obj_b = genome_b->UnPack();
-    auto child = crossover(*obj_a, *obj_b, ReproConfig{}, 7654321);
-    EXPECT_EQ(child.brain_kind, evolution::genome::BrainKind::EvoRnn);
-    ASSERT_NE(child.evornn, nullptr);
-    // The primary parent is a seeded coin flip, so the child matches one parent's shape.
-    const auto& shape_parent =
-        child.evornn->hidden_count == obj_a->evornn->hidden_count ? *obj_a->evornn : *obj_b->evornn;
-    EXPECT_EQ(child.evornn->hidden_count, shape_parent.hidden_count);
-    EXPECT_EQ(child.evornn->output_weights.size(), shape_parent.output_weights.size());
 }

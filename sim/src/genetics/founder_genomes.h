@@ -7,8 +7,7 @@
 
 namespace evolution::genetics {
 
-/// Builds a random founder genome from `seed`: body, body plan, brain (AffinityBrain or legacy
-/// MLP/NEAT/EvoRnn modules with foraging priors), mate preference net, mutator and life stages.
+/// Builds a random founder genome from `seed`: body, body plan, AffinityBrain, mate preference net, mutator and life stages.
 /// A pure function of its arguments; GenomeStorage::create_random stores the result.
 [[nodiscard]] evolution::genome::GenomeT BuildFounderGenome(std::uint64_t seed, FounderPriorOptions options);
 

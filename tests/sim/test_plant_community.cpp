@@ -46,7 +46,6 @@ protected:
         growth.tick(context);
     }
 };
-}
 
 TEST_F(PlantCommunityTest, DevelopmentRequiresActualProductionAndGrazingPreservesCrown) {
     grow(1.0, {}, 0.0);
@@ -193,3 +192,5 @@ TEST_F(PlantCommunityTest, ImmatureParentCannotRecruitAndFundedChildIsImmature) 
     EXPECT_NEAR(world.energy_economy().frame()->closure_error, 0.0, 1e-12);
     EXPECT_NEAR(world.energy_economy().frame()->nitrogen_closure_error, 0.0, 1e-6);
 }
+
+}  // namespace

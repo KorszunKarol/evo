@@ -317,10 +317,10 @@ TEST(SimApi, InspectBrainExposesAffinityGraphAndLiveState) {
     EXPECT_EQ(brain->physical_synapses, brain->edges.size());
 
     config.raw_overrides = {{"EVOL_INITIAL_BRAIN_KIND", "neat", "test"}};
-    EvolutionSim legacy(config);
-    const auto legacy_snapshot = legacy.build_world_snapshot();
-    ASSERT_FALSE(legacy_snapshot.creatures.empty());
-    EXPECT_FALSE(legacy.inspect_brain(legacy_snapshot.creatures.front().id).has_value());
+    EvolutionSim fallback(config);
+    const auto fallback_snapshot = fallback.build_world_snapshot();
+    ASSERT_FALSE(fallback_snapshot.creatures.empty());
+    EXPECT_TRUE(fallback.inspect_brain(fallback_snapshot.creatures.front().id).has_value());
 }
 
 TEST(SimApi, QueuesCommandsAtTickBoundary) {

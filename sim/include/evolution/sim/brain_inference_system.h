@@ -6,14 +6,10 @@
 #pragma once
 
 #include <cstdint>
-#include <memory>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
 
 #include "evolution/genetics/brain_affinity.h"
-#include "evolution/genetics/brain_neat.h"
-#include "evolution/genetics/brain_mlp.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/hot/brain_working_set.h"
 #include "evolution/sim/scheduler.h"
@@ -26,7 +22,7 @@ namespace evolution::sim {
  * @return None.
  * @throws None.
  * @complexity Construction is O(1).
- * @note Maintains runtime caches for NEAT recurrent state.
+ * @note Caches compiled AffinityBrain networks by genome ID.
  * @warning Requires deterministic scheduling before MotorSystem.
  * @threadsafe @notthreadsafe.
  */
@@ -73,42 +69,16 @@ public:
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
 private:
-    struct NeatRuntimeKey {
-        entt::entity entity{entt::null};
-        genetics::GenomeId genome_id{0};
-        std::uint32_t module_index{0};
-
-        [[nodiscard]] bool operator==(const NeatRuntimeKey& other) const noexcept = default;
-    };
-
-    struct NeatRuntimeKeyHash {
-        [[nodiscard]] std::size_t operator()(const NeatRuntimeKey& key) const noexcept;
-    };
-
-    [[nodiscard]] std::span<double> ensure_output_buffer(std::size_t count);
-    [[nodiscard]] genetics::BrainNeat& fetch_neat_runtime(entt::entity entity,
-                                                          genetics::GenomeId id,
-                                                          std::uint32_t module_index,
-                                                          const evolution::genome::NEAT& neat);
     [[nodiscard]] const genetics::CompiledAffinityBrain& fetch_affinity_compiled(
         genetics::GenomeId id,
         const evolution::genome::AffinityBrain& brain);
     void step_affinity_cohort(SimulationContext& context, double& neural_ms, double& output_ms);
-    struct LegacyBrainStep;  // sim/src/brain/legacy_brain_step.h
-    void step_legacy_brain(SimulationContext& context, const LegacyBrainStep& step);
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
     Timing timing_{};
-    std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};
     std::unordered_map<genetics::GenomeId, genetics::CompiledAffinityBrain> affinity_cache_{};
     AffinityWorkingSet affinity_set_{};
-    std::vector<double> input_buffer_{};
-    std::vector<double> output_buffer_{};
-    std::vector<double> context_buffer_{};
-    std::vector<double> gating_buffer_{};
-    std::vector<double> module_buffer_{};
-    std::vector<double> module_weight_buffer_{};
 };
 
 }  // namespace evolution::sim

@@ -53,29 +53,6 @@ namespace evolution::sim {
 
 namespace {
 
-[[nodiscard]] bool brain_kind_matches(const evolution::genome::Genome* genome,
-                                      InitialBrainKind filter) noexcept {
-    if (filter == InitialBrainKind::Any) {
-        return true;
-    }
-    if (genome == nullptr) {
-        return false;
-    }
-    switch (filter) {
-        case InitialBrainKind::MLP:
-            return genome->brain_kind() == evolution::genome::BrainKind::MLP;
-        case InitialBrainKind::NEAT:
-            return genome->brain_kind() == evolution::genome::BrainKind::NEAT;
-        case InitialBrainKind::EvoRnn:
-            return genome->brain_kind() == evolution::genome::BrainKind::EvoRnn;
-        case InitialBrainKind::Affinity:
-            return genome->brain_kind() == evolution::genome::BrainKind::Affinity;
-        case InitialBrainKind::Any:
-        default:
-            return true;
-    }
-}
-
 [[nodiscard]] Vec3 random_position_on_terrain(const Terrain& terrain,
                                               std::mt19937_64& rng) {
     std::uniform_real_distribution<double> dist_x(
@@ -172,22 +149,11 @@ void apply_founder_maturity(entt::registry& registry,
         return;
     }
 
-    const auto* modules_fb = genome->modules();
-    const std::size_t module_count =
-        (modules_fb != nullptr && modules_fb->size() > 0) ? modules_fb->size() : 1;
     lifecycle->stage_index = target_stage_index;
     lifecycle->age = std::max(0.0, static_cast<double>(stage->age()));
     lifecycle->energy_scale = stage->energy_scale();
     lifecycle->size_scale = stage->size_scale();
     lifecycle->reproduction_allowed = stage->reproduction_allowed();
-    lifecycle->gate_multipliers.assign(module_count, 1.0);
-    if (const auto* gates = stage->gate_multipliers()) {
-        const std::size_t count = std::min<std::size_t>(gates->size(), module_count);
-        for (std::size_t i = 0; i < count; ++i) {
-            lifecycle->gate_multipliers[i] = std::clamp(static_cast<double>((*gates)[i]), 0.0, 2.0);
-        }
-    }
-
     if (lifecycle->base_max_energy > 0.0) {
         metabolism->max_energy = std::max(1.0, lifecycle->base_max_energy * lifecycle->energy_scale);
     }
@@ -344,17 +310,13 @@ void seed_initial_population(entt::registry& registry,
             const bool control_diet = scenario.founder_carnivores >= 0;
             const bool want_carnivore =
                 control_diet && i < static_cast<std::size_t>(scenario.founder_carnivores);
-            for (int attempt = 0; attempt < (control_diet ? 512 : 64); ++attempt) {
+            for (int attempt = 0; attempt < (control_diet ? 512 : 1); ++attempt) {
                 genome_id = storage.create_random(rng(), genetics::FounderPriorOptions{
-                    .search = scenario.founder_search,
-                    .scent_inputs = scenario.scent.enabled && scenario.scent.founder_inputs,
-                    .scent_seeded = scenario.scent.founder_seeded,
-                    .affinity_brain = scenario.initial_brain_kind == InitialBrainKind::Affinity});
+                    .scent_seeded = scenario.scent.founder_seeded});
                 const auto* genome = storage.get(genome_id);
                 const bool carnivore = genome != nullptr && genome->body() != nullptr &&
                                        genome->body()->mass_density() > 780.0f;
-                if (brain_kind_matches(genome, scenario.initial_brain_kind) &&
-                    (!control_diet || carnivore == want_carnivore)) {
+                if (!control_diet || carnivore == want_carnivore) {
                     break;
                 }
             }
@@ -377,8 +339,8 @@ void seed_initial_population(entt::registry& registry,
         }
     } else {
         for (genetics::GenomeId genome_id : founder_genomes) {
-            if (!brain_kind_matches(storage.get(genome_id), scenario.initial_brain_kind)) {
-                spdlog::warn("Imported genome {} does not match initial brain-kind filter", genome_id);
+            if (storage.get(genome_id)->affinity() == nullptr) {
+                spdlog::warn("Skipping imported genome {} without an AffinityBrain", genome_id);
                 continue;
             }
             if (spawn_founder_creature(registry,
@@ -518,7 +480,6 @@ void setup_scenario(SimulationApp& app,
         tuning.forage_radius = scenario.forage_radius;
         tuning.niche_competition_alpha = scenario.niche_competition_alpha;
         tuning.enable_personal_patch_memory = scenario.enable_personal_patch_memory;
-        tuning.enable_option_persistence = scenario.enable_option_persistence;
         tuning.enable_patch_sensors = scenario.enable_patch_sensors;
         // The ray food sense removes the engine's biomass gradient from the brain inputs too.
         tuning.enable_patch_food_gradient_sensors =
@@ -1314,13 +1275,11 @@ SimulationScenario make_patch_mosaic_validation_scenario() {
 SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
     SimulationScenario s = make_patch_mosaic_validation_scenario();
     s.telemetry.run_id = "patch_autonomous_strategy_validation";
-    s.initial_brain_kind = InitialBrainKind::EvoRnn;
     s.initial_population = 64;
     s.environment.plants.initial_count = 900;
     s.enable_patch_sensors = true;
     s.enable_food_payoff_sensors = true;
     s.enable_personal_patch_memory = true;
-    s.enable_option_persistence = true;
     s.basal_rate_scale = 1.6;
     s.feeding_rate_scale = 2.0;
     s.reproduction_energy_threshold_scale = 0.65;

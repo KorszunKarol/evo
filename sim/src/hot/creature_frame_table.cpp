@@ -31,7 +31,7 @@ void CreatureFrameTable::clear_keep_capacity() {
     energy.clear(); max_energy.clear(); age.clear();
     radius.clear(); inverse_mass.clear();
     vision_range.clear(); fov_degrees.clear();
-    genome_id.clear(); brain_type.clear(); diet.clear();
+    genome_id.clear(); diet.clear();
     sensory_acuity.clear(); niche_width.clear(); resource_specialization.clear();
     reproduction_ready.clear(); mate_signal_ready.clear();
     vision_bucket.clear(); brain_bucket.clear();
@@ -75,7 +75,7 @@ void rebuild_creature_frame_table(entt::registry& registry,
     table.energy.reserve(reserve); table.max_energy.reserve(reserve); table.age.reserve(reserve);
     table.radius.reserve(reserve); table.inverse_mass.reserve(reserve);
     table.vision_range.reserve(reserve); table.fov_degrees.reserve(reserve);
-    table.genome_id.reserve(reserve); table.brain_type.reserve(reserve); table.diet.reserve(reserve);
+    table.genome_id.reserve(reserve); table.diet.reserve(reserve);
     table.sensory_acuity.reserve(reserve); table.niche_width.reserve(reserve); table.resource_specialization.reserve(reserve);
     table.reproduction_ready.reserve(reserve); table.mate_signal_ready.reserve(reserve);
     table.vision_bucket.reserve(reserve); table.brain_bucket.reserve(reserve);
@@ -99,7 +99,6 @@ void rebuild_creature_frame_table(entt::registry& registry,
         const auto* heading = registry.try_get<HeadingComponent>(entity);
         const auto* collider = registry.try_get<ColliderComponent>(entity);
         const auto* vision = registry.try_get<VisionComponent>(entity);
-        const auto* brain = registry.try_get<BrainComponent>(entity);
         const auto* diet = registry.try_get<DietComponent>(entity);
         const auto* ecology = registry.try_get<EcologicalTraitComponent>(entity);
         const auto* readiness = registry.try_get<ReproductionReadinessComponent>(entity);
@@ -147,7 +146,6 @@ void rebuild_creature_frame_table(entt::registry& registry,
         table.vision_range.push_back(vision != nullptr ? static_cast<float>(vision->max_range) : 0.0F);
         table.fov_degrees.push_back(vision != nullptr ? static_cast<float>(vision->fov_degrees) : 0.0F);
         table.genome_id.push_back(genome != nullptr ? genome->id : genetics::GenomeId{});
-        table.brain_type.push_back(brain != nullptr ? static_cast<std::uint8_t>(brain->kind) : 0U);
         table.diet.push_back(diet != nullptr ? static_cast<std::uint8_t>(diet->type)
                                              : static_cast<std::uint8_t>(DietType::Herbivore));
         table.sensory_acuity.push_back(ecology != nullptr ? static_cast<float>(ecology->sensory_acuity) : 1.0F);

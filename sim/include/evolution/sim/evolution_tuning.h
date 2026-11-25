@@ -36,7 +36,6 @@ struct EvolutionTuning {
     double forage_radius{128.0};
     double niche_competition_alpha{0.08};
     bool enable_personal_patch_memory{true};
-    bool enable_option_persistence{true};
     bool enable_patch_sensors{true};
     bool enable_patch_food_gradient_sensors{true};
     bool enable_food_payoff_sensors{false};

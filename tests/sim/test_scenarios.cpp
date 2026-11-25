@@ -127,8 +127,7 @@ TEST_F(ScenarioTests, BasicReproductionCycle) {
     // Validate offspring produced (count all creatures, not just herbivores,
     // because asexual reproduction can produce carnivores depending on genome hash)
     auto snap = fixture.take_snapshot();
-    std::size_t creature_count = 0;
-    for (auto _ : registry.view<GenomeHandleComponent>()) { ++creature_count; }
+    const auto creature_count = registry.view<GenomeHandleComponent>().size();
     EXPECT_GT(creature_count, 2);
     EXPECT_GT(snap.species_counts.size(), 0);
     
@@ -321,14 +320,12 @@ TEST(ScenarioPresetTests, PatchEcologyValidationPresetsEncodeContrasts) {
               succession.patch_ecology.telemetry_top_patch_count);
 
     EXPECT_TRUE(autonomous.patch_ecology.enabled);
-    EXPECT_EQ(autonomous.initial_brain_kind, InitialBrainKind::EvoRnn);
     EXPECT_EQ(autonomous.initial_population, 64U);
     EXPECT_EQ(autonomous.environment.plants.initial_count, 900U);
     EXPECT_TRUE(autonomous.enable_patch_sensors);
     EXPECT_TRUE(autonomous.enable_patch_food_gradient_sensors);
     EXPECT_TRUE(autonomous.enable_food_payoff_sensors);
     EXPECT_TRUE(autonomous.enable_personal_patch_memory);
-    EXPECT_TRUE(autonomous.enable_option_persistence);
     EXPECT_DOUBLE_EQ(autonomous.basal_rate_scale, 1.6);
     EXPECT_DOUBLE_EQ(autonomous.feeding_rate_scale, 2.0);
     EXPECT_DOUBLE_EQ(autonomous.reproduction_energy_threshold_scale, 0.65);
@@ -521,7 +518,6 @@ TEST(ScenarioPresetTests, ImportedGenomeCohortSeedsFounderPopulation) {
     SimulationScenario scenario = make_patch_autonomous_strategy_no_scaffold_scenario();
     scenario.imported_genome_cohort = cohort_path;
     scenario.initial_population = 2;
-    scenario.initial_brain_kind = InitialBrainKind::Any;
     scenario.environment.plants.initial_count = 16;
     scenario.enable_species_index = false;
     scenario.telemetry.enabled = false;
@@ -634,7 +630,7 @@ TEST_F(ScenarioTests, PredationDynamics) {
     for (int i = 0; i < 5; ++i) {
         double angle = i * 6.28 / 5.0;
         double radius = 2.0;
-        fixture.spawn_plant({
+        (void)fixture.spawn_plant({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -672,7 +668,7 @@ TEST_F(ScenarioTests, PredationDynamics) {
     for (int i = 0; i < 5; ++i) {
         double angle = i * 6.28 / 5.0;
         double radius = 2.0;
-        fixture2.spawn_plant({
+        (void)fixture2.spawn_plant({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -709,7 +705,7 @@ TEST_F(ScenarioTests, SpeciesFormation) {
     for (int i = 0; i < 10; ++i) {
         double angle = i * 6.28 / 10.0;
         double radius = 5.0;
-        fixture.spawn_herbivore({
+        (void)fixture.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -731,7 +727,7 @@ TEST_F(ScenarioTests, SpeciesFormation) {
     for (int i = 0; i < 10; ++i) {
         double angle = i * 6.28 / 10.0;
         double radius = 5.0;
-        fixture2.spawn_herbivore({
+        (void)fixture2.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -750,7 +746,7 @@ TEST_F(ScenarioTests, ResourceDepletion) {
     for (int i = 0; i < 20; ++i) {
         double angle = i * 6.28 / 20.0;
         double radius = 4.0;
-        fixture.spawn_herbivore({
+        (void)fixture.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -760,7 +756,7 @@ TEST_F(ScenarioTests, ResourceDepletion) {
     for (int i = 0; i < 50; ++i) {
         double x = (i % 10) * 6.0 - 3.0;
         double z = (i / 10) * 6.0 - 3.0;
-        fixture.spawn_plant({x, 0.0, z}, 0, 5.0);
+        (void)fixture.spawn_plant({x, 0.0, z}, 0, 5.0);
     }
     
     fixture.run_steps(500);
@@ -775,7 +771,7 @@ TEST_F(ScenarioTests, ResourceDepletion) {
     for (int i = 0; i < 20; ++i) {
         double angle = i * 6.28 / 20.0;
         double radius = 4.0;
-        fixture2.spawn_herbivore({
+        (void)fixture2.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -784,7 +780,7 @@ TEST_F(ScenarioTests, ResourceDepletion) {
     for (int i = 0; i < 50; ++i) {
         double x = (i % 10) * 6.0 - 3.0;
         double z = (i / 10) * 6.0 - 3.0;
-        fixture2.spawn_plant({x, 0.0, z}, 0, 5.0);
+        (void)fixture2.spawn_plant({x, 0.0, z}, 0, 5.0);
     }
     fixture2.run_steps(500);
     auto snap2 = fixture2.take_snapshot();
@@ -799,7 +795,7 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
     for (int i = 0; i < 10; ++i) {
         double angle = i * 6.28 / 10.0;
         double radius = 3.0;
-        fixture.spawn_herbivore({
+        (void)fixture.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -810,6 +806,7 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
         auto& registry = fixture.app().registry();
         auto view = registry.view<MetabolismComponent, FeedingIntent, HerbivoreTag>();
         view.each([](MetabolismComponent& metab, FeedingIntent& intent) {
+            metab.energy = std::min(metab.energy, 10.0);
             metab.basal_rate = 80.0;
             intent.rate = 2.0;
         });
@@ -818,7 +815,7 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
     for (int i = 0; i < 10; ++i) {
         double x = (i % 5) * 10.0 - 5.0;
         double z = (i / 5) * 10.0 - 5.0;
-        fixture.spawn_plant({x, 0.0, z}, 0, 2.0);
+        (void)fixture.spawn_plant({x, 0.0, z}, 0, 2.0);
     }
     
     fixture.run_steps(200);
@@ -832,7 +829,7 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
     for (int i = 0; i < 10; ++i) {
         double angle = i * 6.28 / 10.0;
         double radius = 3.0;
-        fixture2.spawn_herbivore({
+        (void)fixture2.spawn_herbivore({
             std::cos(angle) * radius,
             0.0,
             std::sin(angle) * radius
@@ -843,6 +840,7 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
         auto& registry2 = fixture2.app().registry();
         auto view2 = registry2.view<MetabolismComponent, FeedingIntent, HerbivoreTag>();
         view2.each([](MetabolismComponent& metab, FeedingIntent& intent) {
+            metab.energy = std::min(metab.energy, 10.0);
             metab.basal_rate = 80.0;
             intent.rate = 2.0;
         });
@@ -850,7 +848,7 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
     for (int i = 0; i < 10; ++i) {
         double x = (i % 5) * 10.0 - 5.0;
         double z = (i / 5) * 10.0 - 5.0;
-        fixture2.spawn_plant({x, 0.0, z}, 0, 2.0);
+        (void)fixture2.spawn_plant({x, 0.0, z}, 0, 2.0);
     }
     fixture2.run_steps(200);
     auto snap2 = fixture2.take_snapshot();

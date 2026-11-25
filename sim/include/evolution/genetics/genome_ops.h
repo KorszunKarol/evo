@@ -36,10 +36,7 @@ struct ReproConfig {
     double weight_sigma{0.2};
     double mutation_rate_scale{1.0};
     double mutation_sigma_scale{1.0};
-    double neat_excess_weight{1.0};
-    double neat_disjoint_weight{1.0};
-    double neat_weight_diff_weight{0.4};
-    double neat_body_weight{0.3};
+    double body_distance_weight{0.3};
     double immune_receptor_bit_mutation_probability{0.0001};
     double immune_investment_mutation_probability{0.2};
     double immune_investment_mutation_sigma{0.02};

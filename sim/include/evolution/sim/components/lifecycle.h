@@ -33,7 +33,6 @@ struct LifecycleComponent {
     /// @brief Indicates whether reproduction is permitted in the current stage.
     bool reproduction_allowed{true};
     /// @brief Per-module gate multiplier applied post-gating network.
-    std::vector<double> gate_multipliers{};
 };
 
 }  // namespace evolution::sim

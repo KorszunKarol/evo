@@ -63,7 +63,6 @@ struct ScentConfig {
 
     // Sensing and signals (phase C).
     /// Founders get the scent brain layout (176 inputs, 18 outputs).
-    bool founder_inputs{true};
     /// Founders' scent inputs carry weak, correctly mapped steering weights (else unwired).
     bool founder_seeded{false};
     /// Scent inputs read as zero (the masked treatment); fields and emission are unchanged.

@@ -15,7 +15,6 @@
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/genetics/trait_extraction.h"
-#include "evolution/genetics/brain_mlp.h"
 #include "evolution/sim/action_observation.h"
 #include "evolution/sim/scheduler.h"
 #include "evolution/sim/hot/creature_phase_queries.h"

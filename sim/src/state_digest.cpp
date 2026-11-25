@@ -101,7 +101,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                  sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
                  forage_radius, niche_competition_alpha, enable_personal_patch_memory,
-                 enable_option_persistence, enable_patch_sensors,
+                 enable_patch_sensors,
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
                  ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
@@ -110,7 +110,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
                   forage_radius, niche_competition_alpha, enable_personal_patch_memory,
-                  enable_option_persistence, enable_patch_sensors,
+                  enable_patch_sensors,
                   enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                   enable_plant_defense_costs, plant_evolution);
     // Appended experiment switch: the default keeps the fingerprint byte-compatible.
@@ -302,28 +302,18 @@ DIGEST_FIELDS(ActuationComponent,
     impulse_x, impulse_z, turn, throttle, brake,
     strafe, desired_speed, jump, eat, attack,
     eat_source, move_source, update_skip)
-DIGEST_FIELDS(BrainRuntimeMemoryComponent,
-    hidden)
 DIGEST_FIELDS(AffinityBrainStateComponent,
     x, mod, elig, v, last_energy_frac, last_health_frac, intake_trace, pain_trace)
-DIGEST_FIELDS(BrainPredictionMemoryComponent,
-    has_pending, predicted_tick, due_tick, predicted_energy, predicted_food_gain,
-    predicted_hazard, predicted_patch_value, predicted_local_plant_density, predicted_alive, baseline_energy,
-    baseline_damage, baseline_patch_value, baseline_local_plant_density)
-DIGEST_FIELDS(BrainOptionStateComponent,
-    current, age_s, strength, forage_here, leave_patch,
-    travel_to_memory, avoid_danger, explore)
 DIGEST_FIELDS(PatchMemorySlot,
     patch_id, last_position, last_visit_tick, last_feed_rate, last_hazard_damage,
     last_grazing_level, last_energy_gain, entry_grazing_level, entry_plant_density, visit_count)
 DIGEST_FIELDS(PatchMemoryComponent,
     slots, current_patch_id, previous_patch_id, current_patch_entry_tick, last_patch_switch_tick)
 DIGEST_FIELDS(BrainComponent,
-    kind, input_count, output_count, update_interval, accumulator,
-    storage_index, modules, hidden_units, connections)
+    input_count, output_count, update_interval, accumulator, modules, hidden_units, connections)
 DIGEST_FIELDS(LifecycleComponent,
     age, base_max_energy, base_basal_rate, energy_scale, size_scale,
-    max_stage_age, stage_index, reproduction_allowed, gate_multipliers)
+    max_stage_age, stage_index, reproduction_allowed)
 void append_state_digest(StateDigestBuilder& writer, const ReproductionComponent& record) {
     const auto& [cooldown, timer, successful_birth_sequence, mate_radius, energy_threshold,
                  density_sensitivity, ideal_local_density, density_query_radius,
@@ -501,10 +491,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(PatchLifeHistoryComponent);
     DIGEST_POOL(NameComponent);
     DIGEST_POOL(ActuationComponent);
-    DIGEST_POOL(BrainRuntimeMemoryComponent);
     DIGEST_POOL(AffinityBrainStateComponent);
-    DIGEST_POOL(BrainPredictionMemoryComponent);
-    DIGEST_POOL(BrainOptionStateComponent);
     DIGEST_POOL(PatchMemorySlot);
     DIGEST_POOL(PatchMemoryComponent);
     DIGEST_POOL(BrainComponent);

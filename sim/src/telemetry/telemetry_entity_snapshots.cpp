@@ -21,7 +21,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     std::optional<EcologicalTraitComponent> ecology;
     std::optional<PatchStrategyTraitsComponent> patch_strategy;
     std::optional<EcologySignatureComponent> signature;
-    std::optional<BrainOptionStateComponent> option_state;
     std::optional<PatchMemoryComponent> patch_memory;
     std::optional<PatchLifeHistoryComponent> life_history;
     std::optional<LineageComponent> lineage;
@@ -253,18 +252,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
                : 0U},
           {"mean_competition", ledger->competition_integral / event_count},
           {"matured_offspring", ledger->matured_offspring},
-      };
-    }
-    if (const auto& option_state = data.option_state) {
-      payload["brain_options"] = {
-          {"current_option", static_cast<int>(option_state->current)},
-          {"age_s", option_state->age_s},
-          {"strength", option_state->strength},
-          {"forage_here", option_state->forage_here},
-          {"leave_patch", option_state->leave_patch},
-          {"travel_to_memory", option_state->travel_to_memory},
-          {"avoid_danger", option_state->avoid_danger},
-          {"explore", option_state->explore},
       };
     }
     if (const auto& patch_memory = data.patch_memory) {
@@ -518,7 +505,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           copy_component.operator()<EcologicalTraitComponent>(entity),
           copy_component.operator()<PatchStrategyTraitsComponent>(entity),
           copy_component.operator()<EcologySignatureComponent>(entity),
-          copy_component.operator()<BrainOptionStateComponent>(entity),
           copy_component.operator()<PatchMemoryComponent>(entity),
           copy_component.operator()<PatchLifeHistoryComponent>(entity),
           copy_component.operator()<LineageComponent>(entity),
@@ -555,11 +541,11 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       PlantPayloadValues payload{
           plant.seed_timer, plant.radius, plant.species_id,
           copy_component.operator()<PlantWaterComponent>(entity), std::nullopt,
-          copy_patch(transform.position, plant.species_id)};
+          copy_patch(transform.position, plant.species_id),
+          copy_component.operator()<PlantGenome>(entity)};
       if (const auto* species = context.world().plant_species_registry()) {
         payload.traits = plant_ecology_traits(registry, entity, species->get(plant.species_id));
       }
-      payload.genome = copy_component.operator()<PlantGenome>(entity);
       payload.death_cause = plant.death_cause;
       if (const auto* own = registry.try_get<PlantTraitsComponent>(entity)) {
         payload.fruit_energy = own->fruit_energy;

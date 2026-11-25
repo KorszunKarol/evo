@@ -74,11 +74,11 @@ TEST(IntegrationSystemOrdering, DeterministicRun) {
     const GenomeId genome_id1 = fixture1.create_test_genome(12345);
     const GenomeId genome_id2 = fixture2.create_test_genome(12345);
 
-    fixture1.spawn_herbivore(Vec3{10, 0, 10}, genome_id1);
-    fixture2.spawn_herbivore(Vec3{10, 0, 10}, genome_id2);
+    (void)fixture1.spawn_herbivore(Vec3{10, 0, 10}, genome_id1);
+    (void)fixture2.spawn_herbivore(Vec3{10, 0, 10}, genome_id2);
 
-    fixture1.spawn_plant(Vec3{15, 0, 15}, 0, 10.0);
-    fixture2.spawn_plant(Vec3{15, 0, 15}, 0, 10.0);
+    (void)fixture1.spawn_plant(Vec3{15, 0, 15}, 0, 10.0);
+    (void)fixture2.spawn_plant(Vec3{15, 0, 15}, 0, 10.0);
 
     // Register systems in same order
     register_pipeline_baseline(fixture1.app().scheduler());
