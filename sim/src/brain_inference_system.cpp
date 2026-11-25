@@ -105,8 +105,6 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             affinity_set_.push(entity, fetch_affinity_compiled(handle.id, *genome->affinity()), dt_brain);
             static_cast<void>(registry.get_or_emplace<AffinityBrainStateComponent>(entity));
             static_cast<void>(registry.get_or_emplace<SignalEmissionComponent>(entity));
-            // The courtship output lives here; reproduction reads it for every diet.
-            static_cast<void>(registry.get_or_emplace<BrainOptionStateComponent>(entity));
             decisions.get_or_create(entity);
             brain.accumulator = bucket_cadence_enabled ? 0.0 : std::fmod(brain.accumulator, brain.update_interval);
             continue;

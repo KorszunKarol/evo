@@ -1003,12 +1003,13 @@ TEST(ReproductionDeterminism, CourtshipActionPairsOnlyWhenBothBrainsCourt) {
             mark_reproductively_mature(registry, parent);
             registry.get<ReproductionComponent>(parent).timer = 0.0;
             registry.get<MetabolismComponent>(parent).energy = 10000.0;
-            registry.emplace_or_replace<BrainOptionStateComponent>(parent).forage_here = courts ? 0.9 : 0.1;
         }
         ReproductionSystem system(fixture.storage(), ReproConfig{}, 12345);
         system.set_courtship_action(true);
         const auto previous_entities = genome_entity_ids(registry);
         SimulationContext context(registry, 0.016, 0.0);
+        context.decisions().get_or_create(a).courtship = a_courts;
+        context.decisions().get_or_create(b).courtship = b_courts;
         system.tick(context);
         std::vector<GenomeId> offspring;
         append_new_genome_ids(registry, previous_entities, offspring);

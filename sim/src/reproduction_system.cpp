@@ -692,6 +692,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
             transform_a.position,
             repro_a.mate_radius,
             creature_index,
+            context.decisions(),
             context.tick_count());
         g_repro_times.find += MsSince(tfind);
         const bool classify = log_states && current_readiness->ready;
@@ -1040,6 +1041,7 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     const Vec3& seeker_pos,
     double radius,
     const CreatureSpatialIndex* creature_index,
+    const DecisionBuffer& decisions,
     std::uint64_t current_tick) const {
 
     std::vector<CandidateMate> candidates;
@@ -1057,9 +1059,9 @@ std::vector<ReproductionSystem::CandidateMate> ReproductionSystem::FindCandidate
     };
     const bool seeker_is_carnivore = !cross_diet_mating_ && is_carnivore(seeker);
     // Courtship action: both animals must have their brain's courtship output on.
-    const auto courting = [&registry](entt::entity entity) {
-        const auto* options = registry.try_get<BrainOptionStateComponent>(entity);
-        return options != nullptr && options->forage_here > 0.5;
+    const auto courting = [&decisions](entt::entity entity) {
+        const auto* decision = decisions.try_get(entity);
+        return decision != nullptr && decision->courtship;
     };
     if (courtship_action_ && !courting(seeker)) {
         return candidates;

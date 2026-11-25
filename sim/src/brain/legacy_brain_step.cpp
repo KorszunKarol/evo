@@ -747,7 +747,10 @@ void BrainInferenceSystem::step_legacy_brain(SimulationContext& context, const L
         explore_option = std::clamp(explore_option + 0.06 * runtime_memory->hidden[4], 0.0, 1.0);
     }
 
+    // Legacy brains court through option 5 (forage_here), and only when option state is enabled.
+    bool courtship = false;
     if (auto* option_state = registry.try_get<BrainOptionStateComponent>(entity)) {
+        courtship = forage_option > 0.5;
         const BrainOption old_option = option_state->current;
         const double old_age_s = option_state->age_s;
         option_state->forage_here = forage_option;
@@ -1001,6 +1004,7 @@ void BrainInferenceSystem::step_legacy_brain(SimulationContext& context, const L
     decision.jump = jump;
     decision.eat = eat;
     decision.attack = attack;
+    decision.courtship = courtship;
     decision.eat_source = eat_source;
     decision.move_source = move_source;
     decision.fresh_this_tick = true;

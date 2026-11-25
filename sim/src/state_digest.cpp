@@ -368,7 +368,7 @@ DIGEST_FIELDS_THEN_SIGHT(PerceptionSnapshot,
 DIGEST_FIELDS(DecisionSnapshot,
     meta, impulse_x, impulse_z, turn,
     throttle, brake, strafe, desired_speed,
-    jump, eat, attack, eat_source,
+    jump, eat, attack, courtship, eat_source,
     move_source, fresh_this_tick, valid, last_update_tick,
     age_s)
 

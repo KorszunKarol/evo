@@ -300,7 +300,6 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
 
     auto& decisions = context.decisions();
     auto& signal_pool = registry.storage<SignalEmissionComponent>();
-    auto& option_pool = registry.storage<BrainOptionStateComponent>();
     auto& actuation_pool = registry.storage<ActuationComponent>();
     for (std::size_t i = 0; i < count; ++i) {
         const entt::entity entity = set.entity[i];
@@ -337,10 +336,6 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
         signals.signal1 = std::clamp(out[static_cast<std::size_t>(OutputPort::Signal1)], 0.0f, 1.0f);
         signals.signal2 = std::clamp(out[static_cast<std::size_t>(OutputPort::Signal2)], 0.0f, 1.0f);
 
-        auto& option_state = option_pool.get(entity);
-        option_state.forage_here = courtship ? 1.0 : 0.0;
-        option_state.strength = courtship ? 1.0 : 0.0;
-
         auto& decision = decisions.get_or_create(entity);
         decision.impulse_x = impulse_x;
         decision.impulse_z = impulse_z;
@@ -352,6 +347,7 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
         decision.jump = false;
         decision.eat = eat;
         decision.attack = attack;
+        decision.courtship = courtship;
         decision.eat_source = ActionSource::Brain;
         decision.move_source = ActionSource::Brain;
         decision.fresh_this_tick = true;

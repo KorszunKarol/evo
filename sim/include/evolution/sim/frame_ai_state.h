@@ -113,6 +113,8 @@ struct DecisionSnapshot {
     bool jump{false};
     bool eat{false};
     bool attack{false};
+    /// Brain's courtship output; persists until its next step. Gates pairing under courtship_action.
+    bool courtship{false};
     ActionSource eat_source{ActionSource::None};
     ActionSource move_source{ActionSource::None};
     bool fresh_this_tick{false};

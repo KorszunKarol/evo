@@ -622,7 +622,8 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.emplace_or_replace<sim::BrainPredictionMemoryComponent>(entity);
     }
     const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
-    if (tuning == nullptr || tuning->enable_option_persistence) {
+    const bool legacy_brain = genome->brain_kind() != evolution::genome::BrainKind::Affinity;
+    if (legacy_brain && (tuning == nullptr || tuning->enable_option_persistence)) {
         registry.emplace_or_replace<sim::BrainOptionStateComponent>(entity);
     } else {
         registry.remove<sim::BrainOptionStateComponent>(entity);

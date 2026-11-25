@@ -23,6 +23,7 @@
 namespace evolution::sim {
 
 struct EvolutionTuning;
+class DecisionBuffer;
 
 /// Read-only breeding diagnostics that ReproductionSystem accumulates while its state log is on
 /// (set_state_log_interval > 0); printed as "[repro-state]" by diagnostics::LogBreedStates.
@@ -154,6 +155,7 @@ private:
         const Vec3& seeker_pos,
         double radius,
         const CreatureSpatialIndex* creature_index,
+        const DecisionBuffer& decisions,
         std::uint64_t current_tick) const;
 
     [[nodiscard]] double EvaluatePreference(
