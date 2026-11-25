@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <utility>
+#include <vector>
 
 #include "evolution/genetics/brain_affinity.h"
 #include "evolution/genetics/genome_ops.h"
@@ -280,6 +283,180 @@ TEST(BrainAffinity, DistanceSeparatesFoundersFromDivergedLineages) {
     auto curled = f;
     curled.curl_sym[0] = 1.2f;
     EXPECT_GT(Distance(f, curled), 0.0);
+}
+
+bool SameEdges(const CompiledAffinityBrain& a, const CompiledAffinityBrain& b) {
+    if (a.row_ptr != b.row_ptr || a.edges.size() != b.edges.size()) return false;
+    for (std::size_t e = 0; e < a.edges.size(); ++e) {
+        if (a.edges[e].src != b.edges[e].src || a.edges[e].channel != b.edges[e].channel ||
+            a.edges[e].w0 != b.edges[e].w0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+TEST(BrainAffinity, BehavioralSignatureClonesAndDormantZero) {
+    Pcg32 rng(77ULL);
+    auto founder = CreateFounderAffinityBrain(rng, false, false);
+    for (int m = 0; m < 5; ++m) MutateAffinityBrain(founder, 1.0, 1.0, rng);
+    const auto compiled = CompileAffinityBrain(founder);
+    const auto clone = CompileAffinityBrain(founder);
+    EXPECT_EQ(compiled.behavioral_signature, clone.behavioral_signature);
+    EXPECT_EQ(AffinityBehavioralDistance(compiled, clone), 0.0);
+
+    // Dormant genes: plasticity parameters of channels with eta = 0, and a sub-threshold ligand on
+    // a port no probe stimulates (0.05 x at most 5.3 summed receptor < theta). Neither changes a
+    // compiled edge. On an unmutated founder, so the port carries no ligand yet.
+    Pcg32 founder_rng(78ULL);
+    const auto pristine = CreateFounderAffinityBrain(founder_rng, false, false);
+    const auto pristine_compiled = CompileAffinityBrain(pristine);
+    auto dormant = pristine;
+    for (std::size_t c = 0; c < dormant.affinity_dim; ++c) {
+        if (std::abs(dormant.ch_eta[c]) > 1e-5f) continue;
+        dormant.ch_lam[c] = 0.5f;
+        dormant.ch_tau_e[c] = 7.0f;
+        dormant.ch_lmod[c] = 1U;
+    }
+    const std::size_t signal2 = static_cast<std::size_t>(sim::InputPort::ScentAirSignal2L);
+    for (std::size_t c = 0; c < dormant.affinity_dim; ++c) dormant.in_tx[signal2 * dormant.affinity_dim + c] = 0.05f;
+    EnforceAffinitySymmetry(dormant);
+    const auto dormant_compiled = CompileAffinityBrain(dormant);
+    ASSERT_TRUE(SameEdges(pristine_compiled, dormant_compiled));
+    EXPECT_EQ(AffinityBehavioralDistance(pristine_compiled, dormant_compiled), 0.0);
+
+    // An expressed change does show: silence the eat reflex.
+    auto mute = founder;
+    mute.out_rx[static_cast<std::size_t>(sim::OutputPort::Eat) * mute.affinity_dim + 0] = 0.0f;
+    EXPECT_GT(AffinityBehavioralDistance(compiled, CompileAffinityBrain(mute)), 0.0);
+}
+
+// Swap two antisymmetric channels in every channel-indexed gene. The brain is the same network
+// with relabelled channels, so it must act identically although its genes differ.
+void SwapChannels(evolution::genome::AffinityBrainT& b, std::size_t x, std::size_t y) {
+    const std::size_t dim = b.affinity_dim;
+    for (auto* genes : {&b.in_tx, &b.hid_tx, &b.hid_rx, &b.out_rx}) {
+        for (std::size_t row = 0; row * dim < genes->size(); ++row) {
+            std::swap((*genes)[row * dim + x], (*genes)[row * dim + y]);
+        }
+    }
+    std::swap(b.ch_base[x], b.ch_base[y]);
+    for (std::size_t m = 0; m < kAffinityModCount; ++m) {
+        std::swap(b.ch_u[x * kAffinityModCount + m], b.ch_u[y * kAffinityModCount + m]);
+    }
+    std::swap(b.ch_eta[x], b.ch_eta[y]);
+    std::swap(b.ch_lmod[x], b.ch_lmod[y]);
+    std::swap(b.ch_lam[x], b.ch_lam[y]);
+    std::swap(b.ch_tau_e[x], b.ch_tau_e[y]);
+}
+
+TEST(BrainAffinity, BehavioralSignatureParityPermutationInvariant) {
+    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+        Pcg32 rng(seed * 31ULL);
+        auto a = CreateFounderAffinityBrain(rng, false, seed % 2 == 0);
+        for (int m = 0; m < 10; ++m) MutateAffinityBrain(a, 1.0, 1.0, rng);
+        // Distinct gains and a live curl on V-, so the relabelling has something to break.
+        a.ch_base[5] = 0.7f;
+        a.ch_base[6] = 1.3f;
+        a.ch_u[5 * kAffinityModCount + 0] = 0.8f;
+        a.curl_anti = {0.3f, -0.4f, 0.5f, 0.6f, -0.2f, 0.25f};
+        auto b = a;
+        SwapChannels(b, 5, 6);
+        // curl_anti pairs over local channels {0, 1, 2, 3} = global {4, 5, 6, 7}: swapping local
+        // 1 <-> 2 maps (0,1)<->(0,2), (1,3)<->(2,3), keeps (0,3), and flips the sign of (1,2).
+        b.curl_anti = {a.curl_anti[1], a.curl_anti[0], a.curl_anti[2], -a.curl_anti[3], a.curl_anti[5], a.curl_anti[4]};
+        EXPECT_NE(a.in_tx, b.in_tx);
+        const auto ca = CompileAffinityBrain(a);
+        const auto cb = CompileAffinityBrain(b);
+        EXPECT_EQ(ca.edges.size(), cb.edges.size());
+        EXPECT_EQ(AffinityBehavioralDistance(ca, cb), 0.0) << "seed " << seed;
+    }
+}
+
+TEST(BrainAffinity, BehavioralSignatureTriangleInequalityAndDietSeparation) {
+    Pcg32 rng(2026ULL);
+    std::vector<CompiledAffinityBrain> pool;
+    for (int i = 0; i < 24; ++i) {
+        auto b = CreateFounderAffinityBrain(rng, false, i % 2 == 1);
+        const int generations = static_cast<int>(rng.next_u32() % 30U);
+        for (int m = 0; m < generations; ++m) MutateAffinityBrain(b, 1.0, 1.0, rng);
+        pool.push_back(CompileAffinityBrain(b));
+    }
+    for (int t = 0; t < 50; ++t) {
+        const auto& x = pool[rng.next_u32() % pool.size()];
+        const auto& y = pool[rng.next_u32() % pool.size()];
+        const auto& z = pool[rng.next_u32() % pool.size()];
+        const double xy = AffinityBehavioralDistance(x, y);
+        EXPECT_EQ(xy, AffinityBehavioralDistance(y, x));
+        EXPECT_LE(AffinityBehavioralDistance(x, z), xy + AffinityBehavioralDistance(y, z) + 1e-12);
+    }
+
+    double founders = 0.0, diets = 0.0, diverged = 0.0;
+    double diet_min = 1.0;
+    constexpr int kTrials = 12;
+    for (int t = 0; t < kTrials; ++t) {
+        Pcg32 trial_rng(500ULL + static_cast<std::uint64_t>(t));
+        auto a = CreateFounderAffinityBrain(trial_rng, false, false);
+        auto b = CreateFounderAffinityBrain(trial_rng, false, false);
+        const auto c = CreateFounderAffinityBrain(trial_rng, false, true);
+        founders += AffinityBehavioralDistance(CompileAffinityBrain(a), CompileAffinityBrain(b));
+        const double diet = AffinityBehavioralDistance(CompileAffinityBrain(a), CompileAffinityBrain(c));
+        diets += diet;
+        diet_min = std::min(diet_min, diet);
+        for (int m = 0; m < 20; ++m) {
+            MutateAffinityBrain(a, 1.0, 1.0, trial_rng);
+            MutateAffinityBrain(b, 1.0, 1.0, trial_rng);
+        }
+        diverged += AffinityBehavioralDistance(CompileAffinityBrain(a), CompileAffinityBrain(b));
+    }
+    founders /= kTrials;
+    diets /= kTrials;
+    diverged /= kTrials;
+
+    constexpr int kCompares = 1 << 20;
+    double sink = 0.0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < kCompares; ++i) {
+        sink += AffinityBehavioralDistance(pool[static_cast<std::size_t>(i) % pool.size()],
+                                           pool[static_cast<std::size_t>(i * 7 + 3) % pool.size()]);
+    }
+    const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() /
+                      static_cast<double>(kCompares);
+    std::cout << "[BrainAffinity] behavioral distance founders=" << founders << " herbivore_vs_carnivore=" << diets
+              << " (min " << diet_min << ") diverged_20_generations=" << diverged << " ns_per_compare=" << ns
+              << " (sink " << sink << ")\n";
+    EXPECT_GT(diet_min, 0.0);
+    EXPECT_GT(diets, founders);
+    EXPECT_LT(ns, 500.0);  // ~10 ns expected; loose so a loaded machine does not flake
+}
+
+TEST(BrainAffinity, CurlSwitchOffCompilesZeroCurlAndKeepsRngStream) {
+    Pcg32 rng(4242ULL);
+    auto curled = CreateFounderAffinityBrain(rng, false, false);
+    curled.curl_sym = {0.9f, -0.6f, 0.4f, 0.7f, -0.3f, 0.5f};
+    curled.curl_anti = {0.6f, 0.2f, -0.8f, 0.4f, 0.5f, -0.6f};
+    auto flat = curled;
+    std::fill(flat.curl_sym.begin(), flat.curl_sym.end(), 0.0f);
+    std::fill(flat.curl_anti.begin(), flat.curl_anti.end(), 0.0f);
+    const auto off = CompileAffinityBrain(curled, false);
+    EXPECT_TRUE(SameEdges(off, CompileAffinityBrain(flat)));
+    EXPECT_FALSE(SameEdges(off, CompileAffinityBrain(curled)));
+
+    // Mutation under curl-off holds the curl genes at 0 and draws the same numbers as curl-on.
+    auto on_genes = flat;
+    auto off_genes = flat;
+    Pcg32 on_rng(99ULL);
+    Pcg32 off_rng(99ULL);
+    for (int m = 0; m < 30; ++m) {
+        MutateAffinityBrain(on_genes, 1.0, 1.0, on_rng, true);
+        MutateAffinityBrain(off_genes, 1.0, 1.0, off_rng, false);
+    }
+    EXPECT_EQ(on_rng.next_u32(), off_rng.next_u32());
+    EXPECT_TRUE(std::all_of(off_genes.curl_sym.begin(), off_genes.curl_sym.end(), [](float w) { return w == 0.0f; }));
+    EXPECT_TRUE(std::all_of(off_genes.curl_anti.begin(), off_genes.curl_anti.end(), [](float w) { return w == 0.0f; }));
+    EXPECT_TRUE(on_genes.curl_sym != off_genes.curl_sym || on_genes.curl_anti != off_genes.curl_anti);
+    EXPECT_EQ(on_genes.in_tx, off_genes.in_tx);
+    EXPECT_EQ(on_genes.out_rx, off_genes.out_rx);
 }
 
 // The founder may wire only its diet's reach and visual target; every other external cue

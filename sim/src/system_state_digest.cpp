@@ -25,7 +25,7 @@ namespace {
 void append_reproduction_config(StateDigestBuilder& digest, const genetics::ReproConfig& config) {
     const auto& [structure, parameter, sigma, rate_scale, sigma_scale,
                  excess, disjoint, weight, body, immune_bits, immune_investment,
-                 immune_sigma, reserve_sd] = config;
+                 immune_sigma, reserve_sd, affinity_curl, affinity_distance_mode] = config;
     digest.fields(structure, parameter, sigma, rate_scale, sigma_scale,
                   excess, disjoint, weight, body);
     // The appended disease mutation controls are absent from legacy behavior.
@@ -35,6 +35,10 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
         digest.fields(immune_bits, immune_investment, immune_sigma);
     }
     if (reserve_sd != 0.0) digest.fields(reserve_sd);
+    if (!affinity_curl) digest.fields(affinity_curl);
+    if (affinity_distance_mode != genetics::AffinityDistanceMode::Expressed) {
+        digest.add(static_cast<std::uint64_t>(affinity_distance_mode));
+    }
 }
 }
 
@@ -83,9 +87,10 @@ StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& 
 StateDigestCoverage SpeciesIndexSystem::append_state_digest(StateDigestBuilder& digest) const {
     const auto& [storage, config, target, threshold, interval, elapsed, verbose,
                  budget, count, species, genomes, pending, representatives,
-                 next_id, cursor, rebuilding, seen_live] = *this;
+                 next_id, cursor, rebuilding, seen_live, signatures] = *this;
     (void)storage; // Separately checkpointed; never hash its address.
     (void)verbose;
+    (void)signatures;  // Pure function of stored genomes.
     append_reproduction_config(digest, config);
     digest.fields(target, threshold, interval, elapsed, budget, count,
                   genomes, next_id, cursor, rebuilding, seen_live);

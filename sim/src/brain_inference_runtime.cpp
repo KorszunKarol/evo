@@ -15,8 +15,9 @@ StateDigestCoverage BrainInferenceSystem::append_state_digest(StateDigestBuilder
                  context, gating, module_buffer, module_weights] = *this;
     (void)affinity_cache;  // Immutable pure function of stored genome; per-entity state lives in ECS pool.
     (void)affinity_set;    // Per-tick working set, refilled from the ECS before every use.
-    const auto& [interval, salt, max_age] = timing;
+    const auto& [interval, salt, max_age, affinity_curl] = timing;
     digest.fields(interval, salt, max_age);
+    if (!affinity_curl) digest.fields(affinity_curl);
     std::vector<NeatRuntimeKey> keys;
     keys.reserve(runtimes.size());
     for (const auto& [key, runtime] : runtimes) keys.push_back(key);
@@ -75,7 +76,7 @@ const genetics::CompiledAffinityBrain& BrainInferenceSystem::fetch_affinity_comp
     if (const auto it = affinity_cache_.find(id); it != affinity_cache_.end()) {
         return it->second;
     }
-    auto [inserted, ok] = affinity_cache_.emplace(id, genetics::CompileAffinityBrain(brain));
+    auto [inserted, ok] = affinity_cache_.emplace(id, genetics::CompileAffinityBrain(brain, timing_.affinity_curl));
     return inserted->second;
 }
 

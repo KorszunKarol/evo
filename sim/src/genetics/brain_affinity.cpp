@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
+#include <utility>
 
 namespace evolution::genetics {
 
@@ -154,7 +156,7 @@ struct AffinityView {
     return v;
 }
 
-[[nodiscard]] CompiledAffinityBrain CompileFromView(const AffinityView& v) {
+[[nodiscard]] CompiledAffinityBrain CompileFromView(const AffinityView& v, bool curl_enabled) {
     CompiledAffinityBrain out{};
     const std::size_t n_in = std::min<std::size_t>(v.input_count, sim::kBilateralInputCount);
     const std::size_t n_hp = std::min<std::size_t>(v.hidden_pairs, 12);
@@ -232,7 +234,7 @@ struct AffinityView {
     std::array<float, 64> curl{};
     bool has_curl = false;
     const std::size_t half = dim / 2;
-    for (std::size_t n = 0; n < kAffinityCurlCount; ++n) {
+    for (std::size_t n = 0; curl_enabled && n < kAffinityCurlCount; ++n) {
         const std::size_t a = kCurlPairs[n][0];
         const std::size_t b = kCurlPairs[n][1];
         if (b >= half) continue;
@@ -360,6 +362,60 @@ struct AffinityView {
         static_cast<double>(out.stats.physical_synapses) * 0.0008 +
         static_cast<double>(out.stats.plastic_synapses) * 0.0008 +
         static_cast<double>(n_hid) * 0.0006;
+    return out;
+}
+
+// Canonical probes: 4 ticks of dt = 0.05 s from the zero state under a fixed input vector. Each is
+// one situation a brain must answer (seek food, flee, avoid a wall, eat, court, follow a scent);
+// probe 1 mirrors probe 0. Unlisted inputs stay 0, so the signature is blind to cues none of the
+// probes present (wind, cover, water, ground scents).
+constexpr int kProbeTicks = 4;
+constexpr float kProbeDt = 0.05f;
+
+using ProbeInputs = std::array<float, sim::kBilateralInputCount>;
+
+[[nodiscard]] ProbeInputs Probe(float energy, std::initializer_list<std::pair<sim::InputPort, float>> cues) noexcept {
+    ProbeInputs in{};
+    in[static_cast<std::size_t>(sim::InputPort::Energy)] = energy;
+    in[static_cast<std::size_t>(sim::InputPort::Hydration)] = 0.8f;
+    for (const auto& [port, value] : cues) in[static_cast<std::size_t>(port)] = value;
+    return in;
+}
+
+[[nodiscard]] std::array<ProbeInputs, kAffinityProbeCount> CanonicalProbes() noexcept {
+    using P = sim::InputPort;
+    constexpr float kHungry = 0.2f;
+    constexpr float kSated = 0.8f;
+    return {{
+        Probe(kHungry, {{P::VisPlantL, 0.8f}}),
+        Probe(kHungry, {{P::VisPlantR, 0.8f}}),
+        Probe(kHungry, {{P::VisSmallAnimalL, 0.8f}, {P::PreyInReach, 1.0f}}),
+        Probe(kSated, {{P::VisLargeAnimalL, 0.8f}}),
+        Probe(kSated, {{P::ContactL, 1.0f}}),
+        Probe(kHungry, {{P::FoodInReach, 1.0f}}),
+        Probe(kSated, {{P::ReproReady, 1.0f}, {P::VisConspecificColorL, 0.8f}}),
+        Probe(kHungry, {{P::ScentAirSignal1L, 0.8f}}),
+    }};
+}
+
+[[nodiscard]] AffinityBehavioralSignature ComputeBehavioralSignature(const CompiledAffinityBrain& c) noexcept {
+    static const std::array<ProbeInputs, kAffinityProbeCount> probes = CanonicalProbes();
+    AffinityBehavioralSignature sig{};
+    std::array<float, sim::kBilateralOutputCount> y{};
+    for (std::size_t p = 0; p < kAffinityProbeCount; ++p) {
+        AffinityBrainState state{};
+        for (int t = 0; t < kProbeTicks; ++t) StepAffinityBrain(c, state, probes[p], kProbeDt, y);
+        for (std::size_t o = 0; o < y.size(); ++o) {
+            const long q = std::lround((SafeFloat(y[o]) + 1.0f) * 127.5f);
+            sig[p * y.size() + o] = static_cast<std::uint8_t>(std::clamp(q, 0L, 255L));
+        }
+    }
+    return sig;
+}
+
+[[nodiscard]] CompiledAffinityBrain CompileWithSignature(const AffinityView& v, bool curl_enabled) {
+    CompiledAffinityBrain out = CompileFromView(v, curl_enabled);
+    out.behavioral_signature = ComputeBehavioralSignature(out);
     return out;
 }
 
@@ -563,7 +619,8 @@ evolution::genome::AffinityBrainT CrossoverAffinityBrain(
 void MutateAffinityBrain(evolution::genome::AffinityBrainT& b,
                          double rate_scale,
                          double sigma_scale,
-                         Pcg32& rng) noexcept {
+                         Pcg32& rng,
+                         bool curl_enabled) noexcept {
     EnsureSizes(b);
     const std::size_t dim = b.affinity_dim;
     const double rs = std::clamp(rate_scale, 0.1, 4.0);
@@ -681,6 +738,7 @@ void MutateAffinityBrain(evolution::genome::AffinityBrainT& b,
             if (rng.next_unit() < p_curl) {
                 w = std::clamp(SafeFloat(w) + static_cast<float>(rng.normal(0.0, 0.25 * ss)), -kCurlMax, kCurlMax);
             }
+            if (!curl_enabled) w = 0.0f;
         }
     }
 
@@ -748,22 +806,37 @@ double AffinityBrainDistance(const evolution::genome::AffinityBrain& a,
     return l1 / n + kMismatchWeight * static_cast<double>(mismatched) / n;
 }
 
+double AffinityBehavioralDistance(const AffinityBehavioralSignature& a,
+                                  const AffinityBehavioralSignature& b) noexcept {
+    std::uint32_t l1 = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        l1 += static_cast<std::uint32_t>(std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
+    }
+    return static_cast<double>(l1) / (static_cast<double>(a.size()) * 255.0);
+}
+
+double AffinityBehavioralDistance(const CompiledAffinityBrain& a, const CompiledAffinityBrain& b) noexcept {
+    return AffinityBehavioralDistance(a.behavioral_signature, b.behavioral_signature);
+}
+
+// Stats come from the stored genes: under EVOL_BRAIN_CURL=0 mutation holds curl at 0, so they
+// match the compiled brain for every genome bred in the run.
 AffinityBrainStats ComputeAffinityBrainStats(const evolution::genome::AffinityBrain* brain) noexcept {
     if (brain == nullptr) return {};
-    return CompileFromView(ViewFrom(*brain)).stats;
+    return CompileFromView(ViewFrom(*brain), true).stats;
 }
 
 AffinityBrainStats ComputeAffinityBrainStats(const evolution::genome::AffinityBrainT* brain) noexcept {
     if (brain == nullptr) return {};
-    return CompileFromView(ViewFrom(*brain)).stats;
+    return CompileFromView(ViewFrom(*brain), true).stats;
 }
 
-CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrain& brain) {
-    return CompileFromView(ViewFrom(brain));
+CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrain& brain, bool curl_enabled) {
+    return CompileWithSignature(ViewFrom(brain), curl_enabled);
 }
 
-CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrainT& brain) {
-    return CompileFromView(ViewFrom(brain));
+CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrainT& brain, bool curl_enabled) {
+    return CompileWithSignature(ViewFrom(brain), curl_enabled);
 }
 
 std::array<float, 8> AffinityChannelGains(const CompiledAffinityBrain& c, const AffinityBrainState& s) noexcept {

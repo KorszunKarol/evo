@@ -20,6 +20,10 @@ inline constexpr std::uint8_t kDefaultAffinityHiddenPairs = 6;
 inline constexpr std::uint8_t kDefaultAffinityDim = 8;  ///< 4 symmetric [0..3], 4 antisymmetric [4..7]
 inline constexpr std::size_t kAffinityModCount = 4;     ///< hunger, thirst, valence (intake-pain), pain
 inline constexpr std::size_t kAffinityCurlCount = 6;    ///< upper triangle of one 4x4 skew curl block
+inline constexpr std::size_t kAffinityProbeCount = 8;   ///< canonical sensory histories in the signature
+
+/// Quantized motor outputs of the 8 canonical probes, [probe * 8 + output] in [0, 255].
+using AffinityBehavioralSignature = std::array<std::uint8_t, kAffinityProbeCount * sim::kBilateralOutputCount>;
 
 struct AffinityBrainStats {
     std::uint32_t physical_synapses{0};
@@ -76,6 +80,9 @@ struct CompiledAffinityBrain {
     std::vector<float> in_abs_tx{};
 
     AffinityBrainStats stats{};
+
+    /// What the brain does, not what its genes are: final outputs after each canonical probe.
+    AffinityBehavioralSignature behavioral_signature{};
 };
 
 /// Inline per-entity runtime state for an AffinityBrain (no heap allocations).
@@ -108,11 +115,14 @@ void EnforceAffinitySymmetry(evolution::genome::AffinityBrainT& brain) noexcept;
     const evolution::genome::AffinityBrainT& b,
     Pcg32& rng);
 
-/// Deterministic mutation preserving exact 0.00e+00 bilateral symmetry.
+/// Deterministic mutation preserving exact 0.00e+00 bilateral symmetry. With `curl_enabled` false
+/// the curl genes are held at 0 while drawing the same random numbers, so a curl-off run consumes
+/// the identical RNG stream as its curl-on twin.
 void MutateAffinityBrain(evolution::genome::AffinityBrainT& brain,
                          double rate_scale,
                          double sigma_scale,
-                         Pcg32& rng) noexcept;
+                         Pcg32& rng,
+                         bool curl_enabled = true) noexcept;
 
 /// Symmetric compatibility distance between two AffinityBrains (for speciation).
 [[nodiscard]] double AffinityBrainDistance(const evolution::genome::AffinityBrain& a,
@@ -123,8 +133,18 @@ void MutateAffinityBrain(evolution::genome::AffinityBrainT& brain,
 [[nodiscard]] AffinityBrainStats ComputeAffinityBrainStats(const evolution::genome::AffinityBrainT* brain) noexcept;
 
 /// Compile immutable dominant-channel CSR runtime from FlatBuffer table (call once per GenomeId).
-[[nodiscard]] CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrain& brain);
-[[nodiscard]] CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrainT& brain);
+/// With `curl_enabled` false the curl genes are ignored (J = 0).
+[[nodiscard]] CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrain& brain,
+                                                         bool curl_enabled = true);
+[[nodiscard]] CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrainT& brain,
+                                                         bool curl_enabled = true);
+
+/// Normalized L1 between behavioral signatures, in [0, 1]: 0 for brains that act identically on
+/// every canonical probe, whatever their genes. A metric (symmetric, triangle inequality).
+[[nodiscard]] double AffinityBehavioralDistance(const AffinityBehavioralSignature& a,
+                                                const AffinityBehavioralSignature& b) noexcept;
+[[nodiscard]] double AffinityBehavioralDistance(const CompiledAffinityBrain& a,
+                                                const CompiledAffinityBrain& b) noexcept;
 
 /// Per-channel multiplicative gains g_c = clip(base + U @ mod + v, -2, 2); an edge's effective weight is w0 * g_c.
 [[nodiscard]] std::array<float, 8> AffinityChannelGains(const CompiledAffinityBrain& compiled,

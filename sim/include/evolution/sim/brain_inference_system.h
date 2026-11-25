@@ -36,6 +36,7 @@ public:
         std::uint32_t interval_ticks{1};
         std::uint32_t bucket_salt{0xB0A17U};
         double max_perception_age_s{0.25};
+        bool affinity_curl{true};  ///< EVOL_BRAIN_CURL: compile AffinityBrains with the curl J.
     };
 
     /**

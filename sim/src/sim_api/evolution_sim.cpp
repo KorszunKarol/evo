@@ -109,6 +109,7 @@ struct EvolutionSim::Impl {
         plant_development_enabled = resolved.scenario.primary_production.plant_development_enabled;
         primary_production = resolved.scenario.primary_production;
         soil_water_max = resolved.scenario.water_ecology.plant_water.soil_water_max;
+        affinity_curl = resolved.scenario.reproduction.affinity_curl;
         sim::setup_scenario(*app, *genome_storage, resolved.scenario);
         pending_commands.clear();
         selected_entity = 0;
@@ -287,6 +288,7 @@ struct EvolutionSim::Impl {
     bool plant_development_enabled{false};
     sim::PrimaryProductionConfig primary_production{};
     double soil_water_max{0.0};
+    bool affinity_curl{true};
     SimConfig config{};
     std::unique_ptr<sim::SimulationApp> app{};
     std::unique_ptr<genetics::GenomeStorage> genome_storage{};
@@ -724,7 +726,7 @@ std::optional<BrainInspection> EvolutionSim::inspect_brain(sim::EntityStableId i
     if (live == nullptr || genome == nullptr || genome->affinity() == nullptr) {
         return std::nullopt;
     }
-    const auto compiled = genetics::CompileAffinityBrain(*genome->affinity());
+    const auto compiled = genetics::CompileAffinityBrain(*genome->affinity(), impl_->affinity_curl);
     genetics::AffinityBrainState state{};
     state.x = live->x;
     state.mod = live->mod;

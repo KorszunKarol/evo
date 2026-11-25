@@ -687,6 +687,7 @@ void setup_scenario(SimulationApp& app,
                                         .interval_ticks = std::max<std::uint32_t>(1, scenario.brain_interval_ticks),
                                         .bucket_salt = 0xB0A17U,
                                         .max_perception_age_s = scenario.max_perception_age_s,
+                                        .affinity_curl = scenario.reproduction.affinity_curl,
                                     }));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<MotorSystem>(90.0,

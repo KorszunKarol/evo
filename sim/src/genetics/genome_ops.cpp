@@ -456,7 +456,8 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
 
     // AffinityBrain mutations (compact bilateral developmental encoding)
     if (genome.brain_kind == evolution::genome::BrainKind::Affinity && genome.affinity) {
-        MutateAffinityBrain(*genome.affinity, config.mutation_rate_scale, config.mutation_sigma_scale, rng);
+        MutateAffinityBrain(*genome.affinity, config.mutation_rate_scale, config.mutation_sigma_scale, rng,
+                            config.affinity_curl);
     }
 
     // MLP mutations
@@ -1086,7 +1087,8 @@ namespace {
 
 double compatibility_distance(const evolution::genome::Genome& a,
                               const evolution::genome::Genome& b,
-                              const ReproConfig& config) noexcept {
+                              const ReproConfig& config,
+                              std::optional<double> affinity_brain_distance) noexcept {
     if (a.id() == b.id()) {
         return 0.0;  // Identical genomes
     }
@@ -1113,7 +1115,8 @@ double compatibility_distance(const evolution::genome::Genome& a,
             case evolution::genome::BrainKind::MLP: return MlpDistance(mlp_a, mlp_b) * 0.5;
             case evolution::genome::BrainKind::NEAT: return NeatDistance(neat_a, neat_b, config);
             case evolution::genome::BrainKind::Affinity:
-                return (aff_a != nullptr && aff_b != nullptr) ? AffinityBrainDistance(*aff_a, *aff_b) : 0.0;
+                if (aff_a == nullptr || aff_b == nullptr) return 0.0;
+                return affinity_brain_distance ? *affinity_brain_distance : AffinityBrainDistance(*aff_a, *aff_b);
             default: return EvoRnnDistance(rnn_a, rnn_b) * 0.8;
         }
     };

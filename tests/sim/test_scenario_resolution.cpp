@@ -97,6 +97,20 @@ TEST(ScenarioResolution, EnvOverridesApplyInCompatibilityOrder) {
     EXPECT_GE(resolved.provenance.applied_overrides.size(), 4U);
 }
 
+TEST(ScenarioResolution, BrainCurlAndDistanceModeOverrides) {
+    {
+        const ResolvedScenario defaults = resolve_scenario(ScenarioRequest::from_environment());
+        EXPECT_TRUE(defaults.scenario.reproduction.affinity_curl);
+        EXPECT_EQ(defaults.scenario.reproduction.affinity_distance_mode, genetics::AffinityDistanceMode::Expressed);
+    }
+    ScopedEnv curl("EVOL_BRAIN_CURL", "0");
+    ScopedEnv mode("EVOL_BRAIN_DISTANCE_MODE", "behavioral");
+    const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
+    EXPECT_FALSE(resolved.scenario.reproduction.affinity_curl);
+    EXPECT_EQ(resolved.scenario.reproduction.affinity_distance_mode, genetics::AffinityDistanceMode::Behavioral);
+    EXPECT_TRUE(resolved.provenance.warnings.empty());
+}
+
 TEST(ScenarioResolution, InvalidEnvOverridesWarnAndFallBackSafely) {
     ScopedEnv preset("SIM_PRESET", "missing_scenario");
     ScopedEnv terrain_size("SIM_TERRAIN_SIZE", "wide");

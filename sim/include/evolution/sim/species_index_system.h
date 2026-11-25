@@ -7,10 +7,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
+#include "evolution/genetics/brain_affinity.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/sim/scheduler.h"
@@ -124,6 +126,14 @@ private:
                                          std::vector<std::pair<genetics::GenomeId, SpeciesId>>& representatives,
                                          SpeciesId& next_species_id) const;
     void AdjustThreshold(std::size_t current_species_count);
+    /// Behavioral AffinityBrain distance under EVOL_BRAIN_DISTANCE_MODE=behavioral, else nullopt.
+    [[nodiscard]] std::optional<double> AffinityBehavioralDistanceOf(genetics::GenomeId a_id,
+                                                                     const evolution::genome::Genome& a,
+                                                                     genetics::GenomeId b_id,
+                                                                     const evolution::genome::Genome& b) const;
+    [[nodiscard]] const genetics::AffinityBehavioralSignature& SignatureOf(genetics::GenomeId id,
+                                                                          const evolution::genome::AffinityBrain& brain) const;
+    void PruneSignatureCache();
 
     static constexpr std::string_view name_ = "species_index";
     genetics::GenomeStorage& storage_;
@@ -144,6 +154,8 @@ private:
     bool rebuild_in_progress_{false};
     /// Once creatures have lived, an empty population means extinction: nothing to cluster.
     bool seen_live_creatures_{false};
+    /// Derived cache (a pure function of the stored genome): excluded from the state digest.
+    mutable std::unordered_map<genetics::GenomeId, genetics::AffinityBehavioralSignature> signature_cache_{};
 };
 
 }  // namespace evolution::sim

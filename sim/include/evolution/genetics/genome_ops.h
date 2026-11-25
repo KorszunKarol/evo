@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include "evolution/genetics/genome_types.h"
 #include "evolution/genetics/rng.h"
@@ -23,6 +24,12 @@ namespace evolution::genetics {
  * @warning Rates outside [0,1] lead to undefined behaviour in mutation routines.
  * @threadsafe @notthreadsafe Mutate values only on simulation thread.
  */
+/// How speciation measures the distance between two AffinityBrains.
+enum class AffinityDistanceMode : std::uint8_t {
+    Expressed,   ///< L1 over expressed genes (AffinityBrainDistance).
+    Behavioral,  ///< L1 over the canonical-probe behavioral signature.
+};
+
 struct ReproConfig {
     double mutate_rate_struct{0.05};
     double mutate_rate_param{0.2};
@@ -38,6 +45,10 @@ struct ReproConfig {
     double immune_investment_mutation_sigma{0.02};
     /// Additive mutation of the reserve horizon gene (seconds), reflected at 0. Zero keeps it fixed.
     double reserve_horizon_mutation_sd_s{0.0};
+    /// EVOL_BRAIN_CURL: false holds the AffinityBrain curl genes at 0 (same RNG draws).
+    bool affinity_curl{true};
+    /// EVOL_BRAIN_DISTANCE_MODE.
+    AffinityDistanceMode affinity_distance_mode{AffinityDistanceMode::Expressed};
 };
 
 /// Legacy genomes express id-derived receptors without rewriting their stored bytes.
@@ -87,6 +98,8 @@ void EnsureImmunityGenes(evolution::genome::GenomeT& genome);
  * @param a First genome (immutable table view).
  * @param b Second genome.
  * @param config Configuration weights.
+ * @param affinity_brain_distance Replaces the AffinityBrain gene distance when both top-level
+ *        brains are AffinityBrains (the behavioral distance, which the caller caches).
  * @return Symmetric non-negative distance metric.
  * @throws None.
  * @complexity O(N + M) where N/M correspond to edge counts of each genome.
@@ -96,7 +109,8 @@ void EnsureImmunityGenes(evolution::genome::GenomeT& genome);
  */
 [[nodiscard]] double compatibility_distance(const evolution::genome::Genome& a,
                                             const evolution::genome::Genome& b,
-                                            const ReproConfig& config) noexcept;
+                                            const ReproConfig& config,
+                                            std::optional<double> affinity_brain_distance = std::nullopt) noexcept;
 
 }  // namespace evolution::genetics
 

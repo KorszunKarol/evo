@@ -67,6 +67,7 @@ void SpeciesIndexSystem::tick(SimulationContext& context) {
 }
 
 void SpeciesIndexSystem::StartIncrementalPass() {
+    PruneSignatureCache();
     pending_species_map_.clear();
     pending_representatives_.clear();
     pending_representatives_.reserve(std::min<std::size_t>(genome_list_.size(), target_species_count_ * 2 + 8));
@@ -166,6 +167,7 @@ void SpeciesIndexSystem::UpdateClustering() {
         return;
     }
 
+    PruneSignatureCache();
     pending_species_map_.clear();
     std::vector<std::pair<genetics::GenomeId, SpeciesId>> representatives;
     representatives.reserve(std::min<std::size_t>(genome_list_.size(), target_species_count_ * 2 + 8));
@@ -216,7 +218,9 @@ SpeciesId SpeciesIndexSystem::AssignGenome(
         const auto* existing_genome = storage_.get(existing_id);
         if (existing_genome == nullptr) continue;
 
-        const double distance = genetics::compatibility_distance(*genome, *existing_genome, config_);
+        const double distance = genetics::compatibility_distance(
+            *genome, *existing_genome, config_,
+            AffinityBehavioralDistanceOf(genome_id, *genome, existing_id, *existing_genome));
         if (distance < min_distance) {
             min_distance = distance;
             assigned_species = existing_species;
@@ -228,6 +232,39 @@ SpeciesId SpeciesIndexSystem::AssignGenome(
         representatives.emplace_back(genome_id, assigned_species);
     }
     return assigned_species;
+}
+
+std::optional<double> SpeciesIndexSystem::AffinityBehavioralDistanceOf(genetics::GenomeId a_id,
+                                                                       const evolution::genome::Genome& a,
+                                                                       genetics::GenomeId b_id,
+                                                                       const evolution::genome::Genome& b) const {
+    if (config_.affinity_distance_mode != genetics::AffinityDistanceMode::Behavioral) return std::nullopt;
+    const auto* aff_a = a.affinity();
+    const auto* aff_b = b.affinity();
+    if (a.brain_kind() != evolution::genome::BrainKind::Affinity ||
+        b.brain_kind() != evolution::genome::BrainKind::Affinity || aff_a == nullptr || aff_b == nullptr) {
+        return std::nullopt;
+    }
+    // Copy the first signature: inserting the second may rehash and move the first.
+    // Behavioral L1 runs ~6.7x below the expressed-gene distance on the same lineages (test
+    // BehavioralSignatureTriangleInequalityAndDietSeparation vs DistanceSeparatesFounders...: two
+    // lineages split 20 generations 0.144 vs 0.967), so it is rescaled to weigh the same against
+    // the body and trait terms and the adaptive threshold.
+    constexpr double kBehavioralToExpressedScale = 0.967 / 0.144;
+    const genetics::AffinityBehavioralSignature sig_a = SignatureOf(a_id, *aff_a);
+    return kBehavioralToExpressedScale * genetics::AffinityBehavioralDistance(sig_a, SignatureOf(b_id, *aff_b));
+}
+
+const genetics::AffinityBehavioralSignature& SpeciesIndexSystem::SignatureOf(
+    genetics::GenomeId id, const evolution::genome::AffinityBrain& brain) const {
+    if (const auto it = signature_cache_.find(id); it != signature_cache_.end()) return it->second;
+    const auto compiled = genetics::CompileAffinityBrain(brain, config_.affinity_curl);
+    return signature_cache_.emplace(id, compiled.behavioral_signature).first->second;
+}
+
+void SpeciesIndexSystem::PruneSignatureCache() {
+    // Dead lineages' genomes never come back; drop the cache once it outgrows the live set.
+    if (signature_cache_.size() > 2 * genome_list_.size() + 64) signature_cache_.clear();
 }
 
 void SpeciesIndexSystem::AdjustThreshold(std::size_t current_species_count) {
