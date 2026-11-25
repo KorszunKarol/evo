@@ -265,6 +265,21 @@ TEST(ScenarioResolution, DiseaseDefaultsAndAllowlistedOverridesAreRecorded) {
     EXPECT_DOUBLE_EQ(provenance["scenario"]["disease"]["contact_margin"].get<double>(), 1.25);
 }
 
+TEST(ScenarioResolution, ProductScenariosSeedAffinityBrainsAndLegacyStaysOptIn) {
+    EXPECT_EQ(make_registered_scenario("default").initial_brain_kind, InitialBrainKind::Affinity);
+    EXPECT_EQ(make_registered_scenario("product_viewer").initial_brain_kind, InitialBrainKind::Affinity);
+    EXPECT_EQ(make_default_scenario().initial_brain_kind, InitialBrainKind::Any);
+    EXPECT_EQ(make_registered_scenario("benchmark").initial_brain_kind, InitialBrainKind::Any);
+
+    ScopedEnv preset("SIM_PRESET", "product_viewer");
+    for (const auto& [value, kind] : {std::pair{"any", InitialBrainKind::Any}, std::pair{"mlp", InitialBrainKind::MLP},
+                                      std::pair{"neat", InitialBrainKind::NEAT},
+                                      std::pair{"evornn", InitialBrainKind::EvoRnn}}) {
+        ScopedEnv brain("EVOL_INITIAL_BRAIN_KIND", value);
+        EXPECT_EQ(resolve_scenario(ScenarioRequest::from_environment()).scenario.initial_brain_kind, kind) << value;
+    }
+}
+
 TEST(ScenarioResolution, RejectsMalformedDiseaseControlsWithoutChangingDefaults) {
     ScopedEnv preset("SIM_PRESET", "product_viewer");
     ScopedEnv enabled("EVOL_DISEASE", "garbage");

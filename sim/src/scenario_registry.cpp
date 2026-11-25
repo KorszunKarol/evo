@@ -15,8 +15,17 @@ namespace {
     return scenario;
 }
 
-[[nodiscard]] SimulationScenario make_product_viewer_scenario() {
+// The product scenarios seed AffinityBrain founders; legacy MLP/NEAT/EvoRnn founders stay
+// available through EVOL_INITIAL_BRAIN_KIND=any|mlp|neat|evornn. Research scenarios built on
+// make_default_scenario() keep the mixed (Any) seed population.
+[[nodiscard]] SimulationScenario make_product_default_scenario() {
     SimulationScenario scenario = make_default_scenario();
+    scenario.initial_brain_kind = InitialBrainKind::Affinity;
+    return scenario;
+}
+
+[[nodiscard]] SimulationScenario make_product_viewer_scenario() {
+    SimulationScenario scenario = make_product_default_scenario();
     // Interactive product world: big enough to roam, forage between patchy food,
     // flee and hold territory (was 64 m: ~60 body lengths for up to 180 bodies,
     // a plant every 0.27 m, so nothing had a reason to move); small enough for
@@ -119,7 +128,7 @@ namespace {
 }
 
 constexpr std::array<ScenarioDefinition, 36> kScenarios{{
-    {"default", ScenarioCategory::Product, ScenarioStability::Stable, "Interactive product default", "", make_default_scenario},
+    {"default", ScenarioCategory::Product, ScenarioStability::Stable, "Interactive product default", "", make_product_default_scenario},
     {"product_viewer", ScenarioCategory::Product, ScenarioStability::Experimental, "Slower interactive viewer scenario", "", make_product_viewer_scenario},
     {"benchmark", ScenarioCategory::Benchmark, ScenarioStability::Stable, "Headless benchmark scenario", "", make_benchmark_scenario},
     {"profile", ScenarioCategory::Benchmark, ScenarioStability::Stable, "Lightweight profiler scenario", "", make_profile_scenario},
