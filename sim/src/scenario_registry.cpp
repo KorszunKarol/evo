@@ -118,17 +118,11 @@ namespace {
     return scenario;
 }
 
-constexpr std::array<ScenarioDefinition, 42> kScenarios{{
+constexpr std::array<ScenarioDefinition, 36> kScenarios{{
     {"default", ScenarioCategory::Product, ScenarioStability::Stable, "Interactive product default", "", make_default_scenario},
     {"product_viewer", ScenarioCategory::Product, ScenarioStability::Experimental, "Slower interactive viewer scenario", "", make_product_viewer_scenario},
     {"benchmark", ScenarioCategory::Benchmark, ScenarioStability::Stable, "Headless benchmark scenario", "", make_benchmark_scenario},
     {"profile", ScenarioCategory::Benchmark, ScenarioStability::Stable, "Lightweight profiler scenario", "", make_profile_scenario},
-    {"memory_ablation", ScenarioCategory::Research, ScenarioStability::Stable, "Ecological memory ablation", "", make_memory_ablation_scenario},
-    {"memory_showcase", ScenarioCategory::Research, ScenarioStability::Stable, "Ecological memory showcase", "", make_memory_showcase_scenario},
-    {"memory_microcosm_ablation", ScenarioCategory::Research, ScenarioStability::Stable, "Compact memory microcosm ablation", "", make_memory_microcosm_ablation_scenario},
-    {"memory_microcosm_showcase", ScenarioCategory::Research, ScenarioStability::Stable, "Compact memory microcosm showcase", "", make_memory_microcosm_showcase_scenario},
-    {"memory_patch_ablation", ScenarioCategory::Research, ScenarioStability::Stable, "Patch-memory ablation", "", make_memory_patch_ablation_scenario},
-    {"memory_patch_showcase", ScenarioCategory::Research, ScenarioStability::Stable, "Patch-memory showcase", "", make_memory_patch_showcase_scenario},
     {"memory_patch_inputs_only", ScenarioCategory::Research, ScenarioStability::Stable, "Patch-memory input-only scaffold", "", make_memory_patch_inputs_only_scenario},
     {"memory_patch_heritable", ScenarioCategory::Research, ScenarioStability::Stable, "Heritable patch-memory scenario", "", make_memory_patch_heritable_scenario},
     {"brain_delayed_regrowth", ScenarioCategory::Research, ScenarioStability::Experimental, "Delayed-regrowth brain microcosm", "", make_brain_delayed_regrowth_scenario},

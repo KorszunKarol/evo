@@ -924,35 +924,6 @@ SimulationScenario make_profile_scenario() {
     return s;
 }
 
-SimulationScenario make_memory_ablation_scenario() {
-    SimulationScenario s = make_benchmark_scenario();
-    s.telemetry.enabled = true;
-    s.telemetry.profile = TelemetryProfile::Summary;
-    s.telemetry.run_id = "memory_ablation";
-    s.stats_interval_s = 5.0;
-    s.initial_population = 90;
-    s.environment.plants.initial_count = 450;
-    s.heritable_diet = false;
-    s.predation_damage_scale = 1.20;
-    s.attack_cooldown_scale = 0.80;
-    s.ecological_memory.enabled = false;
-    return s;
-}
-
-SimulationScenario make_memory_showcase_scenario() {
-    SimulationScenario s = make_memory_ablation_scenario();
-    s.telemetry.run_id = "memory_showcase";
-    s.ecological_memory.enabled = true;
-    s.ecological_memory.width_cells = 64;
-    s.ecological_memory.height_cells = 64;
-    s.ecological_memory.cell_size = 3.5;
-    s.ecological_memory.telemetry_interval_ticks = 300;
-    s.ecological_memory.perception_influence = 1.0;
-    s.ecological_memory.plant_growth_influence = 0.12;
-    s.ecological_memory.behavior_influence = 0.08;
-    return s;
-}
-
 SimulationScenario make_memory_microcosm_ablation_scenario() {
     SimulationScenario s = make_benchmark_scenario();
     s.telemetry.enabled = true;

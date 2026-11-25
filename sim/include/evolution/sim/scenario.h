@@ -227,8 +227,6 @@ std::size_t export_alive_genome_cohort(const entt::registry& registry,
  * Optimized for fast frame profiling.
  */
 [[nodiscard]] SimulationScenario make_profile_scenario();
-[[nodiscard]] SimulationScenario make_memory_ablation_scenario();
-[[nodiscard]] SimulationScenario make_memory_showcase_scenario();
 [[nodiscard]] SimulationScenario make_memory_microcosm_ablation_scenario();
 [[nodiscard]] SimulationScenario make_memory_microcosm_showcase_scenario();
 [[nodiscard]] SimulationScenario make_memory_patch_ablation_scenario();
