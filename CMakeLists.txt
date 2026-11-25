@@ -182,6 +182,7 @@ target_include_directories(genome_schema INTERFACE ${GENOME_GENERATED_DIR})
 add_library(sim_genetics
     sim/src/genetics/rng.cpp
     sim/src/genetics/genome_storage.cpp
+    sim/src/genetics/founder_genomes.cpp
     sim/src/genetics/derived_traits.cpp
     sim/src/genetics/phenotype_builder.cpp
     sim/src/genetics/genome_ops.cpp
