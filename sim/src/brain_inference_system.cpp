@@ -183,7 +183,19 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
         const HemifieldVision vis = PoolHemifieldVision(std::span(perception_snap->vision_rays.data(), n_rays));
         float prey_l = vis.herbivore_l;
         float prey_r = vis.herbivore_r;
-        float prey_in_reach = static_cast<float>(std::clamp((0.25 - perception_snap->nearest_prey_dist_norm) / 0.25, 0.0, 1.0));
+        // PreyInReach ramps from 0 at twice the attack reach to 1 at contact, so it is 0.5 where a
+        // strike first connects and gives the brain a tick or two to raise Attack before it does.
+        const auto* combat = registry.try_get<CombatComponent>(entity);
+        const double reach_ramp = combat != nullptr ? 2.0 * std::max(0.1, combat->attack_reach) : 6.0;
+        const auto closeness = [reach_ramp](double dist) {
+            return static_cast<float>(std::clamp(1.0 - dist / reach_ramp, 0.0, 1.0));
+        };
+        float prey_in_reach = 0.0f;
+        if (perception_snap->nearest_prey_dist_norm < 1.0) {
+            if (const auto* vision = registry.try_get<VisionComponent>(entity); vision != nullptr) {
+                prey_in_reach = closeness(perception_snap->nearest_prey_dist_norm * std::max(0.1, vision->max_range));
+            }
+        }
         if (perception_snap->pursuit_target != entt::null) {
             // The engine's pursuit target is sensed all around (as the legacy pursuit inputs are),
             // so a chased herbivore stays visible when it leaves the field of view.
@@ -191,7 +203,12 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
             const float b = static_cast<float>(perception_snap->pursuit_bearing);
             prey_l = std::max(prey_l, p * std::clamp(0.5f + b, 0.0f, 1.0f));
             prey_r = std::max(prey_r, p * std::clamp(0.5f - b, 0.0f, 1.0f));
-            prey_in_reach = std::max(prey_in_reach, p);
+            // Proximity is 1 - d / engage_distance; recover the distance.
+            const auto* pursuit = registry.try_get<PursuitComponent>(entity);
+            if (p > 0.0f && pursuit != nullptr) {
+                prey_in_reach = std::max(prey_in_reach,
+                                         closeness((1.0 - p) * std::max(0.1, pursuit->engage_distance)));
+            }
         }
         in[static_cast<std::size_t>(InputPort::VisPlantL)] = vis.plant_l;
         in[static_cast<std::size_t>(InputPort::VisPlantR)] = vis.plant_r;
