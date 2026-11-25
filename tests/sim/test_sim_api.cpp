@@ -290,10 +290,12 @@ TEST(SimApi, InspectBrainExposesAffinityGraphAndLiveState) {
     const auto brain = sim.inspect_brain(snapshot.creatures.front().id);
     ASSERT_TRUE(brain.has_value());
     EXPECT_EQ(brain->id, snapshot.creatures.front().id);
-    ASSERT_EQ(brain->ports.size(), 41U);
+    ASSERT_EQ(brain->ports.size(), 42U);
     EXPECT_EQ(brain->ports[35].name, "scent_a_sig1_l");
     EXPECT_EQ(brain->ports[35].side, -1);
     EXPECT_TRUE(brain->ports[40].antisymmetric);
+    EXPECT_EQ(brain->ports[41].name, "prey_in_reach");
+    EXPECT_EQ(brain->ports[41].side, 0);
     std::size_t hidden = 0;
     std::size_t outputs = 0;
     for (const auto& node : brain->nodes) {
@@ -308,8 +310,8 @@ TEST(SimApi, InspectBrainExposesAffinityGraphAndLiveState) {
     for (const auto& node : brain->nodes) active |= node.activation != 0.0f;
     EXPECT_TRUE(active) << "120 ticks left every neuron at rest";
     for (const auto& edge : brain->edges) {
-        EXPECT_LT(edge.source, 41U + 12U);
-        EXPECT_GE(edge.target, 41U);
+        EXPECT_LT(edge.source, 42U + 12U);
+        EXPECT_GE(edge.target, 42U);
         EXPECT_FLOAT_EQ(edge.effective_weight, edge.base_weight * brain->channels[edge.channel].gain);
     }
     EXPECT_EQ(brain->physical_synapses, brain->edges.size());

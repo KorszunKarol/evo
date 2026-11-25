@@ -9,6 +9,7 @@
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/brain_contract.h"
+#include "evolution/sim/hemifield_vision.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/simulation_context.h"
@@ -77,15 +78,28 @@ TEST(BrainAffinity, ExactBilateralSymmetryPostMutationAndCrossover) {
     }
 }
 
+// The founder may wire only its diet's reach and visual target; every other external cue
+// (water, conspecific, cover, scent, wind) starts with zero edges.
+bool FounderMayWire(std::uint16_t src, bool carnivore) {
+    using sim::InputPort;
+    const auto port = static_cast<InputPort>(src);
+    if (src < static_cast<std::uint16_t>(InputPort::VisPlantL)) return true;  // interoception, contact, reach
+    if (carnivore) {
+        return port == InputPort::VisSmallAnimalL || port == InputPort::VisSmallAnimalR || port == InputPort::PreyInReach;
+    }
+    return port == InputPort::VisPlantL || port == InputPort::VisPlantR;
+}
+
 TEST(BrainAffinity, ZeroFounderPriorOnAllUnwiredExternalCues) {
     Pcg32 rng(42ULL);
-    for (int f = 0; f < 16; ++f) {
-        const auto founder = CreateFounderAffinityBrain(rng, false);
+    for (int f = 0; f < 32; ++f) {
+        const bool carnivore = (f % 2) == 1;
+        const auto founder = CreateFounderAffinityBrain(rng, false, carnivore);
         const auto compiled = CompileAffinityBrain(founder);
-        // Every external cue port [12..40] must have ZERO outgoing CSR edges in founders.
         for (const auto& edge : compiled.edges) {
-            EXPECT_FALSE(edge.src >= 12 && edge.src < sim::kBilateralInputCount)
-                << "Founder had unexpected edge from unwired port " << edge.src;
+            if (edge.src >= sim::kBilateralInputCount) continue;
+            EXPECT_TRUE(FounderMayWire(edge.src, carnivore))
+                << "Founder (carnivore=" << carnivore << ") had an edge from unwired port " << edge.src;
         }
         // Reflected Signal1 stimulus must produce identical bitwise turn (0.0) in founders.
         std::array<float, sim::kBilateralInputCount> xl{}, xr{};
@@ -103,6 +117,83 @@ TEST(BrainAffinity, ZeroFounderPriorOnAllUnwiredExternalCues) {
         EXPECT_EQ(ol[1], or_[1]);
         EXPECT_FLOAT_EQ(ol[1], 0.0f);
     }
+}
+
+// Settled founder outputs for one constant stimulus.
+std::array<float, sim::kBilateralOutputCount> SettledOutputs(const CompiledAffinityBrain& c,
+                                                             const std::array<float, sim::kBilateralInputCount>& x) {
+    AffinityBrainState st{};
+    std::array<float, sim::kBilateralOutputCount> out{};
+    for (int i = 0; i < 30; ++i) StepAffinityBrain(c, st, x, 0.1f, out);
+    return out;
+}
+
+TEST(BrainAffinity, FounderReflexesFollowDiet) {
+    constexpr auto kAttack = static_cast<std::size_t>(sim::OutputPort::Attack);
+    constexpr auto kTurn = static_cast<std::size_t>(sim::OutputPort::Turn);
+    Pcg32 rng(7ULL);
+    for (int f = 0; f < 16; ++f) {
+        const auto carnivore = CompileAffinityBrain(CreateFounderAffinityBrain(rng, false, true));
+        const auto herbivore = CompileAffinityBrain(CreateFounderAffinityBrain(rng, false, false));
+
+        std::array<float, sim::kBilateralInputCount> idle{};
+        idle[static_cast<std::size_t>(sim::InputPort::Energy)] = 0.4f;
+        auto prey_close = idle;
+        prey_close[static_cast<std::size_t>(sim::InputPort::PreyInReach)] = 1.0f;
+        EXPECT_LE(SettledOutputs(carnivore, idle)[kAttack], 0.0f) << "founder " << f;
+        EXPECT_GT(SettledOutputs(carnivore, prey_close)[kAttack], 0.0f) << "founder " << f;
+        EXPECT_LE(SettledOutputs(herbivore, prey_close)[kAttack], 0.0f) << "founder " << f;
+
+        // A target in the left hemifield turns the animal left (+); its own diet's target only.
+        auto prey_left = idle;
+        prey_left[static_cast<std::size_t>(sim::InputPort::VisSmallAnimalL)] = 0.6f;
+        auto plant_left = idle;
+        plant_left[static_cast<std::size_t>(sim::InputPort::VisPlantL)] = 0.6f;
+        EXPECT_GT(SettledOutputs(carnivore, prey_left)[kTurn], 0.3f) << "founder " << f;
+        EXPECT_GT(SettledOutputs(herbivore, plant_left)[kTurn], 0.3f) << "founder " << f;
+        EXPECT_FLOAT_EQ(SettledOutputs(herbivore, prey_left)[kTurn], 0.0f) << "founder " << f;
+    }
+}
+
+TEST(BrainAffinity, HemifieldVisionIsMaxSalienceAndMirrorsBitwise) {
+    using sim::VisionHitType;
+    using sim::PoolHemifieldVision;
+    // One plant on a left ray among 16 registers at its own salience, not diluted by empty rays.
+    std::array<sim::VisionRaySample, 16> rays{};
+    rays[10] = {.distance_normalized = 0.4, .hit_type = VisionHitType::Plant};
+    const float u10 = static_cast<float>(2 * 10 - 15) / 15.0f;
+    const auto one = PoolHemifieldVision(rays);
+    EXPECT_FLOAT_EQ(one.plant_l, 0.6f * (1.0f - 0.5f * u10));
+    EXPECT_EQ(one.plant_r, 0.0f);
+
+    Pcg32 rng(5ULL);
+    for (int trial = 0; trial < 200; ++trial) {
+        const std::size_t n = 2 + rng.next_u32() % 31;
+        std::array<sim::VisionRaySample, 32> a{}, m{};
+        for (std::size_t i = 0; i < n; ++i) {
+            a[i].hit_type = static_cast<VisionHitType>(rng.next_u32() % 5);
+            a[i].distance_normalized = rng.next_unit();
+        }
+        for (std::size_t i = 0; i < n; ++i) m[i] = a[n - 1 - i];
+        const auto va = PoolHemifieldVision(std::span(a.data(), n));
+        const auto vm = PoolHemifieldVision(std::span(m.data(), n));
+        EXPECT_EQ(va.plant_l, vm.plant_r);
+        EXPECT_EQ(va.plant_r, vm.plant_l);
+        EXPECT_EQ(va.herbivore_l, vm.herbivore_r);
+        EXPECT_EQ(va.herbivore_r, vm.herbivore_l);
+        EXPECT_EQ(va.carnivore_l, vm.carnivore_r);
+        EXPECT_EQ(va.terrain_l, vm.terrain_r);
+    }
+}
+
+TEST(BrainAffinity, SmallerContractGenomeGrowsZeroGenesForNewPorts) {
+    Pcg32 rng(3ULL);
+    auto g = CreateFounderAffinityBrain(rng, false, false);
+    g.input_count = sim::kBilateralInputCount - 1;
+    g.in_tx.resize(static_cast<std::size_t>(g.input_count) * g.affinity_dim);
+    MutateAffinityBrain(g, 1.0, 1.0, rng);
+    EXPECT_EQ(g.input_count, sim::kBilateralInputCount);
+    EXPECT_EQ(g.in_tx.size(), static_cast<std::size_t>(sim::kBilateralInputCount) * g.affinity_dim);
 }
 
 TEST(BrainAffinity, FirstOrderDtConvergence) {

@@ -25,7 +25,8 @@ constexpr float kGainMax = 2.0f;
 }
 
 void EnsureSizes(evolution::genome::AffinityBrainT& b) {
-    if (b.input_count == 0) b.input_count = sim::kBilateralInputCount;
+    // Ports are append-only, so a genome from a smaller contract grows zero genes for the new ones.
+    if (b.input_count < sim::kBilateralInputCount) b.input_count = sim::kBilateralInputCount;
     if (b.output_count == 0) b.output_count = sim::kBilateralOutputCount;
     if (b.hidden_pairs == 0) b.hidden_pairs = kDefaultAffinityHiddenPairs;
     if (b.affinity_dim == 0 || b.affinity_dim > 8 || (b.affinity_dim % 2) != 0) {
@@ -349,7 +350,7 @@ void EnforceAffinitySymmetry(evolution::genome::AffinityBrainT& brain) noexcept 
     }
 }
 
-evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool seed_scent_signal1) {
+evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool seed_scent_signal1, bool is_carnivore) {
     evolution::genome::AffinityBrainT b{};
     b.input_count = sim::kBilateralInputCount;
     b.output_count = sim::kBilateralOutputCount;
@@ -366,23 +367,40 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
         b.out_rx[static_cast<std::size_t>(p) * dim + ch] = val;
     };
 
-    // Minimal survival reflexes ONLY — ZERO weights on all external sensory cues!
-    // Channel 0 (sym): FoodInReach -> Eat
+    // Developed weight w = sign(t.r) * (|t.r| - theta), theta = 0.52, on the channels below.
+    // Channels 0..3 are symmetric, 4..7 antisymmetric. Scent, wind and cover ports stay exactly 0.
+    // Ch 0: FoodInReach -> Eat (w = 1.22; Eat bias -0.25 -> on at reach).
     set_in(sim::InputPort::FoodInReach, 0, 1.32f);
     set_out(sim::OutputPort::Eat, 0, 1.32f);
-    // Channel 1 (sym): Energy/Hunger -> gentle forward cruise modulation
-    set_in(sim::InputPort::Energy, 1, -0.35f);
-    set_out(sim::OutputPort::Thrust, 1, 1.10f);
-    // Channel 4 (anti): ContactL/R -> Turn away from wall/obstacle bump
+    // Ch 1: hunger -> cruise thrust. Energy -0.45 x 1.15 sits at threshold, so the interoceptive
+    // noise below decides whether a founder has it. Carnivores add PreyInReach (w = 0.23): close in.
+    set_in(sim::InputPort::Energy, 1, -0.45f);
+    set_out(sim::OutputPort::Thrust, 1, 1.15f);
+    if (is_carnivore) set_in(sim::InputPort::PreyInReach, 1, 0.65f);
+    // Ch 2: ReproReady -> Courtship (w = 0.92, bias -0.35: courts once readiness exceeds 0.38).
+    set_in(sim::InputPort::ReproReady, 2, 1.20f);
+    set_out(sim::OutputPort::Courtship, 2, 1.20f);
+    // Ch 3: Attack is always receptive. Carnivores wire PreyInReach (w = 1.65) and Energy (w = -0.25):
+    // drive = -0.55 + 1.65 P - 0.25 E, off with no prey, on above P = 0.33..0.48 (hungry..sated).
+    set_out(sim::OutputPort::Attack, 3, 1.40f);
+    if (is_carnivore) {
+        set_in(sim::InputPort::PreyInReach, 3, 1.55f);
+        set_in(sim::InputPort::Energy, 3, -0.55f);
+    }
+    // Ch 4 (anti): ContactL/R -> turn away from the bump (w = -1.30).
     set_in(sim::InputPort::ContactL, 4, -1.35f);
     set_out(sim::OutputPort::Turn, 4, 1.35f);
-    // Free receptive antisymmetric steering channels 5 & 6 on Turn
-    // (ZERO effect at gen 0 because all external cues start at exact 0.0f!)
-    set_out(sim::OutputPort::Turn, 5, 1.30f);
-    set_out(sim::OutputPort::Turn, 6, 1.25f);
-    // Optional seeded-scent control (only when explicitly requested by scenario; false in Tier 2!)
+    // Ch 5 (anti): steer toward the diet's visual target, plants (w = 1.17) or herbivores (w = 1.44).
+    set_out(sim::OutputPort::Turn, 5, 1.35f);
+    set_in(is_carnivore ? sim::InputPort::VisSmallAnimalL : sim::InputPort::VisPlantL, 5,
+           is_carnivore ? 1.45f : 1.25f);
+    // Ch 6, 7 (anti): free receptive Turn channels with no input, so a new cue (a scent) wires onto
+    // steering with one mutation without colliding with vision.
+    set_out(sim::OutputPort::Turn, 6, 1.30f);
+    set_out(sim::OutputPort::Turn, 7, 1.25f);
+    // Seeded-scent control only (false in Tier 2).
     if (seed_scent_signal1) {
-        set_in(sim::InputPort::ScentAirSignal1L, 5, 1.20f);
+        set_in(sim::InputPort::ScentAirSignal1L, 6, 1.20f);
     }
 
     // Small sub-threshold neutral noise on interoceptive channels only (never external cues!)
@@ -408,8 +426,9 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
     b.out_bias[static_cast<std::size_t>(sim::OutputPort::Turn)] = 0.0f;
     b.out_bias[static_cast<std::size_t>(sim::OutputPort::Brake)] = -0.60f + static_cast<float>(rng.normal(0.0, 0.04));
     b.out_bias[static_cast<std::size_t>(sim::OutputPort::Eat)] = -0.25f + static_cast<float>(rng.normal(0.0, 0.04));
-    b.out_bias[static_cast<std::size_t>(sim::OutputPort::Attack)] = -0.75f + static_cast<float>(rng.normal(0.0, 0.04));
-    b.out_bias[static_cast<std::size_t>(sim::OutputPort::Courtship)] = -0.10f + static_cast<float>(rng.normal(0.0, 0.04));
+    b.out_bias[static_cast<std::size_t>(sim::OutputPort::Attack)] =
+        (is_carnivore ? -0.55f : -0.75f) + static_cast<float>(rng.normal(0.0, 0.04));
+    b.out_bias[static_cast<std::size_t>(sim::OutputPort::Courtship)] = -0.35f + static_cast<float>(rng.normal(0.0, 0.04));
     b.out_bias[static_cast<std::size_t>(sim::OutputPort::Signal1)] = -0.50f + static_cast<float>(rng.normal(0.0, 0.04));
     b.out_bias[static_cast<std::size_t>(sim::OutputPort::Signal2)] = -0.50f + static_cast<float>(rng.normal(0.0, 0.04));
     std::fill(b.out_tau.begin(), b.out_tau.end(), 0.10f);
@@ -497,7 +516,7 @@ void MutateAffinityBrain(evolution::genome::AffinityBrainT& b,
     const std::size_t dim = b.affinity_dim;
     const double rs = std::clamp(rate_scale, 0.1, 4.0);
     const double ss = std::clamp(sigma_scale, 0.1, 4.0);
-    // Controlled sparse-equivalent perturbation rate across 41 inputs (fast unwired discovery, high SNR)
+    // Controlled sparse-equivalent perturbation rate across the contract inputs (fast unwired discovery, high SNR)
     const double p_in = std::clamp(0.14 * rs, 0.005, 0.5);
     const double p_hid = std::clamp(0.14 * rs, 0.01, 0.6);
     const double p_out = std::clamp(0.14 * rs, 0.01, 0.6);

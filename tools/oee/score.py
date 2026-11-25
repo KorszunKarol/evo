@@ -107,7 +107,7 @@ def _affinity_counts(brain):
     """(hidden units, physical synapses) of CompileAffinityBrain (brain_affinity.cpp), replayed in
     float32 so the soft-threshold edge set matches the compiled brain exactly. Physical synapses are
     developed edges W = soft_thresh(rx_j . tx_i, theta) plus modulator couplings |U| > 0.05."""
-    n_in = min(brain.scalar(0, 'H', 41), 41)
+    n_in = min(brain.scalar(0, 'H', 41), 42)  # absent field = schema default 41; contract has 42
     n_out = min(brain.scalar(1, 'H', 8), 8)
     n_hp = min(brain.scalar(2, 'B', 6), 12)
     dim = min(max(brain.scalar(3, 'B', 8), 2), 8)

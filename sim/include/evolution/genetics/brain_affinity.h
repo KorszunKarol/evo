@@ -95,9 +95,11 @@ struct AffinityBrainState {
 /// Enforce exact bilateral reflection symmetry in-place on canonical AffinityBrainT genes.
 void EnforceAffinitySymmetry(evolution::genome::AffinityBrainT& brain) noexcept;
 
-/// Build a founder AffinityBrainT with minimal survival reflexes and ZERO weights on all unwired cues.
+/// Build a founder AffinityBrainT with minimal diet-aware reflexes (reach -> eat/attack, contact
+/// avoidance, readiness -> courtship, steering toward the diet's visual target) and ZERO weights on
+/// every scent, wind, cover and other unwired cue.
 [[nodiscard]] evolution::genome::AffinityBrainT CreateFounderAffinityBrain(
-    Pcg32& rng, bool seed_scent_signal1 = false);
+    Pcg32& rng, bool seed_scent_signal1 = false, bool is_carnivore = false);
 
 /// Pair-aligned, channel-coherent sexual crossover preserving exact 0.00e+00 bilateral symmetry.
 [[nodiscard]] evolution::genome::AffinityBrainT CrossoverAffinityBrain(

@@ -1,6 +1,6 @@
 /**
  * @file brain_contract.h
- * @brief Stable 41-input / 8-output bilateral sensor-actuator contract and deterministic math.
+ * @brief Stable 42-input / 8-output bilateral sensor-actuator contract and deterministic math.
  */
 
 #pragma once
@@ -12,7 +12,7 @@
 
 namespace evolution::sim {
 
-inline constexpr std::uint16_t kBilateralInputCount = 41;
+inline constexpr std::uint16_t kBilateralInputCount = 42;
 inline constexpr std::uint16_t kBilateralOutputCount = 8;
 
 /// Stable input port IDs (never reuse an ID; new senses append at the end).
@@ -73,6 +73,9 @@ enum class InputPort : std::uint8_t {
     // Felt wind (2 midline: forward S, lateral A)
     WindForward = 39,
     WindLateral = 40,  // midline antisymmetric (positive = blowing from right to left / left normal)
+
+    // Predation reach (1 midline symmetric): 1 when the pursued or nearest seen herbivore is at contact.
+    PreyInReach = 41,
 };
 
 /// Stable output port IDs.
@@ -135,6 +138,7 @@ inline constexpr std::array<PortMirror, kBilateralInputCount> kInputMirror{{
     {37, +1.0f, +1}, // 38 ScentAirSignal2R
     {39, +1.0f, 0},  // 39 WindForward
     {40, -1.0f, 0},  // 40 WindLateral (antisymmetric!)
+    {41, +1.0f, 0},  // 41 PreyInReach
 }};
 
 inline constexpr std::array<PortMirror, kBilateralOutputCount> kOutputMirror{{
@@ -158,7 +162,7 @@ inline constexpr std::array<std::string_view, kBilateralInputCount> kInputPortNa
     "scent_g_plant_l", "scent_g_plant_r", "scent_g_meat_l", "scent_g_meat_r",
     "scent_a_plant_l", "scent_a_plant_r", "scent_a_meat_l", "scent_a_meat_r",
     "scent_a_sig1_l", "scent_a_sig1_r", "scent_a_sig2_l", "scent_a_sig2_r",
-    "wind_fwd", "wind_lat",
+    "wind_fwd", "wind_lat", "prey_in_reach",
 }};
 
 inline constexpr std::array<std::string_view, kBilateralOutputCount> kOutputPortNames{{

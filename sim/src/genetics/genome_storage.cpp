@@ -808,7 +808,7 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed, FounderPriorOptions op
     if (options.affinity_brain) {
         genome.brain_kind = evolution::genome::BrainKind::Affinity;
         genome.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
-            CreateFounderAffinityBrain(rng, options.scent_seeded));
+            CreateFounderAffinityBrain(rng, options.scent_seeded, founder_prior.carnivore));
         genome.mlp.reset();
         genome.neat.reset();
         genome.evornn.reset();

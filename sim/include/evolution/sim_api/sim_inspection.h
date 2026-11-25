@@ -34,7 +34,7 @@ struct EntityInspection {
     std::string name{};
 };
 
-/// One of the 41 contract input ports. Node id = index.
+/// One of the 42 contract input ports. Node id = index.
 struct BrainPortInspection {
     std::uint16_t index{0};
     std::string name{};

@@ -32,6 +32,7 @@
 
 
 #include "evolution/sim/brain_input_features.h"
+#include "evolution/sim/hemifield_vision.h"
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/simulation_context.h"
@@ -51,7 +52,7 @@ struct AffinitySenseContext {
     double max_perception_age_s;
 };
 
-// Builds the 41 contract inputs for one entity and advances its intake/pain traces in `state`.
+// Builds the contract inputs for one entity and advances its intake/pain traces in `state`.
 // Touches no ECS storage for writing, so workers may run it concurrently on distinct slots.
 void GatherAffinityInputs(const AffinitySenseContext& sense,
                           entt::entity entity,
@@ -176,38 +177,31 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
             in[static_cast<std::size_t>(InputPort::WaterInReach)] = 1.0f;
         }
 
-        // Per-class hemifield vision pooling (replaces ordinal ray encoding)
+        // Per-class hemifield vision: max salience per side.
         const std::uint32_t n_rays = std::min<std::uint32_t>(
             perception_snap->active_ray_count, static_cast<std::uint32_t>(perception_snap->vision_rays.size()));
-        float vp_l = 0.0f, vp_r = 0.0f, vs_l = 0.0f, vs_r = 0.0f;
-        float vl_l = 0.0f, vl_r = 0.0f, vo_l = 0.0f, vo_r = 0.0f;
-        for (std::uint32_t ri = 0; ri < n_rays; ++ri) {
-            const auto& ray = perception_snap->vision_rays[ri];
-            if (ray.hit_type == VisionHitType::Nothing) continue;
-            const float u = (n_rays > 1)
-                                ? (2.0f * static_cast<float>(ri) / static_cast<float>(n_rays - 1) - 1.0f)
-                                : 0.0f;
-            const float sal = static_cast<float>(std::clamp(1.0 - ray.distance_normalized, 0.0, 1.0)) *
-                              (1.0f - 0.5f * std::abs(u));
-            const float wl = (u > 1e-5f) ? sal : ((u < -1e-5f) ? 0.0f : 0.5f * sal);
-            const float wr = (u < -1e-5f) ? sal : ((u > 1e-5f) ? 0.0f : 0.5f * sal);
-            switch (ray.hit_type) {
-                case VisionHitType::Plant:     vp_l += wl; vp_r += wr; break;
-                case VisionHitType::Herbivore: vs_l += wl; vs_r += wr; break;
-                case VisionHitType::Carnivore: vl_l += wl; vl_r += wr; break;
-                case VisionHitType::Terrain:   vo_l += wl; vo_r += wr; break;
-                default: break;
-            }
+        const HemifieldVision vis = PoolHemifieldVision(std::span(perception_snap->vision_rays.data(), n_rays));
+        float prey_l = vis.herbivore_l;
+        float prey_r = vis.herbivore_r;
+        float prey_in_reach = static_cast<float>(std::clamp((0.25 - perception_snap->nearest_prey_dist_norm) / 0.25, 0.0, 1.0));
+        if (perception_snap->pursuit_target != entt::null) {
+            // The engine's pursuit target is sensed all around (as the legacy pursuit inputs are),
+            // so a chased herbivore stays visible when it leaves the field of view.
+            const float p = static_cast<float>(perception_snap->pursuit_proximity);
+            const float b = static_cast<float>(perception_snap->pursuit_bearing);
+            prey_l = std::max(prey_l, p * std::clamp(0.5f + b, 0.0f, 1.0f));
+            prey_r = std::max(prey_r, p * std::clamp(0.5f - b, 0.0f, 1.0f));
+            prey_in_reach = std::max(prey_in_reach, p);
         }
-        const float norm_vis = n_rays > 0 ? (2.0f / static_cast<float>(std::max<std::uint32_t>(2U, n_rays))) : 1.0f;
-        in[static_cast<std::size_t>(InputPort::VisPlantL)] = std::min(1.0f, vp_l * norm_vis);
-        in[static_cast<std::size_t>(InputPort::VisPlantR)] = std::min(1.0f, vp_r * norm_vis);
-        in[static_cast<std::size_t>(InputPort::VisSmallAnimalL)] = std::min(1.0f, vs_l * norm_vis);
-        in[static_cast<std::size_t>(InputPort::VisSmallAnimalR)] = std::min(1.0f, vs_r * norm_vis);
-        in[static_cast<std::size_t>(InputPort::VisLargeAnimalL)] = std::min(1.0f, vl_l * norm_vis);
-        in[static_cast<std::size_t>(InputPort::VisLargeAnimalR)] = std::min(1.0f, vl_r * norm_vis);
-        in[static_cast<std::size_t>(InputPort::VisObstacleL)] = std::min(1.0f, vo_l * norm_vis);
-        in[static_cast<std::size_t>(InputPort::VisObstacleR)] = std::min(1.0f, vo_r * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisPlantL)] = vis.plant_l;
+        in[static_cast<std::size_t>(InputPort::VisPlantR)] = vis.plant_r;
+        in[static_cast<std::size_t>(InputPort::VisSmallAnimalL)] = prey_l;
+        in[static_cast<std::size_t>(InputPort::VisSmallAnimalR)] = prey_r;
+        in[static_cast<std::size_t>(InputPort::VisLargeAnimalL)] = vis.carnivore_l;
+        in[static_cast<std::size_t>(InputPort::VisLargeAnimalR)] = vis.carnivore_r;
+        in[static_cast<std::size_t>(InputPort::VisObstacleL)] = vis.terrain_l;
+        in[static_cast<std::size_t>(InputPort::VisObstacleR)] = vis.terrain_r;
+        in[static_cast<std::size_t>(InputPort::PreyInReach)] = prey_in_reach;
 
         // Water & conspecific bilateral salience from perception bearings
         if (perception_snap->nearest_drinkable_water_dist_norm < 1.0) {
