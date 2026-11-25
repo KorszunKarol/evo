@@ -37,10 +37,10 @@ using namespace evolution::sim;
 namespace genetics = evolution::genetics;
 using Json = nlohmann::json;
 using GenomeId = genetics::GenomeId;
-constexpr int kWidth = 27;
-constexpr int kPatches = 9;
+constexpr int kWidth = 54;
+constexpr int kPatches = 6;
 constexpr int kPatchTicks = 45 * 60;
-constexpr double kPatchEnergy = 180.0;
+constexpr double kPatchEnergy = 260.0;
 constexpr double kNitrogenPerEu = 0.02;
 
 SimulationConfig SerialConfig() {
@@ -78,8 +78,9 @@ SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen) {
     s.enable_feeding_debug = false;
     s.scent.enabled = s.scent.air_enabled = s.scent.founder_inputs = true;
     s.scent.founder_seeded = false;
-    s.scent.air_cell_m = 1.0;
-    s.scent.air_loss_half_life_s = 4.0;
+    s.scent.air_cell_m = 2.0;
+    s.scent.air_diffusivity_m2_s = 6.0;
+    s.scent.air_loss_half_life_s = 15.0;
     s.scent.wind_sigma_m_s = 0.0;
     s.scent.emission_per_kg_s = s.scent.air_emission_per_kg_s = 0.0;
     s.scent.signal_emission_units_s = 0.0;
@@ -110,9 +111,9 @@ public:
                     ledger.record_nitrogen_export(p.nitrogen);
                     r.destroy(e);
                 }
-                // One asynchronous finite food pulse per 9 x 9 m tile per cycle.
-                const double x = (i % 3) * 9 + 1.5 + rng_() % 7;
-                const double z = (i / 3) * 9 + 1.5 + rng_() % 7;
+                // One asynchronous finite food pulse per 18 x 27 m tile per cycle (~7% contact coverage).
+                const double x = (i % 3) * 18 + 3.0 + rng_() % 12;
+                const double z = (i / 3) * 27 + 4.0 + rng_() % 19;
                 e = ctx.world().create_entity();
                 r.emplace<TransformComponent>(e).position = {x, 0.0, z};
                 auto& p = r.emplace<PlantComponent>(e);
@@ -130,7 +131,7 @@ public:
                     pos.x = std::fmod(pos.x + kWidth / 2.0, kWidth);
                     pos.z = std::fmod(pos.z + kWidth / 2.0, kWidth);
                 }
-                scent_.deposit_air(AirChannel::Signal1, pos, 0.10 * ctx.fixed_dt());
+                scent_.deposit_air(AirChannel::Signal1, pos, 0.15 * ctx.fixed_dt());
             }
         }
     }
@@ -188,7 +189,7 @@ public:
                 compute_scent_features(r.ctx().find<ScentFieldsView>(), transform.position, heading.forward, 0.15,
                                        ctx.tick_count(), receptors, inputs);
                 d.turn = ReferenceTurn(inputs[13]);
-                d.throttle = d.desired_speed = 0.45;
+                d.throttle = d.desired_speed = 0.35;
                 d.strafe = d.brake = 0.0;
                 d.jump = false;
             }
