@@ -518,6 +518,13 @@ void feed_biomechanics(SimulationContext& context) {
         body->budget.charge_uJ -= debit;
         body->heat_uJ += debit;
         const auto absorbed = accept_food(*body, {grams, energy});
+        if (auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+            const auto bucket = species != nullptr ? resource_bucket_for_species(species->get(plant.species_id))
+                                                   : std::uint8_t{0};
+            ledger->gross_resource_energy[bucket] += harvest;
+            ledger->net_resource_energy[bucket] += bio::energy_units(absorbed);
+            ++ledger->feeding_events;
+        }
         apply_wound(*body, health, bio::contact_wound(work, resistance, bio::surface_resistance(shape)));
         project_charge(*body, metabolism);
         world.energy_economy().record_storage_effect(EnergyFlowKind::HerbivoryConversion,

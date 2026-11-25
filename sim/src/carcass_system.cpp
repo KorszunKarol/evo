@@ -192,6 +192,10 @@ void CarcassSystem::tick_v2(SimulationContext& context) {
         target->energy = bio::energy_units(target->pool.energy_uJ);
         project_charge(*body, metabolism);
         field_.eaten += bio::energy_units(transfer.energy_uJ);
+        if (auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+            ledger->prey_energy_gained += bio::energy_units(absorbed);
+            ++ledger->feeding_events;
+        }
         economy.record_storage_effect(EnergyFlowKind::DigestionDissipation,
                                       bio::energy_units(absorbed - debit - transfer.energy_uJ));
         (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
