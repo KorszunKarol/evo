@@ -13,6 +13,7 @@
 #include <limits>
 #include <vector>
 
+#include "evolution/sim/environment/compaction_grid.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment.h"
@@ -165,7 +166,8 @@ void warm_motor_component_pools(entt::registry &registry) {
 [[nodiscard]] MotorWorkResult
 compute_motor_item(entt::registry &registry, const SimulationWorld &world,
                    const MotorWorkItem &item, double fixed_dt,
-                   double jump_impulse, double predation_pursuit_blend) {
+                   double jump_impulse, double predation_pursuit_blend,
+                   const CompactionGrid *trails) {
   MotorWorkResult result{
       .entity = item.entity,
       .force_delta = Vec3{0.0, 0.0, 0.0},
@@ -414,8 +416,17 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     const double cruise_speed = std::max(0.2, 0.45 * locomotion.max_speed);
     const double pace = speed / cruise_speed;
     const double sprint = std::max(0.0, pace - 1.0);
-    const double sustained_power = std::max(0.0, item.metabolism.basal_rate) * pace *
-                                   (1.0 + 3.0 * sprint * sprint);
+    double sustained_power = std::max(0.0, item.metabolism.basal_rate) * pace *
+                             (1.0 + 3.0 * sprint * sprint);
+    // A game trail eases only the sustained gait, and only underfoot on the ground: effort and
+    // jumps keep their price, and force and target speed are unchanged.
+    if (trails != nullptr && state.mode == LocomotionMode::Ground) {
+      const double exposure =
+          trails->exposure(item.transform.position.x, item.transform.position.z);
+      if (exposure > 0.0) {
+        sustained_power *= 1.0 - trails->gait_discount() * exposure;
+      }
+    }
     const double move_cost = (effort * kLocomotionEnergyPerEffortSecond + sustained_power) *
                              water_cost * locomotion.transport_cost_scale /
                              efficiency;
@@ -598,10 +609,12 @@ void MotorSystem::tick(SimulationContext &context) {
     return;
   }
 
+  const auto *trail_view = registry.ctx().find<CompactionGridView>();
+  const CompactionGrid *trails = trail_view != nullptr ? trail_view->grid : nullptr;
   std::vector<MotorWorkResult> results(items.size());
   auto compute = [&](std::size_t i) {
-    results[i] = compute_motor_item(
-        registry, world, items[i], context.fixed_dt(), jump_impulse_, predation_pursuit_blend_);
+    results[i] = compute_motor_item(registry, world, items[i], context.fixed_dt(),
+                                    jump_impulse_, predation_pursuit_blend_, trails);
   };
 
   JobSystem *jobs = context.jobs();

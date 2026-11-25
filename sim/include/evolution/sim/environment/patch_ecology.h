@@ -156,6 +156,16 @@ struct PatchTelemetrySnapshot {
 [[nodiscard]] std::string_view to_string(EcoPatchStage stage) noexcept;
 [[nodiscard]] std::string_view to_string(PatchImpactKind kind) noexcept;
 
+/// Leaf area index of one patch by height band: below 0.5 m, below 1.2 m, above.
+struct CanopyOpticalDepth {
+    double low{0.0};
+    double mid{0.0};
+    double upper{0.0};
+    /// Cover 1 - exp(-[(1 - x) low + mid + upper]) with a fraction x of the low band flattened
+    /// (a game trail); x = 0 is the patch's canopy cover.
+    [[nodiscard]] double cover(double flattened_low_fraction = 0.0) const noexcept;
+};
+
 class EcoPatchGrid {
 public:
     // Read-only completed-tick verification; excludes observation counters and scratch.
@@ -178,6 +188,8 @@ public:
     [[nodiscard]] double light_availability(const Vec3& position, double height,
                                             double own_leaf_area = 0.0) const noexcept;
     [[nodiscard]] double canopy_cover(EcoPatchId patch_id) const noexcept;
+    /// The three band depths behind canopy_cover(); zero for an invalid patch.
+    [[nodiscard]] CanopyOpticalDepth canopy_optical_depth(EcoPatchId patch_id) const noexcept;
     [[nodiscard]] PatchFoodGradientSignal food_field_gradient(
         const Vec3& position) const noexcept;
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> coords(EcoPatchId patch_id) const noexcept;

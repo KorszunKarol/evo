@@ -17,6 +17,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "evolution/sim/environment/compaction_grid.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/ecology.h"
@@ -174,7 +175,8 @@ struct VisionWorkResult {
     const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
     std::size_t frame_row, bool enable_food_payoff_sensors, bool plant_defences,
     std::size_t tick_count, bool ray_prey_sense, bool ray_mate_cue, bool ray_food_sense,
-    bool juveniles_are_prey, const std::vector<double> *patch_cover) {
+    bool juveniles_are_prey, const std::vector<double> *patch_cover,
+    const std::vector<double> *target_cover) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -659,7 +661,8 @@ struct VisionWorkResult {
     std::array<RayCreature, 64> ray_creature{};
     const auto process_candidate = [&](entt::entity other, double distance_sq,
                                        const Vec3& other_position,
-                                       const CreatureQueryState& other_state) {
+                                       const CreatureQueryState& other_state,
+                                       std::size_t other_row) {
 
           if (other == entity) {
             return;
@@ -729,7 +732,9 @@ struct VisionWorkResult {
           // R(1 - c), so covered prey find refuge and covered predators ambush. Conspecifics and
           // mates stay on their own paths.
           if (patch_cover != nullptr && other_state.carnivore != observer_carnivore &&
-              distance > max_range * (1.0 - cover_at(other_position))) {
+              distance > max_range * (1.0 - (target_cover != nullptr && other_row < target_cover->size()
+                                                 ? (*target_cover)[other_row]
+                                                 : cover_at(other_position)))) {
             return;
           }
           const double energy_fraction =
@@ -749,7 +754,7 @@ struct VisionWorkResult {
           [&](const CreatureFrameCandidate& candidate, double distance_sq) {
             process_candidate(candidate.entity, distance_sq,
                               frame_table->query_position[candidate.row],
-                              frame_table->query_state[candidate.row]);
+                              frame_table->query_state[candidate.row], candidate.row);
           });
     } else if (creature_index != nullptr) {
       creature_index->for_each_in_radius(registry, transform.position, creature_query_radius,
@@ -770,7 +775,8 @@ struct VisionWorkResult {
                 .has_ecology = traits != nullptr,
                 .ecology = traits != nullptr ? *traits : EcologicalTraitComponent{},
             };
-            process_candidate(other, distance_sq, position->position, state);
+            process_candidate(other, distance_sq, position->position, state,
+                              std::numeric_limits<std::size_t>::max());
           });
     }
     if (compute_competition) {
@@ -1083,6 +1089,22 @@ void VisionSystem::tick(SimulationContext &context) {
       patch_cover_[id] = patch_grid->canopy_cover(static_cast<EcoPatchId>(id));
     }
   }
+  // Game trails: a target on a trail of exposure x has a fraction x of its patch's low band
+  // flattened, judged at the target's own 1 m cell. One lookup and exponential per creature.
+  const auto *trail_view = registry.ctx().find<CompactionGridView>();
+  const CompactionGrid *trails = trail_view != nullptr ? trail_view->grid : nullptr;
+  const bool trail_cover = canopy_stealth && trails != nullptr && creature_table != nullptr;
+  if (trail_cover) {
+    target_cover_.resize(creature_table->size());
+    for (std::size_t row = 0; row < target_cover_.size(); ++row) {
+      const Vec3 &position = creature_table->query_position[row];
+      const EcoPatchId patch = patch_grid->patch_at(position);
+      const double exposure = trails->exposure(position.x, position.z);
+      target_cover_[row] = exposure > 0.0
+          ? patch_grid->canopy_optical_depth(patch).cover(exposure)
+          : (patch < patch_cover_.size() ? patch_cover_[patch] : 0.0);
+    }
+  }
 
   std::vector<VisionWorkResult> results(items.size());
   auto compute = [&](std::size_t i) {
@@ -1098,7 +1120,8 @@ void VisionSystem::tick(SimulationContext &context) {
         tuning != nullptr && tuning->ray_mate_cue,
         tuning != nullptr && tuning->ray_food_sense,
         tuning != nullptr && tuning->juveniles_are_prey,
-        canopy_stealth ? &patch_cover_ : nullptr);
+        canopy_stealth ? &patch_cover_ : nullptr,
+        trail_cover ? &target_cover_ : nullptr);
   };
 
   JobSystem *jobs = context.jobs();

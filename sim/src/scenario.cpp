@@ -27,6 +27,7 @@
 #include "evolution/sim/digestion_system.h"
 #include "evolution/sim/disease_system.h"
 #include "evolution/sim/scent_system.h"
+#include "evolution/sim/game_trail_system.h"
 #include "evolution/sim/energy_accounting_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
@@ -758,6 +759,13 @@ void setup_scenario(SimulationApp& app,
                                                    scenario.genome_seed ^ 0x5745415448455231ULL);
         scent->publish(app.registry());
         app.scheduler().add_system(Scheduler::SystemStage::Physics, std::move(scent));
+    }
+    if (scenario.game_trails) {
+        const auto& terrain = scenario.environment.terrain;
+        auto trails = std::make_unique<GameTrailSystem>(CompactionConfig{}, terrain.width_cells * terrain.cell_size,
+                                                        terrain.height_cells * terrain.cell_size, app.fixed_dt());
+        trails->publish(app.registry());
+        app.scheduler().add_system(Scheduler::SystemStage::Physics, std::move(trails));
     }
     app.scheduler().add_system(
         Scheduler::SystemStage::Accounting,

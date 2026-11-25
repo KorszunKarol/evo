@@ -33,6 +33,7 @@ private:
   static constexpr std::string_view name_ = "vision";
   Timing timing_{};
   std::vector<double> patch_cover_{};  ///< canopy cover per patch, rebuilt each tick (scratch)
+  std::vector<double> target_cover_{};  ///< cover per creature frame row under game trails (scratch)
 };
 
 } // namespace evolution::sim

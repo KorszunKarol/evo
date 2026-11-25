@@ -261,6 +261,8 @@ add_library(sim_ecology
     sim/src/scent_sensing.cpp
     sim/src/carcass_system.cpp
     sim/src/environment/scent_field.cpp
+    sim/src/environment/compaction_grid.cpp
+    sim/src/game_trail_system.cpp
     sim/src/energy_accounting_system.cpp
     sim/src/digestion_system.cpp
     sim/src/creature_death_settlement.cpp
@@ -544,6 +546,7 @@ add_executable(sim_tests
     tests/sim/test_sim_api.cpp
     tests/sim/ecology/test_patch_ecology.cpp
     tests/sim/ecology/test_niche_ecology.cpp
+    tests/sim/test_game_trails.cpp
 )
 
 if(EVOLUTION_PRECOMPILE_HEADERS)

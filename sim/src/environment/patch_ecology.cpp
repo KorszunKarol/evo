@@ -152,9 +152,18 @@ PatchGrowthFactors EcoPatchGrid::sample(const Vec3& position, std::uint8_t plant
     return sample(patch_at(position), plant_species_id);
 }
 
+double CanopyOpticalDepth::cover(double flattened_low_fraction) const noexcept {
+    return 1.0 - std::exp(-((1.0 - flattened_low_fraction) * low + mid + upper));
+}
+
+CanopyOpticalDepth EcoPatchGrid::canopy_optical_depth(EcoPatchId patch_id) const noexcept {
+    if (patch_id >= plant_count_.size()) return {};
+    return {canopy_[0][patch_id], canopy_[1][patch_id], canopy_[2][patch_id]};
+}
+
 double EcoPatchGrid::canopy_cover(EcoPatchId patch_id) const noexcept {
     if (patch_id >= plant_count_.size()) return 0.0;
-    return 1.0 - std::exp(-(canopy_[0][patch_id] + canopy_[1][patch_id] + canopy_[2][patch_id]));
+    return canopy_optical_depth(patch_id).cover();
 }
 
 double EcoPatchGrid::light_availability(const Vec3& position, double height,
