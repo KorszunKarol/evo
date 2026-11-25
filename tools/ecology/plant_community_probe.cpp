@@ -65,6 +65,7 @@ int main(int argc, char** argv) {
         }
         SimulationConfig runtime{};
         runtime.jobs.worker_count = 2;
+        if (const char* workers = std::getenv("EVOL_WORKER_COUNT")) runtime.jobs.worker_count = std::stoul(workers);
         SimulationApp app(runtime);
         evolution::genetics::GenomeStorage genomes;
         setup_scenario(app, genomes, scenario);
@@ -77,6 +78,9 @@ int main(int argc, char** argv) {
         double max_energy_error = 0.0, max_nitrogen_error = 0.0;
         std::vector<double> timings;
         timings.reserve(steps);
+        // Energy flows summed over each sample window (EU), for carrying-capacity models.
+        double window_primary = 0.0, window_assimilated = 0.0, window_burn = 0.0, window_repro = 0.0;
+        std::array<double, kEnergyFlowKindCount> window_effects{};
         auto observe = [&](bool sample, bool initial) {
             std::set<EntityStableId> current;
             std::array<std::size_t, 8> counts{};
@@ -147,6 +151,18 @@ int main(int argc, char** argv) {
                 {"mean_height", n > 0 ? height / n : 0.0},
                 {"mean_stress", n > 0 ? stress / n : 0.0}, {"plant_energy", energy}, {"plant_nitrogen", nitrogen},
                 {"soil_nitrogen", stocks.soil_mineral}, {"creatures", capture_legacy_energy_stocks(app.registry()).creature_count}});
+            const auto* frame = app.world().energy_economy().frame();
+            Json flows{{"primary_production", window_primary}, {"assimilated", window_assimilated},
+                       {"metabolic_movement", window_burn}, {"reproductive_investment", window_repro}};
+            for (std::size_t k = 0; k < kEnergyFlowKindCount; ++k) flows["effect_" + std::to_string(k)] = window_effects[k];
+            report["samples"].back()["flows_window_eu"] = flows;
+            if (frame != nullptr) {
+                report["samples"].back()["stocks_eu"] = {{"creature_metabolic", frame->closing.creature_metabolic},
+                    {"creature_gut", frame->closing.creature_gut_substrate}, {"plant", frame->closing.plant_stored},
+                    {"carcass", frame->closing.carcass_stored}, {"tissue", frame->closing.tissue_stored}};
+            }
+            window_primary = window_assimilated = window_burn = window_repro = 0.0;
+            window_effects.fill(0.0);
         };
         observe(true, true);
         for (std::size_t i = 0; i < steps; ++i) {
@@ -156,6 +172,11 @@ int main(int argc, char** argv) {
             if (const auto* ledger = app.world().energy_economy().frame()) {
                 max_energy_error = std::max(max_energy_error, std::abs(ledger->closure_error));
                 max_nitrogen_error = std::max(max_nitrogen_error, std::abs(ledger->nitrogen_closure_error));
+                window_primary += ledger->primary_production;
+                window_assimilated += ledger->assimilated_energy;
+                window_burn += ledger->metabolic_movement_expenditure;
+                window_repro += ledger->reproductive_investment;
+                for (std::size_t k = 0; k < kEnergyFlowKindCount; ++k) window_effects[k] += ledger->tracked_storage_effects[k];
             }
             observe((i + 1) % 1800 == 0 || i + 1 == steps, false);
         }
