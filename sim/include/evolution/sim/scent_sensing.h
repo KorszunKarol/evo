@@ -25,6 +25,15 @@ struct ScentReceptorComponent {
     std::array<float, kScentReceptorGroups> previous{};
 };
 
+/// Shared-soma fold-change state of the four air receptor pairs (EVOL_FOLD_CHANGE_SCENT): one
+/// adapted background per odour, shared by both nostrils, so adaptation never erases the L/R
+/// ratio. Bit c of `initialized` is set once channel c has had its first sample.
+inline constexpr std::size_t kAirReceptorGroups = 4;
+struct AirOlfactionBackgroundComponent {
+    std::array<float, kAirReceptorGroups> background{};
+    std::uint8_t initialized{0};
+};
+
 /// Signal emission level in [0, 1] chosen by the brain this step; ScentSystem emits and charges it.
 struct SignalEmissionComponent {
     float signal1{0.0F};
@@ -47,6 +56,27 @@ inline constexpr double kFixedOlfactoryAcuity = 0.5;
 
 /// Receptor response in [0, 1] to concentration `c`.
 [[nodiscard]] double scent_receptor_response(double c, const ScentReceptorConstants& k, double acuity) noexcept;
+
+/// Raw fold change of one nostril pair against their shared background m:
+/// y = log(c + eps) - log(m + eps) from the old m, then m += gamma ((cL + cR) / 2 - m). An
+/// uninitialized background starts at the first pair mean. yL - yR = log((cL + eps) / (cR + eps))
+/// whatever m is, and swapping cL and cR swaps the outputs exactly.
+struct FoldChangePair {
+    double left;
+    double right;
+};
+[[nodiscard]] FoldChangePair fold_change_step(double c_left, double c_right, double eps, double gamma,
+                                              float& background, bool& initialized) noexcept;
+
+/// Overwrites the four air L/R receptor pairs with fold-change responses for a brain step of
+/// `dt_brain` s: 0 while neither nostril reaches the detection floor, else 0.5 (1 + tanh y), with
+/// the floor as eps and gamma = -expm1(-dt_brain / fold_change_tau_s). Bypasses the lateral
+/// inhibition of compute_bilateral_scent_receptors. Masked or absent fields write zeros and
+/// leave `state` frozen.
+void compute_fold_change_air_receptors(const ScentFieldsView* fields, const Vec3& position, const Vec3& forward,
+                                       double nostril_offset, double dt_brain, AirOlfactionBackgroundComponent& state,
+                                       std::span<float, kAirReceptorGroups> left_out,
+                                       std::span<float, kAirReceptorGroups> right_out) noexcept;
 
 /// Writes the 20 scent features for an animal at `position` facing `forward`, with nostrils
 /// +/- `nostril_offset` sideways, and updates `state` to this step's responses. Reads the fields

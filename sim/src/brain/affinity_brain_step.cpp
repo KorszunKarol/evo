@@ -56,10 +56,12 @@ struct AffinitySenseContext {
 
 // Builds the contract inputs for one entity and advances its intake/pain traces in `state`.
 // Touches no ECS storage for writing, so workers may run it concurrently on distinct slots.
+// `olfaction` is the slot's fold-change air state, null unless EVOL_FOLD_CHANGE_SCENT.
 void GatherAffinityInputs(const AffinitySenseContext& sense,
                           entt::entity entity,
                           float dt_brain,
                           genetics::AffinityBrainState& state,
+                          AirOlfactionBackgroundComponent* olfaction,
                           std::array<float, kBilateralInputCount>& in) {
     const auto& registry = sense.registry;
     const auto& metabolism = registry.get<MetabolismComponent>(entity);
@@ -251,6 +253,12 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
     float wind_fwd = 0.0f, wind_lat = 0.0f;
     compute_bilateral_scent_receptors(sense.scent, transform.position, forward, 0.15, sense.tick,
                                       scent_l, scent_r, wind_fwd, wind_lat);
+    if (olfaction != nullptr) {
+        // Groups 2..5 are the air channels in AirChannel order.
+        compute_fold_change_air_receptors(sense.scent, transform.position, forward, 0.15, dt_brain, *olfaction,
+                                          std::span(scent_l).subspan<2, kAirReceptorGroups>(),
+                                          std::span(scent_r).subspan<2, kAirReceptorGroups>());
+    }
     for (std::size_t g = 0; g < kScentReceptorGroups; ++g) {
         in[static_cast<std::size_t>(InputPort::ScentGroundPlantL) + g * 2] = scent_l[g];
         in[static_cast<std::size_t>(InputPort::ScentGroundPlantL) + g * 2 + 1] = scent_r[g];
@@ -283,6 +291,21 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
         st.pain_trace = c.pain_trace;
     }
 
+    // Fold-change air backgrounds ride in the slots like the brain state: gathered here, advanced by
+    // the workers, committed in order below.
+    const auto* scent_view = registry.ctx().find<ScentFieldsView>();
+    const bool fold_change = scent_view != nullptr && scent_view->config != nullptr &&
+                             scent_view->config->fold_change_scent && scent_view->air != nullptr;
+    // The pool is created only when used, so fold-change-off registries have no such storage.
+    auto* olfaction_pool = fold_change ? &registry.storage<AirOlfactionBackgroundComponent>() : nullptr;
+    if (olfaction_pool != nullptr) {
+        set.olfaction.resize(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const entt::entity e = set.entity[i];
+            set.olfaction[i] = olfaction_pool->contains(e) ? olfaction_pool->get(e) : AirOlfactionBackgroundComponent{};
+        }
+    }
+
     // Each slot depends only on its own entity, so any chunking gives identical results.
     const auto neural_begin = std::chrono::steady_clock::now();
     const auto* const* carcass_slot = registry.ctx().find<CarcassField*>();
@@ -291,13 +314,14 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
         .registry = std::as_const(registry),
         .perception = std::as_const(context.perception()),
         .terrain = context.world().terrain(),
-        .scent = registry.ctx().find<ScentFieldsView>(),
+        .scent = scent_view,
         .carcasses = carcass_field,
         .tick = context.tick_count(),
         .max_perception_age_s = timing_.max_perception_age_s,
     };
     auto step = [&](std::size_t i) {
-        GatherAffinityInputs(sense, set.entity[i], set.dt[i], set.state[i], set.inputs[i]);
+        GatherAffinityInputs(sense, set.entity[i], set.dt[i], set.state[i],
+                             fold_change ? &set.olfaction[i] : nullptr, set.inputs[i]);
         genetics::StepAffinityBrain(*set.compiled[i], set.state[i], set.inputs[i], set.dt[i], set.outputs[i]);
     };
     constexpr std::size_t kGrain = 32;
@@ -327,6 +351,13 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
         c.last_health_frac = st.last_health_frac;
         c.intake_trace = st.intake_trace;
         c.pain_trace = st.pain_trace;
+        if (olfaction_pool != nullptr) {
+            if (olfaction_pool->contains(entity)) {
+                olfaction_pool->get(entity) = set.olfaction[i];
+            } else {
+                olfaction_pool->emplace(entity, set.olfaction[i]);
+            }
+        }
 
         const auto& out = set.outputs[i];
         const double throttle = std::clamp(0.5 * (static_cast<double>(out[static_cast<std::size_t>(OutputPort::Thrust)]) + 1.0), 0.0, 1.0);

@@ -47,12 +47,24 @@ def hankel_matrix(
     )
 
 
-def scent_input(signed_scent: float) -> np.ndarray:
+# Genuine L/R receptor pairs of the affinity input contract (sim/include/evolution/sim/brain_contract.h).
+# Archived results before this fix fed ports 32/33 (air-plant R, air-meat L): two different odours.
+SCENT_PORT_PAIRS = {
+    "air-plant": (31, 32),  # ScentAirPlantL, ScentAirPlantR
+    "air-meat": (33, 34),  # ScentAirMeatL, ScentAirMeatR
+}
+
+
+def scent_input(
+    signed_scent: float, ports: tuple[int, int] = SCENT_PORT_PAIRS["air-plant"]
+) -> np.ndarray:
+    """A positive cue drives the left receptor, a negative one the right receptor of one pair."""
+    left, right = ports
     values = np.zeros(42, dtype=np.float32)
     values[0] = 0.5
     values[1] = 0.8
-    values[32] = max(signed_scent, 0.0)
-    values[33] = max(-signed_scent, 0.0)
+    values[left] = max(signed_scent, 0.0)
+    values[right] = max(-signed_scent, 0.0)
     return values
 
 
@@ -66,7 +78,11 @@ def deterministic_tanh(values: np.ndarray) -> np.ndarray:
     return np.where(x >= 4.5, 1.0, np.where(x <= -4.5, -1.0, result))
 
 
-def affinity_runner(affinity: _FlatTable, dt: float = 0.05):
+def affinity_runner(
+    affinity: _FlatTable,
+    dt: float = 0.05,
+    scent_ports: tuple[int, int] = SCENT_PORT_PAIRS["air-plant"],
+):
     n_in = min(affinity.scalar(0, "H", 41), 42)
     n_out = min(affinity.scalar(1, "H", 8), 8)
     n_pairs = min(affinity.scalar(2, "B", 6), 12)
@@ -182,7 +198,7 @@ def affinity_runner(affinity: _FlatTable, dt: float = 0.05):
         eligibility = np.zeros(dim, dtype=np.float64)
         plastic_v = np.zeros(dim, dtype=np.float64)
         for cue in sequence:
-            inputs = scent_input(cue).astype(np.float64)
+            inputs = scent_input(cue, scent_ports).astype(np.float64)
             gains = np.clip(channel_base + channel_u @ mod + plastic_v, -2.0, 2.0)
             sources = np.concatenate((inputs[:n_in], state[:n_hidden]))
             drive = biases.copy()
@@ -265,7 +281,11 @@ def load_cohort_affinity_tables(path: Path):
     return [(brain, by_id[brain[0]]) for brain in brains]
 
 
-def run_cohort(path: Path, limit: int = 100) -> dict[str, object]:
+def run_cohort(
+    path: Path,
+    limit: int = 100,
+    scent_ports: tuple[int, int] = SCENT_PORT_PAIRS["air-plant"],
+) -> dict[str, object]:
     candidates = load_cohort_affinity_tables(path)
     if not candidates:
         raise ValueError(f"no AffinityBrain genomes found in {path}")
@@ -288,7 +308,7 @@ def run_cohort(path: Path, limit: int = 100) -> dict[str, object]:
     ranks, contrasts, spectra = [], [], []
     for index in selected:
         _, affinity = candidates[int(index)]
-        matrix = hankel_matrix(pasts, futures, affinity_runner(affinity))
+        matrix = hankel_matrix(pasts, futures, affinity_runner(affinity, scent_ports=scent_ports))
         rank, singular = effective_rank(matrix)
         ranks.append(rank)
         contrasts.append(memory_contrast(matrix))
@@ -320,6 +340,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cohort", type=Path, default=COHORT)
     parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument(
+        "--scent-pair",
+        choices=sorted(SCENT_PORT_PAIRS),
+        default="air-plant",
+        help="receptor pair the signed scent cue drives",
+    )
     args = parser.parse_args()
 
     fixtures = synthetic_fixtures()
@@ -330,7 +356,9 @@ def main() -> None:
     assert leaky["eff_rank"] > 1.0 and leaky["mem_contrast"] > 0.0
     assert delay["eff_rank"] > leaky["eff_rank"] and delay["mem_contrast"] > 0.0
     print("fixtures", fixtures)
-    print("cohort", run_cohort(args.cohort, args.limit))
+    ports = SCENT_PORT_PAIRS[args.scent_pair]
+    print("scent ports", args.scent_pair, ports)
+    print("cohort", run_cohort(args.cohort, args.limit, ports))
 
 
 if __name__ == "__main__":

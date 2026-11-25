@@ -42,6 +42,11 @@ ScentSystem::ScentSystem(const ScentConfig& config, double world_width_m, double
         const double air_cell = std::max(1.0, config_.air_cell_m);
         air_.reset(cells(world_width_m, air_cell), cells(world_depth_m, air_cell), air_cell,
                    config_.air_mixing_depth_m, config_.air_diffusivity_m2_s, config_.air_loss_half_life_s);
+        if (config_.two_scale_signals) {
+            air_.set_channel_transport(AirChannel::Signal1, config_.signal1_transport);
+            air_.set_channel_transport(AirChannel::Signal2, config_.signal2_transport);
+        }
+        if (config_.intermittent_wind) air_.enable_two_mode_wind(config_.two_mode_wind);
         wind_.reset(weather_seed, config_.wind_sigma_m_s, config_.wind_tau_s, config_.wind_update_s);
         air_step_ticks_ = std::max<std::uint64_t>(1, static_cast<std::uint64_t>(std::llround(config_.air_step_s / fixed_dt_)));
     }
@@ -61,7 +66,11 @@ void ScentSystem::tick(SimulationContext& context) {
     // Air: move what is already airborne, then add this tick's emissions.
     if (config_.air_enabled && tick % air_step_ticks_ == 0) {
         wind_.advance_to(context.simulation_time());
-        air_.step(static_cast<double>(air_step_ticks_) * dt, wind_.ux(), wind_.uz());
+        if (config_.intermittent_wind) {
+            air_.step_two_mode(static_cast<double>(air_step_ticks_) * dt, context.simulation_time());
+        } else {
+            air_.step(static_cast<double>(air_step_ticks_) * dt, wind_.ux(), wind_.uz());
+        }
     }
     // Emitters in ascending stable id, so overlapping deposits sum in one fixed order.
     emitters_.clear();
@@ -74,13 +83,13 @@ void ScentSystem::tick(SimulationContext& context) {
     const auto deep = [&](const Vec3& p) {
         return water != nullptr && water->depth(p.x, p.z) > config_.max_trail_water_depth_m;
     };
-    std::vector<std::pair<std::uint64_t, Vec3>> current;
-    current.reserve(emitters_.size());
+    current_positions_.clear();
+    current_positions_.reserve(emitters_.size());
     std::size_t prev = 0;
     for (const Emitter& e : emitters_) {
         const auto& transform = registry.get<TransformComponent>(e.entity);
         const auto& kinematics = registry.get<KinematicsComponent>(e.entity);
-        current.emplace_back(e.id, transform.position);
+        current_positions_.emplace_back(e.id, transform.position);
         while (prev < previous_positions_.size() && previous_positions_[prev].first < e.id) ++prev;
         const bool has_previous = prev < previous_positions_.size() && previous_positions_[prev].first == e.id;
         const auto* gut = registry.try_get<DigestionComponent>(e.entity);
@@ -136,7 +145,7 @@ void ScentSystem::tick(SimulationContext& context) {
         trail_.deposit_segment(TrailChannel::Plant, from, transform.position, amount * (1.0 - share), tick);
         trail_.deposit_segment(TrailChannel::Meat, from, transform.position, amount * share, tick);
     }
-    previous_positions_ = std::move(current);
+    previous_positions_.swap(current_positions_);
     // Carcasses smell of meat, in proportion to the meat left on them.
     if (config_.air_enabled) {
         if (const auto* carcasses = registry.ctx().find<CarcassField*>()) {
@@ -172,6 +181,16 @@ StateDigestCoverage ScentSystem::append_state_digest(StateDigestBuilder& digest)
                   config_.wind_sigma_m_s, config_.wind_tau_s, config_.wind_update_s, config_.founder_inputs,
                   config_.founder_seeded, config_.mask_inputs, config_.signal_emission_units_s,
                   config_.signal_cost_eu_s);
+    // Hashed only when switched on, so digests with all three off stay byte-identical.
+    if (config_.two_scale_signals || config_.intermittent_wind || config_.fold_change_scent) {
+        const auto& s1 = config_.signal1_transport;
+        const auto& s2 = config_.signal2_transport;
+        const auto& w = config_.two_mode_wind;
+        digest.fields(config_.two_scale_signals, s1.diffusivity_m2_s, s1.loss_half_life_s, s1.wind_weight,
+                      s2.diffusivity_m2_s, s2.loss_half_life_s, s2.wind_weight, config_.intermittent_wind,
+                      w.speed_m_s, w.period_s, w.wavelength_m, w.cross_amplitude, w.phase_rad,
+                      config_.fold_change_scent, config_.fold_change_tau_s);
+    }
     trail_.append_state_digest(digest);
     for (const auto& [id, p] : previous_positions_) digest.fields(id, p.x, p.y, p.z);
     digest.fields(signal_energy_paid_);

@@ -196,13 +196,34 @@ void ScentAirGrid::reset(int width, int depth, double cell_size, double mixing_d
     depth_ = std::max(1, depth);
     cell_size_ = cell_size > 0.0 ? cell_size : 4.0;
     mixing_depth_ = mixing_depth_m > 0.0 ? mixing_depth_m : 1.0;
-    diffusivity_ = std::max(0.0, diffusivity);
-    loss_rate_ = loss_half_life_s > 0.0 ? std::numbers::ln2 / loss_half_life_s : 0.0;
+    for (std::size_t c = 0; c < kAirChannelCount; ++c) {
+        set_channel_transport(static_cast<AirChannel>(c), {diffusivity, loss_half_life_s, 1.0});
+    }
     q_.assign(kAirChannelCount * static_cast<std::size_t>(width_) * static_cast<std::size_t>(depth_), 0.0);
     scratch_.assign(q_.size(), 0.0);
     emitted_ = {};
     lost_ = {};
     outflow_ = {};
+    two_mode_ = false;
+    two_mode_wind_ = {};
+    two_mode_time_s_ = 0.0;
+    face_ux_.assign(static_cast<std::size_t>(depth_), 0.0);
+    face_uz_.assign(static_cast<std::size_t>(width_), 0.0);
+}
+
+void ScentAirGrid::set_channel_transport(AirChannel channel, const AirChannelTransport& transport) {
+    const auto c = static_cast<std::size_t>(channel);
+    diffusivity_[c] = std::max(0.0, transport.diffusivity_m2_s);
+    loss_rate_[c] = transport.loss_half_life_s > 0.0 ? std::numbers::ln2 / transport.loss_half_life_s : 0.0;
+    wind_weight_[c] = std::max(0.0, transport.wind_weight);
+}
+
+void ScentAirGrid::enable_two_mode_wind(const TwoModeWind& wind) {
+    two_mode_ = true;
+    two_mode_wind_ = wind;
+    two_mode_wind_.period_s = std::max(1e-6, wind.period_s);
+    two_mode_wind_.wavelength_m = std::max(1e-6, wind.wavelength_m);
+    update_two_mode_faces(0.0);
 }
 
 void ScentAirGrid::deposit(AirChannel channel, double x, double z, double amount) {
@@ -215,53 +236,158 @@ void ScentAirGrid::deposit(AirChannel channel, double x, double z, double amount
     emitted_[c] += amount;
 }
 
-void ScentAirGrid::step(double dt, double ux, double uz) {
-    if (q_.empty() || !(dt > 0.0)) return;
-    const double courant = (std::abs(ux) + std::abs(uz)) * dt / cell_size_ +
-                           4.0 * diffusivity_ * dt / (cell_size_ * cell_size_);
-    const int substeps = std::max(1, static_cast<int>(std::ceil(courant / 0.9)));
-    const double h = dt / substeps;
-    for (int s = 0; s < substeps; ++s) substep(h, ux, uz);
+int ScentAirGrid::substep_count(std::size_t channel, double dt, double max_abs_ux, double max_abs_uz) const noexcept {
+    const double w = wind_weight_[channel];
+    const double courant = (std::abs(w * max_abs_ux) + std::abs(w * max_abs_uz)) * dt / cell_size_ +
+                           4.0 * diffusivity_[channel] * dt / (cell_size_ * cell_size_);
+    return std::max(1, static_cast<int>(std::ceil(courant / 0.9)));
 }
 
-void ScentAirGrid::substep(double dt, double ux, double uz) {
+int ScentAirGrid::substeps(AirChannel channel, double dt, double ux, double uz) const noexcept {
+    return substep_count(static_cast<std::size_t>(channel), dt, ux, uz);
+}
+
+template <typename Substep>
+void ScentAirGrid::advance_channel(std::size_t channel, int count, Substep&& substep) {
+    const std::size_t cells = static_cast<std::size_t>(width_ * depth_);
+    double* const home = q_.data() + channel * cells;
+    double* front = home;
+    double* back = scratch_.data() + channel * cells;
+    for (int s = 0; s < count; ++s) {
+        substep(static_cast<const double*>(front), back);
+        std::swap(front, back);
+    }
+    if (front != home) std::copy(front, front + cells, home);
+}
+
+void ScentAirGrid::step(double dt, double ux, double uz) {
+    if (q_.empty() || !(dt > 0.0)) return;
+    for (std::size_t c = 0; c < kAirChannelCount; ++c) {
+        const double cux = wind_weight_[c] * ux;
+        const double cuz = wind_weight_[c] * uz;
+        const int n = substep_count(c, dt, std::abs(ux), std::abs(uz));
+        const double h = dt / n;
+        advance_channel(c, n, [&](const double* q, double* out) { uniform_substep(c, h, cux, cuz, q, out); });
+    }
+}
+
+void ScentAirGrid::uniform_substep(std::size_t c, double dt, double ux, double uz, const double* q, double* out) {
     const double ax = std::abs(ux) * dt / cell_size_;
     const double az = std::abs(uz) * dt / cell_size_;
-    const double d = diffusivity_ * dt / (cell_size_ * cell_size_);
-    const double keep_loss = std::exp(-loss_rate_ * dt);
+    const double d = diffusivity_[c] * dt / (cell_size_ * cell_size_);
+    const double keep_loss = std::exp(-loss_rate_[c] * dt);
     const int up_x = ux >= 0.0 ? -1 : 1;  // the upwind neighbour feeds this cell
     const int up_z = uz >= 0.0 ? -1 : 1;
     const std::size_t cells = static_cast<std::size_t>(width_ * depth_);
-    for (std::size_t c = 0; c < kAirChannelCount; ++c) {
-        const double* q = q_.data() + c * cells;
-        double* out = scratch_.data() + c * cells;
-        double outflow = 0.0;
-        const auto at = [&](int ix, int iz) {
-            return (ix < 0 || iz < 0 || ix >= width_ || iz >= depth_) ? 0.0 : q[index(ix, iz)];
-        };
-        for (int iz = 0; iz < depth_; ++iz) {
-            for (int ix = 0; ix < width_; ++ix) {
-                const double self = q[index(ix, iz)];
-                double next = self * (1.0 - ax - az - 4.0 * d) + ax * at(ix + up_x, iz) + az * at(ix, iz + up_z) +
-                              d * (at(ix - 1, iz) + at(ix + 1, iz) + at(ix, iz - 1) + at(ix, iz + 1));
-                // What this cell sends across the map edge leaves the field.
-                const bool down_x_edge = (ux >= 0.0 ? ix == width_ - 1 : ix == 0);
-                const bool down_z_edge = (uz >= 0.0 ? iz == depth_ - 1 : iz == 0);
-                const int edges = (ix == 0) + (ix == width_ - 1) + (iz == 0) + (iz == depth_ - 1);
-                outflow += self * ((down_x_edge ? ax : 0.0) + (down_z_edge ? az : 0.0) + d * edges);
-                out[index(ix, iz)] = next;
-            }
+    double outflow = 0.0;
+    const auto at = [&](int ix, int iz) {
+        return (ix < 0 || iz < 0 || ix >= width_ || iz >= depth_) ? 0.0 : q[index(ix, iz)];
+    };
+    for (int iz = 0; iz < depth_; ++iz) {
+        for (int ix = 0; ix < width_; ++ix) {
+            const double self = q[index(ix, iz)];
+            double next = self * (1.0 - ax - az - 4.0 * d) + ax * at(ix + up_x, iz) + az * at(ix, iz + up_z) +
+                          d * (at(ix - 1, iz) + at(ix + 1, iz) + at(ix, iz - 1) + at(ix, iz + 1));
+            // What this cell sends across the map edge leaves the field.
+            const bool down_x_edge = (ux >= 0.0 ? ix == width_ - 1 : ix == 0);
+            const bool down_z_edge = (uz >= 0.0 ? iz == depth_ - 1 : iz == 0);
+            const int edges = (ix == 0) + (ix == width_ - 1) + (iz == 0) + (iz == depth_ - 1);
+            outflow += self * ((down_x_edge ? ax : 0.0) + (down_z_edge ? az : 0.0) + d * edges);
+            out[index(ix, iz)] = next;
         }
-        double lost = 0.0;
-        for (std::size_t i = 0; i < cells; ++i) {
-            const double kept = out[i] * keep_loss;
-            lost += out[i] - kept;
-            out[i] = kept;
-        }
-        outflow_[c] += outflow;
-        lost_[c] += lost;
     }
-    q_.swap(scratch_);
+    double lost = 0.0;
+    for (std::size_t i = 0; i < cells; ++i) {
+        const double kept = out[i] * keep_loss;
+        lost += out[i] - kept;
+        out[i] = kept;
+    }
+    outflow_[c] += outflow;
+    lost_[c] += lost;
+}
+
+void ScentAirGrid::update_two_mode_faces(double time_s) {
+    // East-face speed is the forward z difference of vertex psi over dx, north-face speed minus
+    // the forward x difference. The U z term gives the mean wind; each wave term depends on one
+    // coordinate only, so a row shares its x velocity and a column its z velocity.
+    const TwoModeWind& w = two_mode_wind_;
+    const double k = 2.0 * std::numbers::pi / w.wavelength_m;
+    const double theta = 2.0 * std::numbers::pi * time_s / w.period_s + w.phase_rad;
+    const double dx = cell_size_;
+    for (int iz = 0; iz < depth_; ++iz) {
+        const double z0 = dx * iz, z1 = dx * (iz + 1);
+        face_ux_[static_cast<std::size_t>(iz)] =
+            w.speed_m_s * (1.0 + w.cross_amplitude * (std::sin(k * z1 - theta) - std::sin(k * z0 - theta)) / (dx * k));
+    }
+    for (int ix = 0; ix < width_; ++ix) {
+        const double x0 = dx * ix, x1 = dx * (ix + 1);
+        face_uz_[static_cast<std::size_t>(ix)] =
+            -w.speed_m_s * (std::cos(k * x1 + theta) - std::cos(k * x0 + theta)) / (dx * k);
+    }
+    two_mode_time_s_ = time_s;
+}
+
+void ScentAirGrid::step_two_mode(double dt, double time_s) {
+    if (q_.empty() || !(dt > 0.0) || !two_mode_) return;
+    update_two_mode_faces(time_s);
+    // A cell's outgoing weight is h (|ux(row)| + |uz(column)|) / dx + 4F (one of its two x faces
+    // and one of its two z faces carry flow out), so the map maximum is exact from the two arrays.
+    double max_ux = 0.0, max_uz = 0.0;
+    for (const double u : face_ux_) max_ux = std::max(max_ux, std::abs(u));
+    for (const double u : face_uz_) max_uz = std::max(max_uz, std::abs(u));
+    for (std::size_t c = 0; c < kAirChannelCount; ++c) {
+        const int n = substep_count(c, dt, max_ux, max_uz);
+        const double h = dt / n;
+        advance_channel(c, n, [&](const double* q, double* out) { two_mode_substep(c, h, q, out); });
+    }
+}
+
+void ScentAirGrid::two_mode_substep(std::size_t c, double h, const double* q, double* out) {
+    // Each cell gathers from its four face donors: weight F + h max(u_out, 0) / dx per face.
+    const double w = wind_weight_[c];
+    const double f = diffusivity_[c] * h / (cell_size_ * cell_size_);
+    const double keep_loss = std::exp(-loss_rate_[c] * h);
+    const std::size_t cells = static_cast<std::size_t>(width_ * depth_);
+    double outflow = 0.0;
+    const auto at = [&](int ix, int iz) {
+        return (ix < 0 || iz < 0 || ix >= width_ || iz >= depth_) ? 0.0 : q[index(ix, iz)];
+    };
+    for (int iz = 0; iz < depth_; ++iz) {
+        const double cx = w * face_ux_[static_cast<std::size_t>(iz)] * h / cell_size_;
+        const double to_east = std::max(cx, 0.0), to_west = std::max(-cx, 0.0);
+        for (int ix = 0; ix < width_; ++ix) {
+            const double cz = w * face_uz_[static_cast<std::size_t>(ix)] * h / cell_size_;
+            const double to_north = std::max(cz, 0.0), to_south = std::max(-cz, 0.0);
+            const double self = q[index(ix, iz)];
+            out[index(ix, iz)] = self * (1.0 - to_east - to_west - to_north - to_south - 4.0 * f) +
+                                 (f + to_east) * at(ix - 1, iz) + (f + to_west) * at(ix + 1, iz) +
+                                 (f + to_north) * at(ix, iz - 1) + (f + to_south) * at(ix, iz + 1);
+            outflow += self * ((ix == width_ - 1 ? f + to_east : 0.0) + (ix == 0 ? f + to_west : 0.0) +
+                               (iz == depth_ - 1 ? f + to_north : 0.0) + (iz == 0 ? f + to_south : 0.0));
+        }
+    }
+    double lost = 0.0;
+    for (std::size_t i = 0; i < cells; ++i) {
+        const double kept = out[i] * keep_loss;
+        lost += out[i] - kept;
+        out[i] = kept;
+    }
+    outflow_[c] += outflow;
+    lost_[c] += lost;
+}
+
+void ScentAirGrid::two_mode_wind_at(double x, double z, double& ux, double& uz) const noexcept {
+    // Linear between cell centres, held at the end values beyond the outer centres.
+    const auto interpolate = [this](const std::vector<double>& faces, double coordinate) {
+        if (faces.empty() || !std::isfinite(coordinate)) return 0.0;
+        const double f = std::clamp(coordinate / cell_size_ - 0.5, 0.0, static_cast<double>(faces.size() - 1));
+        const auto i = std::min(static_cast<std::size_t>(f), faces.size() - 1);
+        const std::size_t j = std::min(i + 1, faces.size() - 1);
+        const double s = f - static_cast<double>(i);
+        return (1.0 - s) * faces[i] + s * faces[j];
+    };
+    ux = interpolate(face_ux_, z);
+    uz = interpolate(face_uz_, x);
 }
 
 double ScentAirGrid::cell_amount(AirChannel channel, int ix, int iz) const noexcept {
@@ -291,12 +417,29 @@ double ScentAirGrid::stock(AirChannel channel) const noexcept {
     return total;
 }
 
+bool ScentAirGrid::extended_transport() const noexcept {
+    if (two_mode_) return true;
+    for (std::size_t c = 0; c < kAirChannelCount; ++c) {
+        if (diffusivity_[c] != diffusivity_[0] || loss_rate_[c] != loss_rate_[0] || wind_weight_[c] != 1.0) return true;
+    }
+    return false;
+}
+
 void ScentAirGrid::append_state_digest(StateDigestBuilder& digest) const {
-    digest.fields(width_, depth_, cell_size_, mixing_depth_, diffusivity_, loss_rate_);
+    digest.fields(width_, depth_, cell_size_, mixing_depth_, diffusivity_[0], loss_rate_[0]);
     for (std::size_t i = 0; i < q_.size(); ++i) {
         if (q_[i] != 0.0) digest.fields(i, q_[i]);
     }
     for (std::size_t c = 0; c < kAirChannelCount; ++c) digest.fields(emitted_[c], lost_[c], outflow_[c]);
+    // Shared-coefficient, uniform-wind grids hash as before the channels had their own transport.
+    if (extended_transport()) {
+        digest.fields(diffusivity_, loss_rate_, wind_weight_, two_mode_);
+        if (two_mode_) {
+            digest.fields(two_mode_wind_.speed_m_s, two_mode_wind_.period_s, two_mode_wind_.wavelength_m,
+                          two_mode_wind_.cross_amplitude, two_mode_wind_.phase_rad, two_mode_time_s_, face_ux_,
+                          face_uz_);
+        }
+    }
 }
 
 }  // namespace evolution::sim

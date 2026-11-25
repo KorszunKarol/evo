@@ -10,6 +10,26 @@ namespace evolution::sim {
 
 class StateDigestBuilder;
 
+/// Transport of one air channel: eddy diffusivity, loss half-life and the share of the wind that
+/// carries it (1 airborne, 0 bound to the substrate it was laid on but smelled from the air).
+struct AirChannelTransport {
+    double diffusivity_m2_s{2.05};
+    double loss_half_life_s{20.0};
+    double wind_weight{1.0};
+};
+
+/// Two-mode divergence-free wind (analysis/ecology_plumes): stream function
+/// psi(x, z, t) = U z + (U / k) [a sin(k z - theta) + cos(k x + theta)], k = 2 pi / wavelength,
+/// theta = 2 pi t / period + phase. Defaults are the navigation setting Pe_16 = U 16 m / D = 12
+/// at D = 2.05 m^2/s, T = 6 s, where a 4 m grid resolves intermittent plume contact.
+struct TwoModeWind {
+    double speed_m_s{1.5375};
+    double period_s{6.0};
+    double wavelength_m{80.0};
+    double cross_amplitude{0.35};
+    double phase_rad{0.0};
+};
+
 /// Scent v1 (goals/advisors/2026-11-13_scent_v1_spec.md). Off by default; EVOL_SCENT=1.
 struct ScentConfig {
     bool enabled{false};
@@ -52,6 +72,21 @@ struct ScentConfig {
     double signal_emission_units_s{0.0530806};
     /// Energy per second at full output, 10% of the founder prey basal rate (per channel).
     double signal_cost_eu_s{0.00921824};
+
+    /// Two signal timescales (EVOL_TWO_SCALE_SIGNALS, analysis/ecology_trails B). With
+    /// lambda = ln2 / t_half and D = l^2 lambda: Signal1 an airborne local cue of calm length 8 m,
+    /// Signal2 a wind-free persistent marker of length 32 m on the traffic half-life. Off, every
+    /// air channel uses the body-odour transport above.
+    bool two_scale_signals{false};
+    AirChannelTransport signal1_transport{2.218071, 20.0, 1.0};
+    AirChannelTransport signal2_transport{5.914856, 120.0, 0.0};
+    /// The air moves under the two-mode wind instead of the uniform OU wind (EVOL_INTERMITTENT_WIND).
+    bool intermittent_wind{false};
+    TwoModeWind two_mode_wind{};
+    /// Air receptors report fold change against one background per odour shared by both nostrils
+    /// (EVOL_FOLD_CHANGE_SCENT, analysis/ecology_plumes); ground receptors are unchanged.
+    bool fold_change_scent{false};
+    double fold_change_tau_s{1.5};
 };
 
 /// Airborne channels: body odours plus two brain-emitted signals.
@@ -78,14 +113,19 @@ private:
     double ux_{0.0}, uz_{0.0};
 };
 
-/// Airborne odour: amount per ground area `q` on a coarse grid, carried by a uniform wind with
-/// donor-cell upwind fluxes, explicit diffusion and an effective vertical loss. Positivity holds
-/// by substepping so that (|Ux|+|Uz|) dt/dx + 4 K dt/dx^2 <= 1. Reads are pure; the ledger books
-/// emitted, lost (vertical) and outflow per channel.
+/// Airborne odour: amount per ground area `q` on a coarse grid, carried by the wind with
+/// donor-cell upwind fluxes, explicit diffusion and an effective vertical loss, each channel with
+/// its own coefficients. Positivity holds by substepping each channel so that its outgoing
+/// Courant weight sum B = (|w Ux| + |w Uz|) h/dx + 4 D h/dx^2 <= 0.9. Reads are pure; the ledger
+/// books emitted, lost (vertical) and outflow per channel.
 class ScentAirGrid {
 public:
+    /// Every channel gets (diffusivity, loss half-life, wind weight 1) and the uniform wind.
     void reset(int width, int depth, double cell_size, double mixing_depth_m, double diffusivity,
                double loss_half_life_s);
+    void set_channel_transport(AirChannel channel, const AirChannelTransport& transport);
+    /// From now on step_two_mode() moves the field and two_mode_wind_at() reads the wind.
+    void enable_two_mode_wind(const TwoModeWind& wind);
     [[nodiscard]] bool empty() const noexcept { return q_.empty(); }
     [[nodiscard]] int width() const noexcept { return width_; }
     [[nodiscard]] int depth() const noexcept { return depth_; }
@@ -93,8 +133,17 @@ public:
 
     /// Adds `amount` to the cell containing (x, z); off-map positions use the edge cell.
     void deposit(AirChannel channel, double x, double z, double amount);
-    /// Moves the field forward by `dt` under wind (ux, uz).
+    /// Moves the field forward by `dt` under the uniform wind (ux, uz).
     void step(double dt, double ux, double uz);
+    /// Moves the field forward by `dt` under the two-mode wind evaluated at `time_s`.
+    void step_two_mode(double dt, double time_s);
+
+    [[nodiscard]] bool two_mode_wind() const noexcept { return two_mode_; }
+    /// Two-mode wind at (x, z) from the face velocities of the last step: the x component
+    /// interpolated between row centres, the z component between column centres; pure.
+    void two_mode_wind_at(double x, double z, double& ux, double& uz) const noexcept;
+    /// Substeps one step of `dt` takes for `channel` under the uniform wind (ux, uz).
+    [[nodiscard]] int substeps(AirChannel channel, double dt, double ux, double uz) const noexcept;
 
     /// Concentration (amount / m^3) at (x, z), bilinear over cell centres; pure.
     [[nodiscard]] double concentration(AirChannel channel, double x, double z) const noexcept;
@@ -110,18 +159,36 @@ private:
     [[nodiscard]] std::size_t index(int ix, int iz) const noexcept {
         return static_cast<std::size_t>(iz) * static_cast<std::size_t>(width_) + static_cast<std::size_t>(ix);
     }
-    void substep(double dt, double ux, double uz);
+    [[nodiscard]] int substep_count(std::size_t channel, double dt, double max_abs_ux, double max_abs_uz) const noexcept;
+    /// Runs `substeps` calls of substep(src, dst) on one channel, ping-ponging between its q_ and
+    /// scratch_ slices, and leaves the result in q_.
+    template <typename Substep>
+    void advance_channel(std::size_t channel, int count, Substep&& substep);
+    void uniform_substep(std::size_t channel, double h, double ux, double uz, const double* q, double* out);
+    void two_mode_substep(std::size_t channel, double h, const double* q, double* out);
+    void update_two_mode_faces(double time_s);
+    /// True when the channels differ from one another or from the uniform-wind baseline.
+    [[nodiscard]] bool extended_transport() const noexcept;
 
     int width_{0};
     int depth_{0};
     double cell_size_{4.0};
     double mixing_depth_{1.0};
-    double diffusivity_{0.0};
-    double loss_rate_{0.0};
+    std::array<double, kAirChannelCount> diffusivity_{};
+    std::array<double, kAirChannelCount> loss_rate_{};
+    std::array<double, kAirChannelCount> wind_weight_{};
     /// Amount (not per area) per cell, channel-major: q_[c * cells + i].
     std::vector<double> q_{};
     std::vector<double> scratch_{};
     std::array<double, kAirChannelCount> emitted_{}, lost_{}, outflow_{};
+
+    bool two_mode_{false};
+    TwoModeWind two_mode_wind_{};
+    double two_mode_time_s_{0.0};
+    /// Two-mode face velocities: x velocity of every x face in row iz (it varies only with z) and
+    /// z velocity of every z face in column ix (only with x), so each cell's divergence is zero.
+    std::vector<double> face_ux_{};
+    std::vector<double> face_uz_{};
 };
 
 /// Body-odour channels laid on the ground. Signals (air only) come with the air field.

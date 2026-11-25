@@ -489,6 +489,7 @@ endif()
 add_executable(sim_tests
     tests/sim/test_disease.cpp
     tests/sim/test_scent.cpp
+    tests/sim/test_scent_plumes_signals.cpp
     tests/sim/test_disease_sir.cpp
     tests/physics/test_narrow_phase.cpp
     tests/physics/test_simple_backend.cpp

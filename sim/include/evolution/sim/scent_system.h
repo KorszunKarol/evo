@@ -50,8 +50,10 @@ private:
     ScentAirGrid air_;
     RegionalWind wind_;
     double fixed_dt_;
-    /// Each emitter's position after the previous tick, ascending stable id.
+    /// Each emitter's position after the previous tick, ascending stable id. This tick's are
+    /// written to current_positions_ and the two swap, so the tick allocates nothing.
     std::vector<std::pair<std::uint64_t, Vec3>> previous_positions_{};
+    std::vector<std::pair<std::uint64_t, Vec3>> current_positions_{};
     struct Emitter {
         std::uint64_t id;
         entt::entity entity;

@@ -246,6 +246,8 @@ DIGEST_FIELDS(ScentReceptorComponent,
     previous)
 DIGEST_FIELDS(SignalEmissionComponent,
     signal1, signal2)
+DIGEST_FIELDS(AirOlfactionBackgroundComponent,
+    background, initialized)
 DIGEST_FIELDS(HeadingComponent,
     forward)
 DIGEST_FIELDS(LocomotionIntentComponent,
@@ -478,6 +480,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     if (registry.view<const ScentReceptorComponent>().size() != 0) DIGEST_POOL(ScentReceptorComponent);
     if (registry.view<const BodyBiomassComponent>().size() != 0) DIGEST_POOL(BodyBiomassComponent);
     if (registry.view<const SignalEmissionComponent>().size() != 0) DIGEST_POOL(SignalEmissionComponent);
+    if (registry.view<const AirOlfactionBackgroundComponent>().size() != 0) DIGEST_POOL(AirOlfactionBackgroundComponent);
     DIGEST_POOL(HeadingComponent);
     DIGEST_POOL(LocomotionIntentComponent);
     DIGEST_POOL(LocomotionTraitsComponent);
