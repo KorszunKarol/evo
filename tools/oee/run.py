@@ -19,7 +19,13 @@ MAX_DATABASE_BYTES = 2_000_000_000
 
 
 def telemetry_bytes(directory):
-    return sum(path.stat().st_size for path in directory.glob("telemetry.sqlite*"))
+    total = 0
+    for path in directory.glob("telemetry.sqlite*"):
+        try:
+            total += path.stat().st_size
+        except FileNotFoundError:  # SQLite removes -shm/-wal at close, between glob and stat
+            pass
+    return total
 
 
 def remove_telemetry(directory):
