@@ -105,7 +105,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
                  ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
-                 ray_food_sense, scripted_drives, paid_bodies] = record;
+                 ray_food_sense, scripted_drives, paid_bodies, canopy_stealth] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -137,6 +137,9 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     }
     if (!scripted_drives) {
         writer.fields(scripted_drives);
+    }
+    if (canopy_stealth) {
+        writer.fields(canopy_stealth);
     }
 }
 
@@ -339,12 +342,13 @@ DIGEST_FIELDS(ActionObservationComponent,
 
 DIGEST_FIELDS(SnapshotMetadata,
     valid, fresh_this_tick, last_update_tick, age_s)
-// The ray-sense block is appended only when present, so the default fingerprint is unchanged.
+// The ray-sense and cover blocks are appended only when present, so the default fingerprint is unchanged.
 #define DIGEST_FIELDS_THEN_SIGHT(Type, ...) \
     void append_state_digest(StateDigestBuilder& writer, const Type& record) { \
-        const auto& [__VA_ARGS__, sight] = record; \
+        const auto& [__VA_ARGS__, sight, cover] = record; \
         writer.fields(__VA_ARGS__); \
         if (!sight.empty()) writer.fields(sight.prey, sight.predator, sight.predator_direction); \
+        if (!cover.empty()) writer.fields(cover.under, cover.left, cover.right); \
     }
 DIGEST_FIELDS_THEN_SIGHT(PerceptionSnapshot,
     meta, heading_forward, vision_rays, vision_buffer,

@@ -527,6 +527,7 @@ void setup_scenario(SimulationApp& app,
         tuning.plant_evolution = scenario.plant_evolution;
         tuning.carnivores_allowed = scenario.carnivores_allowed;
         tuning.ray_prey_sense = scenario.ray_prey_sense;
+        tuning.canopy_stealth = scenario.canopy_stealth;
         tuning.juveniles_are_prey = scenario.juveniles_are_prey;
         tuning.ray_mate_cue = scenario.ray_mate_cue;
         tuning.repair_rate_per_min = scenario.repair_rate_per_min;

@@ -154,6 +154,7 @@ struct VisionWorkItem {
   double feeding_reach{1.5};
   std::optional<PursuitComponent> pursuit{};
   std::optional<TransformComponent> pursuit_transform{};
+  std::optional<double> pursuit_engage_distance{};  ///< set whenever the observer can pursue
 };
 
 struct VisionWorkResult {
@@ -173,7 +174,7 @@ struct VisionWorkResult {
     const EcoPatchGrid *patch_grid, const CreatureFrameTable *frame_table,
     std::size_t frame_row, bool enable_food_payoff_sensors, bool plant_defences,
     std::size_t tick_count, bool ray_prey_sense, bool ray_mate_cue, bool ray_food_sense,
-    bool juveniles_are_prey) {
+    bool juveniles_are_prey, const std::vector<double> *patch_cover) {
   const auto entity = item.entity;
   const auto &transform = item.transform;
   const auto &vision = item.vision;
@@ -328,8 +329,13 @@ struct VisionWorkResult {
         clamp01(std::sqrt(hx * hx + hz * hz) / (2.0 * sample_step));
   }
 
-  if (terrain != nullptr) {
-    std::array<Vec3, 64> ray_dirs{};
+  // Canopy cover of the patch holding a point; null patch_cover means the stealth switch is off.
+  const auto cover_at = [&](const Vec3 &point) {
+    const EcoPatchId id = patch_grid->patch_at(point);
+    return id < patch_cover->size() ? (*patch_cover)[id] : 0.0;
+  };
+  std::array<Vec3, 64> ray_dirs{};
+  if (terrain != nullptr || patch_cover != nullptr) {
     const double step_cos = std::cos(step_angle);
     const double step_sin = std::sin(step_angle);
     double rel_cos = std::cos(start_angle);
@@ -344,7 +350,8 @@ struct VisionWorkResult {
       rel_sin = rel_sin * step_cos + rel_cos * step_sin;
       rel_cos = next_cos;
     }
-
+  }
+  if (terrain != nullptr) {
     const Vec3 eye{
         transform.position.x,
         transform.position.y + vision.eye_height_offset,
@@ -644,7 +651,10 @@ struct VisionWorkResult {
     // before creatures, so a creature is the ray's hit only if nothing nearer blocks it.
     struct RayCreature {
       entt::entity entity{entt::null}; double dir_x{0.0}; double dir_z{0.0}; bool mate_ready{false};
+      double distance{0.0};
     };
+    const bool observer_carnivore =
+        observer_diet != nullptr && observer_diet->type == DietType::Carnivore;
     const bool track_ray_creatures = ray_prey_sense || ray_mate_cue;
     std::array<RayCreature, 64> ray_creature{};
     const auto process_candidate = [&](entt::entity other, double distance_sq,
@@ -715,6 +725,13 @@ struct VisionWorkResult {
           if (!visible_direction) {
             return;
           }
+          // Canopy stealth: an animal of the other diet under cover c loses its contrast beyond
+          // R(1 - c), so covered prey find refuge and covered predators ambush. Conspecifics and
+          // mates stay on their own paths.
+          if (patch_cover != nullptr && other_state.carnivore != observer_carnivore &&
+              distance > max_range * (1.0 - cover_at(other_position))) {
+            return;
+          }
           const double energy_fraction =
               other_state.energy /
               std::max(1.0, other_state.max_energy);
@@ -723,7 +740,7 @@ struct VisionWorkResult {
               ray_half_width, ray_count, [&](std::size_t i) {
                 if (try_set_hit(snap.vision_rays[i], hit_type, distance, max_range,
                                 energy_fraction) && track_ray_creatures) {
-                  ray_creature[i] = RayCreature{other, dir_x, dir_z, signal_ready};
+                  ray_creature[i] = RayCreature{other, dir_x, dir_z, signal_ready, distance};
                 }
               });
             };
@@ -775,6 +792,7 @@ struct VisionWorkResult {
     if (ray_prey_sense) {
       double prey_d = 2.0;
       double predator_d = 2.0;
+      std::size_t prey_ray = ray_count;
       for (std::size_t i = 0; i < ray_count; ++i) {
         const RayCreature &hit = ray_creature[i];
         if (hit.entity == entt::null) continue;
@@ -788,12 +806,41 @@ struct VisionWorkResult {
           }
           prey_d = ray.distance_normalized;
           snap.sight.prey = hit.entity;
+          prey_ray = i;
         } else if (ray.hit_type == VisionHitType::Carnivore && ray.distance_normalized < predator_d) {
           predator_d = ray.distance_normalized;
           snap.sight.predator = hit.entity;
           snap.sight.predator_direction = Vec3{hit.dir_x, 0.0, hit.dir_z};
         }
       }
+      // The pursuit cue is the prey this refresh's rays end on, never the engine's 360-degree lock.
+      if (prey_ray < ray_count && item.pursuit_engage_distance.has_value()) {
+        const RayCreature &hit = ray_creature[prey_ray];
+        snap.pursuit_target = hit.entity;
+        snap.pursuit_proximity =
+            1.0 - std::clamp(hit.distance / std::max(0.1, *item.pursuit_engage_distance), 0.0, 1.0);
+        snap.pursuit_bearing = relative_bearing(Vec3{hit.dir_x, 0.0, hit.dir_z}, heading_angle);
+      }
+    }
+  }
+
+  if (patch_cover != nullptr) {
+    snap.cover.under = static_cast<float>(cover_at(transform.position));
+    // Each ray samples the patch one cell out, or nearer where the range or a hit ends it. The
+    // centre ray of an odd count feeds both sides, so mirrored scenes give equal sides.
+    const double cell = patch_grid->cell_size();
+    const auto n = static_cast<std::int64_t>(ray_count);
+    for (std::int64_t i = 0; i < n; ++i) {
+      const auto &ray = snap.vision_rays[static_cast<std::size_t>(i)];
+      const double first_hit = ray.hit_type == VisionHitType::Nothing
+          ? max_range : ray.distance_normalized * max_range;
+      const double reach = std::min({cell, max_range, first_hit});
+      const Vec3 &dir = ray_dirs[static_cast<std::size_t>(i)];
+      const auto c = static_cast<float>(cover_at(Vec3{transform.position.x + dir.x * reach, 0.0,
+                                                      transform.position.z + dir.z * reach}));
+      const std::int64_t u = 2 * i - (n - 1);  // > 0 left, < 0 right
+      if (u >= 0) snap.cover.left = std::max(snap.cover.left, c);
+      if (u <= 0) snap.cover.right = std::max(snap.cover.right, c);
     }
   }
 
@@ -901,11 +948,8 @@ struct VisionWorkResult {
     snap.threat_direction = Vec3{0.0, 0.0, 0.0};
   }
 
-  snap.pursuit_target = entt::null;
-  snap.pursuit_proximity = 0.0;
-  snap.pursuit_bearing = 0.0;
   if (const auto *pursuit = (item.pursuit ? &*item.pursuit : nullptr);
-      pursuit != nullptr && pursuit->target_entity != entt::null &&
+      !ray_prey_sense && pursuit != nullptr && pursuit->target_entity != entt::null &&
       item.pursuit_transform.has_value()) {
     if (const auto *target_transform =
             (item.pursuit_transform ? &*item.pursuit_transform : nullptr)) {
@@ -1015,6 +1059,9 @@ void VisionSystem::tick(SimulationContext &context) {
     if (const auto *value = registry.try_get<FeedingIntent>(entity)) {
       item.feeding_reach = std::max(0.0, value->reach);
     }
+    if (const auto *pursuit = registry.try_get<PursuitComponent>(entity)) {
+      item.pursuit_engage_distance = pursuit->engage_distance;
+    }
     if (const auto *pursuit = registry.try_get<PursuitComponent>(entity);
         pursuit != nullptr && pursuit->target_entity != entt::null && registry.valid(pursuit->target_entity)) {
       if (const auto *target = registry.try_get<TransformComponent>(pursuit->target_entity)) {
@@ -1026,6 +1073,15 @@ void VisionSystem::tick(SimulationContext &context) {
 
   if (items.empty()) {
     return;
+  }
+
+  const bool canopy_stealth = tuning != nullptr && tuning->canopy_stealth &&
+                              patch_grid != nullptr && patch_grid->enabled();
+  if (canopy_stealth) {
+    patch_cover_.resize(patch_grid->patch_count());
+    for (std::size_t id = 0; id < patch_cover_.size(); ++id) {
+      patch_cover_[id] = patch_grid->canopy_cover(static_cast<EcoPatchId>(id));
+    }
   }
 
   std::vector<VisionWorkResult> results(items.size());
@@ -1041,7 +1097,8 @@ void VisionSystem::tick(SimulationContext &context) {
         tuning != nullptr && tuning->ray_prey_sense,
         tuning != nullptr && tuning->ray_mate_cue,
         tuning != nullptr && tuning->ray_food_sense,
-        tuning != nullptr && tuning->juveniles_are_prey);
+        tuning != nullptr && tuning->juveniles_are_prey,
+        canopy_stealth ? &patch_cover_ : nullptr);
   };
 
   JobSystem *jobs = context.jobs();

@@ -104,7 +104,8 @@ StateDigestCoverage SpeciesIndexSystem::append_state_digest(StateDigestBuilder& 
 
 
 StateDigestCoverage VisionSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [timing] = *this;
+    const auto& [timing, patch_cover] = *this;
+    (void)patch_cover;  // Scratch rebuilt from the patch grid every tick.
     const auto& [interval, salt, age, parallel_min, grain] = timing;
     // Dispatch thresholds affect work placement only, not scientific state.
     (void)parallel_min;

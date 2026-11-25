@@ -25,6 +25,15 @@ struct RaySight {
     [[nodiscard]] bool empty() const noexcept { return prey == entt::null && predator == entt::null; }
 };
 
+/// Canopy cover c = 1 - exp(-sum LAI) of 8 m patches (EVOL_CANOPY_STEALTH): under the animal and
+/// the most covered patch each hemifield's rays reach within one cell. Zero when the switch is off.
+struct CoverSense {
+    float under{0.0f};
+    float left{0.0f};
+    float right{0.0f};
+    [[nodiscard]] bool empty() const noexcept { return under == 0.0f && left == 0.0f && right == 0.0f; }
+};
+
 struct PerceptionSnapshot {
     SnapshotMetadata meta{};
     Vec3 heading_forward{1.0, 0.0, 0.0};
@@ -97,8 +106,10 @@ struct PerceptionSnapshot {
     double terrain_slope_bearing_rel{0.0};
     double terrain_slope_magnitude{0.0};
     /// Ray sense (EVOL_RAY_PREY_SENSE): nearest creatures inside this animal's own field of view
-    /// and range. Empty when the switch is off. Must stay the last member (digest appends it).
+    /// and range. Empty when the switch is off. sight and cover stay the last members (the digest
+    /// appends them only when set).
     RaySight sight{};
+    CoverSense cover{};
 };
 
 struct DecisionSnapshot {

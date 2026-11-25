@@ -51,6 +51,7 @@ struct EvolutionTuning {
     bool ray_food_sense{false};  ///< plant traits only from plants in view or reach; no biomass compass
     bool scripted_drives{true};  ///< hand-written steering drives and the graze brace
     bool paid_bodies{false};     ///< tissue is built from the reserve; children's tissue is paid by parents
+    bool canopy_stealth{false};  ///< a predator or prey under canopy cover c is seen only within R(1-c)
 };
 
 }  // namespace evolution::sim

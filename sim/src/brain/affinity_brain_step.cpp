@@ -197,8 +197,8 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
             }
         }
         if (perception_snap->pursuit_target != entt::null) {
-            // The engine's pursuit target is sensed all around (as the legacy pursuit inputs are),
-            // so a chased herbivore stays visible when it leaves the field of view.
+            // Without ray sense the engine's pursuit target is sensed all around (as the legacy
+            // pursuit inputs are); with it, the target is the prey this refresh's rays end on.
             const float p = static_cast<float>(perception_snap->pursuit_proximity);
             const float b = static_cast<float>(perception_snap->pursuit_bearing);
             prey_l = std::max(prey_l, p * std::clamp(0.5f + b, 0.0f, 1.0f));
@@ -219,6 +219,9 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
         in[static_cast<std::size_t>(InputPort::VisObstacleL)] = vis.terrain_l;
         in[static_cast<std::size_t>(InputPort::VisObstacleR)] = vis.terrain_r;
         in[static_cast<std::size_t>(InputPort::PreyInReach)] = prey_in_reach;
+        in[static_cast<std::size_t>(InputPort::CoverCanopyL)] = perception_snap->cover.left;
+        in[static_cast<std::size_t>(InputPort::CoverCanopyR)] = perception_snap->cover.right;
+        in[static_cast<std::size_t>(InputPort::UnderCover)] = perception_snap->cover.under;
 
         // Water & conspecific bilateral salience from perception bearings
         if (perception_snap->nearest_drinkable_water_dist_norm < 1.0) {

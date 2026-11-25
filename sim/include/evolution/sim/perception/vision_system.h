@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include "evolution/sim/math_types.h"
 #include "evolution/sim/scheduler.h"
@@ -31,6 +32,7 @@ public:
 private:
   static constexpr std::string_view name_ = "vision";
   Timing timing_{};
+  std::vector<double> patch_cover_{};  ///< canopy cover per patch, rebuilt each tick (scratch)
 };
 
 } // namespace evolution::sim

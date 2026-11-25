@@ -1198,3 +1198,248 @@ TEST(VisionSystem, RayFoodSenseKnowsOnlyPlantsInViewOrReach) {
     }
   }
 }
+
+namespace {
+
+// Optical microcosm for canopy stealth (EVOL_CANOPY_STEALTH): a flat 64 m world of 4 m patches.
+// The observer stands at (20.5, 22) facing +x with the helper's 15 m range, so 0.25R and 0.75R
+// ahead and 0.25R behind fall in three different patches, none of them the observer's.
+constexpr double kArenaRange = 15.0;
+constexpr double kArenaCell = 4.0;
+const Vec3 kArenaEye{20.5, 0.0, 22.0};
+
+struct CoverArena {
+  entt::registry registry;
+  SimulationWorld world{registry};
+  std::size_t tick{0};
+
+  CoverArena(bool ray_prey_sense, bool canopy_stealth, std::uint32_t num_rays = 8) {
+    world.initialize_spatial_indexes(2.0, 1, 1, 2.0);
+    world.set_plant_species_registry(std::make_unique<PlantSpeciesRegistry>());
+    PatchEcologyConfig config{};
+    config.enabled = true;
+    config.cell_size = kArenaCell;
+    auto grid = std::make_unique<EcoPatchGrid>(config);
+    grid->resize_for_world(64.0, 64.0);
+    world.set_eco_patch_grid(std::move(grid));
+    auto tuning = std::make_unique<EvolutionTuning>();
+    tuning->ray_prey_sense = ray_prey_sense;
+    tuning->canopy_stealth = canopy_stealth;
+    world.set_evolution_tuning(std::move(tuning));
+    rays = num_rays;
+  }
+
+  entt::entity animal(const Vec3 &pos, bool carnivore) {
+    const entt::entity e = make_creature(registry, pos, carnivore);
+    registry.get<VisionComponent>(e).num_rays = rays;
+    // Full-health adults: huntable under every juvenile rule.
+    registry.emplace<LifecycleComponent>(e).reproduction_allowed = true;
+    return e;
+  }
+
+  // Gives the patch holding `pos` canopy cover c = 1 - exp(-sum LAI). The canopy is real plant
+  // leaf area, then the plants are killed so they cannot block a ray: only the cover remains.
+  double set_cover(const Vec3 &pos, double cover) {
+    auto *grid = world.eco_patch_grid();
+    const auto refresh = [&] {
+      for (const entt::entity plant : canopy) registry.get<PlantComponent>(plant).alive = true;
+      grid->refresh_plant_aggregates(registry, 4.0, world.plant_species_registry());
+    };
+    const entt::entity probe = registry.create();
+    registry.emplace<TransformComponent>(probe, TransformComponent{pos});
+    registry.emplace<PlantComponent>(probe, PlantComponent{.energy = 20.0, .max_energy = 20.0,
+                                                           .alive = true, .development = 1.0});
+    refresh();
+    const double lai_one = -std::log(1.0 - grid->canopy_cover(grid->patch_at(pos)));
+    const double lai_target = -std::log(1.0 - cover);
+    const int plants = static_cast<int>(std::ceil(lai_target / lai_one));
+    registry.get<PlantComponent>(probe).energy = 20.0 * lai_target / (plants * lai_one);
+    canopy.push_back(probe);
+    for (int i = 1; i < plants; ++i) {
+      const entt::entity extra = registry.create();
+      registry.emplace<TransformComponent>(extra, TransformComponent{pos});
+      registry.emplace<PlantComponent>(extra, registry.get<PlantComponent>(probe));
+      canopy.push_back(extra);
+    }
+    refresh();
+    for (const entt::entity plant : canopy) registry.get<PlantComponent>(plant).alive = false;
+    return grid->canopy_cover(grid->patch_at(pos));
+  }
+
+  std::vector<entt::entity> canopy{};
+
+  const PerceptionSnapshot &see(entt::entity observer) {
+    refresh_derived_state(registry, &world);
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, tick++,
+                              FramePhase::RefreshDerivedState, nullptr, &world);
+    vision.tick(context);
+    snapshots = context.perception();
+    const auto *snap = snapshots.try_get(observer);
+    EXPECT_NE(snap, nullptr);
+    return snap != nullptr ? *snap : empty;
+  }
+
+  std::uint32_t rays{8};
+  VisionSystem vision{};
+  PerceptionCache snapshots{};
+  PerceptionSnapshot empty{};
+};
+
+bool rays_see(const PerceptionSnapshot &snap, VisionHitType type) {
+  for (std::size_t i = 0; i < snap.active_ray_count; ++i) {
+    if (snap.vision_rays[i].hit_type == type) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST(VisionSystem, CanopyStealthOpticalMicrocosmForBothDiets) {
+  // Astra's falsification grid: front/behind x target cover 0/0.5 x distance 0.25R/0.75R, with
+  // the diets exchanged. Seen only in front, and under c = 0.5 only within R(1 - c) = 0.5R.
+  // A held pursuit lock on the target must yield no cue once the rays cannot see it.
+  for (const bool observer_carnivore : {true, false}) {
+    for (const bool front : {true, false}) {
+      for (const double cover : {0.0, 0.5}) {
+        for (const double fraction : {0.25, 0.75}) {
+          CoverArena arena(true, true);
+          const double dx = (front ? 1.0 : -1.0) * fraction * kArenaRange;
+          const Vec3 target_pos{kArenaEye.x + dx, 0.0, kArenaEye.z};
+          const entt::entity observer = arena.animal(kArenaEye, observer_carnivore);
+          const entt::entity target = arena.animal(target_pos, !observer_carnivore);
+          if (observer_carnivore) {
+            arena.registry.emplace<PursuitComponent>(
+                observer, PursuitComponent{.target_entity = target, .engage_distance = 64.0});
+          }
+          if (cover > 0.0) EXPECT_NEAR(arena.set_cover(target_pos, cover), cover, 1e-12);
+          const auto &snap = arena.see(observer);
+          const bool expected = front && (cover == 0.0 || fraction == 0.25);
+          SCOPED_TRACE(::testing::Message() << "carnivore=" << observer_carnivore << " front="
+                       << front << " cover=" << cover << " d/R=" << fraction);
+          if (observer_carnivore) {
+            EXPECT_EQ(snap.sight.prey == target, expected);
+            EXPECT_EQ(rays_see(snap, VisionHitType::Herbivore), expected);
+            EXPECT_EQ(snap.pursuit_target == target, expected);
+            if (!expected) {
+              EXPECT_EQ(snap.pursuit_proximity, 0.0);
+              EXPECT_EQ(snap.pursuit_bearing, 0.0);
+            } else {
+              EXPECT_NEAR(snap.pursuit_proximity, 1.0 - fraction * kArenaRange / 64.0, 1e-12);
+            }
+          } else {
+            EXPECT_EQ(snap.sight.predator == target, expected);
+            EXPECT_EQ(rays_see(snap, VisionHitType::Carnivore), expected);
+            EXPECT_EQ(snap.threat_present, expected);
+          }
+          EXPECT_EQ(snap.cover.under, 0.0f);
+        }
+      }
+    }
+  }
+}
+
+TEST(VisionSystem, RaySenseDropsTheEngineLockOnPreyBehind) {
+  // A predator holds an engine pursuit lock on a herbivore 0.25R behind it. Without ray sense
+  // the snapshot carries the 360-degree lock to the brain; with it, nothing.
+  for (const bool ray_prey_sense : {false, true}) {
+    CoverArena arena(ray_prey_sense, false);
+    const entt::entity predator = arena.animal(kArenaEye, true);
+    const entt::entity prey =
+        arena.animal(Vec3{kArenaEye.x - 0.25 * kArenaRange, 0.0, kArenaEye.z}, false);
+    arena.registry.emplace<PursuitComponent>(
+        predator, PursuitComponent{.target_entity = prey, .engage_distance = 64.0});
+    const auto &snap = arena.see(predator);
+    EXPECT_FALSE(rays_see(snap, VisionHitType::Herbivore));
+    if (ray_prey_sense) {
+      EXPECT_EQ(snap.pursuit_target, entt::entity{entt::null});
+      EXPECT_EQ(snap.pursuit_proximity, 0.0);
+      EXPECT_EQ(snap.pursuit_bearing, 0.0);
+    } else {
+      EXPECT_EQ(snap.pursuit_target, prey);
+      EXPECT_GT(snap.pursuit_proximity, 0.9);
+      EXPECT_NEAR(std::abs(snap.pursuit_bearing), 1.0, 1e-12);
+    }
+  }
+}
+
+TEST(VisionSystem, CanopyStealthOcclusionBreaksAnActiveChase) {
+  // The prey is acquired 0.75R ahead in the open, then canopy c = 0.5 grows over its patch:
+  // the next refresh loses it, so the ray-sense chase (sight.prey) and its pursuit cue end.
+  CoverArena arena(true, true);
+  const Vec3 prey_pos{kArenaEye.x + 0.75 * kArenaRange, 0.0, kArenaEye.z};
+  const entt::entity predator = arena.animal(kArenaEye, true);
+  const entt::entity prey = arena.animal(prey_pos, false);
+  arena.registry.emplace<PursuitComponent>(predator, PursuitComponent{.engage_distance = 64.0});
+  const PerceptionSnapshot chasing = arena.see(predator);
+  EXPECT_EQ(chasing.sight.prey, prey);
+  EXPECT_EQ(chasing.pursuit_target, prey);
+  arena.registry.get<PursuitComponent>(predator).target_entity = prey;  // FeedingSystem's lock
+  arena.set_cover(prey_pos, 0.5);
+  const auto &hidden = arena.see(predator);
+  EXPECT_EQ(hidden.sight.prey, entt::entity{entt::null});
+  EXPECT_EQ(hidden.pursuit_target, entt::entity{entt::null});
+  EXPECT_EQ(hidden.pursuit_proximity, 0.0);
+}
+
+TEST(VisionSystem, CanopyStealthIgnoresTheObserversOwnCover) {
+  // Dense canopy over the observer alone hides nothing it looks at; it only reads as UnderCover.
+  for (const bool observer_carnivore : {true, false}) {
+    CoverArena arena(true, true);
+    const entt::entity observer = arena.animal(kArenaEye, observer_carnivore);
+    const entt::entity target = arena.animal(
+        Vec3{kArenaEye.x + 0.75 * kArenaRange, 0.0, kArenaEye.z}, !observer_carnivore);
+    const double c = arena.set_cover(kArenaEye, 0.9);
+    const auto &snap = arena.see(observer);
+    EXPECT_EQ(observer_carnivore ? snap.sight.prey : snap.sight.predator, target);
+    EXPECT_EQ(snap.cover.under, static_cast<float>(c));
+  }
+}
+
+TEST(VisionSystem, CanopyStealthLeavesConspecificsVisible) {
+  // Cover hides only the other diet: a herbivore under c = 0.5 at 0.75R stays on a herbivore's rays.
+  CoverArena arena(true, true);
+  const Vec3 pos{kArenaEye.x + 0.75 * kArenaRange, 0.0, kArenaEye.z};
+  const entt::entity observer = arena.animal(kArenaEye, false);
+  arena.animal(pos, false);
+  arena.set_cover(pos, 0.5);
+  EXPECT_TRUE(rays_see(arena.see(observer), VisionHitType::Herbivore));
+}
+
+TEST(VisionSystem, CoverPortsAreMirrorSymmetric) {
+  // Canopy straight ahead reads equally on both sides; canopy on the left reads only left.
+  // Odd ray counts put the centre ray into both hemifields.
+  for (const std::uint32_t rays : {8U, 9U}) {
+    for (const bool left_only : {false, true}) {
+      CoverArena arena(true, true, rays);
+      const entt::entity observer = arena.animal(kArenaEye, false);
+      // Rays sample one 4 m cell out. +z is the observer's left when it faces +x: the left
+      // canopy patch is reached only by rays 30 degrees or more to the left.
+      const Vec3 canopy = left_only ? Vec3{kArenaEye.x + 2.0, 0.0, kArenaEye.z + 3.0}
+                                    : Vec3{kArenaEye.x + 6.0, 0.0, kArenaEye.z};
+      const auto c = static_cast<float>(arena.set_cover(canopy, 0.5));
+      const auto &snap = arena.see(observer);
+      SCOPED_TRACE(::testing::Message() << "rays=" << rays << " left_only=" << left_only);
+      EXPECT_EQ(snap.cover.under, 0.0f);
+      if (left_only) {
+        EXPECT_EQ(snap.cover.left, c);
+        EXPECT_EQ(snap.cover.right, 0.0f);
+      } else {
+        EXPECT_EQ(snap.cover.left, snap.cover.right);
+        EXPECT_EQ(snap.cover.left, c);
+      }
+    }
+  }
+}
+
+TEST(VisionSystem, CanopyStealthOffLeavesSnapshotUntouched) {
+  // Switch off: covered prey at 0.75R is seen and no cover port is written.
+  CoverArena arena(true, false);
+  const Vec3 pos{kArenaEye.x + 0.75 * kArenaRange, 0.0, kArenaEye.z};
+  const entt::entity predator = arena.animal(kArenaEye, true);
+  const entt::entity prey = arena.animal(pos, false);
+  arena.set_cover(pos, 0.5);
+  arena.set_cover(kArenaEye, 0.5);
+  const auto &snap = arena.see(predator);
+  EXPECT_EQ(snap.sight.prey, prey);
+  EXPECT_TRUE(snap.cover.empty());
+}
