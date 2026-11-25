@@ -55,6 +55,7 @@ public:
 
     [[nodiscard]] godot::Dictionary get_hud();
     [[nodiscard]] godot::Dictionary inspect_entity(std::int64_t stable_id) const;
+    [[nodiscard]] godot::Dictionary inspect_brain(std::int64_t stable_id) const;
     [[nodiscard]] godot::PackedInt64Array query_entities(godot::Vector3 center,
                                                          double radius,
                                                          bool include_plants = true,

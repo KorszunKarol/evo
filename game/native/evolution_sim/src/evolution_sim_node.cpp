@@ -107,6 +107,8 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("get_hud"), &EvolutionSimNode::get_hud);
     godot::ClassDB::bind_method(D_METHOD("inspect_entity", "stable_id"),
                                 &EvolutionSimNode::inspect_entity);
+    godot::ClassDB::bind_method(D_METHOD("inspect_brain", "stable_id"),
+                                &EvolutionSimNode::inspect_brain);
     godot::ClassDB::bind_method(D_METHOD("query_entities",
                                          "center",
                                          "radius",
@@ -829,6 +831,78 @@ godot::Dictionary EvolutionSimNode::inspect_entity(std::int64_t stable_id) const
     out["lineage_id"] = static_cast<std::int64_t>(inspection->lineage_id);
     out["diet"] = static_cast<int>(inspection->diet);
     out["name"] = godot::String(inspection->name.c_str());
+    return out;
+}
+
+godot::Dictionary EvolutionSimNode::inspect_brain(std::int64_t stable_id) const {
+    godot::Dictionary out;
+    out["found"] = false;
+    if (runtime_) {
+        return out;
+    }
+    const auto brain = sim().inspect_brain(static_cast<sim::EntityStableId>(stable_id));
+    if (!brain.has_value()) {
+        return out;
+    }
+
+    godot::Array ports;
+    for (const auto& port : brain->ports) {
+        godot::Dictionary entry;
+        entry["index"] = port.index;
+        entry["name"] = godot::String(port.name.c_str());
+        entry["side"] = port.side;
+        entry["antisymmetric"] = port.antisymmetric;
+        ports.push_back(entry);
+    }
+    godot::Array nodes;
+    for (const auto& node : brain->nodes) {
+        godot::Dictionary entry;
+        entry["id"] = node.id;
+        entry["role"] = node.role == sim_api::BrainNodeRole::Hidden ? "hidden" : "output";
+        entry["name"] = godot::String(node.name.c_str());
+        entry["side"] = node.side;
+        entry["activation"] = node.activation;
+        entry["bias"] = node.bias;
+        entry["tau_s"] = node.tau_s;
+        nodes.push_back(entry);
+    }
+    godot::Array edges;
+    for (const auto& edge : brain->edges) {
+        godot::Dictionary entry;
+        entry["source"] = edge.source;
+        entry["target"] = edge.target;
+        entry["channel"] = edge.channel;
+        entry["base_weight"] = edge.base_weight;
+        entry["effective_weight"] = edge.effective_weight;
+        edges.push_back(entry);
+    }
+    godot::Array channels;
+    for (const auto& channel : brain->channels) {
+        godot::Dictionary entry;
+        entry["index"] = channel.index;
+        entry["antisymmetric"] = channel.antisymmetric;
+        entry["gain"] = channel.gain;
+        entry["base"] = channel.base;
+        entry["plastic_offset"] = channel.plastic_offset;
+        entry["eligibility"] = channel.eligibility;
+        entry["plastic"] = channel.plastic;
+        entry["edge_count"] = static_cast<std::int64_t>(channel.edge_count);
+        channels.push_back(entry);
+    }
+    godot::PackedFloat32Array drives;  // hunger, thirst, valence, pain
+    for (const float modulator : brain->modulators) {
+        drives.push_back(modulator);
+    }
+
+    out["found"] = true;
+    out["brain_kind"] = "affinity";
+    out["synapse_count"] = static_cast<std::int64_t>(brain->physical_synapses);
+    out["metabolic_cost"] = brain->metabolic_cost;
+    out["ports"] = ports;
+    out["nodes"] = nodes;
+    out["edges"] = edges;
+    out["channels"] = channels;
+    out["drives"] = drives;
     return out;
 }
 
