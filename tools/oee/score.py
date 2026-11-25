@@ -79,25 +79,74 @@ class _FlatTable:
         p = self.field(index)
         return _FlatTable(self.data, p + struct.unpack_from('<I', self.data, p)[0]) if p is not None else None
 
-    def vector(self, index, tables=False):
+    def vector(self, index, tables=False, fmt='I'):
         p = self.field(index)
         if p is None:
             return []
         start = p + struct.unpack_from('<I', self.data, p)[0]
         length = struct.unpack_from('<I', self.data, start)[0]
-        if start + 4 + length * 4 > len(self.data):
+        if start + 4 + length * struct.calcsize(fmt) > len(self.data):
             raise ValueError('truncated FlatBuffer vector')
         if tables:
             return [_FlatTable(self.data, start + 4 + i * 4 + struct.unpack_from('<I', self.data, start + 4 + i * 4)[0]) for i in range(length)]
-        return list(struct.unpack_from('<' + 'I' * length, self.data, start + 4))
+        return list(struct.unpack_from('<' + fmt * length, self.data, start + 4))
 
 
 GROWN_LABEL_BASE = 0x00100000  # genome_ops.cpp kGrownLabelBase: links added by NEAT growth
 
 
-def _brain_counts(kind, mlp, neat, rnn):
+def _f32(x):
+    return struct.unpack('<f', struct.pack('<f', x))[0]
+
+
+def _finite(x, fallback=0.0):
+    return x if math.isfinite(x) else fallback
+
+
+def _affinity_counts(brain):
+    """(hidden units, physical synapses) of CompileAffinityBrain (brain_affinity.cpp), replayed in
+    float32 so the soft-threshold edge set matches the compiled brain exactly. Physical synapses are
+    developed edges W = soft_thresh(rx_j . tx_i, theta) plus modulator couplings |U| > 0.05."""
+    n_in = min(brain.scalar(0, 'H', 41), 41)
+    n_out = min(brain.scalar(1, 'H', 8), 8)
+    n_hp = min(brain.scalar(2, 'B', 6), 12)
+    dim = min(max(brain.scalar(3, 'B', 8), 2), 8)
+    theta = _f32(min(max(_finite(brain.scalar(4, 'f', 0.65), 0.65), 0.25), 2.0))
+    in_tx, hid_tx, hid_rx, out_rx, ch_u = (brain.vector(i, fmt='f') for i in (5, 6, 7, 10, 16))
+    n_hid = 2 * n_hp
+    tx = [[0.0] * dim for _ in range(n_in + n_hid)]
+    rx = [[0.0] * dim for _ in range(n_hid + n_out)]
+    sign = [1.0 if c < dim // 2 else -1.0 for c in range(dim)]  # reflection: antisymmetric channels flip
+    for i in range(n_in):
+        if (i + 1) * dim <= len(in_tx):
+            tx[i] = [_finite(in_tx[i * dim + c]) for c in range(dim)]
+    for k in range(n_hp):
+        if (k + 1) * dim <= len(hid_tx):
+            tx[n_in + 2 * k] = [_finite(hid_tx[k * dim + c]) for c in range(dim)]
+            tx[n_in + 2 * k + 1] = [_finite(hid_tx[k * dim + c]) * sign[c] for c in range(dim)]
+        if (k + 1) * dim <= len(hid_rx):
+            rx[2 * k] = [_finite(hid_rx[k * dim + c]) for c in range(dim)]
+            rx[2 * k + 1] = [_finite(hid_rx[k * dim + c]) * sign[c] for c in range(dim)]
+    for o in range(n_out):
+        if (o + 1) * dim <= len(out_rx):
+            rx[n_hid + o] = [_finite(out_rx[o * dim + c]) for c in range(dim)]
+    edges = 0
+    for r in rx:
+        for t in tx:  # output nodes carry no ligand (tx = 0), so they never source an edge
+            raw = 0.0
+            for c in range(dim):
+                raw = _f32(raw + _f32(r[c] * t[c]))
+            if _f32(abs(raw) - theta) > 1e-6:
+                edges += 1
+    u_couplings = sum(1 for idx in range(min(len(ch_u), dim * 4)) if abs(min(max(_finite(ch_u[idx]), -2.5), 2.5)) > 0.05)
+    return n_hid, edges + u_couplings
+
+
+def _brain_counts(kind, mlp, neat, rnn, affinity=None):
     """(hidden units, expressed connections, NEAT hidden nodes, NEAT grown links); matches
     BrainComponent telemetry: inputs/outputs are not hidden units, disabled NEAT genes don't count."""
+    if kind == 3 and affinity:
+        return (*_affinity_counts(affinity), 0, 0)
     if kind == 0 and mlp:
         return sum(mlp.vector(2)), len(mlp.vector(3)), 0, 0
     if kind == 1 and neat:
@@ -130,7 +179,7 @@ def cohort_complexity(path, persistent_genomes):
         modules = genome.vector(11, True)
         brains = [_brain_counts(m.scalar(0, 'B'), m.table(1), m.table(2), m.table(3)) for m in modules]
         if not modules:
-            brains = [_brain_counts(genome.scalar(7, 'B'), genome.table(8), genome.table(9), genome.table(10))]
+            brains = [_brain_counts(genome.scalar(7, 'B'), genome.table(8), genome.table(9), genome.table(10), genome.table(20))]
         for field in (12, 13):
             auxiliary = genome.table(field)
             if auxiliary and auxiliary.table(2 if field == 12 else 0):

@@ -191,7 +191,6 @@ table Genome {
   mlp: MLP;
   neat: NEAT;
   evornn: EvoRnn;
-  affinity: AffinityBrain;
   modules: [BrainModule];
   gating: BrainGating;
   preference: PreferenceNet;
@@ -203,6 +202,8 @@ table Genome {
   // Seconds of full-effort spending a parent keeps back when it breeds. Negative (the default,
   // so not stored): the legacy rule, max(cooldown, feed window) capped by the energy threshold.
   reserve_horizon_s: float = -1.0;
+  // Appended last so field indices 0..19 stay those of pre-Affinity genomes and cohort readers.
+  affinity: AffinityBrain;
 }
 
 root_type Genome;

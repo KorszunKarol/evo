@@ -14,6 +14,8 @@ for run in sys.argv[1:]:
             mods = g.vector(11, True)
             b = [_brain_counts(m.scalar(0, 'B'), m.table(1), m.table(2), m.table(3)) for m in mods]
             kinds = [m.scalar(0, 'B') for m in mods]
+            if not mods:
+                b = [_brain_counts(g.scalar(7, 'B'), g.table(8), g.table(9), g.table(10), g.table(20))]
             rows.append((sum(x[0] for x in b), sum(x[1] for x in b), sum(x[2] for x in b), sum(x[3] for x in b), len(mods), kinds.count(1)))
         n = len(rows) or 1
         mean = [sum(r[i] for r in rows) / n for i in range(6)]
