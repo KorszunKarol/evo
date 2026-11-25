@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "evolution/genetics/brain_affinity.h"
 #include "evolution/genetics/brain_neat.h"
 #include "evolution/genetics/brain_mlp.h"
 #include "evolution/genetics/genome_storage.h"
@@ -87,11 +88,15 @@ private:
                                                           genetics::GenomeId id,
                                                           std::uint32_t module_index,
                                                           const evolution::genome::NEAT& neat);
+    [[nodiscard]] const genetics::CompiledAffinityBrain& fetch_affinity_compiled(
+        genetics::GenomeId id,
+        const evolution::genome::AffinityBrain& brain);
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
     Timing timing_{};
     std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};
+    std::unordered_map<genetics::GenomeId, genetics::CompiledAffinityBrain> affinity_cache_{};
     std::vector<double> input_buffer_{};
     std::vector<double> output_buffer_{};
     std::vector<double> context_buffer_{};

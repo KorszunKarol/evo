@@ -1,4 +1,5 @@
 #include "evolution/genetics/genome_ops.h"
+#include "evolution/genetics/brain_affinity.h"
 #include "evolution/sim/components/physics.h"
 
 #include <algorithm>
@@ -453,6 +454,11 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
         genome.body->plan = MakeBodyPlanT(plan);
     }
 
+    // AffinityBrain mutations (compact bilateral developmental encoding)
+    if (genome.brain_kind == evolution::genome::BrainKind::Affinity && genome.affinity) {
+        MutateAffinityBrain(*genome.affinity, config.mutation_rate_scale, config.mutation_sigma_scale, rng);
+    }
+
     // MLP mutations
     if (genome.mlp) {
         for (auto& weight : genome.mlp->weights) {
@@ -778,18 +784,33 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
 
     // Brain kind: primary parent, fallback to other
     child.brain_kind = primary.brain_kind;
-    if (child.brain_kind == evolution::genome::BrainKind::MLP) {
+    if (child.brain_kind == evolution::genome::BrainKind::Affinity) {
+        if (primary.affinity && other.affinity) {
+            child.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
+                CrossoverAffinityBrain(*primary.affinity, *other.affinity, neat_rng));
+        } else if (primary.affinity) {
+            child.affinity = std::make_unique<evolution::genome::AffinityBrainT>(*primary.affinity);
+        } else if (other.affinity) {
+            child.affinity = std::make_unique<evolution::genome::AffinityBrainT>(*other.affinity);
+        }
+        child.mlp = nullptr;
+        child.neat = nullptr;
+        child.evornn = nullptr;
+    } else if (child.brain_kind == evolution::genome::BrainKind::MLP) {
         child.mlp = BlendMlp(primary.mlp.get(), other.mlp.get(), rng);
         child.neat = nullptr;
         child.evornn = nullptr;
+        child.affinity = nullptr;
     } else if (child.brain_kind == evolution::genome::BrainKind::NEAT) {
         child.neat = primary.neat ? CrossNeat(*primary.neat, other.neat.get(), neat_rng) : CloneNeat(other.neat);
         child.mlp = nullptr;
         child.evornn = nullptr;
+        child.affinity = nullptr;
     } else {
         child.evornn = BlendEvoRnn(primary.evornn.get(), other.evornn.get(), rng);
         child.mlp = nullptr;
         child.neat = nullptr;
+        child.affinity = nullptr;
     }
 
     // Module crossover: per-module selection
@@ -1082,13 +1103,17 @@ double compatibility_distance(const evolution::genome::Genome& a,
     const auto brain_distance = [&](evolution::genome::BrainKind kind_a, evolution::genome::BrainKind kind_b,
                                     const evolution::genome::MLP* mlp_a, const evolution::genome::MLP* mlp_b,
                                     const evolution::genome::NEAT* neat_a, const evolution::genome::NEAT* neat_b,
-                                    const evolution::genome::EvoRnn* rnn_a, const evolution::genome::EvoRnn* rnn_b) {
+                                    const evolution::genome::EvoRnn* rnn_a, const evolution::genome::EvoRnn* rnn_b,
+                                    const evolution::genome::AffinityBrain* aff_a,
+                                    const evolution::genome::AffinityBrain* aff_b) {
         if (kind_a != kind_b) {
             return 2.0;
         }
         switch (kind_a) {
             case evolution::genome::BrainKind::MLP: return MlpDistance(mlp_a, mlp_b) * 0.5;
             case evolution::genome::BrainKind::NEAT: return NeatDistance(neat_a, neat_b, config);
+            case evolution::genome::BrainKind::Affinity:
+                return (aff_a != nullptr && aff_b != nullptr) ? AffinityBrainDistance(*aff_a, *aff_b) : 0.0;
             default: return EvoRnnDistance(rnn_a, rnn_b) * 0.8;
         }
     };
@@ -1103,12 +1128,12 @@ double compatibility_distance(const evolution::genome::Genome& a,
             brain += ma == nullptr || mb == nullptr
                          ? 2.0
                          : brain_distance(ma->kind(), mb->kind(), ma->mlp(), mb->mlp(), ma->neat(), mb->neat(),
-                                          ma->evornn(), mb->evornn());
+                                          ma->evornn(), mb->evornn(), nullptr, nullptr);
         }
         distance += brain / static_cast<double>(slots);
     } else {
         distance += brain_distance(a.brain_kind(), b.brain_kind(), a.mlp(), b.mlp(), a.neat(), b.neat(),
-                                   a.evornn(), b.evornn());
+                                   a.evornn(), b.evornn(), a.affinity(), b.affinity());
     }
 
     // Trait latent cosine distance

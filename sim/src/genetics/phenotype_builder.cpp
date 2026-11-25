@@ -19,6 +19,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/genetics/body_plan.h"
+#include "evolution/genetics/brain_affinity.h"
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/sim/action_observation.h"
@@ -135,6 +136,14 @@ void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome
             brain.update_interval = neat ? SafeUpdateInterval(neat->update_rate_hz()) : 0.2;
             break;
         }
+        case evolution::genome::BrainKind::Affinity: {
+            brain.kind = sim::BrainComponent::Kind::Affinity;
+            const auto* aff = genome.affinity();
+            brain.input_count = aff ? aff->input_count() : sim::kBilateralInputCount;
+            brain.output_count = aff ? aff->output_count() : sim::kBilateralOutputCount;
+            brain.update_interval = 0.1;
+            break;
+        }
         case evolution::genome::BrainKind::EvoRnn:
         default: {
             brain.kind = sim::BrainComponent::Kind::EvoRnn;
@@ -180,7 +189,12 @@ void ConfigureBrainComponent(sim::BrainComponent& brain, const evolution::genome
     brain.modules = 0;
     brain.hidden_units = 0;
     brain.connections = 0;
-    if (const auto* modules = genome.modules(); modules != nullptr && modules->size() > 0) {
+    if (genome.brain_kind() == evolution::genome::BrainKind::Affinity && genome.affinity() != nullptr) {
+        const auto stats = ComputeAffinityBrainStats(genome.affinity());
+        brain.modules = 1;
+        brain.hidden_units = stats.hidden_units;
+        brain.connections = stats.physical_synapses;
+    } else if (const auto* modules = genome.modules(); modules != nullptr && modules->size() > 0) {
         for (const auto* module : *modules) {
             ++brain.modules;
             count_mlp(module->mlp());
@@ -526,11 +540,15 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     // Clamp rays so total sensors fit within the genome's actual input budget.
     // Total sensors = fixed proprio/contact/threat/pursuit/aggregate/memory features + rays*3.
     const std::size_t fixed_sensor_features = FixedSensorFeatureCount(brain.input_count);
-    const std::size_t max_rays =
-        (static_cast<std::size_t>(brain.input_count) > fixed_sensor_features)
-            ? (static_cast<std::size_t>(brain.input_count) - fixed_sensor_features) / 3
-            : 8;
-    vision.num_rays = std::min(vision.num_rays, static_cast<std::uint32_t>(max_rays));
+    if (brain.kind == sim::BrainComponent::Kind::Affinity) {
+        vision.num_rays = std::min(vision.num_rays, 16U);
+    } else {
+        const std::size_t max_rays =
+            (static_cast<std::size_t>(brain.input_count) > fixed_sensor_features)
+                ? (static_cast<std::size_t>(brain.input_count) - fixed_sensor_features) / 3
+                : 8;
+        vision.num_rays = std::min(vision.num_rays, static_cast<std::uint32_t>(max_rays));
+    }
     registry.emplace_or_replace<sim::VisionResult>(entity);
     registry.emplace_or_replace<sim::HeadingComponent>(entity);
     registry.emplace_or_replace<sim::ContactSenseComponent>(entity);
@@ -596,8 +614,13 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
 
     registry.emplace_or_replace<sim::MemoryComponent>(entity);
-    registry.emplace_or_replace<sim::BrainRuntimeMemoryComponent>(entity);
-    registry.emplace_or_replace<sim::BrainPredictionMemoryComponent>(entity);
+    if (genome->brain_kind() == evolution::genome::BrainKind::Affinity) {
+        registry.emplace_or_replace<sim::AffinityBrainStateComponent>(entity);
+        registry.emplace_or_replace<sim::SignalEmissionComponent>(entity);
+    } else {
+        registry.emplace_or_replace<sim::BrainRuntimeMemoryComponent>(entity);
+        registry.emplace_or_replace<sim::BrainPredictionMemoryComponent>(entity);
+    }
     const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
     if (tuning == nullptr || tuning->enable_option_persistence) {
         registry.emplace_or_replace<sim::BrainOptionStateComponent>(entity);
@@ -642,13 +665,15 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.remove<sim::PursuitComponent>(entity);
     }
 
-    const std::size_t required_inputs = fixed_sensor_features + (vision.num_rays * 3);
-    brain.input_count = static_cast<std::uint32_t>(
-        std::max<std::size_t>(static_cast<std::size_t>(brain.input_count), required_inputs));
+    if (brain.kind != sim::BrainComponent::Kind::Affinity) {
+        const std::size_t required_inputs = fixed_sensor_features + (vision.num_rays * 3);
+        brain.input_count = static_cast<std::uint32_t>(
+            std::max<std::size_t>(static_cast<std::size_t>(brain.input_count), required_inputs));
 
-    constexpr std::size_t kMinActionOutputs = 16;
-    brain.output_count = static_cast<std::uint32_t>(
-        std::max<std::size_t>(static_cast<std::size_t>(brain.output_count), kMinActionOutputs));
+        constexpr std::size_t kMinActionOutputs = 16;
+        brain.output_count = static_cast<std::uint32_t>(
+            std::max<std::size_t>(static_cast<std::size_t>(brain.output_count), kMinActionOutputs));
+    }
 
     result.ok = true;
     result.msg = "ok";

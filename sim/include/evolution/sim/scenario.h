@@ -27,6 +27,7 @@ enum class InitialBrainKind : std::uint8_t {
     MLP,
     NEAT,
     EvoRnn,
+    Affinity,
 };
 
 struct CreatureHydrationConfig {

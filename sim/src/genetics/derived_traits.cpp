@@ -1,6 +1,7 @@
 #include "evolution/genetics/derived_traits.h"
 
 #include "evolution/genetics/body_plan.h"
+#include "evolution/genetics/brain_affinity.h"
 
 #include <algorithm>
 #include <cmath>
@@ -412,6 +413,12 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::Genome& genome) noex
                 module_params += CountEvoRnnParams(genome.evornn());
                 module_cost += EstimateBrainCost(genome.evornn());
                 break;
+            case evolution::genome::BrainKind::Affinity: {
+                const auto stats = ComputeAffinityBrainStats(genome.affinity());
+                module_params += static_cast<double>(stats.physical_synapses + stats.hidden_units);
+                module_cost += stats.metabolic_cost;
+                break;
+            }
             default:
                 break;
         }
@@ -478,6 +485,12 @@ DerivedTraits ComputeDerivedTraits(const evolution::genome::GenomeT& genome) noe
                 module_params += CountEvoRnnParams(genome.evornn.get());
                 module_cost += EstimateBrainCost(genome.evornn.get());
                 break;
+            case evolution::genome::BrainKind::Affinity: {
+                const auto stats = ComputeAffinityBrainStats(genome.affinity.get());
+                module_params += static_cast<double>(stats.physical_synapses + stats.hidden_units);
+                module_cost += stats.metabolic_cost;
+                break;
+            }
             default:
                 break;
         }

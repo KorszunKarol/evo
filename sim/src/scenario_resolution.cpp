@@ -382,8 +382,11 @@ void apply_raw_override(SimulationScenario& scenario,
         } else if (kind == "evornn" || kind == "rnn") {
             scenario.initial_brain_kind = InitialBrainKind::EvoRnn;
             record(applied, r);
+        } else if (kind == "affinity") {
+            scenario.initial_brain_kind = InitialBrainKind::Affinity;
+            record(applied, r);
         } else {
-            warn(warnings, n, r.value, "expected any|mlp|neat|evornn");
+            warn(warnings, n, r.value, "expected any|mlp|neat|evornn|affinity");
         }
     } else if (n == "EVOL_MUTATE_RATE_STRUCT") {
         parse_double(r, warnings, [&](double v) {
@@ -822,6 +825,7 @@ void apply_raw_override(SimulationScenario& scenario,
         case InitialBrainKind::MLP: return "mlp";
         case InitialBrainKind::NEAT: return "neat";
         case InitialBrainKind::EvoRnn: return "evornn";
+        case InitialBrainKind::Affinity: return "affinity";
     }
     return "any";
 }

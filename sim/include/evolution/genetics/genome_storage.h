@@ -49,6 +49,8 @@ struct FounderPriorOptions {
     bool scent_inputs{false};
     /// ... with weak, correctly mapped scent steering weights (EVOL_SCENT_FOUNDERS=seeded).
     bool scent_seeded{false};
+    /// Founders use the compact 41/8 bilateral developmental AffinityBrain instead of legacy modules.
+    bool affinity_brain{false};
 };
 
 class GenomeStorage {

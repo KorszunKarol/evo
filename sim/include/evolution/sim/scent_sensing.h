@@ -55,4 +55,12 @@ void compute_scent_features(const ScentFieldsView* fields, const Vec3& position,
                             double nostril_offset, std::uint64_t tick, ScentReceptorComponent& state,
                             std::span<double, kScentFeatureCount> out) noexcept;
 
+/// Writes the 6 raw L/R bilateral receptor responses and egocentric wind (forward, lateral) directly.
+void compute_bilateral_scent_receptors(const ScentFieldsView* fields, const Vec3& position, const Vec3& forward,
+                                       double nostril_offset, std::uint64_t tick,
+                                       std::span<float, kScentReceptorGroups> left_out,
+                                       std::span<float, kScentReceptorGroups> right_out,
+                                       float& wind_forward_out,
+                                       float& wind_lateral_out) noexcept;
+
 }  // namespace evolution::sim

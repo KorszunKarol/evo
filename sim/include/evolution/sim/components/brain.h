@@ -35,6 +35,22 @@ struct BrainRuntimeMemoryComponent {
     std::array<double, kHiddenSize> hidden{};
 };
 
+/// Inline per-entity state for BrainComponent::Kind::Affinity (zero heap allocation).
+struct AffinityBrainStateComponent {
+    static constexpr std::size_t kMaxNonInput = 32;
+    static constexpr std::size_t kMaxChannels = 8;
+    static constexpr std::size_t kModCount = 4;
+
+    std::array<float, kMaxNonInput> x{};
+    std::array<float, kModCount> mod{};
+    std::array<float, kMaxChannels> elig{};
+    std::array<float, kMaxChannels> v{};
+    float last_energy_frac{-1.0f};
+    float last_health_frac{-1.0f};
+    float intake_trace{0.0f};
+    float pain_trace{0.0f};
+};
+
 struct BrainPredictionMemoryComponent {
     bool has_pending{false};
     std::uint64_t predicted_tick{0};
@@ -78,6 +94,7 @@ struct BrainComponent {
         MLP,
         NEAT,
         EvoRnn,
+        Affinity,
     };
 
     /// @brief Selected backend for runtime inference.

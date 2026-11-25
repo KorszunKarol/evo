@@ -11,8 +11,9 @@ BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
 
 
 StateDigestCoverage BrainInferenceSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [storage, timing, runtimes, input, output,
+    const auto& [storage, timing, runtimes, affinity_cache, input, output,
                  context, gating, module_buffer, module_weights] = *this;
+    (void)affinity_cache;  // Immutable pure function of stored genome; per-entity state lives in ECS pool.
     const auto& [interval, salt, max_age] = timing;
     digest.fields(interval, salt, max_age);
     std::vector<NeatRuntimeKey> keys;
@@ -64,6 +65,16 @@ genetics::BrainNeat& BrainInferenceSystem::fetch_neat_runtime(entt::entity entit
     }
     auto [inserted, ok] = neat_runtimes_.emplace(key, genetics::BrainNeat(neat));
     inserted->second.reset_state();
+    return inserted->second;
+}
+
+const genetics::CompiledAffinityBrain& BrainInferenceSystem::fetch_affinity_compiled(
+    genetics::GenomeId id,
+    const evolution::genome::AffinityBrain& brain) {
+    if (const auto it = affinity_cache_.find(id); it != affinity_cache_.end()) {
+        return it->second;
+    }
+    auto [inserted, ok] = affinity_cache_.emplace(id, genetics::CompileAffinityBrain(brain));
     return inserted->second;
 }
 

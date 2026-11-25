@@ -52,6 +52,13 @@ constexpr double kMaxBrainParams = 10000.0;
                     (rnn->output_weights() ? rnn->output_weights()->size() : 0) +
                     (rnn->output_biases() ? rnn->output_biases()->size() : 0));
             }
+        } else if (genome.brain_kind() == evolution::genome::BrainKind::Affinity) {
+            if (const auto* aff = genome.affinity()) {
+                params = static_cast<double>((aff->in_tx() ? aff->in_tx()->size() : 0) +
+                                             (aff->hid_tx() ? aff->hid_tx()->size() : 0) +
+                                             (aff->hid_rx() ? aff->hid_rx()->size() : 0) +
+                                             (aff->out_rx() ? aff->out_rx()->size() : 0));
+            }
         } else if (const auto* neat = genome.neat()) {
             const auto* conns = neat->conns();
             const auto* nodes = neat->nodes();
@@ -115,6 +122,11 @@ std::array<double, 8> ExtractTraitVector(const evolution::genome::GenomeT& genom
                                          genome.evornn->gate_biases.size() +
                                          genome.evornn->output_weights.size() +
                                          genome.evornn->output_biases.size());
+        } else if (genome.brain_kind == evolution::genome::BrainKind::Affinity && genome.affinity) {
+            params = static_cast<double>(genome.affinity->in_tx.size() +
+                                         genome.affinity->hid_tx.size() +
+                                         genome.affinity->hid_rx.size() +
+                                         genome.affinity->out_rx.size());
         } else if (genome.neat) {
             params = static_cast<double>(genome.neat->conns.size() + genome.neat->nodes.size());
         }

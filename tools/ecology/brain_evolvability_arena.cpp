@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -17,6 +18,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include "evolution/genetics/brain_affinity.h"
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/energy.h"
@@ -50,7 +52,7 @@ SimulationConfig SerialConfig() {
     return config;
 }
 
-SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen) {
+SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen, bool affinity) {
     SimulationScenario s{};
     auto& env = s.environment;
     env.terrain.width_cells = env.terrain.height_cells = kWidth + 1;
@@ -63,6 +65,7 @@ SimulationScenario ArenaScenario(std::uint64_t seed, bool frozen) {
     s.genome_seed = seed;
     s.reproduction_seed = seed ^ 0x524550524fULL;
     s.initial_population = 64;
+    s.initial_brain_kind = affinity ? InitialBrainKind::Affinity : InitialBrainKind::Any;
     s.founder_carnivores = 0;
     s.carnivores_allowed = false;
     s.asexual_fallback = false;
@@ -159,9 +162,15 @@ struct InferenceCost {
     std::uint64_t updates{}, animal_ticks{};
 };
 
+// What the bilateral Signal1 receptors actually report during the run (read-only).
+struct CueStats {
+    std::uint64_t samples{}, in_plume{}, informative{}, agrees{};
+    double abs_contrast{}, presence{};
+};
+
 class ArenaDecisions final : public ISystem {
 public:
-    ArenaDecisions(bool reference, InferenceCost& cost) : reference_(reference), cost_(cost) {}
+    ArenaDecisions(bool reference, InferenceCost& cost, CueStats& cue) : reference_(reference), cost_(cost), cue_(cue) {}
     std::string_view name() const override { return "arena_decisions"; }
     void tick(SimulationContext& ctx) override {
         for (const auto& t : ctx.telemetry().system_timings)
@@ -174,6 +183,7 @@ public:
             if (d.fresh_this_tick) ++cost_.updates;
             if (auto* emission = r.try_get<SignalEmissionComponent>(e)) emission->signal1 = emission->signal2 = 0.0f;
             if (!d.valid) continue;
+            if (d.fresh_this_tick) SampleCue(ctx, transform.position, heading.forward);
             bool contact = false;
             ctx.world().plant_spatial_index()->for_each_entity_in_radius(
                 r, transform.position, intent.reach + 2.0, [&](entt::entity plant, double distance_sq) {
@@ -202,8 +212,33 @@ public:
     }
 
 private:
+    // Contrast after lateral inhibition and whether its sign points toward the nearest live food.
+    void SampleCue(SimulationContext& ctx, const Vec3& p, const Vec3& f) {
+        std::array<float, kScentReceptorGroups> l{}, rr{};
+        float wf = 0, wl = 0;
+        compute_bilateral_scent_receptors(ctx.registry().ctx().find<ScentFieldsView>(), p, f, 0.15,
+                                          ctx.tick_count(), l, rr, wf, wl);
+        constexpr auto g = static_cast<std::size_t>(AirChannel::Signal1) + 2;
+        const double contrast = l[g] - rr[g], presence = 0.5 * (l[g] + rr[g]);
+        ++cue_.samples;
+        if (presence <= 0) return;
+        ++cue_.in_plume;
+        cue_.abs_contrast += std::abs(contrast);
+        cue_.presence += presence;
+        double best = std::numeric_limits<double>::max(), side = 0;
+        for (auto [e, plant, t] : ctx.registry().view<PlantComponent, TransformComponent>().each()) {
+            if (!plant.alive || plant.energy <= 0) continue;
+            const double dx = t.position.x - p.x, dz = t.position.z - p.z, d2 = dx * dx + dz * dz;
+            if (d2 < best) best = d2, side = -f.z * dx + f.x * dz;
+        }
+        if (std::abs(contrast) < 1e-3 || side == 0) return;
+        ++cue_.informative;
+        cue_.agrees += (contrast > 0) == (side > 0);
+    }
+
     bool reference_;
     InferenceCost& cost_;
+    CueStats& cue_;
 };
 
 struct Probe {
@@ -254,6 +289,25 @@ Probe FirstTurn(genetics::GenomeStorage& genomes, GenomeId id, int axis, double 
     return {reference ? ReferenceTurn(features[13]) : d->turn, features[12], features[13], features[14]};
 }
 
+// One line per probed genome: Signal1L affinities, developed edges from ports 35/36, and the probe turn.
+void DumpSignal1Wiring(genetics::GenomeStorage& genomes, GenomeId id, const Probe& probe) {
+    const auto* brain = genomes.get(id)->affinity();
+    if (brain == nullptr) return;
+    const auto compiled = genetics::CompileAffinityBrain(*brain);
+    Json edges = Json::array();
+    for (std::size_t j = 0; j + 1 < compiled.row_ptr.size(); ++j)
+        for (auto k = compiled.row_ptr[j]; k < compiled.row_ptr[j + 1]; ++k) {
+            const auto& e = compiled.edges[k];
+            if (e.src == 35 || e.src == 36) edges.push_back({e.src, int(j), int(e.channel), e.w0});
+        }
+    const std::size_t dim = brain->affinity_dim();
+    Json tx = Json::array();
+    for (std::size_t c = 0; c < dim; ++c) tx.push_back(brain->in_tx()->Get(35 * dim + c));
+    std::cerr << Json{{"genome", id}, {"theta", brain->theta()}, {"in_tx35", tx}, {"edges", edges},
+                      {"turn", probe.turn}, {"lateral", probe.lateral}}.dump()
+              << '\n';
+}
+
 double Median(std::vector<std::size_t> values) {
     std::sort(values.begin(), values.end());
     return 0.5 * (values[(values.size() - 1) / 2] + values[values.size() / 2]);
@@ -274,10 +328,15 @@ void Evaluate(Json& row, const SimulationApp& app, genetics::GenomeStorage& geno
         links += brain.connections;
         max_links = std::max(max_links, std::size_t(brain.connections));
         std::size_t individual_hidden = 0;
-        for (const auto* module : *genomes.get(handle.id)->modules())
-            if (const auto* neat = module->neat())
-                for (const auto* node : *neat->nodes())
-                    individual_hidden += node->type() == evolution::genome::NodeType::Hidden;
+        const auto* gptr = genomes.get(handle.id);
+        if (gptr->brain_kind() == evolution::genome::BrainKind::Affinity) {
+            individual_hidden = brain.hidden_units;
+        } else if (const auto* mods = gptr->modules()) {
+            for (const auto* module : *mods)
+                if (const auto* neat = module->neat())
+                    for (const auto* node : *neat->nodes())
+                        individual_hidden += node->type() == evolution::genome::NodeType::Hidden;
+        }
         hidden += individual_hidden;
         max_hidden = std::max(max_hidden, individual_hidden);
     }
@@ -295,6 +354,8 @@ void Evaluate(Json& row, const SimulationApp& app, genetics::GenomeStorage& geno
     std::shuffle(pool.begin(), pool.end(), rng);
     if (pool.size() > 64) pool.resize(64);
     int left = 0, right = 0;
+    double abs_turn = 0;
+    const bool dump = std::getenv("EVOL_ARENA_DUMP") != nullptr;
     for (const auto& [stable, id] : pool) {
         const int axis = rng() % 4;
         // A lateral nostril receives 15% of the adjacent cell. Above receptor floor, below saturation.
@@ -307,7 +368,10 @@ void Evaluate(Json& row, const SimulationApp& app, genetics::GenomeStorage& geno
             throw std::runtime_error("probe plume failed exact receptor reflection");
         left += l.turn > 1e-6;
         right += rr.turn < -1e-6;
+        abs_turn += std::abs(l.turn);
+        if (dump) DumpSignal1Wiring(genomes, id, l);
     }
+    row["probe_abs_turn"] = pool.empty() ? Json(nullptr) : Json(abs_turn / pool.size());
     row["probe_pairs"] = pool.size();
     for (const auto& [key, n] :
          std::array<std::pair<const char*, double>, 4>{{{"acc_left", double(left)},
@@ -321,13 +385,20 @@ void Evaluate(Json& row, const SimulationApp& app, genetics::GenomeStorage& geno
 
 int main(int argc, char** argv) {
     try {
-        if (argc < 4 || argc > 5)
-            throw std::runtime_error("Usage: brain_evolvability_arena evolving|frozen|reference SEED MINUTES [--sham]");
+        if (argc < 4 || argc > 6)
+            throw std::runtime_error(
+                "Usage: brain_evolvability_arena evolving|frozen|reference SEED MINUTES [--sham] [--affinity]");
         const std::string condition = argv[1];
         if (condition != "evolving" && condition != "frozen" && condition != "reference")
             throw std::runtime_error("unknown condition");
-        const bool sham = argc == 5;
-        if (sham && std::string_view(argv[4]) != "--sham") throw std::runtime_error("unknown option");
+        bool sham = false;
+        bool affinity = false;
+        for (int i = 4; i < argc; ++i) {
+            const std::string_view opt = argv[i];
+            if (opt == "--sham") sham = true;
+            else if (opt == "--affinity") affinity = true;
+            else throw std::runtime_error("unknown option");
+        }
         std::uint64_t seed{};
         const std::string_view seed_arg = argv[2], duration_arg = argv[3];
         const auto [end, ec] = std::from_chars(seed_arg.begin(), seed_arg.end(), seed);
@@ -340,19 +411,24 @@ int main(int argc, char** argv) {
         genetics::GenomeStorage genomes;
         SimulationApp app(SerialConfig());
         const bool reference = condition == "reference";
-        auto s = ArenaScenario(seed, condition != "evolving");
+        auto s = ArenaScenario(seed, condition != "evolving", affinity);
         // Install the scenario's scent system here so the patch source can deposit directly into it.
         auto setup = s;
         setup.initial_population = 0;
         setup.scent.enabled = false;
         setup_scenario(app, genomes, setup);
         seed_initial_population(app.registry(), app.world(), genomes, s);
+        const std::uint32_t expected_inputs = affinity ? kBilateralInputCount : kScentLayoutInputCount;
         std::unordered_set<GenomeId> founder_genomes;
         for (auto [e, brain, handle, life, diet] :
              app.registry().view<BrainComponent, GenomeHandleComponent, LifecycleComponent, DietComponent>().each()) {
             if (!life.reproduction_allowed || diet.type != DietType::Herbivore ||
-                brain.input_count != kScentLayoutInputCount)
-                throw std::runtime_error("invalid arena founder");
+                brain.input_count != expected_inputs)
+                throw std::runtime_error("invalid arena founder: repro=" + std::to_string(life.reproduction_allowed) +
+                                         " diet=" + std::to_string(static_cast<int>(diet.type)) +
+                                         " inputs=" + std::to_string(brain.input_count) +
+                                         " expected=" + std::to_string(expected_inputs) +
+                                         " kind=" + std::to_string(static_cast<int>(brain.kind)));
             founder_genomes.insert(handle.id);
         }
         if (app.registry().view<BrainComponent>().size() != s.initial_population)
@@ -364,12 +440,14 @@ int main(int argc, char** argv) {
         app.scheduler().add_system(FramePhase::Physics, std::move(scent));
         app.scheduler().add_system(FramePhase::RefreshDerivedState, std::make_unique<MaskFoodVision>());
         InferenceCost cost;
-        app.scheduler().add_system(FramePhase::Decide, std::make_unique<ArenaDecisions>(reference, cost));
+        CueStats cue;
+        app.scheduler().add_system(FramePhase::Decide, std::make_unique<ArenaDecisions>(reference, cost, cue));
         const auto ticks = std::llround(minutes * 3600);
         app.run_for_steps(ticks);
         const double animal_minutes = cost.animal_ticks * app.fixed_dt() / 60.0;
         const auto& economy = *app.world().energy_economy().frame();
         Json row{{"condition", condition},
+                 {"brain", affinity ? "affinity" : "legacy"},
                  {"seed", seed},
                  {"ticks", ticks},
                  {"sham", sham},
@@ -377,7 +455,11 @@ int main(int argc, char** argv) {
                  {"animal_minutes", animal_minutes},
                  {"assimilated_per_herbivore_min", economy.cumulative_assimilated_energy / animal_minutes},
                  {"inference_updates", cost.updates},
-                 {"brain_us_per_entity", cost.microseconds / cost.updates}};
+                 {"brain_us_per_entity", cost.microseconds / cost.updates},
+                 {"cue_in_plume", double(cue.in_plume) / std::max<std::uint64_t>(1, cue.samples)},
+                 {"cue_abs_contrast", cue.abs_contrast / std::max<std::uint64_t>(1, cue.in_plume)},
+                 {"cue_presence", cue.presence / std::max<std::uint64_t>(1, cue.in_plume)},
+                 {"cue_agrees_with_food", double(cue.agrees) / std::max<std::uint64_t>(1, cue.informative)}};
         if (s.freeze_evolution) {
             for (auto [e, handle] : app.registry().view<GenomeHandleComponent>().each())
                 if (!founder_genomes.contains(handle.id))

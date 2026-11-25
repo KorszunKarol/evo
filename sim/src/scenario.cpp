@@ -67,6 +67,8 @@ namespace {
             return genome->brain_kind() == evolution::genome::BrainKind::NEAT;
         case InitialBrainKind::EvoRnn:
             return genome->brain_kind() == evolution::genome::BrainKind::EvoRnn;
+        case InitialBrainKind::Affinity:
+            return genome->brain_kind() == evolution::genome::BrainKind::Affinity;
         case InitialBrainKind::Any:
         default:
             return true;
@@ -345,7 +347,8 @@ void seed_initial_population(entt::registry& registry,
                 genome_id = storage.create_random(rng(), genetics::FounderPriorOptions{
                     .search = scenario.founder_search,
                     .scent_inputs = scenario.scent.enabled && scenario.scent.founder_inputs,
-                    .scent_seeded = scenario.scent.founder_seeded});
+                    .scent_seeded = scenario.scent.founder_seeded,
+                    .affinity_brain = scenario.initial_brain_kind == InitialBrainKind::Affinity});
                 const auto* genome = storage.get(genome_id);
                 const bool carnivore = genome != nullptr && genome->body() != nullptr &&
                                        genome->body()->mass_density() > 780.0f;

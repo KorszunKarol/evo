@@ -188,6 +188,7 @@ add_library(sim_genetics
     sim/src/genetics/body_plan.cpp
     sim/src/genetics/brain_mlp.cpp
     sim/src/genetics/brain_neat.cpp
+    sim/src/genetics/brain_affinity.cpp
     sim/src/genetics/trait_extraction.cpp
 )
 
@@ -483,6 +484,7 @@ add_executable(sim_tests
     tests/physics/test_narrow_phase.cpp
     tests/physics/test_simple_backend.cpp
     tests/genetics/test_brain_mlp.cpp
+    tests/genetics/test_brain_affinity.cpp
     tests/genetics/test_founder_eat_modulation.cpp
     tests/genetics/test_genome_storage.cpp
     tests/genetics/test_trait_extraction.cpp

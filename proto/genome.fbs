@@ -4,7 +4,7 @@
 namespace evolution.genome;
 
 enum ShapeType : ubyte { Sphere = 0, CapsuleY = 1, Box = 2 }
-enum BrainKind : ubyte { MLP = 0, NEAT = 1, EvoRnn = 2 }
+enum BrainKind : ubyte { MLP = 0, NEAT = 1, EvoRnn = 2, Affinity = 3 }
 enum NodeType : ubyte { Input = 0, Hidden = 1, Output = 2 }
 enum Activation : ubyte { Linear = 0, Tanh = 1, Relu = 2, Sigmoid = 3 }
 
@@ -88,6 +88,32 @@ table EvoRnn {
   update_rate_hz: float;
 }
 
+// Developmental receptor-ligand bilateral CTRNN with dominant-channel neuromodulation
+// and opt-in per-channel 3-factor associative plasticity.
+table AffinityBrain {
+  input_count: uint16 = 41;
+  output_count: uint16 = 8;
+  hidden_pairs: uint8 = 6;
+  affinity_dim: uint8 = 8;
+  theta: float = 0.65;
+  in_tx: [float];               // input_count * affinity_dim
+  hid_tx: [float];              // hidden_pairs * affinity_dim (left half; right = R * left)
+  hid_rx: [float];              // hidden_pairs * affinity_dim (left half; right = R * left)
+  hid_bias: [float];            // hidden_pairs
+  hid_tau: [float];             // hidden_pairs
+  out_rx: [float];              // output_count * affinity_dim
+  out_bias: [float];            // output_count
+  out_tau: [float];             // output_count
+  mod_bias: [float];            // 4 slow internal drives (hunger, thirst, valence, pain)
+  mod_tau: [float];             // 4
+  ch_base: [float];             // affinity_dim
+  ch_u: [float];                // affinity_dim * 4
+  ch_eta: [float];              // affinity_dim
+  ch_lmod: [ubyte];             // affinity_dim
+  ch_lam: [float];              // affinity_dim
+  ch_tau_e: [float];            // affinity_dim
+}
+
 table ModulePlasticity {
   bias_coeffs: [float];
   scale_coeffs: [float];
@@ -165,6 +191,7 @@ table Genome {
   mlp: MLP;
   neat: NEAT;
   evornn: EvoRnn;
+  affinity: AffinityBrain;
   modules: [BrainModule];
   gating: BrainGating;
   preference: PreferenceNet;

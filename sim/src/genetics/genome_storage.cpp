@@ -1,4 +1,5 @@
 #include "evolution/genetics/genome_storage.h"
+#include "evolution/genetics/brain_affinity.h"
 #include "evolution/sim/components/physics.h"
 
 #include <algorithm>
@@ -804,6 +805,16 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed, FounderPriorOptions op
     // Heritable diet: carnivore when body mass density exceeds 780 (as founder seeding reads it).
     const FounderBrainPrior founder_prior{options, genome.body->mass_density > 780.0f};
 
+    if (options.affinity_brain) {
+        genome.brain_kind = evolution::genome::BrainKind::Affinity;
+        genome.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
+            CreateFounderAffinityBrain(rng, options.scent_seeded));
+        genome.mlp.reset();
+        genome.neat.reset();
+        genome.evornn.reset();
+        genome.modules.clear();
+        genome.gating.reset();
+    } else {
     constexpr std::uint32_t kContextSize = 6;
     const std::size_t module_count = 1 + static_cast<std::size_t>(rng.next_u32() % 3);
 
@@ -926,6 +937,7 @@ GenomeId GenomeStorage::create_random(std::uint64_t seed, FounderPriorOptions op
     for (std::size_t i = 0; i < gating_mlp.output_count; ++i) {
         gating_mlp.biases[output_bias_offset + i] = 1.25f;
     }
+    }  // end legacy multi-module brain path
 
     genome.preference = std::make_unique<evolution::genome::PreferenceNetT>();
     genome.preference->trait_scale = 1.0f;

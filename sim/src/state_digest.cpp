@@ -299,6 +299,8 @@ DIGEST_FIELDS(ActuationComponent,
     eat_source, move_source, update_skip)
 DIGEST_FIELDS(BrainRuntimeMemoryComponent,
     hidden)
+DIGEST_FIELDS(AffinityBrainStateComponent,
+    x, mod, elig, v, last_energy_frac, last_health_frac, intake_trace, pain_trace)
 DIGEST_FIELDS(BrainPredictionMemoryComponent,
     has_pending, predicted_tick, due_tick, predicted_energy, predicted_food_gain,
     predicted_hazard, predicted_patch_value, predicted_local_plant_density, predicted_alive, baseline_energy,
@@ -493,6 +495,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(NameComponent);
     DIGEST_POOL(ActuationComponent);
     DIGEST_POOL(BrainRuntimeMemoryComponent);
+    DIGEST_POOL(AffinityBrainStateComponent);
     DIGEST_POOL(BrainPredictionMemoryComponent);
     DIGEST_POOL(BrainOptionStateComponent);
     DIGEST_POOL(PatchMemorySlot);
