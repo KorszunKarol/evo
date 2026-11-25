@@ -67,6 +67,9 @@ def run_seed(batch, run_id, seed, steps, persistence_seconds, worker_count, para
         # Streams the scorer never reads (~70% of a sampled DB); dropping them lets runs go ~3x longer.
         "SIM_TELEMETRY_DEBUG_EVENT_SAMPLE_RATE": "0", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES": "0",
         "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES": "0",
+        # score.py reads only creature snapshots (lineage, diet, complexity) and ticks.plant_count;
+        # full creature payloads (~4.7 KB/row) were half of a booming DB at 5 sim min, growing with population.
+        "SIM_TELEMETRY_CREATURE_PAYLOAD": "oee", "SIM_TELEMETRY_PLANT_SNAPSHOT_SAMPLE_RATE": "0",
         "SIM_TELEMETRY_RARE_COMPETITION_THRESHOLD": "1e30",
         "SIM_TELEMETRY_RARE_DAMAGE_THRESHOLD": "1e30",
         "EVOL_WORKER_COUNT": str(worker_count), "EVOL_GENOME_SEED": str(seed),
@@ -168,7 +171,10 @@ def main():
                "telemetry_limitations": [
                    "Feeding events are suppressed to keep telemetry below 2 GB. "
                    "Snapshot payload_json.diet must provide diet mix; "
-                   "without those fields, diet classes and predator-prey cross-correlations are undefined."
+                   "without those fields, diet classes and predator-prey cross-correlations are undefined.",
+                   "Creature snapshot payloads hold only lineage, diet and complexity "
+                   "(SIM_TELEMETRY_CREATURE_PAYLOAD=oee) and plant snapshots are off; "
+                   "pass --env SIM_TELEMETRY_CREATURE_PAYLOAD=full to keep the full payload."
                ]}
     print(f"Output: {batch}", flush=True)
     print("Feeding event samples and rare feeding-event overrides are disabled for the disk budget; "

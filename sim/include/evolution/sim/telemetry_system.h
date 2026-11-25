@@ -98,6 +98,9 @@ struct TelemetryConfig {
   // per-patch plant summaries (~half of a sampled DB) and brain prediction samples.
   bool plant_patch_summaries{true};
   bool brain_prediction_samples{true};
+  // Creature snapshot payload_json holds only what tools/oee/score.py reads (lineage, diet,
+  // complexity): ~0.3 KB instead of ~4.7 KB per row. Snapshot columns and schema are unchanged.
+  bool oee_creature_payload{false};
   std::uint64_t flush_interval_ticks{60};
   std::size_t max_buffered_events{10000};
   bool fail_on_db_error{false};

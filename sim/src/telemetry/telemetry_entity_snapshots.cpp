@@ -56,13 +56,51 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     bool alive;
     std::variant<CreaturePayloadValues, PlantPayloadValues> payload;
   };
-  const auto creature_payload = [](const CreaturePayloadValues& data, std::uint64_t tick) {
+  const auto lineage_json = [](const LineageComponent& lineage) {
+    return Json{
+        {"lineage_id", lineage.lineage_id},
+        {"founder_lineage", lineage.founder_lineage},
+        {"parent_lineage_a", lineage.parent_lineage_a},
+        {"parent_lineage_b", lineage.parent_lineage_b},
+        {"generation", lineage.generation},
+    };
+  };
+  const auto diet_json = [](const EcologicalFitnessLedgerComponent& ledger) {
+    return Json{
+        {"plant_energy", std::accumulate(ledger.net_resource_energy.begin(),
+                                         ledger.net_resource_energy.end(), 0.0)},
+        {"prey_energy", ledger.prey_energy_gained},
+    };
+  };
+  const auto complexity_json = [](const CreaturePayloadValues& data) {
+    return Json{
+        {"brain_modules", data.brain ? data.brain->modules : 0U},
+        {"brain_hidden_units", data.brain ? data.brain->hidden_units : 0U},
+        {"brain_connections", data.brain ? data.brain->connections : 0U},
+        {"body_segments", data.morphology ? static_cast<unsigned>(data.morphology->segment_count) : 0U},
+        {"legs", data.morphology ? 2U * data.morphology->leg_pairs : 0U},
+    };
+  };
+  const auto creature_payload = [oee_only = config_.oee_creature_payload, lineage_json, diet_json,
+                                 complexity_json](const CreaturePayloadValues& data, std::uint64_t tick) {
     const auto& reproduction = data.reproduction;
     const auto& actuation = data.actuation;
     const auto& fitness = data.fitness;
     const auto& ledger = data.ledger;
     const auto& feeding_experience = data.feeding_experience;
     Json payload;
+    if (oee_only) {
+      if (ledger.has_value()) {
+        payload["diet"] = diet_json(*ledger);
+      }
+      if (data.brain.has_value() || data.morphology.has_value()) {
+        payload["complexity"] = complexity_json(data);
+      }
+      if (data.lineage.has_value()) {
+        payload["lineage"] = lineage_json(*data.lineage);
+      }
+      return payload;
+    }
     const auto& infection = data.infection;
     payload["disease"] = {
         {"infected", infection.has_value()},
@@ -163,11 +201,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     // Open-endedness telemetry (tools/oee): diet from realised energy and
     // structural complexity of brain and body, per snapshot.
     if (ledger.has_value()) {
-      payload["diet"] = {
-          {"plant_energy", std::accumulate(ledger->net_resource_energy.begin(),
-                                           ledger->net_resource_energy.end(), 0.0)},
-          {"prey_energy", ledger->prey_energy_gained},
-      };
+      payload["diet"] = diet_json(*ledger);
       // Predation funnel (cumulative); only on creatures that hunted or were hit.
       if (ledger->hunt_target_time > 0.0 || ledger->hits_taken > 0) {
         payload["predation"] = {
@@ -184,13 +218,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       }
     }
     if (data.brain.has_value() || data.morphology.has_value()) {
-      payload["complexity"] = {
-          {"brain_modules", data.brain ? data.brain->modules : 0U},
-          {"brain_hidden_units", data.brain ? data.brain->hidden_units : 0U},
-          {"brain_connections", data.brain ? data.brain->connections : 0U},
-          {"body_segments", data.morphology ? static_cast<unsigned>(data.morphology->segment_count) : 0U},
-          {"legs", data.morphology ? 2U * data.morphology->leg_pairs : 0U},
-      };
+      payload["complexity"] = complexity_json(data);
     }
     if (ledger.has_value()) {
       const double event_count = static_cast<double>(
@@ -393,14 +421,8 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           {"energy_at_maturity", life_history->energy_at_maturity},
       };
     }
-    if (const auto& lineage = data.lineage) {
-      payload["lineage"] = {
-          {"lineage_id", lineage->lineage_id},
-          {"founder_lineage", lineage->founder_lineage},
-          {"parent_lineage_a", lineage->parent_lineage_a},
-          {"parent_lineage_b", lineage->parent_lineage_b},
-          {"generation", lineage->generation},
-      };
+    if (data.lineage.has_value()) {
+      payload["lineage"] = lineage_json(*data.lineage);
     }
 
     return payload;

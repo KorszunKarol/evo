@@ -574,6 +574,16 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_double(r, warnings, [&](double v) { scenario.telemetry.movement_trace_sample_rate = std::clamp(v, 0.0, 1.0); record(applied, r); });
     } else if (n == "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.telemetry.plant_patch_summaries = v != 0; record(applied, r); });
+    } else if (n == "SIM_TELEMETRY_PLANT_SNAPSHOT_SAMPLE_RATE") {
+        parse_double(r, warnings, [&](double v) { scenario.telemetry.plant_snapshot_sample_rate = std::clamp(v, 0.0, 1.0); record(applied, r); });
+    } else if (n == "SIM_TELEMETRY_CREATURE_PAYLOAD") {
+        const std::string mode = lower(r.value);
+        if (mode == "full" || mode == "oee") {
+            scenario.telemetry.oee_creature_payload = mode == "oee";
+            record(applied, r);
+        } else {
+            warn(warnings, n, r.value, "expected full|oee");
+        }
     } else if (n == "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.telemetry.brain_prediction_samples = v != 0; record(applied, r); });
     } else if (n == "SIM_TELEMETRY_SNAPSHOT_INTERVAL_TICKS") {
@@ -899,7 +909,7 @@ ScenarioRequest ScenarioRequest::from_environment() {
         "EVOL_SEXUAL_OFFSPRING_START_ENERGY_FRAC",
         "SIM_PLANT_SOFT_CAPACITY", "SIM_PLANT_HIGH_PRESSURE_CAPACITY",
         "SIM_OUTPUT_DIR", "SIM_RUN_ID", "SIM_TELEMETRY_BRAIN_SAMPLE_RATE", "SIM_TELEMETRY_MOVEMENT_SAMPLE_RATE",
-        "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES",
+        "SIM_TELEMETRY_FLUSH_INTERVAL_TICKS", "SIM_TELEMETRY_PLANT_PATCH_SUMMARIES", "SIM_TELEMETRY_PLANT_SNAPSHOT_SAMPLE_RATE", "SIM_TELEMETRY_CREATURE_PAYLOAD",
         "SIM_TELEMETRY_BRAIN_PREDICTION_SAMPLES", "EVOL_PLANT_GROWTH_INTERVAL_TICKS", "EVOL_PLANT_EVOLUTION", "EVOL_FOUNDER_CARNIVORES", "EVOL_PREDATION_CONVERSION_SCALE",
         "EVOL_ASEXUAL_FALLBACK", "EVOL_CROSS_DIET_MATING", "EVOL_PREDATION_CARNIVORE_PREY", "EVOL_ALLOW_CARNIVORES",
         "EVOL_RESERVE_HORIZON_FOUNDER_MIN_S", "EVOL_RESERVE_HORIZON_FOUNDER_MAX_S", "EVOL_RAY_PREY_SENSE", "EVOL_CANOPY_STEALTH", "EVOL_JUVENILES_ARE_PREY", "EVOL_RAY_MATE_CUE", "EVOL_SCENT", "EVOL_SCENT_TRAIL_HALF_LIFE_S", "EVOL_SCENT_EMISSION_PER_KG_S", "EVOL_SCENT_AIR", "EVOL_SCENT_WIND_SIGMA", "EVOL_FOUNDER_SEARCH", "EVOL_PAID_BODIES", "EVOL_CARCASSES", "EVOL_CARCASS_HALF_LIFE_S", "EVOL_SCENT_INPUTS", "EVOL_SCENT_MASK", "EVOL_SCENT_FOUNDERS", "EVOL_REPAIR_RATE_PER_MIN", "EVOL_RAY_FOOD_SENSE", "EVOL_SCRIPTED_DRIVES", "EVOL_COURTSHIP_ACTION", "SIM_STATS_INTERVAL_S", "EVOL_RESERVE_HORIZON_MUTATION_SD_S", "EVOL_INITIAL_SHOOT_SCALE", "EVOL_INITIAL_RESERVE_FILL", "EVOL_SOLAR_DAY_LENGTH_S",
