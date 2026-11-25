@@ -250,6 +250,9 @@ add_library(sim_physics
 add_library(sim_telemetry
     sim/src/stats_system.cpp
     sim/src/telemetry/telemetry_system.cpp
+    sim/src/telemetry/telemetry_schema.cpp
+    sim/src/telemetry/telemetry_config.cpp
+    sim/src/telemetry/telemetry_entity_snapshots.cpp
 )
 
 add_library(sim_ecology
