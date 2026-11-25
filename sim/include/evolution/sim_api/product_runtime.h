@@ -22,6 +22,12 @@ public:
     [[nodiscard]] bool acquire_render_frame(RenderFrameView& out, double presentation_time_s = -1.0) const;
     [[nodiscard]] RuntimeStats stats() const;
 
+    /// Live inspection, refreshed by the sim thread with every published snapshot.
+    void set_inspected_entity(StableId id) noexcept;
+    [[nodiscard]] StableId latest_inspected_entity() const;
+    [[nodiscard]] std::optional<EntityInspection> latest_entity_inspection() const;
+    [[nodiscard]] std::optional<BrainInspection> latest_brain_inspection() const;
+
 private:
     CommandQueue commands_{};
     SnapshotRingBuffer snapshots_{};

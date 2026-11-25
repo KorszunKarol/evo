@@ -37,4 +37,20 @@ RuntimeStats ProductRuntime::stats() const {
     return runner_.stats();
 }
 
+void ProductRuntime::set_inspected_entity(StableId id) noexcept {
+    runner_.set_inspected_entity(id);
+}
+
+StableId ProductRuntime::latest_inspected_entity() const {
+    return runner_.latest_inspected_entity();
+}
+
+std::optional<EntityInspection> ProductRuntime::latest_entity_inspection() const {
+    return runner_.latest_entity_inspection();
+}
+
+std::optional<BrainInspection> ProductRuntime::latest_brain_inspection() const {
+    return runner_.latest_brain_inspection();
+}
+
 }  // namespace evolution::sim_api

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -803,50 +804,31 @@ godot::Dictionary EvolutionSimNode::get_hud() {
     return out;
 }
 
-godot::Dictionary EvolutionSimNode::inspect_entity(std::int64_t stable_id) const {
-    godot::Dictionary out;
-    if (runtime_) {
-        out["found"] = false;
-        out["message"] = "deep inspection is asynchronous in product runtime";
-        return out;
-    }
-    const auto inspection = sim().inspect_entity(static_cast<sim::EntityStableId>(stable_id));
-    if (!inspection.has_value()) {
-        out["found"] = false;
-        return out;
-    }
+namespace {
 
+[[nodiscard]] godot::Dictionary entity_to_dict(const sim_api::EntityInspection& inspection) {
+    godot::Dictionary out;
     out["found"] = true;
-    out["id"] = static_cast<std::int64_t>(inspection->id);
-    out["kind"] = static_cast<int>(inspection->kind);
-    out["position"] = to_godot(inspection->position);
-    out["velocity"] = to_godot(inspection->velocity);
-    out["energy"] = inspection->energy;
-    out["max_energy"] = inspection->max_energy;
-    out["health"] = inspection->health;
-    out["max_health"] = inspection->max_health;
-    out["age"] = inspection->age;
-    out["genome_id"] = static_cast<std::int64_t>(inspection->genome_id);
-    out["species_id"] = static_cast<std::int32_t>(inspection->species_id);
-    out["lineage_id"] = static_cast<std::int64_t>(inspection->lineage_id);
-    out["diet"] = static_cast<int>(inspection->diet);
-    out["name"] = godot::String(inspection->name.c_str());
+    out["id"] = static_cast<std::int64_t>(inspection.id);
+    out["kind"] = static_cast<int>(inspection.kind);
+    out["position"] = to_godot(inspection.position);
+    out["velocity"] = to_godot(inspection.velocity);
+    out["energy"] = inspection.energy;
+    out["max_energy"] = inspection.max_energy;
+    out["health"] = inspection.health;
+    out["max_health"] = inspection.max_health;
+    out["age"] = inspection.age;
+    out["genome_id"] = static_cast<std::int64_t>(inspection.genome_id);
+    out["species_id"] = static_cast<std::int32_t>(inspection.species_id);
+    out["lineage_id"] = static_cast<std::int64_t>(inspection.lineage_id);
+    out["diet"] = static_cast<int>(inspection.diet);
+    out["name"] = godot::String(inspection.name.c_str());
     return out;
 }
 
-godot::Dictionary EvolutionSimNode::inspect_brain(std::int64_t stable_id) const {
-    godot::Dictionary out;
-    out["found"] = false;
-    if (runtime_) {
-        return out;
-    }
-    const auto brain = sim().inspect_brain(static_cast<sim::EntityStableId>(stable_id));
-    if (!brain.has_value()) {
-        return out;
-    }
-
+[[nodiscard]] godot::Dictionary brain_to_dict(const sim_api::BrainInspection& brain) {
     godot::Array ports;
-    for (const auto& port : brain->ports) {
+    for (const auto& port : brain.ports) {
         godot::Dictionary entry;
         entry["index"] = port.index;
         entry["name"] = godot::String(port.name.c_str());
@@ -855,7 +837,7 @@ godot::Dictionary EvolutionSimNode::inspect_brain(std::int64_t stable_id) const 
         ports.push_back(entry);
     }
     godot::Array nodes;
-    for (const auto& node : brain->nodes) {
+    for (const auto& node : brain.nodes) {
         godot::Dictionary entry;
         entry["id"] = node.id;
         entry["role"] = node.role == sim_api::BrainNodeRole::Hidden ? "hidden" : "output";
@@ -867,7 +849,7 @@ godot::Dictionary EvolutionSimNode::inspect_brain(std::int64_t stable_id) const 
         nodes.push_back(entry);
     }
     godot::Array edges;
-    for (const auto& edge : brain->edges) {
+    for (const auto& edge : brain.edges) {
         godot::Dictionary entry;
         entry["source"] = edge.source;
         entry["target"] = edge.target;
@@ -877,7 +859,7 @@ godot::Dictionary EvolutionSimNode::inspect_brain(std::int64_t stable_id) const 
         edges.push_back(entry);
     }
     godot::Array channels;
-    for (const auto& channel : brain->channels) {
+    for (const auto& channel : brain.channels) {
         godot::Dictionary entry;
         entry["index"] = channel.index;
         entry["antisymmetric"] = channel.antisymmetric;
@@ -890,20 +872,72 @@ godot::Dictionary EvolutionSimNode::inspect_brain(std::int64_t stable_id) const 
         channels.push_back(entry);
     }
     godot::PackedFloat32Array drives;  // hunger, thirst, valence, pain
-    for (const float modulator : brain->modulators) {
+    for (const float modulator : brain.modulators) {
         drives.push_back(modulator);
     }
 
+    godot::Dictionary out;
     out["found"] = true;
+    out["id"] = static_cast<std::int64_t>(brain.id);
     out["brain_kind"] = "affinity";
-    out["synapse_count"] = static_cast<std::int64_t>(brain->physical_synapses);
-    out["metabolic_cost"] = brain->metabolic_cost;
+    out["synapse_count"] = static_cast<std::int64_t>(brain.physical_synapses);
+    out["metabolic_cost"] = brain.metabolic_cost;
     out["ports"] = ports;
     out["nodes"] = nodes;
     out["edges"] = edges;
     out["channels"] = channels;
     out["drives"] = drives;
     return out;
+}
+
+}  // namespace
+
+// In the product runtime both inspections are asynchronous: the call selects the entity and
+// returns what the sim thread cached for it, "pending" until its next refresh (~one tick).
+godot::Dictionary EvolutionSimNode::inspect_entity(std::int64_t stable_id) const {
+    const auto id = static_cast<sim::EntityStableId>(stable_id);
+    std::optional<sim_api::EntityInspection> inspection;
+    if (runtime_) {
+        runtime_->set_inspected_entity(id);
+        if (runtime_->latest_inspected_entity() != id) {
+            godot::Dictionary pending;
+            pending["pending"] = true;
+            pending["stable_id"] = stable_id;
+            return pending;
+        }
+        inspection = runtime_->latest_entity_inspection();
+    } else {
+        inspection = sim().inspect_entity(id);
+    }
+    if (!inspection.has_value() || inspection->id != id) {
+        godot::Dictionary out;
+        out["found"] = false;
+        return out;
+    }
+    return entity_to_dict(*inspection);
+}
+
+godot::Dictionary EvolutionSimNode::inspect_brain(std::int64_t stable_id) const {
+    const auto id = static_cast<sim::EntityStableId>(stable_id);
+    std::optional<sim_api::BrainInspection> brain;
+    if (runtime_) {
+        runtime_->set_inspected_entity(id);
+        if (runtime_->latest_inspected_entity() != id) {
+            godot::Dictionary pending;
+            pending["found"] = false;
+            pending["pending"] = true;
+            return pending;
+        }
+        brain = runtime_->latest_brain_inspection();
+    } else {
+        brain = sim().inspect_brain(id);
+    }
+    if (!brain.has_value() || brain->id != id) {
+        godot::Dictionary out;
+        out["found"] = false;
+        return out;
+    }
+    return brain_to_dict(*brain);
 }
 
 godot::PackedInt64Array EvolutionSimNode::query_entities(godot::Vector3 center,

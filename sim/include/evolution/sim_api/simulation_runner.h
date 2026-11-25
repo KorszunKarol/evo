@@ -3,6 +3,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 #include <unordered_map>
@@ -27,11 +28,21 @@ public:
     void request_step() noexcept;
     [[nodiscard]] RuntimeStats stats() const;
 
+    /// Choose the entity whose inspection the sim thread refreshes with every published snapshot
+    /// (0 = none). Read-only: it never changes simulation state.
+    void set_inspected_entity(StableId id) noexcept;
+    /// The entity the cached inspections below were taken for; 0 before the first refresh.
+    [[nodiscard]] StableId latest_inspected_entity() const;
+    /// nullopt when nothing was refreshed yet or the entity is gone (or has no AffinityBrain).
+    [[nodiscard]] std::optional<EntityInspection> latest_entity_inspection() const;
+    [[nodiscard]] std::optional<BrainInspection> latest_brain_inspection() const;
+
 private:
     void thread_main(SimConfig config);
     void run_one_tick();
     void drain_commands_for_tick(std::uint64_t tick);
     void maybe_publish_snapshot(bool force = false);
+    void refresh_inspection();
     void populate_snapshot_diff(RenderSnapshot& snapshot, bool force);
     [[nodiscard]] std::uint64_t hash_creature_render_state(const CreatureRenderInstance& creature) const noexcept;
     [[nodiscard]] std::uint64_t hash_plant_render_state(const PlantRenderInstance& plant) const noexcept;
@@ -56,6 +67,14 @@ private:
     std::atomic<std::uint64_t> submitted_commands_{0};
     std::atomic<double> sim_time_s_{0.0};
     std::uint64_t next_snapshot_seq_{1};
+
+    std::atomic<StableId> inspected_entity_id_{0};
+    std::atomic<bool> inspection_dirty_{false};
+    mutable std::mutex inspection_mutex_;
+    StableId cached_inspected_id_{0};
+    std::uint64_t inspected_tick_{~std::uint64_t{0}};  ///< Sim thread only.
+    std::optional<EntityInspection> cached_entity_inspection_{};
+    std::optional<BrainInspection> cached_brain_inspection_{};
 };
 
 }  // namespace evolution::sim_api

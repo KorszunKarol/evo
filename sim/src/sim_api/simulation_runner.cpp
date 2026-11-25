@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace evolution::sim_api {
 
@@ -93,6 +94,43 @@ void SimulationRunner::request_step() noexcept {
     requested_steps_.fetch_add(1, std::memory_order_acq_rel);
 }
 
+void SimulationRunner::set_inspected_entity(StableId id) noexcept {
+    if (inspected_entity_id_.exchange(id, std::memory_order_acq_rel) != id) {
+        inspection_dirty_.store(true, std::memory_order_release);
+    }
+}
+
+StableId SimulationRunner::latest_inspected_entity() const {
+    const std::lock_guard lock(inspection_mutex_);
+    return cached_inspected_id_;
+}
+
+std::optional<EntityInspection> SimulationRunner::latest_entity_inspection() const {
+    const std::lock_guard lock(inspection_mutex_);
+    return cached_entity_inspection_;
+}
+
+std::optional<BrainInspection> SimulationRunner::latest_brain_inspection() const {
+    const std::lock_guard lock(inspection_mutex_);
+    return cached_brain_inspection_;
+}
+
+void SimulationRunner::refresh_inspection() {
+    inspection_dirty_.store(false, std::memory_order_release);
+    const StableId id = inspected_entity_id_.load(std::memory_order_acquire);
+    std::optional<EntityInspection> entity;
+    std::optional<BrainInspection> brain;
+    if (id != 0 && sim_) {
+        entity = sim_->inspect_entity(id);
+        brain = sim_->inspect_brain(id);
+        inspected_tick_ = sim_->tick_count();
+    }
+    const std::lock_guard lock(inspection_mutex_);
+    cached_inspected_id_ = id;
+    cached_entity_inspection_ = std::move(entity);
+    cached_brain_inspection_ = std::move(brain);
+}
+
 RuntimeStats SimulationRunner::stats() const {
     RuntimeStats out{};
     out.running = running_.load(std::memory_order_acquire);
@@ -113,6 +151,10 @@ void SimulationRunner::thread_main(SimConfig config) {
 
     auto next_tick_time = std::chrono::steady_clock::now();
     while (running_.load(std::memory_order_acquire)) {
+        // A new selection is answered between ticks, also while paused.
+        if (inspection_dirty_.load(std::memory_order_acquire)) {
+            refresh_inspection();
+        }
         const ProductTimePolicy& policy = policy_;
         const bool step_requested = requested_steps_.load(std::memory_order_acquire) > 0;
         if (paused_.load(std::memory_order_acquire) && !step_requested) {
@@ -197,6 +239,12 @@ void SimulationRunner::maybe_publish_snapshot(bool force) {
     const auto tick = sim_->tick_count();
     if (!force && policy.snapshot_every_n_ticks > 1 && (tick % policy.snapshot_every_n_ticks) != 0) {
         return;
+    }
+
+    // Refreshed even when the ring is full and the frame is skipped. Paused, the loop republishes
+    // the same tick every millisecond and the inspection can't change, so it waits for a new tick.
+    if (inspected_entity_id_.load(std::memory_order_acquire) != 0 && tick != inspected_tick_) {
+        refresh_inspection();
     }
 
     auto slot = snapshots_.acquire_write_slot();

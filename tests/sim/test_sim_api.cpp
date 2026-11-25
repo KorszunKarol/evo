@@ -462,6 +462,72 @@ TEST(ProductRuntime, PauseAndStepAreDeterministicAtRuntimeBoundary) {
     EXPECT_EQ(runtime.stats().tick_count, initial_tick + 1);
 }
 
+TEST(ProductRuntime, AsyncInspectEntityAndBrainReturnsLiveAffinityState) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+    config.telemetry_enabled = false;
+    config.overrides.initial_population = 12U;
+    config.raw_overrides = {{"EVOL_INITIAL_BRAIN_KIND", "affinity", "test"}};
+
+    ProductTimePolicy policy{};
+    policy.start_paused = true;
+    policy.snapshot_every_n_ticks = 1;
+
+    ProductRuntime runtime;
+    ASSERT_TRUE(runtime.start(config, policy).ok());
+    RenderFrameView frame;
+    ASSERT_TRUE(wait_for_frame(runtime, frame, 0));
+    ASSERT_FALSE(frame.current->world.creatures.empty());
+    const StableId id = frame.current->world.creatures.front().id;
+    EXPECT_EQ(runtime.latest_inspected_entity(), 0U);
+    EXPECT_FALSE(runtime.latest_brain_inspection().has_value());
+
+    // Paused: the sim thread answers a new selection between ticks.
+    runtime.set_inspected_entity(id);
+    for (int attempt = 0; attempt < 200 && runtime.latest_inspected_entity() != id; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_EQ(runtime.latest_inspected_entity(), id);
+    const auto entity = runtime.latest_entity_inspection();
+    ASSERT_TRUE(entity.has_value());
+    EXPECT_EQ(entity->id, id);
+    const auto paused_brain = runtime.latest_brain_inspection();
+    ASSERT_TRUE(paused_brain.has_value());
+    EXPECT_EQ(paused_brain->id, id);
+    EXPECT_EQ(paused_brain->nodes.size(), 20U);
+
+    // Running: each published snapshot refreshes it. The live state must match a synchronous twin
+    // that nobody inspected, which also shows inspection leaves the simulation untouched.
+    constexpr std::uint64_t kTicks = 30;
+    for (std::uint64_t t = 0; t < kTicks; ++t) runtime.step_one_tick();
+    EvolutionSim twin(config);
+    twin.tick_n(kTicks);
+    const auto expected = twin.inspect_brain(id);
+    ASSERT_TRUE(expected.has_value());
+    const auto matches = [&](const std::optional<BrainInspection>& brain) {
+        if (!brain.has_value() || brain->nodes.size() != expected->nodes.size()) return false;
+        for (std::size_t n = 0; n < brain->nodes.size(); ++n) {
+            if (brain->nodes[n].activation != expected->nodes[n].activation) return false;
+        }
+        return brain->modulators == expected->modulators;
+    };
+    bool live = false;
+    for (int attempt = 0; attempt < 500 && !live; ++attempt) {
+        live = runtime.stats().tick_count == kTicks && matches(runtime.latest_brain_inspection());
+        if (!live) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    EXPECT_TRUE(live) << "inspection never caught up with tick " << kTicks;
+    EXPECT_FALSE(matches(paused_brain)) << "30 ticks left every neuron where it was";
+
+    runtime.set_inspected_entity(0);
+    for (int attempt = 0; attempt < 200 && runtime.latest_inspected_entity() != 0; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    EXPECT_FALSE(runtime.latest_entity_inspection().has_value());
+    runtime.stop();
+}
+
 TEST(ProductRuntime, QueuesCommandsThroughRuntimeBoundary) {
     SimConfig config{};
     config.scenario_name = "profile";
