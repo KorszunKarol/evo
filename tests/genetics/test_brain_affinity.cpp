@@ -9,6 +9,11 @@
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/brain_contract.h"
+#include "evolution/sim/components/brain.h"
+#include "evolution/sim/scenario.h"
+#include "evolution/sim/simulation_context.h"
+#include "evolution/sim/simulation_app.h"
+#include "evolution/sim/state_digest.h"
 
 namespace evolution::genetics {
 namespace {
@@ -175,6 +180,84 @@ TEST(BrainAffinity, CompactGenomeSerializationAndFastCsrStep) {
               << " edges=" << compiled.edges.size()
               << " step_us=" << us << "\n";
     EXPECT_LT(us, 5.0);
+}
+
+// Counts the parallel_for jobs the brain system itself issued, from the scheduler's per-system
+// job deltas (vision and plant systems also use the job pool).
+class BrainJobProbe final : public sim::ISystem {
+public:
+    explicit BrainJobProbe(std::uint64_t& jobs) : jobs_(jobs) {}
+    std::string_view name() const override { return "brain_job_probe"; }
+    void tick(sim::SimulationContext& ctx) override {
+        for (const auto& t : ctx.telemetry().system_timings) {
+            if (t.system_name == "brain_inference" && t.has_job_delta) jobs_ += t.job_delta.parallel_for_jobs;
+        }
+    }
+
+private:
+    std::uint64_t& jobs_;
+};
+
+struct AffinityRun {
+    std::string digest;
+    std::uint64_t brain_parallel_jobs{0};
+    std::size_t affinity_brains{0};
+};
+
+AffinityRun RunAffinityWorld(sim::JobSystemConfig jobs) {
+    sim::SimulationScenario s{};
+    auto& env = s.environment;
+    env.terrain.width_cells = env.terrain.height_cells = 49;
+    env.terrain.elevation_scale = 0.0;
+    env.soil.width_cells = env.soil.height_cells = 24;
+    env.biome.width_cells = env.biome.height_cells = 49;
+    env.water.width_cells = env.water.height_cells = 49;
+    env.plants.initial_count = 60;
+    s.genome_seed = 7;
+    s.reproduction_seed = 11;
+    s.initial_population = 64;
+    s.initial_brain_kind = sim::InitialBrainKind::Affinity;
+    s.founder_carnivores = 8;
+    s.telemetry.enabled = false;
+    s.telemetry.profile = sim::TelemetryProfile::Off;
+    // Every brain is due every tick, so the 64-brain cohort spans two parallel chunks.
+    s.brain_interval_ticks = 1;
+
+    sim::SimulationConfig config;
+    config.jobs = jobs;
+    config.performance.capture_runtime_metrics = false;
+    GenomeStorage genomes;
+    sim::SimulationApp app(config);
+    sim::setup_scenario(app, genomes, s);
+    AffinityRun run;
+    app.scheduler().add_system(sim::FramePhase::Decide, std::make_unique<BrainJobProbe>(run.brain_parallel_jobs));
+    app.run_for_steps(600);
+
+    for (auto [e, brain] : app.registry().view<sim::BrainComponent>().each()) {
+        run.affinity_brains += brain.kind == sim::BrainComponent::Kind::Affinity ? 1U : 0U;
+    }
+    sim::StateDigestBuilder digest;
+    for (const auto& sections : {sim::digest_registry_state(app.registry()),
+                                 sim::digest_live_ai_state(app.registry(), app.ai_state()),
+                                 sim::digest_environment_state(app.world()),
+                                 sim::digest_world_control_state(app.world()),
+                                 app.scheduler().state_digests()}) {
+        for (const auto& section : sections) {
+            digest.fields(section.name, section.digest.first, section.digest.second);
+        }
+    }
+    run.digest = digest.finish().hex();
+    return run;
+}
+
+TEST(BrainAffinity, ParallelCohortMatchesSerialDigest) {
+    const auto serial = RunAffinityWorld({.serial_mode = true});
+    const auto parallel = RunAffinityWorld({.worker_count = 4});
+    EXPECT_GE(serial.affinity_brains, 64U);
+    EXPECT_EQ(serial.brain_parallel_jobs, 0U);
+    // The whole cohort comes due together on every third tick (200 of 600).
+    EXPECT_GE(parallel.brain_parallel_jobs, 150U) << "the 4-worker run rarely took the parallel brain path";
+    EXPECT_EQ(serial.digest, parallel.digest);
 }
 
 }  // namespace

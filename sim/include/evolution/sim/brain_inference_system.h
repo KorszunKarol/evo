@@ -15,6 +15,7 @@
 #include "evolution/genetics/brain_neat.h"
 #include "evolution/genetics/brain_mlp.h"
 #include "evolution/genetics/genome_storage.h"
+#include "evolution/sim/hot/brain_working_set.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {
@@ -91,12 +92,14 @@ private:
     [[nodiscard]] const genetics::CompiledAffinityBrain& fetch_affinity_compiled(
         genetics::GenomeId id,
         const evolution::genome::AffinityBrain& brain);
+    void step_affinity_cohort(SimulationContext& context, double& neural_ms, double& output_ms);
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
     Timing timing_{};
     std::unordered_map<NeatRuntimeKey, genetics::BrainNeat, NeatRuntimeKeyHash> neat_runtimes_{};
     std::unordered_map<genetics::GenomeId, genetics::CompiledAffinityBrain> affinity_cache_{};
+    AffinityWorkingSet affinity_set_{};
     std::vector<double> input_buffer_{};
     std::vector<double> output_buffer_{};
     std::vector<double> context_buffer_{};

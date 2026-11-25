@@ -11,9 +11,10 @@ BrainInferenceSystem::BrainInferenceSystem(genetics::GenomeStorage& storage,
 
 
 StateDigestCoverage BrainInferenceSystem::append_state_digest(StateDigestBuilder& digest) const {
-    const auto& [storage, timing, runtimes, affinity_cache, input, output,
+    const auto& [storage, timing, runtimes, affinity_cache, affinity_set, input, output,
                  context, gating, module_buffer, module_weights] = *this;
     (void)affinity_cache;  // Immutable pure function of stored genome; per-entity state lives in ECS pool.
+    (void)affinity_set;    // Per-tick working set, refilled from the ECS before every use.
     const auto& [interval, salt, max_age] = timing;
     digest.fields(interval, salt, max_age);
     std::vector<NeatRuntimeKey> keys;

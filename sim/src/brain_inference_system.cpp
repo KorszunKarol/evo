@@ -39,6 +39,206 @@
 namespace evolution::sim {
 using namespace brain_input_features;
 
+namespace {
+
+// Read-only inputs every AffinityBrain gather needs; safe to share across worker threads.
+struct AffinitySenseContext {
+    const entt::registry& registry;
+    const PerceptionCache& perception;
+    const Terrain* terrain;
+    const ScentFieldsView* scent;
+    std::uint64_t tick;
+    double max_perception_age_s;
+};
+
+// Builds the 41 contract inputs for one entity and advances its intake/pain traces in `state`.
+// Touches no ECS storage for writing, so workers may run it concurrently on distinct slots.
+void GatherAffinityInputs(const AffinitySenseContext& sense,
+                          entt::entity entity,
+                          float dt_brain,
+                          genetics::AffinityBrainState& state,
+                          std::array<float, kBilateralInputCount>& in) {
+    const auto& registry = sense.registry;
+    const auto& metabolism = registry.get<MetabolismComponent>(entity);
+    const auto& kinematics = registry.get<KinematicsComponent>(entity);
+    const auto& transform = registry.get<TransformComponent>(entity);
+    const double energy_frac =
+        std::clamp(SafeDivide(metabolism.energy, std::max(1e-6, metabolism.max_energy), 0.0), 0.0, 1.0);
+    const auto* hydration = registry.try_get<HydrationComponent>(entity);
+    const double hydration_frac =
+        hydration != nullptr
+            ? std::clamp(SafeDivide(hydration->water, std::max(1e-6, hydration->max_water), 1.0), 0.0, 1.0)
+            : 1.0;
+    const auto* health = registry.try_get<HealthComponent>(entity);
+    const double health_frac =
+        health != nullptr
+            ? std::clamp(SafeDivide(health->health, std::max(1e-6, health->max_health), 1.0), 0.0, 1.0)
+            : 1.0;
+    const auto* repro_snap = registry.try_get<ReproductionReadinessComponent>(entity);
+    float repro_ready = 0.0f;
+    if (repro_snap != nullptr && repro_snap->lifecycle_allowed && repro_snap->density_allowed &&
+        repro_snap->timer_ready && repro_snap->feeding_ready) {
+        repro_ready = repro_snap->ready
+                          ? 1.0f
+                          : static_cast<float>(std::clamp(
+                                SafeDivide(repro_snap->available_energy, repro_snap->required_energy,
+                                           repro_snap->energy_ready ? 1.0 : 0.0),
+                                0.0, 1.0));
+    }
+
+    // Exponential intake & pain traces from physiological deltas (exact exp-Euler).
+    const float trace_decay = DeterministicExpNeg(dt_brain / 2.0f);
+    state.intake_trace *= trace_decay;
+    state.pain_trace *= trace_decay;
+    if (state.last_energy_frac >= 0.0f) {
+        const float d_en = static_cast<float>(energy_frac) - state.last_energy_frac;
+        if (d_en > 0.002f) {
+            state.intake_trace = std::min(1.0f, state.intake_trace + d_en * 8.0f);
+        }
+    }
+    if (state.last_health_frac >= 0.0f) {
+        const float d_hp = state.last_health_frac - static_cast<float>(health_frac);
+        if (d_hp > 0.002f) {
+            state.pain_trace = std::min(1.0f, state.pain_trace + d_hp * 8.0f);
+        }
+    }
+    state.last_energy_frac = static_cast<float>(energy_frac);
+    state.last_health_frac = static_cast<float>(health_frac);
+
+    const auto* heading = registry.try_get<HeadingComponent>(entity);
+    const Vec3 forward = heading != nullptr ? heading->forward : Vec3{1.0, 0.0, 0.0};
+    const double fl = std::hypot(forward.x, forward.z);
+    const double fx = fl > 1e-9 ? forward.x / fl : 1.0;
+    const double fz = fl > 1e-9 ? forward.z / fl : 0.0;
+    const double lx = -fz;
+    const double lz = fx;
+
+    in.fill(0.0f);
+    in[static_cast<std::size_t>(InputPort::Energy)] = static_cast<float>(energy_frac);
+    in[static_cast<std::size_t>(InputPort::Hydration)] = static_cast<float>(hydration_frac);
+    in[static_cast<std::size_t>(InputPort::Damage)] = static_cast<float>(1.0 - health_frac);
+    in[static_cast<std::size_t>(InputPort::PainTrace)] = state.pain_trace;
+    in[static_cast<std::size_t>(InputPort::IntakeTrace)] = state.intake_trace;
+    in[static_cast<std::size_t>(InputPort::ReproReady)] = repro_ready;
+    in[static_cast<std::size_t>(InputPort::Speed)] = static_cast<float>(SpeedMagnitudeNormalized(kinematics));
+    const auto* loco_intent = registry.try_get<LocomotionIntentComponent>(entity);
+    in[static_cast<std::size_t>(InputPort::YawRate)] =
+        loco_intent != nullptr ? static_cast<float>(std::clamp(loco_intent->turn, -1.0, 1.0)) : 0.0f;
+
+    const auto* perception_snap = sense.perception.try_get(entity);
+    const bool perception_is_usable = perception_snap != nullptr && perception_snap->meta.valid &&
+                                      perception_snap->meta.age_s <= sense.max_perception_age_s;
+
+    // Direct tactile contact sense (works even when visual perception is masked)
+    // plus symmetric boundary whiskers against terrain world walls.
+    float contact_l = 0.0f;
+    float contact_r = 0.0f;
+    if (const auto* cs = registry.try_get<ContactSenseComponent>(entity); cs != nullptr && cs->contact_count > 0) {
+        const double cn_lat = cs->contact_normal_sum.x * lx + cs->contact_normal_sum.z * lz;
+        const double cf = std::clamp(cs->contact_force_magnitude / 10.0, 0.0, 1.0);
+        if (cn_lat < -1e-6) {
+            contact_l = std::max(contact_l, static_cast<float>(cf * std::min(1.0, -cn_lat)));
+        } else if (cn_lat > 1e-6) {
+            contact_r = std::max(contact_r, static_cast<float>(cf * std::min(1.0, cn_lat)));
+        } else if (cf > 0.0) {
+            contact_l = std::max(contact_l, static_cast<float>(0.5 * cf));
+            contact_r = std::max(contact_r, static_cast<float>(0.5 * cf));
+        }
+    }
+    if (const Terrain* terrain = sense.terrain; terrain != nullptr) {
+        const double max_x = static_cast<double>(terrain->width() > 0 ? terrain->width() - 1 : 0) * terrain->cell_size();
+        const double max_z = static_cast<double>(terrain->height_cells() > 0 ? terrain->height_cells() - 1 : 0) * terrain->cell_size();
+        if (max_x > 4.0 && max_z > 4.0) {
+            constexpr double kMargin = 3.5;
+            constexpr double kWhiskerLen = 2.0;
+            // Left whisker (+0.6 rad toward left normal) and right whisker (-0.6 rad)
+            const double c6 = 0.8253356149096783;
+            const double s6 = 0.5646424733950354;
+            const double wlx = transform.position.x + (fx * c6 + lx * s6) * kWhiskerLen;
+            const double wlz = transform.position.z + (fz * c6 + lz * s6) * kWhiskerLen;
+            const double wrx = transform.position.x + (fx * c6 - lx * s6) * kWhiskerLen;
+            const double wrz = transform.position.z + (fz * c6 - lz * s6) * kWhiskerLen;
+            const double dl = std::min({wlx, max_x - wlx, wlz, max_z - wlz});
+            const double dr = std::min({wrx, max_x - wrx, wrz, max_z - wrz});
+            contact_l = std::max(contact_l, static_cast<float>(std::clamp((kMargin - dl) / kMargin, 0.0, 1.0)));
+            contact_r = std::max(contact_r, static_cast<float>(std::clamp((kMargin - dr) / kMargin, 0.0, 1.0)));
+        }
+    }
+    in[static_cast<std::size_t>(InputPort::ContactL)] = contact_l;
+    in[static_cast<std::size_t>(InputPort::ContactR)] = contact_r;
+
+    if (perception_is_usable) {
+        // Mouth reach indicators
+        if (perception_snap->nearest_plant_dist_norm < 0.14) {
+            in[static_cast<std::size_t>(InputPort::FoodInReach)] = 1.0f;
+        }
+        if (perception_snap->nearest_drinkable_water_dist_norm < 0.14) {
+            in[static_cast<std::size_t>(InputPort::WaterInReach)] = 1.0f;
+        }
+
+        // Per-class hemifield vision pooling (replaces ordinal ray encoding)
+        const std::uint32_t n_rays = std::min<std::uint32_t>(
+            perception_snap->active_ray_count, static_cast<std::uint32_t>(perception_snap->vision_rays.size()));
+        float vp_l = 0.0f, vp_r = 0.0f, vs_l = 0.0f, vs_r = 0.0f;
+        float vl_l = 0.0f, vl_r = 0.0f, vo_l = 0.0f, vo_r = 0.0f;
+        for (std::uint32_t ri = 0; ri < n_rays; ++ri) {
+            const auto& ray = perception_snap->vision_rays[ri];
+            if (ray.hit_type == VisionHitType::Nothing) continue;
+            const float u = (n_rays > 1)
+                                ? (2.0f * static_cast<float>(ri) / static_cast<float>(n_rays - 1) - 1.0f)
+                                : 0.0f;
+            const float sal = static_cast<float>(std::clamp(1.0 - ray.distance_normalized, 0.0, 1.0)) *
+                              (1.0f - 0.5f * std::abs(u));
+            const float wl = (u > 1e-5f) ? sal : ((u < -1e-5f) ? 0.0f : 0.5f * sal);
+            const float wr = (u < -1e-5f) ? sal : ((u > 1e-5f) ? 0.0f : 0.5f * sal);
+            switch (ray.hit_type) {
+                case VisionHitType::Plant:     vp_l += wl; vp_r += wr; break;
+                case VisionHitType::Herbivore: vs_l += wl; vs_r += wr; break;
+                case VisionHitType::Carnivore: vl_l += wl; vl_r += wr; break;
+                case VisionHitType::Terrain:   vo_l += wl; vo_r += wr; break;
+                default: break;
+            }
+        }
+        const float norm_vis = n_rays > 0 ? (2.0f / static_cast<float>(std::max<std::uint32_t>(2U, n_rays))) : 1.0f;
+        in[static_cast<std::size_t>(InputPort::VisPlantL)] = std::min(1.0f, vp_l * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisPlantR)] = std::min(1.0f, vp_r * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisSmallAnimalL)] = std::min(1.0f, vs_l * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisSmallAnimalR)] = std::min(1.0f, vs_r * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisLargeAnimalL)] = std::min(1.0f, vl_l * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisLargeAnimalR)] = std::min(1.0f, vl_r * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisObstacleL)] = std::min(1.0f, vo_l * norm_vis);
+        in[static_cast<std::size_t>(InputPort::VisObstacleR)] = std::min(1.0f, vo_r * norm_vis);
+
+        // Water & conspecific bilateral salience from perception bearings
+        if (perception_snap->nearest_drinkable_water_dist_norm < 1.0) {
+            const float wsal = static_cast<float>(std::clamp(1.0 - perception_snap->nearest_drinkable_water_dist_norm, 0.0, 1.0));
+            const float b = static_cast<float>(perception_snap->nearest_drinkable_water_bearing_rel);
+            in[static_cast<std::size_t>(InputPort::VisWaterL)] = wsal * std::clamp(0.5f + b, 0.0f, 1.0f);
+            in[static_cast<std::size_t>(InputPort::VisWaterR)] = wsal * std::clamp(0.5f - b, 0.0f, 1.0f);
+        }
+        if (perception_snap->nearest_ready_mate_dist_norm < 1.0) {
+            const float msal = static_cast<float>(std::clamp(1.0 - perception_snap->nearest_ready_mate_dist_norm, 0.0, 1.0));
+            const float b = static_cast<float>(perception_snap->nearest_ready_mate_bearing_rel);
+            in[static_cast<std::size_t>(InputPort::VisConspecificColorL)] = msal * std::clamp(0.5f + b, 0.0f, 1.0f);
+            in[static_cast<std::size_t>(InputPort::VisConspecificColorR)] = msal * std::clamp(0.5f - b, 0.0f, 1.0f);
+        }
+    }
+
+    // 6 bilateral scent receptor groups + egocentric wind (ports 27..40)
+    std::array<float, kScentReceptorGroups> scent_l{}, scent_r{};
+    float wind_fwd = 0.0f, wind_lat = 0.0f;
+    compute_bilateral_scent_receptors(sense.scent, transform.position, forward, 0.15, sense.tick,
+                                      scent_l, scent_r, wind_fwd, wind_lat);
+    for (std::size_t g = 0; g < kScentReceptorGroups; ++g) {
+        in[static_cast<std::size_t>(InputPort::ScentGroundPlantL) + g * 2] = scent_l[g];
+        in[static_cast<std::size_t>(InputPort::ScentGroundPlantL) + g * 2 + 1] = scent_r[g];
+    }
+    in[static_cast<std::size_t>(InputPort::WindForward)] = wind_fwd;
+    in[static_cast<std::size_t>(InputPort::WindLateral)] = wind_lat;
+}
+
+}  // namespace
+
 void BrainInferenceSystem::tick(SimulationContext& context) {
     const auto timing_begin = std::chrono::steady_clock::now();
     double neural_ms = 0.0;
@@ -67,6 +267,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
         std::erase_if(neat_runtimes_, [&](const auto& entry) { return !registry.valid(entry.first.entity); });
     }
 
+    affinity_set_.clear_keep_capacity();
     std::vector<PreparedNeuralModule> prepared_modules;
     // Most entities use a single module; reserve enough for the common cohort
     // up front so preparation never reallocates while walking the registry.
@@ -111,267 +312,19 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             continue;
         }
 
-        // Fast-path for compact 41/8 bilateral developmental AffinityBrain.
+        // Compact 41/8 bilateral AffinityBrains are batched: queued here in view order, then
+        // gathered and stepped in parallel and committed in the same order by step_affinity_cohort.
         if (brain.kind == BrainComponent::Kind::Affinity && genome->affinity() != nullptr) {
             const float dt_brain = static_cast<float>(
                 bucket_cadence_enabled
                     ? (fixed_dt * static_cast<double>(timing_.interval_ticks))
                     : (brain.update_interval > 0.0 ? brain.update_interval : fixed_dt));
-            const auto& compiled = fetch_affinity_compiled(handle.id, *genome->affinity());
-            auto& ecs_state = registry.get_or_emplace<AffinityBrainStateComponent>(entity);
-
-            const double energy_frac =
-                std::clamp(SafeDivide(metabolism.energy, std::max(1e-6, metabolism.max_energy), 0.0), 0.0, 1.0);
-            const auto* hydration = registry.try_get<HydrationComponent>(entity);
-            const double hydration_frac =
-                hydration != nullptr
-                    ? std::clamp(SafeDivide(hydration->water, std::max(1e-6, hydration->max_water), 1.0), 0.0, 1.0)
-                    : 1.0;
-            const auto* health = registry.try_get<HealthComponent>(entity);
-            const double health_frac =
-                health != nullptr
-                    ? std::clamp(SafeDivide(health->health, std::max(1e-6, health->max_health), 1.0), 0.0, 1.0)
-                    : 1.0;
-            const auto* repro_snap = registry.try_get<ReproductionReadinessComponent>(entity);
-            float repro_ready = 0.0f;
-            if (repro_snap != nullptr && repro_snap->lifecycle_allowed && repro_snap->density_allowed &&
-                repro_snap->timer_ready && repro_snap->feeding_ready) {
-                repro_ready = repro_snap->ready
-                                  ? 1.0f
-                                  : static_cast<float>(std::clamp(
-                                        SafeDivide(repro_snap->available_energy, repro_snap->required_energy,
-                                                   repro_snap->energy_ready ? 1.0 : 0.0),
-                                        0.0, 1.0));
-            }
-
-            // Update exponential intake & pain traces from physiological deltas (exact exp-Euler).
-            const float trace_decay = DeterministicExpNeg(dt_brain / 2.0f);
-            ecs_state.intake_trace *= trace_decay;
-            ecs_state.pain_trace *= trace_decay;
-            if (ecs_state.last_energy_frac >= 0.0f) {
-                const float d_en = static_cast<float>(energy_frac) - ecs_state.last_energy_frac;
-                if (d_en > 0.002f) {
-                    ecs_state.intake_trace = std::min(1.0f, ecs_state.intake_trace + d_en * 8.0f);
-                }
-            }
-            if (ecs_state.last_health_frac >= 0.0f) {
-                const float d_hp = ecs_state.last_health_frac - static_cast<float>(health_frac);
-                if (d_hp > 0.002f) {
-                    ecs_state.pain_trace = std::min(1.0f, ecs_state.pain_trace + d_hp * 8.0f);
-                }
-            }
-            ecs_state.last_energy_frac = static_cast<float>(energy_frac);
-            ecs_state.last_health_frac = static_cast<float>(health_frac);
-
-            const Vec3 forward = registry.all_of<HeadingComponent>(entity)
-                                     ? registry.get<HeadingComponent>(entity).forward
-                                     : Vec3{1.0, 0.0, 0.0};
-            const double fl = std::hypot(forward.x, forward.z);
-            const double fx = fl > 1e-9 ? forward.x / fl : 1.0;
-            const double fz = fl > 1e-9 ? forward.z / fl : 0.0;
-            const double lx = -fz;
-            const double lz = fx;
-
-            std::array<float, kBilateralInputCount> in{};
-            in[static_cast<std::size_t>(InputPort::Energy)] = static_cast<float>(energy_frac);
-            in[static_cast<std::size_t>(InputPort::Hydration)] = static_cast<float>(hydration_frac);
-            in[static_cast<std::size_t>(InputPort::Damage)] = static_cast<float>(1.0 - health_frac);
-            in[static_cast<std::size_t>(InputPort::PainTrace)] = ecs_state.pain_trace;
-            in[static_cast<std::size_t>(InputPort::IntakeTrace)] = ecs_state.intake_trace;
-            in[static_cast<std::size_t>(InputPort::ReproReady)] = repro_ready;
-            in[static_cast<std::size_t>(InputPort::Speed)] = static_cast<float>(SpeedMagnitudeNormalized(kinematics));
-            const auto* loco_intent = registry.try_get<LocomotionIntentComponent>(entity);
-            in[static_cast<std::size_t>(InputPort::YawRate)] =
-                loco_intent != nullptr ? static_cast<float>(std::clamp(loco_intent->turn, -1.0, 1.0)) : 0.0f;
-
-            const auto* perception_snap = perception.try_get(entity);
-            const bool perception_is_usable =
-                perception_snap != nullptr && perception_snap->meta.valid &&
-                perception_snap->meta.age_s <= timing_.max_perception_age_s;
-
-            // Direct tactile contact sense (works even when visual perception is masked)
-            // plus symmetric boundary whiskers against terrain world walls.
-            float contact_l = 0.0f;
-            float contact_r = 0.0f;
-            if (const auto* cs = registry.try_get<ContactSenseComponent>(entity); cs != nullptr && cs->contact_count > 0) {
-                const double cn_lat = cs->contact_normal_sum.x * lx + cs->contact_normal_sum.z * lz;
-                const double cf = std::clamp(cs->contact_force_magnitude / 10.0, 0.0, 1.0);
-                if (cn_lat < -1e-6) {
-                    contact_l = std::max(contact_l, static_cast<float>(cf * std::min(1.0, -cn_lat)));
-                } else if (cn_lat > 1e-6) {
-                    contact_r = std::max(contact_r, static_cast<float>(cf * std::min(1.0, cn_lat)));
-                } else if (cf > 0.0) {
-                    contact_l = std::max(contact_l, static_cast<float>(0.5 * cf));
-                    contact_r = std::max(contact_r, static_cast<float>(0.5 * cf));
-                }
-            }
-            if (terrain != nullptr) {
-                const double max_x = static_cast<double>(terrain->width() > 0 ? terrain->width() - 1 : 0) * terrain->cell_size();
-                const double max_z = static_cast<double>(terrain->height_cells() > 0 ? terrain->height_cells() - 1 : 0) * terrain->cell_size();
-                if (max_x > 4.0 && max_z > 4.0) {
-                    constexpr double kMargin = 3.5;
-                    constexpr double kWhiskerLen = 2.0;
-                    // Left whisker (+0.6 rad toward left normal) and right whisker (-0.6 rad)
-                    const double c6 = 0.8253356149096783;
-                    const double s6 = 0.5646424733950354;
-                    const double wlx = transform.position.x + (fx * c6 + lx * s6) * kWhiskerLen;
-                    const double wlz = transform.position.z + (fz * c6 + lz * s6) * kWhiskerLen;
-                    const double wrx = transform.position.x + (fx * c6 - lx * s6) * kWhiskerLen;
-                    const double wrz = transform.position.z + (fz * c6 - lz * s6) * kWhiskerLen;
-                    const double dl = std::min({wlx, max_x - wlx, wlz, max_z - wlz});
-                    const double dr = std::min({wrx, max_x - wrx, wrz, max_z - wrz});
-                    contact_l = std::max(contact_l, static_cast<float>(std::clamp((kMargin - dl) / kMargin, 0.0, 1.0)));
-                    contact_r = std::max(contact_r, static_cast<float>(std::clamp((kMargin - dr) / kMargin, 0.0, 1.0)));
-                }
-            }
-            in[static_cast<std::size_t>(InputPort::ContactL)] = contact_l;
-            in[static_cast<std::size_t>(InputPort::ContactR)] = contact_r;
-
-            if (perception_is_usable) {
-                // Mouth reach indicators
-                if (perception_snap->nearest_plant_dist_norm < 0.14) {
-                    in[static_cast<std::size_t>(InputPort::FoodInReach)] = 1.0f;
-                }
-                if (perception_snap->nearest_drinkable_water_dist_norm < 0.14) {
-                    in[static_cast<std::size_t>(InputPort::WaterInReach)] = 1.0f;
-                }
-
-                // Per-class hemifield vision pooling (replaces ordinal ray encoding)
-                const std::uint32_t n_rays = std::min<std::uint32_t>(
-                    perception_snap->active_ray_count, static_cast<std::uint32_t>(perception_snap->vision_rays.size()));
-                float vp_l = 0.0f, vp_r = 0.0f, vs_l = 0.0f, vs_r = 0.0f;
-                float vl_l = 0.0f, vl_r = 0.0f, vo_l = 0.0f, vo_r = 0.0f;
-                for (std::uint32_t ri = 0; ri < n_rays; ++ri) {
-                    const auto& ray = perception_snap->vision_rays[ri];
-                    if (ray.hit_type == VisionHitType::Nothing) continue;
-                    const float u = (n_rays > 1)
-                                        ? (2.0f * static_cast<float>(ri) / static_cast<float>(n_rays - 1) - 1.0f)
-                                        : 0.0f;
-                    const float sal = static_cast<float>(std::clamp(1.0 - ray.distance_normalized, 0.0, 1.0)) *
-                                      (1.0f - 0.5f * std::abs(u));
-                    const float wl = (u > 1e-5f) ? sal : ((u < -1e-5f) ? 0.0f : 0.5f * sal);
-                    const float wr = (u < -1e-5f) ? sal : ((u > 1e-5f) ? 0.0f : 0.5f * sal);
-                    switch (ray.hit_type) {
-                        case VisionHitType::Plant:     vp_l += wl; vp_r += wr; break;
-                        case VisionHitType::Herbivore: vs_l += wl; vs_r += wr; break;
-                        case VisionHitType::Carnivore: vl_l += wl; vl_r += wr; break;
-                        case VisionHitType::Terrain:   vo_l += wl; vo_r += wr; break;
-                        default: break;
-                    }
-                }
-                const float norm_vis = n_rays > 0 ? (2.0f / static_cast<float>(std::max<std::uint32_t>(2U, n_rays))) : 1.0f;
-                in[static_cast<std::size_t>(InputPort::VisPlantL)] = std::min(1.0f, vp_l * norm_vis);
-                in[static_cast<std::size_t>(InputPort::VisPlantR)] = std::min(1.0f, vp_r * norm_vis);
-                in[static_cast<std::size_t>(InputPort::VisSmallAnimalL)] = std::min(1.0f, vs_l * norm_vis);
-                in[static_cast<std::size_t>(InputPort::VisSmallAnimalR)] = std::min(1.0f, vs_r * norm_vis);
-                in[static_cast<std::size_t>(InputPort::VisLargeAnimalL)] = std::min(1.0f, vl_l * norm_vis);
-                in[static_cast<std::size_t>(InputPort::VisLargeAnimalR)] = std::min(1.0f, vl_r * norm_vis);
-                in[static_cast<std::size_t>(InputPort::VisObstacleL)] = std::min(1.0f, vo_l * norm_vis);
-                in[static_cast<std::size_t>(InputPort::VisObstacleR)] = std::min(1.0f, vo_r * norm_vis);
-
-                // Water & conspecific bilateral salience from perception bearings
-                if (perception_snap->nearest_drinkable_water_dist_norm < 1.0) {
-                    const float wsal = static_cast<float>(std::clamp(1.0 - perception_snap->nearest_drinkable_water_dist_norm, 0.0, 1.0));
-                    const float b = static_cast<float>(perception_snap->nearest_drinkable_water_bearing_rel);
-                    in[static_cast<std::size_t>(InputPort::VisWaterL)] = wsal * std::clamp(0.5f + b, 0.0f, 1.0f);
-                    in[static_cast<std::size_t>(InputPort::VisWaterR)] = wsal * std::clamp(0.5f - b, 0.0f, 1.0f);
-                }
-                if (perception_snap->nearest_ready_mate_dist_norm < 1.0) {
-                    const float msal = static_cast<float>(std::clamp(1.0 - perception_snap->nearest_ready_mate_dist_norm, 0.0, 1.0));
-                    const float b = static_cast<float>(perception_snap->nearest_ready_mate_bearing_rel);
-                    in[static_cast<std::size_t>(InputPort::VisConspecificColorL)] = msal * std::clamp(0.5f + b, 0.0f, 1.0f);
-                    in[static_cast<std::size_t>(InputPort::VisConspecificColorR)] = msal * std::clamp(0.5f - b, 0.0f, 1.0f);
-                }
-            }
-
-            // 6 bilateral scent receptor groups + egocentric wind (ports 27..40)
-            std::array<float, kScentReceptorGroups> scent_l{}, scent_r{};
-            float wind_fwd = 0.0f, wind_lat = 0.0f;
-            compute_bilateral_scent_receptors(registry.ctx().find<ScentFieldsView>(), transform.position, forward,
-                                              0.15, context.tick_count(), scent_l, scent_r, wind_fwd, wind_lat);
-            for (std::size_t g = 0; g < kScentReceptorGroups; ++g) {
-                in[static_cast<std::size_t>(InputPort::ScentGroundPlantL) + g * 2] = scent_l[g];
-                in[static_cast<std::size_t>(InputPort::ScentGroundPlantL) + g * 2 + 1] = scent_r[g];
-            }
-            in[static_cast<std::size_t>(InputPort::WindForward)] = wind_fwd;
-            in[static_cast<std::size_t>(InputPort::WindLateral)] = wind_lat;
-
-            const auto neural_begin = std::chrono::steady_clock::now();
-            genetics::AffinityBrainState st{};
-            st.x = ecs_state.x;
-            st.mod = ecs_state.mod;
-            st.elig = ecs_state.elig;
-            st.v = ecs_state.v;
-            std::array<float, kBilateralOutputCount> out{};
-            genetics::StepAffinityBrain(compiled, st, in, dt_brain, out);
-            ecs_state.x = st.x;
-            ecs_state.mod = st.mod;
-            ecs_state.elig = st.elig;
-            ecs_state.v = st.v;
-            const auto neural_end = std::chrono::steady_clock::now();
-            neural_ms += std::chrono::duration<double, std::milli>(neural_end - neural_begin).count();
-
-            // Decode 8 bilateral outputs cleanly
-            const double throttle = std::clamp(0.5 * (static_cast<double>(out[static_cast<std::size_t>(OutputPort::Thrust)]) + 1.0), 0.0, 1.0);
-            const double turn = std::clamp(static_cast<double>(out[static_cast<std::size_t>(OutputPort::Turn)]), -1.0, 1.0);
-            const double brake = std::clamp(static_cast<double>(out[static_cast<std::size_t>(OutputPort::Brake)]), 0.0, 1.0);
-            const bool eat = out[static_cast<std::size_t>(OutputPort::Eat)] > 0.0f;
-            const bool attack = out[static_cast<std::size_t>(OutputPort::Attack)] > 0.0f;
-            const bool courtship = out[static_cast<std::size_t>(OutputPort::Courtship)] > 0.0f;
-            const float sig1 = std::clamp(out[static_cast<std::size_t>(OutputPort::Signal1)], 0.0f, 1.0f);
-            const float sig2 = std::clamp(out[static_cast<std::size_t>(OutputPort::Signal2)], 0.0f, 1.0f);
-
-            const double impulse_x = std::clamp((fx * throttle + lx * turn * 0.5) * (1.0 - 0.5 * brake), -kImpulseClamp, kImpulseClamp);
-            const double impulse_z = std::clamp((fz * throttle + lz * turn * 0.5) * (1.0 - 0.5 * brake), -kImpulseClamp, kImpulseClamp);
-
-            auto& signals = registry.get_or_emplace<SignalEmissionComponent>(entity);
-            signals.signal1 = sig1;
-            signals.signal2 = sig2;
-
-            if (auto* option_state = registry.try_get<BrainOptionStateComponent>(entity)) {
-                option_state->forage_here = courtship ? 1.0 : 0.0;
-                option_state->strength = courtship ? 1.0 : 0.0;
-            }
-
-            auto& decision = decisions.get_or_create(entity);
-            decision.impulse_x = impulse_x;
-            decision.impulse_z = impulse_z;
-            decision.turn = turn;
-            decision.throttle = throttle;
-            decision.brake = brake;
-            decision.strafe = 0.0;
-            decision.desired_speed = throttle * (1.0 - 0.5 * brake);
-            decision.jump = false;
-            decision.eat = eat;
-            decision.attack = attack;
-            decision.eat_source = ActionSource::Brain;
-            decision.move_source = ActionSource::Brain;
-            decision.fresh_this_tick = true;
-            decision.valid = true;
-            decision.last_update_tick = context.tick_count();
-            decision.age_s = 0.0;
-            decision.meta.valid = true;
-            decision.meta.fresh_this_tick = true;
-            decision.meta.last_update_tick = context.tick_count();
-            decision.meta.age_s = 0.0;
-
-            if (auto* debug_actuation = registry.try_get<ActuationComponent>(entity)) {
-                debug_actuation->impulse_x = impulse_x;
-                debug_actuation->impulse_z = impulse_z;
-                debug_actuation->turn = turn;
-                debug_actuation->throttle = throttle;
-                debug_actuation->brake = brake;
-                debug_actuation->strafe = 0.0;
-                debug_actuation->desired_speed = decision.desired_speed;
-                debug_actuation->jump = false;
-                debug_actuation->eat = eat;
-                debug_actuation->attack = attack;
-                debug_actuation->eat_source = ActionSource::Brain;
-                debug_actuation->move_source = ActionSource::Brain;
-                debug_actuation->update_skip = 0;
-            }
-
-            output_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - neural_end).count();
+            affinity_set_.push(entity, fetch_affinity_compiled(handle.id, *genome->affinity()), dt_brain);
+            static_cast<void>(registry.get_or_emplace<AffinityBrainStateComponent>(entity));
+            static_cast<void>(registry.get_or_emplace<SignalEmissionComponent>(entity));
+            // The courtship output lives here; reproduction reads it for every diet.
+            static_cast<void>(registry.get_or_emplace<BrainOptionStateComponent>(entity));
+            decisions.get_or_create(entity);
             brain.accumulator = bucket_cadence_enabled ? 0.0 : std::fmod(brain.accumulator, brain.update_interval);
             continue;
         }
@@ -1580,6 +1533,7 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
             std::chrono::steady_clock::now() - telemetry_begin).count();
         brain.accumulator = bucket_cadence_enabled ? 0.0 : std::fmod(brain.accumulator, brain.update_interval);
     }
+    step_affinity_cohort(context, neural_ms, output_ms);
     // The residual includes view setup, skipped entities, sensor preparation,
     // cadence bookkeeping and timer overhead; these phases never overlap.
     const double total_ms = std::chrono::duration<double, std::milli>(
@@ -1592,5 +1546,139 @@ void BrainInferenceSystem::tick(SimulationContext& context) {
     timings.record_subphase_timing(FramePhase::Decide, "brain.telemetry_emit", telemetry_ms);
 }
 
+
+
+void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, double& neural_ms, double& output_ms) {
+    auto& set = affinity_set_;
+    const std::size_t count = set.size();
+    if (count == 0) {
+        return;
+    }
+    auto& registry = context.registry();
+    auto& state_pool = registry.storage<AffinityBrainStateComponent>();
+    set.size_slots();
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& c = state_pool.get(set.entity[i]);
+        auto& st = set.state[i];
+        st.x = c.x;
+        st.mod = c.mod;
+        st.elig = c.elig;
+        st.v = c.v;
+        st.last_energy_frac = c.last_energy_frac;
+        st.last_health_frac = c.last_health_frac;
+        st.intake_trace = c.intake_trace;
+        st.pain_trace = c.pain_trace;
+    }
+
+    // Each slot depends only on its own entity, so any chunking gives identical results.
+    const auto neural_begin = std::chrono::steady_clock::now();
+    const AffinitySenseContext sense{
+        .registry = std::as_const(registry),
+        .perception = std::as_const(context.perception()),
+        .terrain = context.world().terrain(),
+        .scent = registry.ctx().find<ScentFieldsView>(),
+        .tick = context.tick_count(),
+        .max_perception_age_s = timing_.max_perception_age_s,
+    };
+    auto step = [&](std::size_t i) {
+        GatherAffinityInputs(sense, set.entity[i], set.dt[i], set.state[i], set.inputs[i]);
+        genetics::StepAffinityBrain(*set.compiled[i], set.state[i], set.inputs[i], set.dt[i], set.outputs[i]);
+    };
+    constexpr std::size_t kGrain = 32;
+    JobSystem* jobs = context.jobs();
+    if (jobs != nullptr && jobs->worker_count() > 0 && count >= 2 * kGrain) {
+        jobs->parallel_for(count, kGrain, step);
+    } else {
+        for (std::size_t i = 0; i < count; ++i) {
+            step(i);
+        }
+    }
+    const auto neural_end = std::chrono::steady_clock::now();
+    neural_ms += std::chrono::duration<double, std::milli>(neural_end - neural_begin).count();
+
+    auto& decisions = context.decisions();
+    auto& signal_pool = registry.storage<SignalEmissionComponent>();
+    auto& option_pool = registry.storage<BrainOptionStateComponent>();
+    auto& actuation_pool = registry.storage<ActuationComponent>();
+    for (std::size_t i = 0; i < count; ++i) {
+        const entt::entity entity = set.entity[i];
+        const auto& st = set.state[i];
+        auto& c = state_pool.get(entity);
+        c.x = st.x;
+        c.mod = st.mod;
+        c.elig = st.elig;
+        c.v = st.v;
+        c.last_energy_frac = st.last_energy_frac;
+        c.last_health_frac = st.last_health_frac;
+        c.intake_trace = st.intake_trace;
+        c.pain_trace = st.pain_trace;
+
+        const auto& out = set.outputs[i];
+        const double throttle = std::clamp(0.5 * (static_cast<double>(out[static_cast<std::size_t>(OutputPort::Thrust)]) + 1.0), 0.0, 1.0);
+        const double turn = std::clamp(static_cast<double>(out[static_cast<std::size_t>(OutputPort::Turn)]), -1.0, 1.0);
+        const double brake = std::clamp(static_cast<double>(out[static_cast<std::size_t>(OutputPort::Brake)]), 0.0, 1.0);
+        const bool eat = out[static_cast<std::size_t>(OutputPort::Eat)] > 0.0f;
+        const bool attack = out[static_cast<std::size_t>(OutputPort::Attack)] > 0.0f;
+        const bool courtship = out[static_cast<std::size_t>(OutputPort::Courtship)] > 0.0f;
+
+        const auto* heading = registry.try_get<HeadingComponent>(entity);
+        const Vec3 forward = heading != nullptr ? heading->forward : Vec3{1.0, 0.0, 0.0};
+        const double fl = std::hypot(forward.x, forward.z);
+        const double fx = fl > 1e-9 ? forward.x / fl : 1.0;
+        const double fz = fl > 1e-9 ? forward.z / fl : 0.0;
+        const double lx = -fz;
+        const double lz = fx;
+        const double impulse_x = std::clamp((fx * throttle + lx * turn * 0.5) * (1.0 - 0.5 * brake), -kImpulseClamp, kImpulseClamp);
+        const double impulse_z = std::clamp((fz * throttle + lz * turn * 0.5) * (1.0 - 0.5 * brake), -kImpulseClamp, kImpulseClamp);
+
+        auto& signals = signal_pool.get(entity);
+        signals.signal1 = std::clamp(out[static_cast<std::size_t>(OutputPort::Signal1)], 0.0f, 1.0f);
+        signals.signal2 = std::clamp(out[static_cast<std::size_t>(OutputPort::Signal2)], 0.0f, 1.0f);
+
+        auto& option_state = option_pool.get(entity);
+        option_state.forage_here = courtship ? 1.0 : 0.0;
+        option_state.strength = courtship ? 1.0 : 0.0;
+
+        auto& decision = decisions.get_or_create(entity);
+        decision.impulse_x = impulse_x;
+        decision.impulse_z = impulse_z;
+        decision.turn = turn;
+        decision.throttle = throttle;
+        decision.brake = brake;
+        decision.strafe = 0.0;
+        decision.desired_speed = throttle * (1.0 - 0.5 * brake);
+        decision.jump = false;
+        decision.eat = eat;
+        decision.attack = attack;
+        decision.eat_source = ActionSource::Brain;
+        decision.move_source = ActionSource::Brain;
+        decision.fresh_this_tick = true;
+        decision.valid = true;
+        decision.last_update_tick = context.tick_count();
+        decision.age_s = 0.0;
+        decision.meta.valid = true;
+        decision.meta.fresh_this_tick = true;
+        decision.meta.last_update_tick = context.tick_count();
+        decision.meta.age_s = 0.0;
+
+        if (actuation_pool.contains(entity)) {
+            auto& actuation = actuation_pool.get(entity);
+            actuation.impulse_x = impulse_x;
+            actuation.impulse_z = impulse_z;
+            actuation.turn = turn;
+            actuation.throttle = throttle;
+            actuation.brake = brake;
+            actuation.strafe = 0.0;
+            actuation.desired_speed = decision.desired_speed;
+            actuation.jump = false;
+            actuation.eat = eat;
+            actuation.attack = attack;
+            actuation.eat_source = ActionSource::Brain;
+            actuation.move_source = ActionSource::Brain;
+            actuation.update_skip = 0;
+        }
+    }
+    output_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - neural_end).count();
+}
 
 }  // namespace evolution::sim
