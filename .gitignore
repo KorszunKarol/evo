@@ -212,3 +212,21 @@ tools/godot/Godot_*
 # Windows linker/debug artifacts next to the built extension
 game/addons/**/*.ilk
 game/addons/**/*.pdb
+
+# Untracked art assets (per AGENTS.md)
+assets/source/
+game/assets/forest/
+game/assets/wetland/
+game/assets/textures/
+game/assets/vendor/
+game/assets/generated/
+
+# Lean 4 compiled artifacts & bulky experiment run outputs under analysis/
+*.olean
+analysis/**/*.sqlite
+analysis/**/*.sqlite-*
+analysis/**/*.cohort
+analysis/**/*.cohort.*
+analysis/**/*.jsonl
+analysis/**/*.gz
+analysis/**/runs/
