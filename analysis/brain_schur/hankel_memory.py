@@ -13,6 +13,7 @@ BENCHMARK_DIR = Path(__file__).resolve().parents[1] / "brain_benchmark"
 sys.path.insert(0, str(BENCHMARK_DIR))
 from behavioral_compression import _FlatTable, load_affinity_cohort
 
+CURL_PAIRS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
 COHORT = Path(
     "/home/karolito/.t3/worktrees/evolution/t3-3271ca21-b235c44d8494072a/"
     ".local/oee/20261125T122943.623757Z_affinity_s3c/1/alive_genomes.cohort"
@@ -114,6 +115,22 @@ def affinity_runner(affinity: _FlatTable, dt: float = 0.05):
     if n_out > 1:
         biases[n_hidden + 1] = 0.0
 
+    # Curl develops every receptor field as rx_eff = (I + J) rx, J skew and block diagonal on the
+    # symmetric and antisymmetric channel halves (CompileFromView in brain_affinity.cpp).
+    curl_sym = np.asarray(affinity.vector(21, "f"), dtype=np.float64)
+    curl_anti = np.asarray(affinity.vector(22, "f"), dtype=np.float64)
+    half = dim // 2
+    curl = np.zeros((dim, dim), dtype=np.float64)
+    for n, (a, b) in enumerate(CURL_PAIRS):
+        if b >= half:
+            continue
+        s = float(np.clip(curl_sym[n], -2.0, 2.0)) if n < curl_sym.size else 0.0
+        t = float(np.clip(curl_anti[n], -2.0, 2.0)) if n < curl_anti.size else 0.0
+        curl[a, b], curl[b, a] = s, -s
+        curl[a + half, b + half], curl[b + half, a + half] = t, -t
+    if np.any(curl != 0.0):
+        rx = rx + rx @ curl.T
+
     raw_terms = rx[:, None, :] * tx[None, :, :]
     raw = raw_terms.sum(axis=2)
     dominant_channel = np.abs(raw_terms).argmax(axis=2)
@@ -191,9 +208,6 @@ def affinity_runner(affinity: _FlatTable, dt: float = 0.05):
                 plastic_v = np.clip(plastic_v, -2.5, 2.5)
         return float(state[n_hidden + 1])
 
-    curl = np.asarray(affinity.vector(21, "f") + affinity.vector(22, "f"))
-    if np.any(np.abs(curl) > 1e-8):
-        raise ValueError("the cohort adapter currently expects the checked zero-curl cohort")
     return run
 
 
