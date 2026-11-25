@@ -78,6 +78,210 @@ TEST(BrainAffinity, ExactBilateralSymmetryPostMutationAndCrossover) {
     }
 }
 
+void SetCurl(evolution::genome::AffinityBrainT& g, Pcg32& rng) {
+    g.curl_sym.resize(kAffinityCurlCount);
+    g.curl_anti.resize(kAffinityCurlCount);
+    for (auto* block : {&g.curl_sym, &g.curl_anti}) {
+        for (float& w : *block) w = static_cast<float>(rng.normal(0.0, 1.0));
+    }
+}
+
+// Mirror of non-input row j (hidden 2k <-> 2k+1, an output onto itself) and its reflection sign.
+std::pair<std::size_t, float> MirrorRow(const CompiledAffinityBrain& c, std::size_t j) {
+    if (j < c.hidden_count) return {j ^ 1U, 1.0f};
+    return {j, sim::kOutputMirror[j - c.hidden_count].sign};
+}
+
+std::pair<std::size_t, float> MirrorSource(const CompiledAffinityBrain& c, std::size_t src) {
+    if (src < c.input_count) return {sim::kInputMirror[src].mate, sim::kInputMirror[src].sign};
+    return {c.input_count + ((src - c.input_count) ^ 1U), 1.0f};
+}
+
+// Largest |output or hidden-mate difference| between a stimulus and its reflection over 50 steps.
+float ReflectionDeviation(const CompiledAffinityBrain& c,
+                          const std::array<float, sim::kBilateralInputCount>& x) {
+    const auto xm = ReflectInputs(x);
+    AffinityBrainState s1{}, s2{};
+    std::array<float, sim::kBilateralOutputCount> o1{}, o2{};
+    float worst = 0.0f;
+    for (int step = 0; step < 50; ++step) {
+        StepAffinityBrain(c, s1, x, 0.1f, o1);
+        StepAffinityBrain(c, s2, xm, 0.1f, o2);
+        for (std::size_t o = 0; o < sim::kBilateralOutputCount; ++o) {
+            worst = std::max(worst, std::abs(o2[o] - o1[o] * sim::kOutputMirror[o].sign));
+        }
+        for (std::size_t k = 0; k + 1 < c.hidden_count; k += 2) {
+            worst = std::max(worst, std::abs(s1.x[k] - s2.x[k + 1]));
+        }
+    }
+    return worst;
+}
+
+// Block-diagonal curl commutes with the reflection, so development stays exactly mirrored: every
+// edge has a mirror edge with the bitwise-equal signed weight on the same channel. The step sums a
+// mirrored row in a different source order, so its float rounding (not the wiring) may differ by
+// an ulp, exactly as without curl.
+TEST(BrainAffinity, CurlPreservesExactBilateralSymmetry) {
+    std::array<float, sim::kBilateralInputCount> x{};
+    x[static_cast<std::size_t>(sim::InputPort::Energy)] = 0.45f;
+    x[static_cast<std::size_t>(sim::InputPort::YawRate)] = 0.35f;
+    x[static_cast<std::size_t>(sim::InputPort::ContactL)] = 0.40f;
+    x[static_cast<std::size_t>(sim::InputPort::VisPlantL)] = 0.80f;
+    x[static_cast<std::size_t>(sim::InputPort::VisPlantR)] = 0.20f;
+    x[static_cast<std::size_t>(sim::InputPort::ScentAirSignal1L)] = 0.85f;
+    x[static_cast<std::size_t>(sim::InputPort::ScentAirSignal1R)] = 0.30f;
+    x[static_cast<std::size_t>(sim::InputPort::WindLateral)] = -0.45f;
+
+    float worst_curl = 0.0f, worst_flat = 0.0f;
+    std::size_t curled_edges = 0;
+    for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+        Pcg32 rng(seed * 7919ULL + 3ULL);
+        auto g1 = CreateFounderAffinityBrain(rng, false);
+        auto g2 = CreateFounderAffinityBrain(rng, false);
+        SetCurl(g1, rng);
+        SetCurl(g2, rng);
+        for (int m = 0; m < 20; ++m) {
+            MutateAffinityBrain(g1, 1.0, 1.0, rng);
+            MutateAffinityBrain(g2, 1.0, 1.0, rng);
+        }
+        const auto gc = CrossoverAffinityBrain(g1, g2, rng);
+        for (const auto* g : std::array<const evolution::genome::AffinityBrainT*, 2>{&g1, &gc}) {
+            const auto c = CompileAffinityBrain(*g);
+            for (std::size_t j = 0; j < c.non_input_count(); ++j) {
+                const auto [mj, row_sign] = MirrorRow(c, j);
+                for (std::uint32_t e = c.row_ptr[j]; e < c.row_ptr[j + 1]; ++e) {
+                    const auto [ms, src_sign] = MirrorSource(c, c.edges[e].src);
+                    const CompiledAffinityEdge* mate = nullptr;
+                    for (std::uint32_t f = c.row_ptr[mj]; f < c.row_ptr[mj + 1]; ++f) {
+                        if (c.edges[f].src == ms) mate = &c.edges[f];
+                    }
+                    ASSERT_NE(mate, nullptr) << "seed " << seed << " row " << j << " src " << c.edges[e].src;
+                    EXPECT_EQ(mate->w0, c.edges[e].w0 * row_sign * src_sign);
+                    EXPECT_EQ(mate->channel, c.edges[e].channel);
+                }
+            }
+            auto flat = *g;
+            std::fill(flat.curl_sym.begin(), flat.curl_sym.end(), 0.0f);
+            std::fill(flat.curl_anti.begin(), flat.curl_anti.end(), 0.0f);
+            const auto cf = CompileAffinityBrain(flat);
+            curled_edges += c.edges.size() != cf.edges.size() ? 1U : 0U;
+            worst_curl = std::max(worst_curl, ReflectionDeviation(c, x));
+            worst_flat = std::max(worst_flat, ReflectionDeviation(cf, x));
+        }
+    }
+    std::cout << "[BrainAffinity] reflection deviation curl=" << worst_curl << " no_curl=" << worst_flat
+              << " genomes_rewired_by_curl=" << curled_edges << "/32\n";
+    EXPECT_GT(curled_edges, 8U) << "curl should change the developed wiring";
+    EXPECT_LE(worst_curl, 1e-6f);
+}
+
+// Interneuron pairs k = 0, 1 are self-dual on symmetric channels 0 and 1 (tx = rx = e_k), and
+// nothing else is wired.
+evolution::genome::AffinityBrainT SelfDualPairs(float curl01) {
+    Pcg32 rng(1ULL);
+    auto g = CreateFounderAffinityBrain(rng, false);
+    for (auto* genes : {&g.in_tx, &g.hid_tx, &g.hid_rx, &g.out_rx}) std::fill(genes->begin(), genes->end(), 0.0f);
+    const std::size_t dim = g.affinity_dim;
+    g.hid_tx[0 * dim + 0] = g.hid_rx[0 * dim + 0] = 1.0f;
+    g.hid_tx[1 * dim + 1] = g.hid_rx[1 * dim + 1] = 1.0f;
+    g.theta = 0.52f;
+    g.curl_sym.assign(kAffinityCurlCount, 0.0f);
+    g.curl_anti.assign(kAffinityCurlCount, 0.0f);
+    g.curl_sym[0] = curl01;
+    return g;
+}
+
+float EdgeWeight(const CompiledAffinityBrain& c, std::size_t row, std::size_t src) {
+    for (std::uint32_t e = c.row_ptr[row]; e < c.row_ptr[row + 1]; ++e) {
+        if (c.edges[e].src == src) return c.edges[e].w0;
+    }
+    return 0.0f;
+}
+
+TEST(BrainAffinity, CurlUnlocksSkewOscillator) {
+    const std::size_t a_src = sim::kBilateralInputCount + 0;  // pair 0, left node (row 0)
+    const std::size_t b_src = sim::kBilateralInputCount + 2;  // pair 1, left node (row 2)
+    const auto flat = CompileAffinityBrain(SelfDualPairs(0.0f));
+    EXPECT_EQ(EdgeWeight(flat, 2, a_src), 0.0f);
+    EXPECT_EQ(EdgeWeight(flat, 0, b_src), 0.0f);
+
+    // rx_eff(b) = e1 + J e1 = (w, 1, 0, ...), so W(b <- a) = w - theta and W(a <- b) = -(w - theta).
+    const auto curled = CompileAffinityBrain(SelfDualPairs(1.5f));
+    const float w_ba = EdgeWeight(curled, 2, a_src);
+    const float w_ab = EdgeWeight(curled, 0, b_src);
+    EXPECT_FLOAT_EQ(w_ba, 1.5f - 0.52f);
+    EXPECT_EQ(w_ab, -w_ba);
+    // Self loops keep the identity part: W(a <- a) = 1 - theta in both.
+    EXPECT_EQ(EdgeWeight(curled, 0, a_src), EdgeWeight(flat, 0, a_src));
+}
+
+TEST(BrainAffinity, CurlBoundedDynamics) {
+    for (const float extreme : {2.0f, -2.0f}) {
+        Pcg32 rng(77ULL);
+        auto g = CreateFounderAffinityBrain(rng, false, true);
+        for (int m = 0; m < 15; ++m) MutateAffinityBrain(g, 1.0, 1.0, rng);
+        g.curl_sym.assign(kAffinityCurlCount, extreme);
+        g.curl_anti.assign(kAffinityCurlCount, -extreme);
+        const auto compiled = CompileAffinityBrain(g);
+        AffinityBrainState st{};
+        std::array<float, sim::kBilateralInputCount> x{};
+        std::array<float, sim::kBilateralOutputCount> out{};
+        for (int step = 0; step < 500; ++step) {
+            for (float& v : x) v = static_cast<float>(2.0 * rng.next_unit() - 1.0);
+            StepAffinityBrain(compiled, st, x, 1.0f / 60.0f, out);
+            for (std::size_t j = 0; j < compiled.non_input_count(); ++j) {
+                ASSERT_TRUE(std::isfinite(st.x[j]));
+                ASSERT_LE(std::abs(st.x[j]), 1.0f) << "node " << j << " step " << step;
+            }
+        }
+    }
+}
+
+double Distance(const evolution::genome::AffinityBrainT& a, const evolution::genome::AffinityBrainT& b) {
+    flatbuffers::FlatBufferBuilder fa, fb;
+    fa.Finish(evolution::genome::AffinityBrain::Pack(fa, &a));
+    fb.Finish(evolution::genome::AffinityBrain::Pack(fb, &b));
+    return AffinityBrainDistance(*flatbuffers::GetRoot<evolution::genome::AffinityBrain>(fa.GetBufferPointer()),
+                                 *flatbuffers::GetRoot<evolution::genome::AffinityBrain>(fb.GetBufferPointer()));
+}
+
+// Expressed-gene distance: founders sit well under the 0.5 species-threshold floor, independent
+// lineages reach the NEAT/MLP scale, and the curl genes count.
+TEST(BrainAffinity, DistanceSeparatesFoundersFromDivergedLineages) {
+    double founders = 0.0, diets = 0.0, diverged = 0.0;
+    constexpr int kTrials = 12;
+    for (int t = 0; t < kTrials; ++t) {
+        Pcg32 rng(500ULL + static_cast<std::uint64_t>(t));
+        auto a = CreateFounderAffinityBrain(rng, false, false);
+        auto b = CreateFounderAffinityBrain(rng, false, false);
+        const auto c = CreateFounderAffinityBrain(rng, false, true);
+        EXPECT_EQ(Distance(a, a), 0.0);
+        founders += Distance(a, b);
+        diets += Distance(a, c);
+        for (int m = 0; m < 20; ++m) {
+            MutateAffinityBrain(a, 1.0, 1.0, rng);
+            MutateAffinityBrain(b, 1.0, 1.0, rng);
+        }
+        diverged += Distance(a, b);
+    }
+    founders /= kTrials;
+    diets /= kTrials;
+    diverged /= kTrials;
+    std::cout << "[BrainAffinity] distance founders=" << founders << " herbivore_vs_carnivore=" << diets
+              << " diverged_20_generations=" << diverged << "\n";
+    EXPECT_GT(founders, 0.05);
+    EXPECT_LT(founders, 0.25);
+    EXPECT_GT(diets, 2.0 * founders);
+    EXPECT_GT(diverged, 0.75);
+    EXPECT_LT(diverged, 1.5);
+
+    Pcg32 rng(9ULL);
+    const auto f = CreateFounderAffinityBrain(rng, false);
+    auto curled = f;
+    curled.curl_sym[0] = 1.2f;
+    EXPECT_GT(Distance(f, curled), 0.0);
+}
+
 // The founder may wire only its diet's reach and visual target; every other external cue
 // (water, conspecific, cover, scent, wind) starts with zero edges.
 bool FounderMayWire(std::uint16_t src, bool carnivore) {

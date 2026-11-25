@@ -19,6 +19,7 @@ namespace evolution::genetics {
 inline constexpr std::uint8_t kDefaultAffinityHiddenPairs = 6;
 inline constexpr std::uint8_t kDefaultAffinityDim = 8;  ///< 4 symmetric [0..3], 4 antisymmetric [4..7]
 inline constexpr std::size_t kAffinityModCount = 4;     ///< hunger, thirst, valence (intake-pain), pain
+inline constexpr std::size_t kAffinityCurlCount = 6;    ///< upper triangle of one 4x4 skew curl block
 
 struct AffinityBrainStats {
     std::uint32_t physical_synapses{0};

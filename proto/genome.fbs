@@ -112,6 +112,10 @@ table AffinityBrain {
   ch_lmod: [ubyte];             // affinity_dim
   ch_lam: [float];              // affinity_dim
   ch_tau_e: [float];            // affinity_dim
+  // Curl coupling A = I + J of receptor fields, J skew and block diagonal in so(4) + so(4): upper
+  // triangle (0,1),(0,2),(0,3),(1,2),(1,3),(2,3) of each 4x4 block. Absent = 0, so A = I.
+  curl_sym: [float];            // 6, symmetric channels 0..3
+  curl_anti: [float];           // 6, antisymmetric channels 4..7 (pair indices offset by affinity_dim / 2)
 }
 
 table ModulePlasticity {

@@ -24,6 +24,12 @@ constexpr float kGainMax = 2.0f;
     return std::clamp(SafeFloat(v), -2.5f, 2.5f);
 }
 
+// Upper-triangle index pairs of one 4x4 skew block of the curl J; the antisymmetric block uses the
+// same pairs offset by dim / 2. Pairs that fall outside a smaller block (dim < 8) are ignored.
+constexpr std::array<std::array<std::uint8_t, 2>, kAffinityCurlCount> kCurlPairs{
+    {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}}};
+constexpr float kCurlMax = 2.0f;
+
 void EnsureSizes(evolution::genome::AffinityBrainT& b) {
     // Ports are append-only, so a genome from a smaller contract grows zero genes for the new ones.
     if (b.input_count < sim::kBilateralInputCount) b.input_count = sim::kBilateralInputCount;
@@ -53,6 +59,8 @@ void EnsureSizes(evolution::genome::AffinityBrainT& b) {
     b.ch_lmod.resize(dim, 2U);
     b.ch_lam.resize(dim, 0.18f);
     b.ch_tau_e.resize(dim, 2.0f);
+    b.curl_sym.resize(kAffinityCurlCount, 0.0f);
+    b.curl_anti.resize(kAffinityCurlCount, 0.0f);
 }
 
 struct AffinityView {
@@ -77,6 +85,8 @@ struct AffinityView {
     std::span<const std::uint8_t> ch_lmod{};
     std::span<const float> ch_lam{};
     std::span<const float> ch_tau_e{};
+    std::span<const float> curl_sym{};
+    std::span<const float> curl_anti{};
 };
 
 [[nodiscard]] std::span<const float> SpanOf(const flatbuffers::Vector<float>* vec) noexcept {
@@ -111,6 +121,8 @@ struct AffinityView {
     v.ch_lmod = SpanOf(b.ch_lmod());
     v.ch_lam = SpanOf(b.ch_lam());
     v.ch_tau_e = SpanOf(b.ch_tau_e());
+    v.curl_sym = SpanOf(b.curl_sym());
+    v.curl_anti = SpanOf(b.curl_anti());
     return v;
 }
 
@@ -137,6 +149,8 @@ struct AffinityView {
     v.ch_lmod = b.ch_lmod;
     v.ch_lam = b.ch_lam;
     v.ch_tau_e = b.ch_tau_e;
+    v.curl_sym = b.curl_sym;
+    v.curl_anti = b.curl_anti;
     return v;
 }
 
@@ -208,6 +222,41 @@ struct AffinityView {
         }
         out.taus[ni] = (o < v.out_tau.size()) ? std::max(0.03f, SafeFloat(v.out_tau[o], 0.10f)) : 0.10f;
         out.node_side[ni] = 0;
+    }
+
+    // Curl: every receptor field develops as rx_eff = (I + J) rx, with J skew and block diagonal on
+    // the symmetric and antisymmetric channels. J commutes with the reflection, so a right node's
+    // field stays the mirror of its left mate's, and a skew pair of self-dual nodes develops
+    // w_ab = -w_ba (an oscillator) that the symmetric dot product alone cannot. Development only:
+    // the compiled edges and the step are unchanged.
+    std::array<float, 64> curl{};
+    bool has_curl = false;
+    const std::size_t half = dim / 2;
+    for (std::size_t n = 0; n < kAffinityCurlCount; ++n) {
+        const std::size_t a = kCurlPairs[n][0];
+        const std::size_t b = kCurlPairs[n][1];
+        if (b >= half) continue;
+        const float s = n < v.curl_sym.size() ? std::clamp(SafeFloat(v.curl_sym[n]), -kCurlMax, kCurlMax) : 0.0f;
+        const float t = n < v.curl_anti.size() ? std::clamp(SafeFloat(v.curl_anti[n]), -kCurlMax, kCurlMax) : 0.0f;
+        curl[a * dim + b] = s;
+        curl[b * dim + a] = -s;
+        curl[(a + half) * dim + (b + half)] = t;
+        curl[(b + half) * dim + (a + half)] = -t;
+        has_curl = has_curl || s != 0.0f || t != 0.0f;
+    }
+    if (has_curl) {
+        for (std::size_t j = 0; j < n_non_in; ++j) {
+            std::array<float, 8> r{};
+            std::copy_n(rx.begin() + static_cast<std::ptrdiff_t>(j * dim), dim, r.begin());
+            for (std::size_t c = 0; c < dim; ++c) {
+                const std::size_t lo = c < half ? 0 : half;
+                float acc = r[c];
+                for (std::size_t b = lo; b < lo + half; ++b) {
+                    if (b != c) acc += curl[c * dim + b] * r[b];
+                }
+                rx[j * dim + c] = acc;
+            }
+        }
     }
 
     // Copy modulator and channel parameters
@@ -503,6 +552,9 @@ evolution::genome::AffinityBrainT CrossoverAffinityBrain(
             c.ch_tau_e[ch] = b_norm.ch_tau_e[ch];
         }
     }
+    // Each curl block is one gene: swapping it whole keeps J skew.
+    if (rng.next_unit() < 0.5) c.curl_sym = b_norm.curl_sym;
+    if (rng.next_unit() < 0.5) c.curl_anti = b_norm.curl_anti;
     c.theta = rng.next_unit() < 0.5 ? a.theta : b.theta;
     EnforceAffinitySymmetry(c);
     return c;
@@ -621,6 +673,16 @@ void MutateAffinityBrain(evolution::genome::AffinityBrainT& b,
     if (rng.next_unit() < 0.06 * rs) {
         b.theta = std::clamp(b.theta + static_cast<float>(rng.normal(0.0, 0.025 * ss)), 0.35f, 1.40f);
     }
+    // Curl genes start at 0 (A = I) and move only by mutation; they decay like the ligand genes
+    // below, so an unselected curl stays near 0 instead of random-walking.
+    const double p_curl = std::clamp(0.14 * rs, 0.01, 0.6);
+    for (auto* block : {&b.curl_sym, &b.curl_anti}) {
+        for (float& w : *block) {
+            if (rng.next_unit() < p_curl) {
+                w = std::clamp(SafeFloat(w) + static_cast<float>(rng.normal(0.0, 0.25 * ss)), -kCurlMax, kCurlMax);
+            }
+        }
+    }
 
     // Loss of function: each generation every ligand gene (in_tx, hid_tx) and interneuron receptor
     // gene (hid_rx) decays by lambda toward 0 (L1 soft threshold). Without it an unselected gene
@@ -639,27 +701,51 @@ void MutateAffinityBrain(evolution::genome::AffinityBrainT& b,
     decay(b.in_tx);
     decay(b.hid_tx);
     decay(b.hid_rx);
+    decay(b.curl_sym);
+    decay(b.curl_anti);
     EnforceAffinitySymmetry(b);
 }
 
 double AffinityBrainDistance(const evolution::genome::AffinityBrain& a,
                              const evolution::genome::AffinityBrain& b) noexcept {
-    auto l1_mean = [](const flatbuffers::Vector<float>* va, const flatbuffers::Vector<float>* vb) -> double {
-        if (va == nullptr || vb == nullptr) return 0.0;
-        const std::size_t n = std::min(va->size(), vb->size());
-        if (n == 0) return 0.0;
-        double sum = 0.0;
-        for (std::size_t i = 0; i < n; ++i) {
-            sum += std::abs(static_cast<double>((*va)[i]) - static_cast<double>((*vb)[i]));
+    // L1 over the expressed genes only, pooled across the wiring, modulation and curl genes: a gene
+    // is expressed where either genome carries it above kExpressed, the scale of the developmental
+    // threshold theta (0.52). Founder interneuron genes are N(0, 0.2) noise that develops no edges,
+    // so a lower cut counts that noise as expressed. Plus a support-mismatch fraction (a gene
+    // carried by one genome only). A neutral drift model of the founder prior and this mutation
+    // operator gives: two founders 0.14, herbivore vs carnivore founder 0.53, lineages split 10
+    // generations 0.84, independent lineages after 20 generations 0.97. The previous mean over all
+    // 336+ genes was diluted by the unexpressed zeros.
+    constexpr double kExpressed = 0.5;
+    constexpr double kMismatchWeight = 0.2;
+    double l1 = 0.0;
+    std::size_t expressed = 0;
+    std::size_t mismatched = 0;
+    const auto accumulate = [&](const flatbuffers::Vector<float>* va, const flatbuffers::Vector<float>* vb) {
+        const std::size_t na = va != nullptr ? va->size() : 0;
+        const std::size_t nb = vb != nullptr ? vb->size() : 0;
+        for (std::size_t i = 0; i < std::max(na, nb); ++i) {
+            const double x = i < na ? static_cast<double>(SafeFloat((*va)[i])) : 0.0;
+            const double y = i < nb ? static_cast<double>(SafeFloat((*vb)[i])) : 0.0;
+            const bool ex = std::abs(x) > kExpressed;
+            const bool ey = std::abs(y) > kExpressed;
+            if (!ex && !ey) continue;
+            ++expressed;
+            mismatched += ex != ey ? 1U : 0U;
+            l1 += std::abs(x - y);
         }
-        return sum / static_cast<double>(n);
     };
-    return 0.45 * l1_mean(a.in_tx(), b.in_tx()) +
-           0.20 * l1_mean(a.hid_tx(), b.hid_tx()) +
-           0.20 * l1_mean(a.hid_rx(), b.hid_rx()) +
-           0.15 * l1_mean(a.out_rx(), b.out_rx()) +
-           0.15 * l1_mean(a.ch_u(), b.ch_u()) +
-           0.15 * l1_mean(a.ch_eta(), b.ch_eta());
+    accumulate(a.in_tx(), b.in_tx());
+    accumulate(a.hid_tx(), b.hid_tx());
+    accumulate(a.hid_rx(), b.hid_rx());
+    accumulate(a.out_rx(), b.out_rx());
+    accumulate(a.ch_u(), b.ch_u());
+    accumulate(a.ch_eta(), b.ch_eta());
+    accumulate(a.curl_sym(), b.curl_sym());
+    accumulate(a.curl_anti(), b.curl_anti());
+    if (expressed == 0) return 0.0;
+    const double n = static_cast<double>(expressed);
+    return l1 / n + kMismatchWeight * static_cast<double>(mismatched) / n;
 }
 
 AffinityBrainStats ComputeAffinityBrainStats(const evolution::genome::AffinityBrain* brain) noexcept {

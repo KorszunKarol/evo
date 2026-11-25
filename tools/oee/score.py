@@ -103,16 +103,21 @@ def _finite(x, fallback=0.0):
     return x if math.isfinite(x) else fallback
 
 
+CURL_PAIRS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))  # kCurlPairs in brain_affinity.cpp
+
+
 def _affinity_counts(brain):
     """(hidden units, physical synapses) of CompileAffinityBrain (brain_affinity.cpp), replayed in
     float32 so the soft-threshold edge set matches the compiled brain exactly. Physical synapses are
-    developed edges W = soft_thresh(rx_j . tx_i, theta) plus modulator couplings |U| > 0.05."""
+    developed edges W = soft_thresh(rx_eff_j . tx_i, theta), rx_eff = (I + J) rx with J the
+    block-diagonal skew curl, plus modulator couplings |U| > 0.05."""
     n_in = min(brain.scalar(0, 'H', 41), 42)  # absent field = schema default 41; contract has 42
     n_out = min(brain.scalar(1, 'H', 8), 8)
     n_hp = min(brain.scalar(2, 'B', 6), 12)
     dim = min(max(brain.scalar(3, 'B', 8), 2), 8)
     theta = _f32(min(max(_finite(brain.scalar(4, 'f', 0.65), 0.65), 0.25), 2.0))
-    in_tx, hid_tx, hid_rx, out_rx, ch_u = (brain.vector(i, fmt='f') for i in (5, 6, 7, 10, 16))
+    in_tx, hid_tx, hid_rx, out_rx, ch_u, curl_sym, curl_anti = (
+        brain.vector(i, fmt='f') for i in (5, 6, 7, 10, 16, 21, 22))
     n_hid = 2 * n_hp
     tx = [[0.0] * dim for _ in range(n_in + n_hid)]
     rx = [[0.0] * dim for _ in range(n_hid + n_out)]
@@ -130,6 +135,26 @@ def _affinity_counts(brain):
     for o in range(n_out):
         if (o + 1) * dim <= len(out_rx):
             rx[n_hid + o] = [_finite(out_rx[o * dim + c]) for c in range(dim)]
+    half = dim // 2
+    curl = [[0.0] * dim for _ in range(dim)]
+    for n, (a, b) in enumerate(CURL_PAIRS):
+        if b >= half:
+            continue
+        s = _f32(min(max(_finite(curl_sym[n]), -2.0), 2.0)) if n < len(curl_sym) else 0.0
+        t = _f32(min(max(_finite(curl_anti[n]), -2.0), 2.0)) if n < len(curl_anti) else 0.0
+        curl[a][b], curl[b][a] = s, -s
+        curl[a + half][b + half], curl[b + half][a + half] = t, -t
+    if any(v != 0.0 for row in curl for v in row):
+        for j, r in enumerate(rx):
+            eff = []
+            for c in range(dim):
+                lo = 0 if c < half else half
+                acc = r[c]
+                for b in range(lo, lo + half):
+                    if b != c:
+                        acc = _f32(acc + _f32(curl[c][b] * r[b]))
+                eff.append(acc)
+            rx[j] = eff
     edges = 0
     for r in rx:
         for t in tx:  # output nodes carry no ligand (tx = 0), so they never source an edge
