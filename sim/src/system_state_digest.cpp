@@ -45,18 +45,12 @@ void append_reproduction_config(StateDigestBuilder& digest, const genetics::Repr
 StateDigestCoverage ReproductionSystem::append_state_digest(StateDigestBuilder& digest) const {
     const auto& [queries, storage, config, seed, asexual, cross_diet, courtship, freeze, density, feeds,
                  recent_feeds, window, brain_feeds, state_log_interval, next_state_log,
-                 breed_state_s, juvenile_s, unreachable_s, deaths_by_cause, search_samples, deaths_counted, death_buffer, candidates, inputs, preference_cache, outputs,
+                 breed_log, candidates, inputs, preference_cache, outputs,
                  child_energy_current, child_energy_previous, child_cache_rotate_tick] = *this;
     // Breeding-state diagnostics only feed a log line; they never change outcomes.
     (void)state_log_interval;
     (void)next_state_log;
-    (void)breed_state_s;
-    (void)juvenile_s;
-    (void)unreachable_s;
-    (void)deaths_by_cause;
-    (void)search_samples;
-    (void)deaths_counted;
-    (void)death_buffer;
+    (void)breed_log;
     // Query scratch is rebuilt before use; it carries no authoritative state.
     (void)queries;
     // Child energy entries memoize a pure function of their keys; a restore

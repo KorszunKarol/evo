@@ -234,6 +234,8 @@ add_library(sim_environment
     sim/src/environment/water_ecology_system.cpp
     sim/src/environment/creature_spatial_index.cpp
     sim/src/environment/feeding_system.cpp
+    sim/src/diagnostics/feeding_diagnostics.cpp
+    sim/src/diagnostics/plant_diagnostics.cpp
 )
 
 add_library(sim_physics
@@ -262,6 +264,8 @@ add_library(sim_ecology
     sim/src/lifecycle_update_system.cpp
     sim/src/metabolism_system.cpp
     sim/src/brain_inference_system.cpp
+    sim/src/brain/legacy_brain_step.cpp
+    sim/src/brain/affinity_brain_step.cpp
     sim/src/brain_neural_kernel.cpp
     sim/src/brain_inference_runtime.cpp
     sim/src/perception/vision_system.cpp
@@ -271,6 +275,7 @@ add_library(sim_ecology
     sim/src/population_monitor.cpp
     sim/src/species_index_system.cpp
     sim/src/reproduction_system.cpp
+    sim/src/diagnostics/reproduction_diagnostics.cpp
     sim/src/scenario.cpp
     sim/src/scenario_registry.cpp
     sim/src/scenario_resolution.cpp

@@ -40,18 +40,18 @@ constexpr std::size_t kLocomotionFeedbackFeatureCount = 2;
 // treats this helper/reflex path separately from raw brain eat intent because all-sample
 // final eat is confounded by food opportunity (well-fed creatures are often near food).
 
-[[nodiscard]] double SafeDivide(double numerator, double denominator, double default_value) noexcept {
+[[nodiscard]] inline double SafeDivide(double numerator, double denominator, double default_value) noexcept {
     if (std::abs(denominator) < 1e-9) {
         return default_value;
     }
     return numerator / denominator;
 }
 
-[[nodiscard]] double SafeFinite(double value, double fallback = 0.0) noexcept {
+[[nodiscard]] inline double SafeFinite(double value, double fallback = 0.0) noexcept {
     return std::isfinite(value) ? value : fallback;
 }
 
-[[nodiscard]] double WorldToHeadingBearing(const Vec3& heading_forward,
+[[nodiscard]] inline double WorldToHeadingBearing(const Vec3& heading_forward,
                                             const Vec3& world_dir) noexcept {
     const double dot = heading_forward.x * world_dir.x + heading_forward.z * world_dir.z;
     const double cross = heading_forward.x * world_dir.z - heading_forward.z * world_dir.x;
@@ -59,7 +59,7 @@ constexpr std::size_t kLocomotionFeedbackFeatureCount = 2;
     return std::clamp(angle / M_PI, -1.0, 1.0);
 }
 
-[[nodiscard]] Vec3 NormalizePlanar(Vec3 v) noexcept {
+[[nodiscard]] inline Vec3 NormalizePlanar(Vec3 v) noexcept {
     const double len = std::sqrt(v.x * v.x + v.z * v.z);
     if (len <= 1e-9 || !std::isfinite(len)) {
         return Vec3{0.0, 0.0, 0.0};
@@ -70,7 +70,7 @@ constexpr std::size_t kLocomotionFeedbackFeatureCount = 2;
     return v;
 }
 
-[[nodiscard]] Vec3 HeadingRelativeDirection(const Vec3& heading_forward,
+[[nodiscard]] inline Vec3 HeadingRelativeDirection(const Vec3& heading_forward,
                                             double bearing_norm) noexcept {
     const double angle = std::clamp(bearing_norm, -1.0, 1.0) * M_PI;
     const double c = std::cos(angle);
@@ -99,7 +99,7 @@ struct LocomotionCommand {
 
 constexpr double kTurnGain = 4.0;
 
-[[nodiscard]] LocomotionCommand CommandFromWorldImpulse(const Vec3& heading_forward,
+[[nodiscard]] inline LocomotionCommand CommandFromWorldImpulse(const Vec3& heading_forward,
                                                         double impulse_x,
                                                         double impulse_z) noexcept {
     const double magnitude = std::clamp(std::sqrt(impulse_x * impulse_x + impulse_z * impulse_z), 0.0, 1.0);
@@ -120,7 +120,7 @@ constexpr double kTurnGain = 4.0;
     };
 }
 
-[[nodiscard]] double ComputeSlopeMagnitude(const TransformComponent& transform,
+[[nodiscard]] inline double ComputeSlopeMagnitude(const TransformComponent& transform,
                                            const Terrain* terrain) noexcept {
     if (terrain == nullptr) {
         return 0.0;
@@ -130,7 +130,7 @@ constexpr double kTurnGain = 4.0;
     return std::clamp(std::sqrt(std::max(0.0, 1.0 - vertical * vertical)), 0.0, 1.0);
 }
 
-[[nodiscard]] double SampleSoilNutrient(const TransformComponent& transform,
+[[nodiscard]] inline double SampleSoilNutrient(const TransformComponent& transform,
                                         const SoilVolume* soil) noexcept {
     if (soil == nullptr) {
         return 0.0;
@@ -140,21 +140,21 @@ constexpr double kTurnGain = 4.0;
     return std::clamp(static_cast<double>(raw) / static_cast<double>(max_value), 0.0, 1.0);
 }
 
-[[nodiscard]] bool IsOnGround(const TransformComponent& transform,
+[[nodiscard]] inline bool IsOnGround(const TransformComponent& transform,
                               const Terrain* terrain) noexcept {
     const double ground_y = terrain ? terrain->height(transform.position.x, transform.position.z)
                                     : 0.0;
     return transform.position.y - ground_y <= 0.2;
 }
 
-[[nodiscard]] double SpeedMagnitudeNormalized(const KinematicsComponent& kinematics) noexcept {
+[[nodiscard]] inline double SpeedMagnitudeNormalized(const KinematicsComponent& kinematics) noexcept {
     const double vx = kinematics.linear_velocity.x;
     const double vz = kinematics.linear_velocity.z;
     const double speed = std::sqrt(vx * vx + vz * vz);
     return std::clamp(speed / 12.0, 0.0, 1.0);
 }
 
-[[nodiscard]] double Sigmoid(double value) noexcept {
+[[nodiscard]] inline double Sigmoid(double value) noexcept {
     value = std::clamp(value, -20.0, 20.0);
     return 1.0 / (1.0 + std::exp(-value));
 }
@@ -168,7 +168,7 @@ struct PatchMemorySummary {
     double best_distance_norm{1.0};
 };
 
-[[nodiscard]] PatchMemorySummary SummarizePatchMemory(const PatchMemoryComponent* memory,
+[[nodiscard]] inline PatchMemorySummary SummarizePatchMemory(const PatchMemoryComponent* memory,
                                                       const TransformComponent& transform,
                                                       const HeadingComponent* heading,
                                                       std::uint64_t tick,

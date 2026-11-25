@@ -24,6 +24,32 @@ namespace evolution::sim {
 
 struct EvolutionTuning;
 
+/// Read-only breeding diagnostics that ReproductionSystem accumulates while its state log is on
+/// (set_state_log_interval > 0); printed as "[repro-state]" by diagnostics::LogBreedStates.
+/// The simulation never reads it.
+struct BreedStateLog {
+    /// Where an adult's breeding is held up this tick, first failing gate wins.
+    enum State : std::size_t {
+        kCooldown, kFeedGate, kUnfunded, kFundedNoMateInReach, kFundedMateInReach, kFundedBred,
+        kStateCount
+    };
+    // [diet: 0 herbivore, 1 carnivore][State] adult seconds; juvenile seconds per diet.
+    std::array<std::array<double, kStateCount>, 2> seconds{};
+    std::array<double, 2> juvenile_s{};
+    std::array<double, 2> unreachable_s{};  ///< unfunded while reserve + share exceeds capacity
+    // [diet][DeathCause] deaths so far, read from the death ring.
+    std::array<std::array<std::uint32_t, 8>, 2> deaths_by_cause{};
+    // Carnivore position and lifetime prey-in-sight seconds at the previous breed log, by stable
+    // id: net displacement over a window with no prey in sight tells searching from milling.
+    struct SearchSample {
+        Vec3 position{};
+        double target_time{0.0};
+    };
+    std::unordered_map<std::uint64_t, SearchSample> search_samples{};
+    std::uint64_t deaths_counted{0};
+    std::vector<DeathObservation> death_buffer{};
+};
+
 /**
  * @brief System that handles sexual reproduction with preference-based mate selection.
  * @param None.
@@ -110,12 +136,6 @@ public:
     }
 
 private:
-    /// Where an adult's breeding is held up this tick, first failing gate wins.
-    enum BreedState : std::size_t {
-        kCooldown, kFeedGate, kUnfunded, kFundedNoMateInReach, kFundedMateInReach, kFundedBred,
-        kBreedStateCount
-    };
-    void LogBreedStates(entt::registry& registry, SimulationContext& context);
     struct CandidateMate {
         entt::entity entity{entt::null};
         double distance{0.0};
@@ -179,21 +199,7 @@ private:
     bool require_brain_attributed_feeds_{false};
     double state_log_interval_s_{0.0};
     double next_state_log_s_{0.0};
-    // [diet: 0 herbivore, 1 carnivore][BreedState] adult seconds; juvenile seconds per diet.
-    std::array<std::array<double, kBreedStateCount>, 2> breed_state_s_{};
-    std::array<double, 2> juvenile_s_{};
-    std::array<double, 2> unreachable_s_{};  ///< unfunded while reserve + share exceeds capacity
-    // [diet][DeathCause] deaths so far, read from the death ring.
-    std::array<std::array<std::uint32_t, 8>, 2> deaths_by_cause_{};
-    // Carnivore position and lifetime prey-in-sight seconds at the previous breed log, by stable
-    // id: net displacement over a window with no prey in sight tells searching from milling.
-    struct SearchSample {
-        Vec3 position{};
-        double target_time{0.0};
-    };
-    std::unordered_map<std::uint64_t, SearchSample> search_samples_{};
-    std::uint64_t deaths_counted_{0};
-    std::vector<DeathObservation> death_buffer_{};
+    BreedStateLog breed_log_{};
     std::vector<CandidateMate> candidate_buffer_{};
     mutable std::vector<double> preference_input_buffer_{};
     /// Mate preference is a pure function of the two genomes (ids hash content), evaluated for

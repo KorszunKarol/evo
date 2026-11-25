@@ -94,6 +94,8 @@ private:
         genetics::GenomeId id,
         const evolution::genome::AffinityBrain& brain);
     void step_affinity_cohort(SimulationContext& context, double& neural_ms, double& output_ms);
+    struct LegacyBrainStep;  // sim/src/brain/legacy_brain_step.h
+    void step_legacy_brain(SimulationContext& context, const LegacyBrainStep& step);
 
     static constexpr std::string_view name_ = "brain_inference";
     genetics::GenomeStorage& storage_;
