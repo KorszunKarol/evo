@@ -185,7 +185,8 @@ void Scheduler::tick_systems(SimulationContext &context) {
         }
       }
       // Log abnormally slow systems for profiling; threshold avoids spam.
-      if (ms > 5.0) {
+      const double slow_threshold_ms = system->name() == "flora_v2" ? 1000.0 * context.fixed_dt() * 2 : 5.0;
+      if (ms > slow_threshold_ms) {
         spdlog::warn("[SLOW SYSTEM] {} took {:.2f} ms", system->name(), ms);
       }
     }

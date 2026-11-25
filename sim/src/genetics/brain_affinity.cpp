@@ -476,7 +476,7 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
     // Developed weight w = sign(t.r) * (|t.r| - theta), theta = 0.52, on the channels below.
     // Channels 0..3 are symmetric, 4..7 antisymmetric. Scent, wind and cover ports stay exactly 0.
     // Ch 0: FoodInReach -> Eat (w = 1.22; Eat bias -0.25 -> on at reach).
-    set_in(sim::InputPort::FoodInReach, 0, 1.32f);
+    set_in(raw_optics && is_carnivore ? sim::InputPort::PreyInReach : sim::InputPort::FoodInReach, 0, 1.32f);
     set_out(sim::OutputPort::Eat, 0, 1.32f);
     // Ch 1: hunger -> cruise thrust. Energy -0.45 x 1.15 sits at threshold, so the interoceptive
     // noise below decides whether a founder has it. Carnivores add PreyInReach (w = 0.23): close in.

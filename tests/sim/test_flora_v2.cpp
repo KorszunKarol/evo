@@ -519,6 +519,8 @@ TEST(FloraV2, SnapshotCarriesFloraRowsAndLandscapeFieldsOnlyWhenEnabled) {
         config.serial_jobs = true;
         config.telemetry_enabled = false;
         config.raw_overrides.push_back({"EVOL_FLORA_V2", flora ? "1" : "0", "test"});
+        // The rows are static between physiology updates only without browsing.
+        config.raw_overrides.push_back({"SIM_INITIAL_POPULATION", "0", "test"});
         sim_api::EvolutionSim sim(config);
         sim.tick_n(31);
         const sim_api::WorldSnapshot a = sim.build_world_snapshot();

@@ -100,6 +100,9 @@ evolution::genome::GenomeT BuildFounderGenome(std::uint64_t seed, FounderPriorOp
         auto allocation = sim::biomechanics_v2::reference_genome();
         allocation.adult_kg *= std::exp(body_rng.normal(0.0, 0.35));
         for (double& share : allocation.f) share *= std::exp(body_rng.normal(0.0, 0.2));
+        // The same two-catalyst gut has complementary founder allocations for
+        // the two diet priors. Both can still evolve either catalyst share.
+        if (genome.body->mass_density > 780.0f) allocation.fibre = 1.0 - allocation.fibre;
         allocation.fibre = std::clamp(allocation.fibre + body_rng.normal(0.0, 0.10), 0.0, 1.0);
         sim::biomechanics_v2::allocate(allocation.f);
         genome.biomechanics = std::make_unique<evolution::genome::BiomechanicsGenomeV2T>();

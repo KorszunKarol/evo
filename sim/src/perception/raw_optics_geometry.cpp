@@ -1,5 +1,7 @@
 #include "raw_optics_geometry.h"
 #include "evolution/sim/biomechanics_runtime.h"
+#include "evolution/sim/flora_v2_system.h"
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/energy.h"
 
 #include <algorithm>
@@ -100,6 +102,9 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
     const auto* plant_index = context.world().plant_spatial_index();
     const auto* creatures = context.world().creature_spatial_index();
     const auto tick = context.tick_count();
+    const auto* flora_view = scene.ctx().find<FloraV2View>();
+    const auto* flora = flora_view != nullptr ? flora_view->world : nullptr;
+    const auto* carcasses = scene.ctx().find<CarcassField*>();
 
     namespace bio = biomechanics_v2;
     const auto* v2 = std::as_const(registry).storage<BiomechanicsV2>();
@@ -114,7 +119,8 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
             if (vision == nullptr || (retina.previous_ray_count > 0 &&
                 !TemporalBucketer::entity_due(entity, genome, tick, interval_ticks, bucket_salt))) continue;
             const int want = static_cast<int>(std::min<std::size_t>(vision->num_rays, kMaxOpticalRays));
-            const auto grant = bio::sensory_grant(body.budget, body.shape, want, 0, context.fixed_dt());
+            const double elapsed = context.fixed_dt() * (retina.previous_ray_count == 0 ? 1 : interval_ticks);
+            const auto grant = bio::sensory_grant(body.budget, body.shape, want, 0, elapsed);
             body.optical_ops = static_cast<std::uint32_t>(grant.debit_uJ);
             body.budget.charge_uJ -= grant.debit_uJ;
             body.heat_uJ += grant.debit_uJ;
@@ -140,6 +146,8 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
         const double range = std::max(0.1, vision->max_range);
         constexpr double kPi = std::numbers::pi_v<double>;
         const auto* body = v2 != nullptr && v2->contains(entity) ? &v2->get(entity) : nullptr;
+        const auto* mouth = body != nullptr ? scene.try_get<FeedingIntent>(entity) : nullptr;
+        const double contact_reach = mouth != nullptr ? mouth->reach : body_radius;
         const std::size_t rays = body != nullptr ? body->optical_ops / 32 :
             std::clamp<std::size_t>(vision->num_rays, 1, kMaxOpticalRays);
         if (refresh && rays == 0) {
@@ -165,7 +173,12 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                     const Vec3 point = position + direction * depth;
                     if (i == kTerrainSteps || (terrain != nullptr &&
                         terrain->height(point.x, point.z) >= position.y + vision->eye_height_offset)) {
-                        const auto rgb = ground_albedo(biomes, point);
+                        auto rgb = ground_albedo(biomes, point);
+                        if (flora != nullptr) {
+                            const auto cell = flora->cell_at(point.x, point.z);
+                            rgb = flora_v2::soil_color(flora->cells[cell].humus);
+                            for (double& band : rgb) band *= flora->irradiance[cell];
+                        }
                         return OpticalSurface{i == kTerrainSteps ? std::numeric_limits<double>::infinity() : depth,
                                               1.0, rgb, rgb};
                     }
@@ -213,17 +226,45 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
 
         retina.plant_touch = false;
         retina.animal_touch = false;
-        const auto visit_plant = [&](const Vec3& target, double radius) {
+        const auto visit_plant = [&](const Vec3& target, double radius,
+                                     const OpticalRgb& rgb = kLeaf,
+                                     const OpticalRgb& other_rgb = kLeaf) {
             const double dx = target.x - position.x;
             const double dz = target.z - position.z;
-            const double touch = body_radius + radius;
+            const double touch = contact_reach + radius;
             if (!retina.plant_touch && dx * dx + dz * dz <= touch * touch &&
                 optical_contact_visible(terrain, position, target)) {
                 retina.plant_touch = true;
             }
-            if (refresh) project(target, radius, kLeaf, kLeaf);
+            if (refresh) project(target, radius, rgb, other_rgb);
         };
-        if (plants != nullptr && !plants->spatial_offsets.empty()) {
+        if (flora != nullptr) {
+            const double extent = refresh ? range + 2.0 : body_radius + 2.0;
+            const auto lo = flora->cell_at(position.x - extent, position.z - extent);
+            const auto hi = flora->cell_at(position.x + extent, position.z + extent);
+            for (int z = lo / flora->width; z <= hi / flora->width; ++z) {
+                for (int x = lo % flora->width; x <= hi % flora->width; ++x) {
+                    const auto cell = z * flora->width + x;
+                    for (int slot = 0; slot < 2; ++slot) {
+                        const auto seat = 2 * cell + slot;
+                        const auto& shape = flora->morphology[seat];
+                        if (flora->seats[seat].id == 0) continue;
+                        const Vec3 target{(x + 0.5) * flora->cell_m, position.y, (z + 0.5) * flora->cell_m};
+                        const double leaf_area = shape.leaf_low_m2 + shape.leaf_high_m2;
+                        if (leaf_area <= 0.0 && shape.fruit_count <= 0.0) continue;
+                        const OpticalRgb leaf{shape.leaf_r, shape.leaf_g, shape.leaf_b};
+                        // Area-weighted fruit reflectance in the crown footprint. The
+                        // two half-footprints see leaf and fruit/leaf radiance.
+                        const double fruit_area = shape.fruit_count * kPi * shape.fruit_radius * shape.fruit_radius;
+                        const double fraction = fruit_area / (leaf_area + fruit_area);
+                        OpticalRgb mixed{};
+                        for (std::size_t band = 0; band < mixed.size(); ++band)
+                            mixed[band] = leaf[band] * (1 - fraction) + flora_v2::kBerry.r[band] * fraction;
+                        visit_plant(target, shape.crown_radius, mixed, leaf);
+                    }
+                }
+            }
+        } else if (plants != nullptr && !plants->spatial_offsets.empty()) {
             for_each_frame_plant_in_radius(*plants, position, refresh ? range + 2.0 : body_radius + 2.0,
                 [&](std::size_t other, double) {
                     const auto& plant = plants->query_state[other];
@@ -245,7 +286,7 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                     const auto* target = scene.try_get<TransformComponent>(other);
                     if (target == nullptr) return;
                     const double radius = optical_body_radius(scene, other);
-                    const double touch = body_radius + radius;
+                    const double touch = contact_reach + radius;
                     if (!retina.animal_touch && distance_sq <= touch * touch &&
                         optical_contact_visible(terrain, position, target->position)) {
                         retina.animal_touch = true;
@@ -256,6 +297,14 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                         project(target->position, radius, coat->genome.coat(-1.0), coat->genome.coat(1.0));
                     }
                 }, true);
+        }
+        if (body != nullptr && carcasses != nullptr && *carcasses != nullptr) {
+            if (const auto* corpse = (*carcasses)->nearest_within(position, refresh ? std::min(range, 4.0) : contact_reach)) {
+                const double radius = 0.06 * std::cbrt(corpse->pool.grams * .001);
+                const double distance = std::hypot(position.x - corpse->position.x, position.z - corpse->position.z);
+                if (distance <= contact_reach) retina.animal_touch = true;
+                if (refresh) project(corpse->position, radius, {0.35, 0.09, 0.06}, {0.35, 0.09, 0.06});
+            }
         }
         if (!refresh) return;
 

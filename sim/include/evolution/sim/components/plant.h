@@ -71,12 +71,15 @@ struct GutSeedPacket {
     double nitrogen{0.0};
     std::uint64_t release_tick{0};
     std::uint8_t species_id{0};
+    std::uint64_t flora_packet_id{0};  ///< Native integer packet, owned by the flora ledger.
 };
 
 struct GutSeedComponent {
     static constexpr std::size_t kCapacity = 4;
     std::array<GutSeedPacket, kCapacity> packets{};
     std::uint8_t count{0};
+    std::uint64_t browse_lock{0};
+    double browse_carry{0.0};
 };
 
 ///

@@ -52,7 +52,7 @@ FloraV2System::FloraV2System(const flora_v2::Config& config, const SimulationWor
     world_.seed_founders();
 }
 
-void FloraV2System::publish(entt::registry& registry) const {
+void FloraV2System::publish(entt::registry& registry) {
     registry.ctx().insert_or_assign(FloraV2View{&world_});
 }
 

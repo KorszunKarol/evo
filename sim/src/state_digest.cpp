@@ -216,10 +216,14 @@ DIGEST_FIELDS(PlantGenome,
 DIGEST_FIELDS(PlantTraitsComponent,
     ecology, growth_multiplier, nitrogen_per_energy_multiplier, fruit_investment, fruit_energy, seed_coat,
     matches_form)
-DIGEST_FIELDS(GutSeedPacket,
-    genome, energy, nitrogen, release_tick, species_id)
-DIGEST_FIELDS(GutSeedComponent,
-    packets, count)
+void append_state_digest(StateDigestBuilder& digest, const GutSeedPacket& packet) {
+    digest.fields(packet.genome, packet.energy, packet.nitrogen, packet.release_tick, packet.species_id);
+    if (packet.flora_packet_id != 0) digest.add(packet.flora_packet_id);
+}
+void append_state_digest(StateDigestBuilder& digest, const GutSeedComponent& gut) {
+    digest.fields(gut.packets, gut.count);
+    if (gut.browse_lock != 0 || gut.browse_carry != 0.0) digest.fields(gut.browse_lock, gut.browse_carry);
+}
 DIGEST_FIELDS(PlantWaterComponent,
     availability, stress, growth_multiplier, drought_time, water_zone)
 DIGEST_FIELDS(PlantSeedParams,

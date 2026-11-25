@@ -353,7 +353,9 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
             const auto operations = static_cast<std::uint32_t>(
                 4 * brain.edges.size() * brain.affinity_dim + 16 * brain.non_input_count());
             const auto occupied = sense.raw_optics ? body->optical_ops : 0;
-            const auto grant = bio::sensory_grant(body->budget, body->shape, 0, operations + occupied, set.dt[i]);
+            auto combined_budget = body->budget;
+            combined_budget.charge_uJ += occupied; // Exposure has already been paid.
+            const auto grant = bio::sensory_grant(combined_budget, body->shape, 0, operations + occupied, set.dt[i]);
             if (grant.network_ops < operations + occupied) {
                 set.admitted[i] = false;
                 set.inputs[i].fill(0.0f);

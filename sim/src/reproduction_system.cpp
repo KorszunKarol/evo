@@ -322,7 +322,9 @@ struct ChildEndowment {
                           : std::max(std::max(0.0, reproduction.cooldown), feed_horizon_s);
 
     double locomotion_cost_rate = 0.0;
-    if (const auto* locomotion = registry.try_get<LocomotionTraitsComponent>(parent)) {
+    if (const auto* body = registry.try_get<BiomechanicsV2>(parent)) {
+        locomotion_cost_rate = body->shape.power / (biomechanics_v2::efficiency * 1000.0);
+    } else if (const auto* locomotion = registry.try_get<LocomotionTraitsComponent>(parent)) {
         const double maximum_effort =
             std::max(std::max(0.0, locomotion->acceleration),
                      std::max(0.0, locomotion->braking));

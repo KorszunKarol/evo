@@ -215,6 +215,9 @@ void apply_founder_maturity(entt::registry& registry,
         const auto& tuning = *world.evolution_tuning();
         if (mature_founder) {
             body->budget.grams = static_cast<int>(std::round(body->budget.allocation.adult_kg * 1000.0));
+            // The mature-founder contract starts at the first reproductive stage.
+            // Fund its already developed brood in the opening mass/energy inventory.
+            body->budget.brood_g = body->birth_g;
         }
         body->budget.charge_uJ = static_cast<biomechanics_v2::Count>(
             biomechanics_v2::capacity(body->budget.grams, body->budget.allocation) *

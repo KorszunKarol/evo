@@ -23,7 +23,7 @@ public:
                   double solar_day_length_s, double minimum_light_fraction);
 
     void tick(SimulationContext& context) override;
-    void publish(entt::registry& registry) const;
+    void publish(entt::registry& registry);
     StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override;
     [[nodiscard]] std::string_view name() const noexcept override { return "flora_v2"; }
 
@@ -38,9 +38,9 @@ private:
     std::uint64_t ledger_failures_{0};
 };
 
-/// Read-only handle to the flora V2 world, in registry.ctx() while EVOL_FLORA_V2 is on.
+/// Handle to the flora V2 world, in registry.ctx() while EVOL_FLORA_V2 is on.
 struct FloraV2View {
-    const flora_v2::World* world{nullptr};
+    flora_v2::World* world{nullptr};
 };
 
 }  // namespace evolution::sim

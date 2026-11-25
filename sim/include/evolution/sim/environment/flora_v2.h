@@ -163,7 +163,7 @@ struct Config {
 };
 
 struct Metrics {
-    Q bites{0}, fallen{0}, runoff{0}, decay{0}, births{0}, deaths{0}, wood_growth{0}, packets{0};
+    Q bites{0}, fallen{0}, runoff{0}, decay{0}, births{0}, deaths{0}, wood_growth{0}, packets{0}, browse_raises{0};
 };
 
 struct Packet {
@@ -171,6 +171,7 @@ struct Packet {
     Genome g{};
     int generation{0}, cell{0}, due{0};
     Q lots{0};
+    bool carried{false};
 };
 
 /// One contact of a mouth with a plant at the same tick. Claims commit in (plant id, claimant id,
@@ -183,6 +184,9 @@ struct BiteClaim {
     double reach{0.0};
     Q demand{0};
     Q detox_n{9};
+    Lots* harvest{nullptr};  ///< External consumer receives and accounts for these lots.
+    Id* gut_packet{nullptr}; ///< Receives a funded seed packet when ripe fruit is reached.
+    double fruit_reach{0.0};
 };
 
 /// The flora grid, its plants and the closed integer ledger. Live plants sit in two seats per
@@ -202,14 +206,14 @@ struct World {
     std::vector<PlantMorphology> morphology;  ///< Expressed shape per seat at the last publish.
     std::vector<Packet> packets;              ///< Capacity fixed at reset().
     std::vector<Metrics> counts;
-    Elements opening{};
+    Elements opening{}, exported{};
     Q solar_input{0};  ///< Radiant energy admitted from outside since the opening balance.
 
     void reset(int width_cells, int depth_cells, double cell_size_m, Id seed_key, const Config& cfg);
     /// Places founders on land seats and books the opening balance.
     void seed_founders();
     /// Books the opening balance of the current state (fixtures).
-    void open_ledger() { opening = inventory(); solar_input = 0; }
+    void open_ledger() { opening = inventory(); solar_input = 0; exported = {}; }
     /// One coarse update. `daylight` in [0, 1] sets incident light and transpiration draw.
     void update(double daylight, JobSystem* jobs);
 
@@ -223,6 +227,8 @@ struct World {
 
     /// Commits a batch of same-tick claims; mouths' contents go to the cells' animal pools.
     Q commit_bites(std::span<BiteClaim> claims);
+    void drop_packet(Id id, int cell) noexcept;
+    [[nodiscard]] int cell_at(double x, double z) const noexcept;
     [[nodiscard]] int find_seat(Id plant_id) const noexcept;
     [[nodiscard]] Q roots_in(int cell) const noexcept;
     [[nodiscard]] int neighbor(int i, int dx, int dz) const noexcept;

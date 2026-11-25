@@ -550,6 +550,7 @@ add_executable(sim_tests
     tests/sim/ecology/test_niche_ecology.cpp
     tests/sim/test_game_trails.cpp
     tests/sim/test_flora_v2.cpp
+    tests/sim/test_v2_bridge.cpp
 )
 
 if(EVOLUTION_PRECOMPILE_HEADERS)

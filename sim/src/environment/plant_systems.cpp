@@ -1,3 +1,4 @@
+#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/evolution_tuning.h"
@@ -756,6 +757,12 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
             const GutSeedPacket packet = gut.packets[i];
             if (packet.release_tick > tick) {
                 gut.packets[kept++] = packet;
+                continue;
+            }
+            if (packet.flora_packet_id != 0) {
+                if (const auto* flora = registry.ctx().find<FloraV2View>(); flora != nullptr && flora->world != nullptr) {
+                    flora->world->drop_packet(packet.flora_packet_id, flora->world->cell_at(drop.x, drop.z));
+                }
                 continue;
             }
             ++demography.gut_failed;  // Undone below if the seed establishes.

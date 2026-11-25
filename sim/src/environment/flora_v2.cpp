@@ -307,6 +307,7 @@ void World::reset(int width_cells, int depth_cells, double cell_size_m, Id seed_
     packets.reserve(2 * n);
     counts.assign(n, Metrics{});
     opening = {};
+    exported = {};
     solar_input = 0;
 }
 
@@ -551,7 +552,7 @@ void World::disperse() {
     std::size_t keep = 0;
     for (std::size_t j = 0; j < packets.size(); ++j) {
         Packet a = packets[j];
-        if (round < a.due) {
+        if (a.carried || round < a.due) {
             packets[keep++] = a;
             continue;
         }
@@ -647,12 +648,48 @@ Q World::commit_bites(std::span<BiteClaim> claims) {
         Plant& p = seats[claim.seat];
         if (p.id == 0 || p.id != claim.plant_id) continue;
         const int cell = claim.seat / 2;
-        const Q q = bite(p, cells[cell].animal, claim.reach, claim.demand, claim.detox_n);
+        const float old_floor = express(p).browse_floor;
+        Lots mouth{};
+        const Q q = bite(p, mouth, claim.reach, claim.demand, claim.detox_n);
+        if (claim.harvest != nullptr) {
+            if (q > 0 && p.live[fruit] > 0 && claim.fruit_reach >= express(p).fruit_height) {
+                move(p.live[fruit], mouth[fruit], 1);
+                if (claim.gut_packet != nullptr && p.live[seed] >= 8 && packets.size() < packets.capacity()) {
+                    Packet packet{next_id++, p.lineage, p.g, p.generation + 1, cell, round + 1, 0, true};
+                    move(p.live[seed], packet.lots, 8);
+                    packets.push_back(packet);
+                    *claim.gut_packet = packet.id;
+                    ++counts[cell].packets;
+                }
+            }
+            *claim.harvest = mouth;
+            const auto elements = atoms(mouth);
+            for (int j = 0; j < kElements; ++j) exported[j] += elements[j];
+        } else {
+            for (int k = 0; k < kOrgans; ++k) cells[cell].animal[k] += mouth[k];
+        }
         eaten += q;
         counts[cell].bites += q;
         morphology[claim.seat] = express(p);
+        if (morphology[claim.seat].browse_floor > old_floor) ++counts[cell].browse_raises;
     }
     return eaten;
+}
+
+int World::cell_at(double x, double z) const noexcept {
+    const int ix = std::clamp(static_cast<int>(x / cell_m), 0, width - 1);
+    const int iz = std::clamp(static_cast<int>(z / cell_m), 0, depth - 1);
+    return iz * width + ix;
+}
+
+void World::drop_packet(Id id, int cell) noexcept {
+    for (auto& packet : packets) {
+        if (packet.id != id || !packet.carried) continue;
+        packet.cell = cell;
+        packet.due = round + 1;
+        packet.carried = false;
+        return;
+    }
 }
 
 Elements World::inventory(bool* ok, JobSystem* jobs) const {
@@ -718,6 +755,7 @@ bool World::balanced(JobSystem* jobs) const {
     const Elements now = inventory(&ok, jobs);
     Elements expected = opening;
     expected[kEnergy] += solar_input;
+    for (int j = 0; j < kElements; ++j) expected[j] -= exported[j];
     return ok && now == expected;
 }
 
@@ -736,12 +774,13 @@ Metrics World::totals() const noexcept {
         all.deaths += m.deaths;
         all.wood_growth += m.wood_growth;
         all.packets += m.packets;
+        all.browse_raises += m.browse_raises;
     }
     return all;
 }
 
 void World::append_state_digest(StateDigestBuilder& digest) const {
-    digest.fields(width, depth, cell_m, round, key, next_id, opening, solar_input);
+    digest.fields(width, depth, cell_m, round, key, next_id, opening, solar_input, exported);
     const auto& c0 = config;
     digest.fields(c0.cadence_ticks, c0.founder_fraction, c0.photons_per_update, c0.wet_rain, c0.wet_jitter,
                   c0.dry_rain, c0.dry_jitter, c0.head_per_metre);
@@ -753,7 +792,7 @@ void World::append_state_digest(StateDigestBuilder& digest) const {
         digest.fields(c.litter, c.animal, c.carcass, c.z, c.compaction, c.wetness, c.open_water);
         digest.fields(cover[i], irradiance[i], zstar[i]);
         const Metrics& m = counts[i];
-        digest.fields(m.bites, m.fallen, m.runoff, m.decay, m.births, m.deaths, m.wood_growth, m.packets);
+        digest.fields(m.bites, m.fallen, m.runoff, m.decay, m.births, m.deaths, m.wood_growth, m.packets, m.browse_raises);
     }
     for (const Plant& p : seats) {
         digest.add(p.id);
@@ -763,7 +802,7 @@ void World::append_state_digest(StateDigestBuilder& digest) const {
     }
     digest.add(static_cast<std::uint64_t>(packets.size()));
     for (const Packet& a : packets) {
-        digest.fields(a.id, a.lineage, a.g.target, a.g.spread, a.generation, a.cell, a.due, a.lots);
+        digest.fields(a.id, a.lineage, a.g.target, a.g.spread, a.generation, a.cell, a.due, a.lots, a.carried);
     }
 }
 
