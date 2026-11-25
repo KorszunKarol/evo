@@ -602,6 +602,24 @@ void MutateAffinityBrain(evolution::genome::AffinityBrainT& b,
     if (rng.next_unit() < 0.06 * rs) {
         b.theta = std::clamp(b.theta + static_cast<float>(rng.normal(0.0, 0.025 * ss)), 0.35f, 1.40f);
     }
+
+    // Loss of function: each generation every ligand gene (in_tx, hid_tx) and interneuron receptor
+    // gene (hid_rx) decays by lambda toward 0 (L1 soft threshold). Without it an unselected gene
+    // random-walks (variance +p*sig^2 = 0.017 per generation) and unused ports wire up by drift: a
+    // selection-free model reproduces the measured 9 -> 606 edges in ~26 generations. At lambda = 0.04
+    // an unselected gene settles to a Laplace of scale p*sig^2 / (2*lambda) = 0.21 with a mass at
+    // exactly 0, and the model holds ~140 edges at 26 generations. The motor receptor fields (out_rx)
+    // are exempt: decaying them erodes the founder's free Turn channels (1.30 -> 0.59 by generation
+    // 26), the substrate a new cue wires onto; with out_rx decayed too, Tier 2 min_side fell to 0.73.
+    const float lambda = static_cast<float>(0.04 * rs * ss);
+    auto decay = [lambda](std::vector<float>& genes) {
+        for (float& g : genes) {
+            g = std::copysign(std::max(0.0f, std::abs(g) - lambda), g);
+        }
+    };
+    decay(b.in_tx);
+    decay(b.hid_tx);
+    decay(b.hid_rx);
     EnforceAffinitySymmetry(b);
 }
 
