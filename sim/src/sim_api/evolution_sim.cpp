@@ -10,6 +10,9 @@
 #include "evolution/sim/components/reproduction.h"
 
 #include "evolution/genetics/body_plan.h"
+#include "evolution/genetics/brain_affinity.h"
+#include "evolution/sim/brain_contract.h"
+#include "evolution/sim/components/brain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -707,6 +710,85 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
 
 std::optional<EntityInspection> EvolutionSim::inspect_entity(sim::EntityStableId id) const {
     return impl_->inspect(impl_->find_entity(id));
+}
+
+std::optional<BrainInspection> EvolutionSim::inspect_brain(sim::EntityStableId id) const {
+    const entt::entity entity = impl_->find_entity(id);
+    if (entity == entt::null) {
+        return std::nullopt;
+    }
+    const auto& registry = impl_->app->registry();
+    const auto* handle = registry.try_get<sim::GenomeHandleComponent>(entity);
+    const auto* live = registry.try_get<sim::AffinityBrainStateComponent>(entity);
+    const auto* genome = handle != nullptr ? impl_->genome_storage->get(handle->id) : nullptr;
+    if (live == nullptr || genome == nullptr || genome->affinity() == nullptr) {
+        return std::nullopt;
+    }
+    const auto compiled = genetics::CompileAffinityBrain(*genome->affinity());
+    genetics::AffinityBrainState state{};
+    state.x = live->x;
+    state.mod = live->mod;
+    state.elig = live->elig;
+    state.v = live->v;
+    const auto gains = genetics::AffinityChannelGains(compiled, state);
+
+    BrainInspection out{};
+    out.id = id;
+    out.modulators = state.mod;
+    out.physical_synapses = compiled.stats.physical_synapses;
+    out.metabolic_cost = compiled.stats.metabolic_cost;
+    const std::uint16_t n_in = compiled.input_count;
+    const std::uint16_t n_hid = compiled.hidden_count;
+    for (std::uint16_t i = 0; i < n_in; ++i) {
+        const auto mirror = sim::kInputMirror[i];
+        out.ports.push_back(BrainPortInspection{
+            .index = i,
+            .name = std::string(sim::kInputPortNames[i]),
+            .side = mirror.side,
+            .antisymmetric = mirror.sign < 0.0f,
+        });
+    }
+    for (std::uint16_t j = 0; j < compiled.non_input_count(); ++j) {
+        const bool hidden = j < n_hid;
+        out.nodes.push_back(BrainNodeInspection{
+            .id = static_cast<std::uint16_t>(n_in + j),
+            .role = hidden ? BrainNodeRole::Hidden : BrainNodeRole::Output,
+            .name = hidden ? "hidden" + std::to_string(j / 2) + (j % 2 == 0 ? "_l" : "_r")
+                           : std::string(sim::kOutputPortNames[j - n_hid]),
+            .side = compiled.node_side[j],
+            .activation = state.x[j],
+            .bias = compiled.biases[j],
+            .tau_s = compiled.taus[j],
+        });
+    }
+    std::array<std::uint32_t, 8> channel_edges{};
+    for (std::uint16_t j = 0; j < compiled.non_input_count(); ++j) {
+        for (std::uint32_t e = compiled.row_ptr[j]; e < compiled.row_ptr[j + 1]; ++e) {
+            const auto& edge = compiled.edges[e];
+            ++channel_edges[edge.channel];
+            out.edges.push_back(BrainEdgeInspection{
+                .source = edge.src,
+                .target = static_cast<std::uint16_t>(n_in + j),
+                .channel = edge.channel,
+                .base_weight = edge.w0,
+                .effective_weight = edge.w0 * gains[edge.channel],
+            });
+        }
+    }
+    for (std::uint8_t c = 0; c < compiled.affinity_dim; ++c) {
+        const bool plastic = (compiled.plastic_channel_mask & (1U << c)) != 0;
+        out.channels.push_back(BrainChannelInspection{
+            .index = c,
+            .antisymmetric = c >= compiled.affinity_dim / 2,
+            .gain = gains[c],
+            .base = compiled.ch_base[c],
+            .plastic_offset = plastic ? state.v[c] : 0.0f,
+            .eligibility = state.elig[c],
+            .plastic = plastic,
+            .edge_count = channel_edges[c],
+        });
+    }
+    return out;
 }
 
 std::optional<sim::EntityStableId> EvolutionSim::pick_nearest(const PickRay& ray) const {

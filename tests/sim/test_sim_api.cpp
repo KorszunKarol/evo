@@ -271,6 +271,56 @@ TEST(SimApi, HudDaylightMatchesPlantLightClock) {
     EXPECT_DOUBLE_EQ(sim::solar_day_fraction(disabled, 123.0), 0.0);
 }
 
+TEST(SimApi, InspectBrainExposesAffinityGraphAndLiveState) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+    config.telemetry_enabled = false;
+    config.overrides.initial_population = 12U;
+    config.raw_overrides = {{"EVOL_INITIAL_BRAIN_KIND", "affinity", "test"}};
+    EvolutionSim sim(config);
+    sim.tick_n(120);
+
+    const auto snapshot = sim.build_world_snapshot(SnapshotConfig{
+        .include_terrain = false,
+        .include_water = false,
+        .include_biomes = false,
+    });
+    ASSERT_FALSE(snapshot.creatures.empty());
+    const auto brain = sim.inspect_brain(snapshot.creatures.front().id);
+    ASSERT_TRUE(brain.has_value());
+    EXPECT_EQ(brain->id, snapshot.creatures.front().id);
+    ASSERT_EQ(brain->ports.size(), 41U);
+    EXPECT_EQ(brain->ports[35].name, "scent_a_sig1_l");
+    EXPECT_EQ(brain->ports[35].side, -1);
+    EXPECT_TRUE(brain->ports[40].antisymmetric);
+    std::size_t hidden = 0;
+    std::size_t outputs = 0;
+    for (const auto& node : brain->nodes) {
+        (node.role == BrainNodeRole::Hidden ? hidden : outputs) += 1;
+    }
+    EXPECT_EQ(hidden, 12U);
+    EXPECT_EQ(outputs, 8U);
+    EXPECT_EQ(brain->nodes[12].name, "thrust");
+    ASSERT_FALSE(brain->edges.empty());
+    ASSERT_EQ(brain->channels.size(), 8U);
+    bool active = false;
+    for (const auto& node : brain->nodes) active |= node.activation != 0.0f;
+    EXPECT_TRUE(active) << "120 ticks left every neuron at rest";
+    for (const auto& edge : brain->edges) {
+        EXPECT_LT(edge.source, 41U + 12U);
+        EXPECT_GE(edge.target, 41U);
+        EXPECT_FLOAT_EQ(edge.effective_weight, edge.base_weight * brain->channels[edge.channel].gain);
+    }
+    EXPECT_EQ(brain->physical_synapses, brain->edges.size());
+
+    config.raw_overrides = {{"EVOL_INITIAL_BRAIN_KIND", "neat", "test"}};
+    EvolutionSim legacy(config);
+    const auto legacy_snapshot = legacy.build_world_snapshot();
+    ASSERT_FALSE(legacy_snapshot.creatures.empty());
+    EXPECT_FALSE(legacy.inspect_brain(legacy_snapshot.creatures.front().id).has_value());
+}
+
 TEST(SimApi, QueuesCommandsAtTickBoundary) {
     SimConfig config{};
     config.scenario_name = "profile";

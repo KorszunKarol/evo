@@ -123,6 +123,10 @@ void MutateAffinityBrain(evolution::genome::AffinityBrainT& brain,
 [[nodiscard]] CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrain& brain);
 [[nodiscard]] CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrainT& brain);
 
+/// Per-channel multiplicative gains g_c = clip(base + U @ mod + v, -2, 2); an edge's effective weight is w0 * g_c.
+[[nodiscard]] std::array<float, 8> AffinityChannelGains(const CompiledAffinityBrain& compiled,
+                                                        const AffinityBrainState& state) noexcept;
+
 /// Step one entity's compiled AffinityBrain synchronously by `dt` seconds (zero allocation, thread-safe).
 void StepAffinityBrain(const CompiledAffinityBrain& compiled,
                        AffinityBrainState& state,

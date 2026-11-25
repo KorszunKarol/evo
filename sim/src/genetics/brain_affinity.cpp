@@ -661,20 +661,9 @@ CompiledAffinityBrain CompileAffinityBrain(const evolution::genome::AffinityBrai
     return CompileFromView(ViewFrom(brain));
 }
 
-void StepAffinityBrain(const CompiledAffinityBrain& c,
-                       AffinityBrainState& s,
-                       std::span<const float, sim::kBilateralInputCount> inputs,
-                       float dt,
-                       std::span<float, sim::kBilateralOutputCount> outputs_out) noexcept {
-    const std::size_t n_in = c.input_count;
-    const std::size_t n_hid = c.hidden_count;
-    const std::size_t n_out = c.output_count;
-    const std::size_t n_non_in = std::min<std::size_t>(c.non_input_count(), AffinityBrainState::kMaxNonInput);
-    const std::size_t dim = c.affinity_dim;
-
-    // 1. Per-channel multiplicative gain g_c(t) = clip(base + U @ mod + v, -2, 2)
+std::array<float, 8> AffinityChannelGains(const CompiledAffinityBrain& c, const AffinityBrainState& s) noexcept {
     std::array<float, 8> g{};
-    for (std::size_t ch = 0; ch < dim; ++ch) {
+    for (std::size_t ch = 0; ch < c.affinity_dim; ++ch) {
         float val = c.ch_base[ch];
         if (c.has_mod_u) {
             const std::size_t base_u = ch * kAffinityModCount;
@@ -688,6 +677,22 @@ void StepAffinityBrain(const CompiledAffinityBrain& c,
         }
         g[ch] = std::clamp(val, kGainMin, kGainMax);
     }
+    return g;
+}
+
+void StepAffinityBrain(const CompiledAffinityBrain& c,
+                       AffinityBrainState& s,
+                       std::span<const float, sim::kBilateralInputCount> inputs,
+                       float dt,
+                       std::span<float, sim::kBilateralOutputCount> outputs_out) noexcept {
+    const std::size_t n_in = c.input_count;
+    const std::size_t n_hid = c.hidden_count;
+    const std::size_t n_out = c.output_count;
+    const std::size_t n_non_in = std::min<std::size_t>(c.non_input_count(), AffinityBrainState::kMaxNonInput);
+    const std::size_t dim = c.affinity_dim;
+
+    // 1. Per-channel multiplicative gain g_c(t) = clip(base + U @ mod + v, -2, 2)
+    const std::array<float, 8> g = AffinityChannelGains(c, s);
 
     // 2. Synchronous CSR pass (read old state, write new state -> zero order bias, exact symmetry)
     std::array<float, AffinityBrainState::kMaxNonInput> next_x{};

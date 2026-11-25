@@ -33,6 +33,8 @@ public:
 
     [[nodiscard]] WorldSnapshot build_world_snapshot(const SnapshotConfig& config = {}) const;
     [[nodiscard]] std::optional<EntityInspection> inspect_entity(sim::EntityStableId id) const;
+    /// Graph and live state of an AffinityBrain creature; nullopt for other brain kinds.
+    [[nodiscard]] std::optional<BrainInspection> inspect_brain(sim::EntityStableId id) const;
     [[nodiscard]] std::optional<sim::EntityStableId> pick_nearest(const PickRay& ray) const;
     [[nodiscard]] std::vector<sim::EntityStableId> query_entities(const QueryShape& shape,
                                                                   const QueryFilter& filter) const;
