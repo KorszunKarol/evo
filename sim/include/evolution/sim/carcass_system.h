@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "evolution/sim/components/core.h"
@@ -43,8 +44,15 @@ struct CarcassField {
     double decayed{0.0};
     double eaten{0.0};
 
+    /// Carcass indices by 4 m bucket, sorted; rebuilt each CarcassSystem tick after spent
+    /// carcasses are dropped. One added later in the tick is found from the next.
+    std::vector<std::pair<std::int64_t, std::size_t>> buckets{};
+
     void add(const Vec3& position, double energy, std::uint64_t tick);
     [[nodiscard]] double stock() const noexcept;
+    /// The nearest carcass with meat left within `reach` (at most 4 m) of `position`, lowest id
+    /// on ties; null if none. This is the carcass a carnivore there would bite.
+    [[nodiscard]] const Carcass* nearest_within(const Vec3& position, double reach) const noexcept;
 };
 
 class CarcassSystem final : public ISystem {

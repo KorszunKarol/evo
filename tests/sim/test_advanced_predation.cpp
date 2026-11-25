@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
@@ -595,4 +596,63 @@ TEST(AdvancedPredation, RayPreySenseTargetsOnlyTheHerbivoreThePredatorSees) {
         EXPECT_FALSE(registry.all_of<ThreatComponent>(near_prey));
         EXPECT_FALSE(registry.all_of<ThreatComponent>(far_prey));
     }
+}
+
+namespace {
+
+entt::entity spawn_scavenger(entt::registry& registry, EntityStableId id, const Vec3& pos) {
+    const entt::entity e = spawn_predator(registry, pos);
+    registry.emplace<EntityStableIdComponent>(e, EntityStableIdComponent{id});
+    registry.get<FeedingIntent>(e).rate = 120.0;  // 2 EU per 1/60 s bite
+    return e;
+}
+
+}  // namespace
+
+TEST(CarcassFeeding, CompetingEatersBiteInStableIdOrderAndConserveTheCarcass) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    CarcassSystem system(CarcassConfig{.enabled = true, .decay_half_life_s = 0.0, .min_energy = 0.0});
+    system.publish(registry);
+    CarcassField& field = **registry.ctx().find<CarcassField*>();
+    field.add(Vec3{0.0, 0.0, 0.0}, 3.0, 0);
+
+    // Created first, but the higher stable id: it bites second.
+    const entt::entity second = spawn_scavenger(registry, 7, Vec3{0.5, 0.0, 0.0});
+    const entt::entity first = spawn_scavenger(registry, 3, Vec3{-0.5, 0.0, 0.0});
+    const double before = registry.get<MetabolismComponent>(first).energy;
+
+    FrameCommandBuffer commands;
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 1, FramePhase::ResolveEcology, &commands, &world);
+    system.tick(context);
+
+    // Conversion 0.75: the first takes a full 2 EU bite, the second the 1 EU left.
+    EXPECT_NEAR(registry.get<MetabolismComponent>(first).energy - before, 1.5, 1e-12);
+    EXPECT_NEAR(registry.get<MetabolismComponent>(second).energy - before, 0.75, 1e-12);
+    EXPECT_NEAR(field.eaten, 3.0, 1e-12);
+    EXPECT_NEAR(field.stock(), 0.0, 1e-12);
+    EXPECT_NEAR(field.deposited, field.stock() + field.decayed + field.eaten, 1e-12);
+}
+
+TEST(CarcassFeeding, MouthSenseFindsOnlyCarcassesWithMeatInReach) {
+    entt::registry registry;
+    SimulationWorld world{registry};
+    CarcassSystem system(CarcassConfig{.enabled = true, .decay_half_life_s = 0.0, .min_energy = 0.0});
+    system.publish(registry);
+    CarcassField& field = **registry.ctx().find<CarcassField*>();
+    field.add(Vec3{1.0, 0.0, 0.0}, 5.0, 0);
+    field.add(Vec3{3.9, 0.0, 0.0}, 5.0, 0);  // the next 4 m bucket
+
+    FrameCommandBuffer commands;
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 1, FramePhase::ResolveEcology, &commands, &world);
+    system.tick(context);  // builds the bucket index; nobody eats
+
+    const Vec3 mouth{0.0, 0.0, 0.0};
+    ASSERT_NE(field.nearest_within(mouth, 1.6), nullptr);
+    EXPECT_EQ(field.nearest_within(mouth, 1.6)->id, 1u);
+    EXPECT_EQ(field.nearest_within(mouth, 0.9), nullptr);
+    ASSERT_NE(field.nearest_within(Vec3{3.0, 0.0, 0.0}, 1.6), nullptr);
+    EXPECT_EQ(field.nearest_within(Vec3{3.0, 0.0, 0.0}, 1.6)->id, 2u);
+    field.carcasses[0].energy = 0.0;  // eaten out
+    EXPECT_EQ(field.nearest_within(mouth, 1.6), nullptr);
 }

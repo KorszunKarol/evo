@@ -42,6 +42,30 @@ double CarcassField::stock() const noexcept {
     return total;
 }
 
+const Carcass* CarcassField::nearest_within(const Vec3& position, double reach) const noexcept {
+    const Carcass* target = nullptr;
+    double best = reach * reach;
+    const auto bx = static_cast<std::int64_t>(std::floor(position.x / kBucketSize));
+    const auto bz = static_cast<std::int64_t>(std::floor(position.z / kBucketSize));
+    for (std::int64_t dz = -1; dz <= 1; ++dz) {
+        for (std::int64_t dx = -1; dx <= 1; ++dx) {
+            const std::int64_t key = ((bz + dz) << 24) ^ ((bx + dx) & 0xFFFFFF);
+            auto it = std::lower_bound(buckets.begin(), buckets.end(), std::make_pair(key, std::size_t{0}));
+            for (; it != buckets.end() && it->first == key; ++it) {
+                const Carcass& c = carcasses[it->second];
+                if (c.energy <= 0.0) continue;
+                const double d2 = (c.position.x - position.x) * (c.position.x - position.x) +
+                                  (c.position.z - position.z) * (c.position.z - position.z);
+                if (d2 < best || (d2 == best && target != nullptr && c.id < target->id)) {
+                    best = d2;
+                    target = &c;
+                }
+            }
+        }
+    }
+    return target;
+}
+
 void CarcassSystem::publish(entt::registry& registry) { registry.ctx().insert_or_assign(&field_); }
 
 void CarcassSystem::tick(SimulationContext& context) {
@@ -67,15 +91,15 @@ void CarcassSystem::tick(SimulationContext& context) {
     });
     field_.decayed += decayed;
     economy.record_storage_effect(EnergyFlowKind::DeathExport, -decayed);
-    if (field_.carcasses.empty()) return;
 
-    // Carcasses by 4 m bucket, so each eater checks its 3 x 3 neighbourhood.
-    std::vector<std::pair<std::int64_t, std::size_t>> buckets;
-    buckets.reserve(field_.carcasses.size());
+    // Carcasses by 4 m bucket, so each eater (and each carnivore's mouth sense) checks its 3 x 3
+    // neighbourhood.
+    field_.buckets.clear();
     for (std::size_t i = 0; i < field_.carcasses.size(); ++i) {
-        buckets.emplace_back(bucket_key(field_.carcasses[i].position.x, field_.carcasses[i].position.z), i);
+        field_.buckets.emplace_back(bucket_key(field_.carcasses[i].position.x, field_.carcasses[i].position.z), i);
     }
-    std::sort(buckets.begin(), buckets.end());
+    std::sort(field_.buckets.begin(), field_.buckets.end());
+    if (field_.carcasses.empty()) return;
 
     // Hungry carnivores that want to eat, in ascending stable id: competing eaters take bites in
     // one fixed order.
@@ -94,26 +118,8 @@ void CarcassSystem::tick(SimulationContext& context) {
         const double room = metabolism->max_energy - metabolism->energy;
         if (room <= 0.0) continue;
         // Nearest carcass within reach (lowest id breaks ties).
-        Carcass* target = nullptr;
-        double best = intent.reach * intent.reach;
-        const auto bx = static_cast<std::int64_t>(std::floor(position.x / kBucketSize));
-        const auto bz = static_cast<std::int64_t>(std::floor(position.z / kBucketSize));
-        for (std::int64_t dz = -1; dz <= 1; ++dz) {
-            for (std::int64_t dx = -1; dx <= 1; ++dx) {
-                const std::int64_t key = ((bz + dz) << 24) ^ ((bx + dx) & 0xFFFFFF);
-                auto it = std::lower_bound(buckets.begin(), buckets.end(), std::make_pair(key, std::size_t{0}));
-                for (; it != buckets.end() && it->first == key; ++it) {
-                    Carcass& c = field_.carcasses[it->second];
-                    if (c.energy <= 0.0) continue;
-                    const double d2 = (c.position.x - position.x) * (c.position.x - position.x) +
-                                      (c.position.z - position.z) * (c.position.z - position.z);
-                    if (d2 < best || (d2 == best && target != nullptr && c.id < target->id)) {
-                        best = d2;
-                        target = &c;
-                    }
-                }
-            }
-        }
+        // field_ is ours and mutable; the query is const only so the brain and motor can share it.
+        auto* target = const_cast<Carcass*>(field_.nearest_within(position, intent.reach));
         if (target == nullptr) continue;
         const auto* combat = registry.try_get<CombatComponent>(e.entity);
         const double conversion = std::clamp(combat != nullptr ? combat->conversion_efficiency : 0.6, 0.05, 1.0);

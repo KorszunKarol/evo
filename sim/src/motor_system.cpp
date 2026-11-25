@@ -1,4 +1,5 @@
 #include "evolution/sim/motor_system.h"
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
@@ -253,12 +254,22 @@ compute_motor_item(entt::registry &registry, const SimulationWorld &world,
     }
 
     const auto *motor_tuning = world.evolution_tuning();
-    if ((motor_tuning == nullptr || motor_tuning->scripted_drives) &&
-        want_eat && item.has_diet && item.diet.type == DietType::Herbivore &&
-        item.metabolism.energy + 1e-6 < item.metabolism.max_energy &&
-        item.has_perception && item.perception.reachable_food_confidence > 0.05) {
-      const double graze_brace =
-          std::clamp(0.25 + 0.70 * item.perception.reachable_food_confidence, 0.0, 0.92);
+    const bool hungry_eater = (motor_tuning == nullptr || motor_tuning->scripted_drives) && want_eat &&
+                              item.has_diet && item.metabolism.energy + 1e-6 < item.metabolism.max_energy;
+    double food_confidence = 0.0;
+    if (hungry_eater && item.diet.type == DietType::Herbivore && item.has_perception) {
+      food_confidence = item.perception.reachable_food_confidence;
+    } else if (hungry_eater && item.diet.type == DietType::Carnivore) {
+      // A carnivore braces over a carcass in its bite reach as a grazer does over a plant.
+      const auto *const *carcasses = registry.ctx().find<CarcassField *>();
+      const auto *feeding = registry.try_get<FeedingIntent>(item.entity);
+      if (carcasses != nullptr && feeding != nullptr &&
+          (*carcasses)->nearest_within(item.transform.position, feeding->reach) != nullptr) {
+        food_confidence = 1.0;
+      }
+    }
+    if (food_confidence > 0.05) {
+      const double graze_brace = std::clamp(0.25 + 0.70 * food_confidence, 0.0, 0.92);
       throttle *= (1.0 - 0.80 * graze_brace);
       strafe *= (1.0 - 0.45 * graze_brace);
       desired_speed *= (1.0 - 0.86 * graze_brace);

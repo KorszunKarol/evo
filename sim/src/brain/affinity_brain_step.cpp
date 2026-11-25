@@ -9,6 +9,7 @@
 #include "evolution/sim/components/plant.h"
 #include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/brain_neural_kernel.h"
+#include "evolution/sim/carcass_system.h"
 
 #include "evolution/sim/evolution_tuning.h"
 #include <algorithm>
@@ -48,6 +49,7 @@ struct AffinitySenseContext {
     const PerceptionCache& perception;
     const Terrain* terrain;
     const ScentFieldsView* scent;
+    const CarcassField* carcasses;  ///< null without EVOL_CARCASSES
     std::uint64_t tick;
     double max_perception_age_s;
 };
@@ -169,8 +171,14 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
     in[static_cast<std::size_t>(InputPort::ContactR)] = contact_r;
 
     if (perception_is_usable) {
-        // Mouth reach indicators
-        if (perception_snap->nearest_plant_dist_norm < 0.14) {
+        // Mouth reach indicators. In a carcass world a carnivore's food at the mouth is meat: a
+        // carcass within the reach CarcassSystem bites at.
+        if (sense.carcasses != nullptr && registry.all_of<CarnivoreTag>(entity)) {
+            const auto* feeding = registry.try_get<FeedingIntent>(entity);
+            if (feeding != nullptr && sense.carcasses->nearest_within(transform.position, feeding->reach) != nullptr) {
+                in[static_cast<std::size_t>(InputPort::FoodInReach)] = 1.0f;
+            }
+        } else if (perception_snap->nearest_plant_dist_norm < 0.14) {
             in[static_cast<std::size_t>(InputPort::FoodInReach)] = 1.0f;
         }
         if (perception_snap->nearest_drinkable_water_dist_norm < 0.14) {
@@ -277,11 +285,14 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
 
     // Each slot depends only on its own entity, so any chunking gives identical results.
     const auto neural_begin = std::chrono::steady_clock::now();
+    const auto* const* carcass_slot = registry.ctx().find<CarcassField*>();
+    const CarcassField* carcass_field = carcass_slot != nullptr ? *carcass_slot : nullptr;
     const AffinitySenseContext sense{
         .registry = std::as_const(registry),
         .perception = std::as_const(context.perception()),
         .terrain = context.world().terrain(),
         .scent = registry.ctx().find<ScentFieldsView>(),
+        .carcasses = carcass_field,
         .tick = context.tick_count(),
         .max_perception_age_s = timing_.max_perception_age_s,
     };
