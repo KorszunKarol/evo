@@ -16,7 +16,6 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/plant_systems.h"
-#include "evolution/sim/environment/service_adapters.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/perception/vision_system.h"

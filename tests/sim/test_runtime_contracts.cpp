@@ -17,8 +17,9 @@
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/evolution_tuning.h"
-#include "evolution/sim/environment/service_adapters.h"
 #include "evolution/sim/environment/feeding_system.h"
+#include "evolution/sim/environment/plant_spatial_query.h"
+#include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/perception/vision_system.h"
@@ -538,7 +539,7 @@ TEST(RuntimeContracts, EvoRnnCognitionAblationsRemoveRuntimeComponents) {
     EXPECT_FALSE(registry.all_of<PatchMemoryComponent>(entity));
 }
 
-TEST(RuntimeContracts, SoilVolumeFieldSampleAndConsume) {
+TEST(RuntimeContracts, SoilVolumeSampleReflectsNutrientChanges) {
     SoilVolumeConfig config{};
     config.width = 8;
     config.height = 4;
@@ -546,13 +547,10 @@ TEST(RuntimeContracts, SoilVolumeFieldSampleAndConsume) {
     config.voxel_size = 1.0;
     SoilVolume volume(config);
     volume.at(2, 0, 3).nitrogen = 4.0F;
-    SoilVolumeField field(&volume);
-
-    const double before = field.sample_nutrient(2.0, 3.0);
-    field.consume_nutrient(2.0, 3.0, 1.5);
-    const double after = field.sample_nutrient(2.0, 3.0);
-
-    EXPECT_GT(before, after);
+    const Vec3 position{2.0, 0.0, 3.0};
+    EXPECT_FLOAT_EQ(volume.sample(position).nitrogen, 4.0F);
+    volume.at(2, 0, 3).nitrogen -= 1.5F;
+    EXPECT_FLOAT_EQ(volume.sample(position).nitrogen, 2.5F);
 }
 
 TEST(RuntimeContracts, SoilVolumeParallelDiffuseMatchesSerial) {
@@ -731,7 +729,7 @@ TEST(RuntimeContracts, ParallelPlantGrowthCannotOversubscribeSharedSoilCell) {
     EXPECT_NEAR(world.soil_volume()->at(0, 0, 0).nitrogen, 0.0, 1e-6);
 }
 
-TEST(RuntimeContracts, PlantSpatialQueryAdapterFindsNearbyPlant) {
+TEST(RuntimeContracts, PlantSpatialIndexFindsNearbyPlant) {
     RuntimeContractsFixture fixture;
     fixture.Initialize();
     auto& registry = fixture.app().registry();
@@ -741,13 +739,13 @@ TEST(RuntimeContracts, PlantSpatialQueryAdapterFindsNearbyPlant) {
     auto* index = fixture.app().world().plant_spatial_index();
     ASSERT_NE(index, nullptr);
 
-    PlantSpatialQueryAdapter adapter(index, &registry);
-    const auto near = adapter.query_radius(10.0, 10.0, 2.0);
-    const auto far = adapter.query_radius(100.0, 100.0, 2.0);
-
-    EXPECT_FALSE(near.empty());
+    std::vector<entt::entity> near;
+    index->for_each_in_radius(registry, Vec3{10.0, 0.0, 10.0}, 2.0,
+                              [&](entt::entity entity, double) { near.push_back(entity); });
     EXPECT_NE(std::find(near.begin(), near.end(), plant), near.end());
-    EXPECT_TRUE(far.empty());
+
+    index->for_each_in_radius(registry, Vec3{100.0, 0.0, 100.0}, 2.0,
+                              [](entt::entity, double) { ADD_FAILURE() << "unexpected distant plant"; });
 }
 
 TEST(RuntimeContracts, BrainInferenceStaggeringKeepsCachedDecisionAndAgesIt) {
