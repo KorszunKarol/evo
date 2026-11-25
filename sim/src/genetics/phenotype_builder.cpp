@@ -20,6 +20,7 @@
 
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/brain_affinity.h"
+#include "evolution/sim/components/optics.h"
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/sim/action_observation.h"
@@ -471,6 +472,24 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.emplace_or_replace<sim::SignalEmissionComponent>(entity);
     }
     const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
+    if (tuning != nullptr && tuning->brain_contract == sim::BrainContractVersion::RawOpticsV1) {
+        auto& optics = registry.emplace_or_replace<sim::RawOpticsComponent>(entity);
+        if (const auto* optical_genome = genome->optics()) {
+            const auto unit = [](float allele) {
+                return std::isfinite(allele) ? std::clamp(allele, 0.0f, 1.0f) : 0.5f;
+            };
+            optics.genome = {
+                .red_pigment = unit(optical_genome->red_pigment()),
+                .middle_albedo = unit(optical_genome->middle_albedo()),
+                .stripe_contrast = unit(optical_genome->stripe_contrast()),
+                .red_receptor = unit(optical_genome->red_receptor()),
+                .tolerance = std::min<std::uint8_t>(4, optical_genome->tolerance()),
+                .gland_capacity = std::min<std::uint8_t>(2, optical_genome->gland_capacity()),
+            };
+        }
+        optics.courtship.tolerance = optics.genome.tolerance;
+        optics.ticket_seed = genome->rng_seed() ^ static_cast<std::uint64_t>(entt::to_integral(entity));
+    }
     if (tuning == nullptr || tuning->enable_personal_patch_memory) {
         registry.emplace_or_replace<sim::PatchMemoryComponent>(entity);
     } else {

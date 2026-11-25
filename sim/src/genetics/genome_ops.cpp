@@ -165,6 +165,26 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
             reserve_rng.normal(0.0, config.reserve_horizon_mutation_sd_s)));
     }
 
+    if (genome.optics) {
+        Pcg32 optical_rng(seed ^ 0xFA7A29ADCB1ACB57ULL);
+        auto& optical = *genome.optics;
+        for (auto* allele : {&optical.red_pigment, &optical.middle_albedo,
+                             &optical.stripe_contrast, &optical.red_receptor}) {
+            if (optical_rng.next_unit() < mutate_rate_param) {
+                *allele = static_cast<float>(std::clamp(
+                    *allele + optical_rng.normal(0.0, weight_sigma), 0.0, 1.0));
+            }
+        }
+        const auto mutate_step = [&](std::uint8_t& allele, int upper) {
+            if (optical_rng.next_unit() < mutate_rate_struct) {
+                const int step = optical_rng.next_unit() < 0.5 ? -1 : 1;
+                allele = static_cast<std::uint8_t>(std::clamp(allele + step, 0, upper));
+            }
+        };
+        mutate_step(optical.tolerance, 4);
+        mutate_step(optical.gland_capacity, 2);
+    }
+
     // Body mutations
     if (genome.body) {
         if (rng.next_unit() < mutate_rate_struct) {
@@ -305,6 +325,23 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
         Pcg32 reserve_rng(seed ^ 0xA54FF53A5F1D36F1ULL);
         child.reserve_horizon_s =
             reserve_rng.next_unit() < 0.5 ? a.reserve_horizon_s : b.reserve_horizon_s;
+    }
+
+    if (a.optics || b.optics) {
+        Pcg32 optical_rng(seed ^ 0x6F5CE2F11653B64DULL);
+        const auto& left = a.optics ? *a.optics : *b.optics;
+        const auto& right = b.optics ? *b.optics : *a.optics;
+        const auto inherit = [&](auto member) {
+            return (optical_rng.next_unit() < 0.5 ? left : right).*member;
+        };
+        using Optics = evolution::genome::OpticalGenomeV1T;
+        child.optics = std::make_unique<Optics>();
+        child.optics->red_pigment = inherit(&Optics::red_pigment);
+        child.optics->middle_albedo = inherit(&Optics::middle_albedo);
+        child.optics->stripe_contrast = inherit(&Optics::stripe_contrast);
+        child.optics->red_receptor = inherit(&Optics::red_receptor);
+        child.optics->tolerance = inherit(&Optics::tolerance);
+        child.optics->gland_capacity = inherit(&Optics::gland_capacity);
     }
 
     // Body: primary parent

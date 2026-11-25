@@ -10,6 +10,8 @@
 #include "evolution/sim/disease_system.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/optics.h"
+#include "../perception/raw_optics_geometry.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
@@ -497,6 +499,9 @@ void FeedingSystem::tick(SimulationContext& context) {
     double seed_dispersal_energy = 0.0;
     double seed_dispersal_nitrogen = 0.0;
     double predation_storage_delta = 0.0;
+    const bool raw_optics = world.evolution_tuning() != nullptr &&
+        world.evolution_tuning()->brain_contract == BrainContractVersion::RawOpticsV1;
+    auto* optical_stock = raw_optics ? &registry.storage<RawOpticsComponent>() : nullptr;
 
     const auto actor_scan_begin = std::chrono::steady_clock::now();
     // Feeding follows physics. Publish current values but retain the index's
@@ -747,6 +752,81 @@ void FeedingSystem::tick(SimulationContext& context) {
         }
 
         const FeedingScopedTime pursuit_time{carnivore_pursuit_ms, telemetry_emit_ms};
+
+        if (optical_stock != nullptr) {
+            const auto* health = registry.try_get<HealthComponent>(entity);
+            if (!wants_attack || combat == nullptr || combat->attack_timer > 0.0 ||
+                !optical_stock->contains(entity) || metabolism.energy <= 0.0 ||
+                (health != nullptr && health->health <= 0.0)) {
+                continue;
+            }
+            auto& mouth = optical_stock->get(entity);
+            const double reach = optical_body_radius(registry, entity);
+            entt::entity contacted = entt::null;
+            double nearest = std::numeric_limits<double>::infinity();
+            creature_queries_.for_each(transform.position, entity, reach + 2.0,
+                [&](std::size_t, entt::entity other, double distance_sq) {
+                    const auto* health = registry.try_get<HealthComponent>(other);
+                    if (!optical_stock->contains(other) || health == nullptr || health->health <= 0.0 ||
+                        registry.get<MetabolismComponent>(other).energy <= 0.0) return;
+                    const double touch = reach + optical_body_radius(registry, other);
+                    if (distance_sq > touch * touch || distance_sq > nearest ||
+                        (distance_sq == nearest && entt::to_integral(other) >= entt::to_integral(contacted))) return;
+                    const auto& target = registry.get<TransformComponent>(other);
+                    if (!optical_contact_visible(world.terrain(), transform.position, target.position)) return;
+                    contacted = other;
+                    nearest = distance_sq;
+                });
+            if (contacted == entt::null) continue;
+            auto& target = optical_stock->get(contacted);
+            const auto tick = context.tick_count();
+            const auto features = oral_features(expose_oral_contact(mouth.genome, target.genome,
+                optical_tickets(mouth.ticket_seed, tick, kMaxOpticalRays), world.biome_map(),
+                transform.position, registry.get<TransformComponent>(contacted).position,
+                optical_body_radius(registry, contacted)));
+            if (mouth.mouth.drive(features, tick) < 0) continue;
+
+            double intake = 0.0;
+            double handling = 0.0;
+            if (target.gland_charge > 0) {
+                handling = 8.0 * kOralEnergyQuantum;
+                if (metabolism.energy < handling) continue;
+                --target.gland_charge;
+                metabolism.energy -= handling;
+                predation_storage_delta -= handling + kOralEnergyQuantum;
+            } else {
+                auto& prey_energy = registry.get<MetabolismComponent>(contacted);
+                auto* tissue = registry.try_get<BodyBiomassComponent>(contacted);
+                const double available = tissue != nullptr ? tissue->tissue_kg * kTissueEnergyPerKg
+                                                          : prey_energy.energy;
+                intake = std::min({6.0 * kOralEnergyQuantum, remaining_capacity, available});
+                if (intake <= 0.0) continue;
+                metabolism.energy += intake;
+                if (tissue != nullptr) {
+                    const double before = tissue->tissue_kg;
+                    tissue->tissue_kg = std::max(0.0, before - intake / kTissueEnergyPerKg);
+                    predation_storage_delta += intake + (tissue->tissue_kg - before) * kTissueEnergyPerKg;
+                    if (tissue->tissue_kg <= 0.0) {
+                        registry.get<HealthComponent>(contacted).health = 0.0;
+                        to_destroy.push_back(contacted);
+                    }
+                } else {
+                    prey_energy.energy -= intake;
+                }
+                ++fed_count;
+                ObserveFeed(registry, entity, contacted, tick);
+                (void)registry.get_or_emplace<FeedingExperienceComponent>(entity).record_ingested_energy(
+                    intake, kSuccessfulFeedEnergyQuantum, tick, EatSourceFor(registry, context.decisions(), entity));
+                if (stats != nullptr) stats->energy_transferred_last_tick += intake;
+            }
+            mouth.mouth.record(features, static_cast<int>(std::lround((intake - handling) / kOralEnergyQuantum)), tick);
+            if (auto* observation = registry.try_get<ActionObservationComponent>(entity)) {
+                observation->last_attack_tick = tick;
+                observation->last_attack_target = StableIdOf(registry, contacted);
+            }
+            combat->attack_timer = dt;
+            continue;
+        }
 
         if (combat == nullptr || pursuit == nullptr) {
             continue;
@@ -1259,6 +1339,13 @@ void FeedingSystem::tick(SimulationContext& context) {
                               kSuccessfulFeedEnergyQuantum,
                               context.tick_count(),
                               eat_source) > 0;
+        if (successful_feed && optical_stock != nullptr && optical_stock->contains(queued_claim.claim.source)) {
+            auto& optics = optical_stock->get(queued_claim.claim.source);
+            if (optics.gland_charge < optics.genome.gland_capacity && metabolism->energy > kOralEnergyQuantum) {
+                metabolism->energy -= kOralEnergyQuantum;
+                ++optics.gland_charge;
+            }
+        }
         if (successful_feed) {
             const auto* lineage = registry.try_get<LineageComponent>(queued_claim.claim.source);
             if (auto* life_history = registry.try_get<PatchLifeHistoryComponent>(queued_claim.claim.source);

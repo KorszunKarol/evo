@@ -7,6 +7,8 @@
 #include "evolution/sim/disease_system.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/optics.h"
+#include "perception/raw_optics_geometry.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
@@ -528,8 +530,9 @@ void ReproductionSystem::tick(SimulationContext& context) {
                               MetabolismComponent,
                               TransformComponent>();
 
+    const bool raw_optics = tuning != nullptr && tuning->brain_contract == BrainContractVersion::RawOpticsV1;
     std::vector<entt::entity> ready_parents;
-    ready_parents.reserve(view.size_hint());
+    if (!raw_optics) ready_parents.reserve(view.size_hint());
     std::uint64_t energy_ok_count = 0;
     std::uint64_t timer_ok_count = 0;
     std::uint64_t ready_count = 0;
@@ -649,7 +652,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
         if (readiness.ready) {
             ++ready_count;
         }
-        if (readiness.mate_signal_ready) {
+        if (!raw_optics && readiness.mate_signal_ready) {
             ready_parents.push_back(entity);
         }
         if (log_states) {
@@ -666,7 +669,82 @@ void ReproductionSystem::tick(SimulationContext& context) {
 
 
     g_repro_times.readiness += MsSince(tsec); tsec = std::chrono::steady_clock::now();
-    // Process each eligible parent
+    if (raw_optics) {
+        auto presentation = registry.view<RawOpticsComponent, TransformComponent>();
+        const auto tick = context.tick_count();
+        const auto courting = [&](entt::entity entity) {
+            const auto* readiness = registry.try_get<ReproductionReadinessComponent>(entity);
+            const auto* decision = context.decisions().try_get(entity);
+            const auto* health = registry.try_get<HealthComponent>(entity);
+            return readiness != nullptr && readiness->ready && readiness->evaluation_tick == tick &&
+                   (health == nullptr || health->health > 0.0) &&
+                   decision != nullptr && decision->courtship;
+        };
+
+        for (auto entity : presentation) {
+            auto& optics = presentation.get<RawOpticsComponent>(entity);
+            entt::entity nearest = entt::null;
+            double nearest_sq = std::numeric_limits<double>::infinity();
+            if (courting(entity)) {
+                const auto& position = presentation.get<TransformComponent>(entity).position;
+                const double radius = optical_body_radius(registry, entity);
+                const auto consider = [&](entt::entity other, double squared) {
+                    if (other == entity || !presentation.contains(other) || !courting(other)) return;
+                    const double touch = radius + optical_body_radius(registry, other);
+                    if (squared > touch * touch || squared > nearest_sq ||
+                        (squared == nearest_sq && entt::to_integral(other) >= entt::to_integral(nearest))) return;
+                    const auto& recipient = presentation.get<TransformComponent>(other).position;
+                    if (!optical_contact_visible(world.terrain(), position, recipient)) return;
+                    nearest = other;
+                    nearest_sq = squared;
+                };
+                if (creature_index != nullptr) {
+                    creature_queries_.for_each(position, entity, radius + 2.0,
+                        [&](std::size_t, entt::entity other, double squared) { consider(other, squared); });
+                } else {
+                    for (auto other : presentation) {
+                        const auto delta = presentation.get<TransformComponent>(other).position - position;
+                        consider(other, delta.x * delta.x + delta.z * delta.z);
+                    }
+                }
+            }
+            if (nearest == entt::null || optics.partner != nearest || optics.last_presentation_frame + 1 != tick) {
+                optics.courtship.reset();
+            }
+            optics.partner = nearest;
+        }
+
+        for (auto entity : presentation) {
+            auto& optics = presentation.get<RawOpticsComponent>(entity);
+            if (optics.partner == entt::null) continue;
+            const auto other = optics.partner;
+            auto& partner = presentation.get<RawOpticsComponent>(other);
+            if (partner.partner != entity) {
+                optics.courtship.reset();
+                continue;
+            }
+            if (entt::to_integral(entity) > entt::to_integral(other)) continue;
+            if (!courting(entity) || !courting(other)) continue;
+            optics.courtship.sample(expose_contact(optics.genome, partner.genome,
+                optical_tickets(optics.ticket_seed, tick, kMaxOpticalRays + 1)));
+            partner.courtship.sample(expose_contact(partner.genome, optics.genome,
+                optical_tickets(partner.ticket_seed, tick, kMaxOpticalRays + 1)));
+            optics.last_presentation_frame = partner.last_presentation_frame = tick;
+            if (!optics.courtship.complete() || !partner.courtship.complete()) continue;
+            const bool accepts = optics.courtship.accepts() && partner.courtship.accepts();
+            optics.courtship.reset();
+            partner.courtship.reset();
+            if (!accepts) continue;
+            ++attempt_count;
+            switch (AttemptReproduction(context, entity, other, 0, context.simulation_time())) {
+                case ReproductionAttemptResult::Success: ++success_count; break;
+                case ReproductionAttemptResult::BlockedEnergy: ++blocked_energy_count; break;
+                case ReproductionAttemptResult::Failed: ++blocked_mate_count; break;
+            }
+        }
+    }
+
+    // Process each eligible parent in the semantic contract.
     for (entt::entity parent_a : ready_parents) {
         const auto* current_readiness =
             registry.try_get<ReproductionReadinessComponent>(parent_a);

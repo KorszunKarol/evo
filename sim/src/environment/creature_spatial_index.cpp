@@ -19,12 +19,12 @@ void CreatureSpatialIndex::clear() noexcept {
     max_iz_ = -1;
 }
 
-void CreatureSpatialIndex::rebuild(entt::registry& registry) {
+void CreatureSpatialIndex::rebuild(entt::registry& registry, bool include_depleted) {
     clear();
     auto view = registry.view<TransformComponent, MetabolismComponent>();
     for (auto entity : view) {
         const auto& metabolism = view.get<MetabolismComponent>(entity);
-        if (metabolism.energy <= 0.0) {
+        if (!include_depleted && metabolism.energy <= 0.0) {
             continue;
         }
         const auto& transform = view.get<TransformComponent>(entity);

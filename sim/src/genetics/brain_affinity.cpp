@@ -455,7 +455,8 @@ void EnforceAffinitySymmetry(evolution::genome::AffinityBrainT& brain) noexcept 
     }
 }
 
-evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool seed_scent_signal1, bool is_carnivore) {
+evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool seed_scent_signal1, bool is_carnivore,
+                                                         bool raw_optics) {
     evolution::genome::AffinityBrainT b{};
     b.input_count = sim::kBilateralInputCount;
     b.output_count = sim::kBilateralOutputCount;
@@ -497,8 +498,18 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
     set_out(sim::OutputPort::Turn, 4, 1.35f);
     // Ch 5 (anti): steer toward the diet's visual target, plants (w = 1.17) or herbivores (w = 1.44).
     set_out(sim::OutputPort::Turn, 5, 1.35f);
-    set_in(is_carnivore ? sim::InputPort::VisSmallAnimalL : sim::InputPort::VisPlantL, 5,
-           is_carnivore ? 1.45f : 1.25f);
+    if (raw_optics) {
+        // Weak equal-band salience steers the animal. Touch independently permits a blind strike.
+        for (std::size_t port = sim::kRawOpticalInputStart;
+             port < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size(); port += 2) {
+            set_in(static_cast<sim::InputPort>(port), 5, 0.62f);
+            set_in(static_cast<sim::InputPort>(port), 3, 0.65f);
+        }
+        set_in(sim::InputPort::PreyInReach, 3, 1.55f);
+    } else {
+        set_in(is_carnivore ? sim::InputPort::VisSmallAnimalL : sim::InputPort::VisPlantL, 5,
+               is_carnivore ? 1.45f : 1.25f);
+    }
     // Ch 6, 7 (anti): free receptive Turn channels with no input, so a new cue (a scent) wires onto
     // steering with one mutation without colliding with vision.
     set_out(sim::OutputPort::Turn, 6, 1.30f);
@@ -862,7 +873,8 @@ void StepAffinityBrain(const CompiledAffinityBrain& c,
                        AffinityBrainState& s,
                        std::span<const float, sim::kBilateralInputCount> inputs,
                        float dt,
-                       std::span<float, sim::kBilateralOutputCount> outputs_out) noexcept {
+                       std::span<float, sim::kBilateralOutputCount> outputs_out,
+                       sim::BrainContractVersion contract) noexcept {
     const std::size_t n_in = c.input_count;
     const std::size_t n_hid = c.hidden_count;
     const std::size_t n_out = c.output_count;
@@ -872,16 +884,39 @@ void StepAffinityBrain(const CompiledAffinityBrain& c,
     // 1. Per-channel multiplicative gain g_c(t) = clip(base + U @ mod + v, -2, 2)
     const std::array<float, 8> g = AffinityChannelGains(c, s);
 
+    const bool paired_sums = contract == sim::BrainContractVersion::RawOpticsV1;
+    const auto mirror_source = [&](std::size_t source) -> std::size_t {
+        if (source < n_in) return sim::kInputMirror[source].mate;
+        if (source < n_in + n_hid) return n_in + ((source - n_in) ^ 1U);
+        return source;
+    };
+
     // 2. Synchronous CSR pass (read old state, write new state -> zero order bias, exact symmetry)
     std::array<float, AffinityBrainState::kMaxNonInput> next_x{};
     for (std::size_t j = 0; j < n_non_in; ++j) {
         float drive = c.biases[j];
         const std::uint32_t begin = c.row_ptr[j];
         const std::uint32_t end = c.row_ptr[j + 1];
-        for (std::uint32_t e_idx = begin; e_idx < end; ++e_idx) {
-            const auto& edge = c.edges[e_idx];
+        const auto product = [&](const CompiledAffinityEdge& edge) {
             const float pre = (edge.src < n_in) ? inputs[edge.src] : s.x[edge.src - n_in];
-            drive += pre * (edge.w0 * g[edge.channel]);
+            return pre * (edge.w0 * g[edge.channel]);
+        };
+        if (paired_sums) {
+            // Adjacent mirrored sources are one summand. Reflection may permute the
+            // two products, but never changes the order of the source pairs.
+            for (std::uint32_t i = begin; i < end;) {
+                const auto& edge = c.edges[i++];
+                const float first = product(edge);
+                if (i < end && c.edges[i].src == mirror_source(edge.src)) {
+                    const volatile float second = product(c.edges[i++]);
+                    const volatile float pair = first + second;
+                    drive += pair;
+                } else {
+                    drive += first;
+                }
+            }
+        } else {
+            for (std::uint32_t i = begin; i < end; ++i) drive += product(c.edges[i]);
         }
         const float target = sim::DeterministicTanh(drive);
         const float alpha = sim::DeterministicOneMinusExpNeg(dt / c.taus[j]);
@@ -915,7 +950,13 @@ void StepAffinityBrain(const CompiledAffinityBrain& c,
             float p_raw = 0.0f;
             for (std::size_t i = 0; i < n_in; ++i) {
                 const float axi = std::abs(inputs[i]);
-                if (axi > 0.0f) {
+                const auto mirror = paired_sums ? mirror_source(i) : i;
+                if (mirror > i) {
+                    const volatile float first = axi * c.in_abs_tx[i * dim + ch];
+                    const volatile float second = std::abs(inputs[mirror]) * c.in_abs_tx[mirror * dim + ch];
+                    p_raw += first + second;
+                    i = mirror;
+                } else if (axi > 0.0f) {
                     p_raw += axi * c.in_abs_tx[i * dim + ch];
                 }
             }

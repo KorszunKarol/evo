@@ -3,6 +3,7 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/plant.h"
@@ -30,10 +31,12 @@ namespace {
     const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
     const auto* digestion = registry.try_get<DigestionComponent>(entity);
     const auto* body = registry.try_get<BodyBiomassComponent>(entity);
+    const auto* optics = registry.try_get<RawOpticsComponent>(entity);
     return std::max(0.0, metabolism != nullptr ? metabolism->energy : 0.0) +
            std::max(0.0,
                     digestion != nullptr ? digestion->total_substrate() : 0.0) +
-           (body != nullptr ? kTissueEnergyPerKg * body->tissue_kg : 0.0);
+           (body != nullptr ? kTissueEnergyPerKg * body->tissue_kg : 0.0) +
+           (optics != nullptr ? kOralEnergyQuantum * optics->gland_charge : 0.0);
 }
 
 void emit_death_telemetry(entt::registry& registry,

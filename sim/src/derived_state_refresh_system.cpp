@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
@@ -30,7 +31,9 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
         plant_index->rebuild(registry);
     }
     if (auto* creature_index = world.creature_spatial_index()) {
-        creature_index->rebuild(registry);
+        const auto* tuning = world.evolution_tuning();
+        creature_index->rebuild(registry,
+            tuning != nullptr && tuning->brain_contract == BrainContractVersion::RawOpticsV1);
     }
     world.ensure_hot_frame_tables();
     if (auto* creature_table = world.creature_frame_table()) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "evolution/sim/brain_contract.h"
+
 namespace evolution::sim {
 
 /// Plant evolution (sim/src/environment/plant_genetics.cpp). Starting values; Codex's
@@ -47,6 +49,7 @@ struct EvolutionTuning {
     bool juveniles_are_prey{false};  ///< ray sense: a juvenile herbivore is a target, not cover
     bool ray_mate_cue{false};    ///< the ready-mate cue comes from the animal's own rays
     double repair_rate_per_min{0.0};  ///< health regained per minute, paid at body-building cost
+    BrainContractVersion brain_contract{BrainContractVersion::SemanticV0};
     bool ray_food_sense{false};  ///< plant traits only from plants in view or reach; no biomass compass
     bool scripted_drives{true};  ///< hand-written steering drives and the graze brace
     bool paid_bodies{false};     ///< tissue is built from the reserve; children's tissue is paid by parents

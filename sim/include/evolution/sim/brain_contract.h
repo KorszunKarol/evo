@@ -15,6 +15,14 @@ namespace evolution::sim {
 inline constexpr std::uint16_t kBilateralInputCount = 42;
 inline constexpr std::uint16_t kBilateralOutputCount = 8;
 
+enum class BrainContractVersion : std::uint8_t { SemanticV0, RawOpticsV1 };
+
+inline constexpr std::size_t kRawOpticalInputStart = 12;
+inline constexpr std::array<std::string_view, 12> kRawOpticalInputNames{{
+    "red_l", "red_r", "green_l", "green_r", "blue_l", "blue_r",
+    "contrast_l", "contrast_r", "change_l", "change_r", "extent_l", "extent_r",
+}};
+
 /// Stable input port IDs (never reuse an ID; new senses append at the end).
 enum class InputPort : std::uint8_t {
     // Interoception (6 midline symmetric)

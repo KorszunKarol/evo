@@ -312,7 +312,8 @@ void seed_initial_population(entt::registry& registry,
                 control_diet && i < static_cast<std::size_t>(scenario.founder_carnivores);
             for (int attempt = 0; attempt < (control_diet ? 512 : 1); ++attempt) {
                 genome_id = storage.create_random(rng(), genetics::FounderPriorOptions{
-                    .scent_seeded = scenario.scent.founder_seeded});
+                    .scent_seeded = scenario.scent.founder_seeded,
+                    .raw_optics = scenario.brain_contract == BrainContractVersion::RawOpticsV1});
                 const auto* genome = storage.get(genome_id);
                 const bool carnivore = genome != nullptr && genome->body() != nullptr &&
                                        genome->body()->mass_density() > 780.0f;
@@ -493,6 +494,7 @@ void setup_scenario(SimulationApp& app,
         tuning.juveniles_are_prey = scenario.juveniles_are_prey;
         tuning.ray_mate_cue = scenario.ray_mate_cue;
         tuning.repair_rate_per_min = scenario.repair_rate_per_min;
+        tuning.brain_contract = scenario.brain_contract;
         tuning.ray_food_sense = scenario.ray_food_sense;
         tuning.scripted_drives = scenario.scripted_drives;
         tuning.paid_bodies = scenario.paid_bodies;
@@ -654,7 +656,8 @@ void setup_scenario(SimulationApp& app,
                                     }));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<MotorSystem>(90.0,
-                                                             scenario.predation_locomotion_pursuit_blend));
+                                    scenario.brain_contract == BrainContractVersion::RawOpticsV1
+                                        ? 0.0 : scenario.predation_locomotion_pursuit_blend));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<FeedingSystem>(feeding_tuning));
     if (scenario.carcasses.enabled) {

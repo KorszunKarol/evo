@@ -121,6 +121,15 @@ table Immunity {
   investment: float = 0.2;  // constitutive immune maintenance, 0..1
 }
 
+table OpticalGenomeV1 {
+  red_pigment: float = 0.5;
+  middle_albedo: float = 0.5;
+  stripe_contrast: float;
+  red_receptor: float = 0.5;
+  tolerance: ubyte = 1;
+  gland_capacity: ubyte;
+}
+
 table Genome {
   version: uint16;
   id: uint64;
@@ -147,6 +156,7 @@ table Genome {
   reserve_horizon_s: float = -1.0;
   // Appended last so field indices 0..19 stay those of pre-Affinity genomes and cohort readers.
   affinity: AffinityBrain;
+  optics: OpticalGenomeV1;
 }
 
 root_type Genome;

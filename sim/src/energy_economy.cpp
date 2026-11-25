@@ -1,5 +1,6 @@
 #include "evolution/sim/energy_economy.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/plant.h"
 
 #include <algorithm>
@@ -17,9 +18,13 @@ EnergyStockSnapshot
 capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
     EnergyStockSnapshot snapshot{};
     const auto creature_view = registry.view<MetabolismComponent>();
+    const auto* optical_stock = registry.storage<RawOpticsComponent>();
     for (const entt::entity entity : creature_view) {
         const auto& metabolism = creature_view.get<MetabolismComponent>(entity);
         snapshot.creature_metabolic += metabolism.energy;
+        if (optical_stock != nullptr && optical_stock->contains(entity)) {
+            snapshot.tissue_stored += kOralEnergyQuantum * optical_stock->get(entity).gland_charge;
+        }
         if (const auto* digestion = registry.try_get<DigestionComponent>(entity)) {
             snapshot.creature_gut_substrate += digestion->total_substrate();
         }

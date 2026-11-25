@@ -93,6 +93,9 @@ struct BodySegmentVisual {
 };
 
 struct CreatureVisualTraits {
+    /// RawOpticsV1 linear reflectance averaged over both coat stripes.
+    std::array<float, 3> linear_coat_rgb{};
+    float stripe_contrast{0.0F};
     /// Legacy genome primitive (0 sphere, 1 capsule, 2 box); the body plan below supersedes it.
     std::uint8_t body_family{0};
     float size{1.0F};

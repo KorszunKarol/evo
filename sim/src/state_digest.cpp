@@ -1,5 +1,6 @@
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/state_digest.h"
+#include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/core.h"
@@ -105,7 +106,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
                  ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
-                 ray_food_sense, scripted_drives, paid_bodies, canopy_stealth] = record;
+                 brain_contract, ray_food_sense, scripted_drives, paid_bodies, canopy_stealth] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -132,6 +133,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     if (repair_rate_per_min != 0.0) {
         writer.fields(repair_rate_per_min);
     }
+    if (brain_contract != BrainContractVersion::SemanticV0) writer.fields(brain_contract);
     if (ray_food_sense) {
         writer.fields(ray_food_sense);
     }
@@ -263,6 +265,12 @@ DIGEST_FIELDS(MorphologyComponent,
 DIGEST_FIELDS(LocomotionStateComponent,
     mode, speed_fraction, movement_cost_last, stuck_time_s, path_efficiency_accum,
     water_alignment_accum, water_alignment_samples, last_position)
+DIGEST_FIELDS(OpticalGenomeV1,
+    red_pigment, middle_albedo, stripe_contrast, red_receptor, tolerance, gland_capacity)
+DIGEST_FIELDS(MateChoiceOpticsV1, tolerance, frames, green_hits)
+DIGEST_FIELDS(ContactOutcomeMemoryV1, net, expiry)
+DIGEST_FIELDS(RawOpticsComponent, genome, ticket_seed, retina, previous_ray_count, pools,
+    plant_touch, animal_touch, courtship, partner, last_presentation_frame, mouth, gland_charge)
 DIGEST_FIELDS(VisionRaySample,
     distance_normalized, hit_type, hit_energy_fraction)
 DIGEST_FIELDS(VisionComponent,
@@ -479,6 +487,9 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(VisionRaySample);
     DIGEST_POOL(VisionComponent);
     DIGEST_POOL(VisionResult);
+    if (const auto* pool = registry.storage<RawOpticsComponent>(); pool != nullptr && !pool->empty()) {
+        DIGEST_POOL(RawOpticsComponent);
+    }
     DIGEST_POOL(ContactSenseComponent);
     DIGEST_POOL(PursuitComponent);
     DIGEST_POOL(HealthComponent);

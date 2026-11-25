@@ -107,7 +107,8 @@ void EnforceAffinitySymmetry(evolution::genome::AffinityBrainT& brain) noexcept;
 /// avoidance, readiness -> courtship, steering toward the diet's visual target) and ZERO weights on
 /// every scent, wind, cover and other unwired cue.
 [[nodiscard]] evolution::genome::AffinityBrainT CreateFounderAffinityBrain(
-    Pcg32& rng, bool seed_scent_signal1 = false, bool is_carnivore = false);
+    Pcg32& rng, bool seed_scent_signal1 = false, bool is_carnivore = false,
+    bool raw_optics = false);
 
 /// Pair-aligned, channel-coherent sexual crossover preserving exact 0.00e+00 bilateral symmetry.
 [[nodiscard]] evolution::genome::AffinityBrainT CrossoverAffinityBrain(
@@ -155,6 +156,7 @@ void StepAffinityBrain(const CompiledAffinityBrain& compiled,
                        AffinityBrainState& state,
                        std::span<const float, sim::kBilateralInputCount> inputs,
                        float dt,
-                       std::span<float, sim::kBilateralOutputCount> outputs_out) noexcept;
+                       std::span<float, sim::kBilateralOutputCount> outputs_out,
+                       sim::BrainContractVersion contract = sim::BrainContractVersion::SemanticV0) noexcept;
 
 }  // namespace evolution::genetics

@@ -92,7 +92,17 @@ evolution::genome::GenomeT BuildFounderGenome(std::uint64_t seed, FounderPriorOp
     }
     // Heritable diet: carnivore when body mass density exceeds 780 (as founder seeding reads it).
     genome.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
-        CreateFounderAffinityBrain(rng, options.scent_seeded, genome.body->mass_density > 780.0f));
+        CreateFounderAffinityBrain(rng, options.scent_seeded, genome.body->mass_density > 780.0f,
+                                  options.raw_optics));
+    if (options.raw_optics) {
+        Pcg32 optical_rng(seed ^ 0xFA7A29ADCB1ACB57ULL);
+        genome.optics = std::make_unique<evolution::genome::OpticalGenomeV1T>();
+        genome.optics->red_pigment = RandomBetween(optical_rng, 0.0f, 1.0f);
+        genome.optics->middle_albedo = 0.5f + 0.38f * static_cast<float>(
+            optical_rng.next_unit() - optical_rng.next_unit());
+        genome.optics->stripe_contrast = RandomBetween(optical_rng, 0.0f, 1.0f);
+        genome.optics->red_receptor = RandomBetween(optical_rng, 0.0f, 1.0f);
+    }
 
     genome.preference = std::make_unique<evolution::genome::PreferenceNetT>();
     genome.preference->trait_scale = 1.0f;

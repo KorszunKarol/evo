@@ -1,3 +1,5 @@
+#include "raw_optics_geometry.h"
+
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/perception/vision_system.h"
 #include "evolution/sim/components/core.h"
@@ -1004,6 +1006,11 @@ void VisionSystem::tick(SimulationContext &context) {
   auto *ecological_memory = context.world().ecological_memory();
   const auto *patch_grid = world.eco_patch_grid();
   const auto *tuning = world.evolution_tuning();
+  if (tuning != nullptr && tuning->brain_contract == BrainContractVersion::RawOpticsV1) {
+    sample_raw_optics(context, timing_.interval_ticks, timing_.bucket_salt,
+                      2 * timing_.parallel_grain_size, timing_.parallel_grain_size);
+    return;
+  }
   const bool enable_food_payoff_sensors =
       tuning != nullptr && tuning->enable_food_payoff_sensors;
   auto &perception = context.perception();

@@ -1,5 +1,6 @@
 #include "evolution/sim_api/evolution_sim.h"
 #include "evolution/sim/environment/plant_genetics.h"
+#include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/energy.h"
@@ -664,6 +665,13 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                                   static_cast<std::uint32_t>(traits.genome_color_g * 31.0F) * 32U +
                                   static_cast<std::uint32_t>(traits.genome_color_b * 31.0F);
         }
+        if (const auto* optics = registry.try_get<sim::RawOpticsComponent>(entity)) {
+            const auto coat = optics->genome.coat();
+            for (std::size_t channel = 0; channel < coat.size(); ++channel) {
+                instance.visual_traits.linear_coat_rgb[channel] = static_cast<float>(coat[channel]);
+            }
+            instance.visual_traits.stripe_contrast = static_cast<float>(optics->genome.stripe_contrast);
+        }
         instance.visual_traits.diet_visual_class = static_cast<std::uint8_t>(instance.diet);
         instance.visual_traits.species_visual_class = static_cast<std::uint8_t>(instance.species_id % 16);
         snapshot.hud.total_creature_energy += energy;
@@ -741,11 +749,16 @@ std::optional<BrainInspection> EvolutionSim::inspect_brain(sim::EntityStableId i
     out.metabolic_cost = compiled.stats.metabolic_cost;
     const std::uint16_t n_in = compiled.input_count;
     const std::uint16_t n_hid = compiled.hidden_count;
+    const bool raw_optics = registry.all_of<sim::RawOpticsComponent>(entity);
     for (std::uint16_t i = 0; i < n_in; ++i) {
         const auto mirror = sim::kInputMirror[i];
+        const auto name = raw_optics && i >= sim::kRawOpticalInputStart &&
+                                  i < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size()
+                              ? sim::kRawOpticalInputNames[i - sim::kRawOpticalInputStart]
+                              : sim::kInputPortNames[i];
         out.ports.push_back(BrainPortInspection{
             .index = i,
-            .name = std::string(sim::kInputPortNames[i]),
+            .name = std::string(name),
             .side = mirror.side,
             .antisymmetric = mirror.sign < 0.0f,
         });

@@ -112,6 +112,7 @@ struct SimulationScenario {
     bool juveniles_are_prey{false}; ///< When true, juveniles can be hunted.
     bool ray_mate_cue{false};       ///< Ready-mate cue only from mates the animal's rays end on.
     double repair_rate_per_min{0.0}; ///< Health regained per minute at body-building energy cost.
+    BrainContractVersion brain_contract{BrainContractVersion::SemanticV0};
     bool ray_food_sense{false};      ///< Plant traits only from plants in view or reach; no biomass compass.
     bool scripted_drives{true};      ///< Hand-written steering drives after the network, and the graze brace.
     bool courtship_action{false};    ///< Pairing needs both brains' courtship output (option 5) on.

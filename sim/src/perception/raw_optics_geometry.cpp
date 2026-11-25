@@ -1,0 +1,259 @@
+#include "raw_optics_geometry.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <utility>
+
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/optics.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/environment/creature_spatial_index.h"
+#include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/plant_spatial_query.h"
+#include "evolution/sim/hot/plant_frame_query.h"
+#include "evolution/sim/simulation_context.h"
+#include "evolution/sim/temporal_bucketer.h"
+
+namespace evolution::sim {
+namespace {
+
+// Linear albedos of the simulation's ground and leaf surfaces.
+constexpr std::array<OpticalRgb, 4> kGround{{
+    {0.12, 0.36, 0.12}, {0.12, 0.18, 0.12}, {0.12, 0.70, 0.12}, {0.31, 0.36, 0.35},
+}};
+constexpr OpticalRgb kLeaf{0.12, 0.70, 0.12};
+
+OpticalRgb ground_albedo(const BiomeMap* biomes, const Vec3& point) {
+    return biomes == nullptr ? kGround[0] : kGround[static_cast<std::size_t>(biomes->sample(point.x, point.z))];
+}
+
+struct OpticalSurface {
+    double depth{std::numeric_limits<double>::infinity()};
+    double coverage{1.0};
+    OpticalRgb first{}, second{};
+};
+
+struct OpticalBin {
+    OpticalSurface center, flank_low, flank_high;
+};
+
+}  // namespace
+
+double optical_body_radius(const entt::registry& registry, entt::entity entity) {
+    const auto* collider = registry.try_get<ColliderComponent>(entity);
+    if (collider == nullptr) return 0.25;
+    switch (collider->type) {
+        case ShapeType::Sphere: return collider->sphere.radius;
+        case ShapeType::CapsuleY: return collider->capsule.radius;
+        case ShapeType::Aabb: return std::max(collider->aabb.half_extents.x, collider->aabb.half_extents.z);
+    }
+    return 0.25;
+}
+
+bool optical_contact_visible(const Terrain* terrain, const Vec3& from, const Vec3& to) {
+    if (terrain == nullptr) return true;
+    // Sample the segment between raised contact points. A terrain cell cannot be stepped over.
+    const auto steps = static_cast<int>(std::ceil(2.0 * std::hypot(to.x - from.x, to.z - from.z) /
+                                                  terrain->cell_size()));
+    for (int i = 1; i < steps; ++i) {
+        const double t = static_cast<double>(i) / steps;
+        const Vec3 point = from + (to - from) * t;
+        if (terrain->height(point.x, point.z) >= point.y + 0.10) return false;
+    }
+    return true;
+}
+
+OpticalPorts expose_contact(const OpticalGenomeV1& observer, const OpticalGenomeV1& target,
+                            OpticalTickets tickets) {
+    const auto rim = observer.coat();
+    return expose({target.coat(-1.0), target.coat(1.0), rim, rim}, observer.red_receptor, tickets);
+}
+
+OpticalPorts expose_oral_contact(const OpticalGenomeV1& observer, const OpticalGenomeV1& target,
+                                 OpticalTickets tickets, const BiomeMap* biomes,
+                                 const Vec3& position, const Vec3& contact, double target_radius) {
+    const Vec3 delta = contact - position;
+    const double distance = std::hypot(delta.x, delta.z);
+    const Vec3 lateral = distance > 1e-9 ? Vec3{-delta.z, 0.0, delta.x} * (target_radius / distance)
+                                         : Vec3{0.0, 0.0, target_radius};
+    const auto left = ground_albedo(biomes, contact + lateral);
+    const auto right = ground_albedo(biomes, contact - lateral);
+    OpticalRgb rim{};
+    for (std::size_t i = 0; i < rim.size(); ++i) rim[i] = 0.5 * (left[i] + right[i]);
+    return expose({target.coat(-1.0), target.coat(1.0), rim, rim}, observer.red_receptor, tickets);
+}
+
+void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
+                       std::uint32_t bucket_salt, std::size_t parallel_min_entities,
+                       std::size_t parallel_grain_size) {
+    auto& registry = context.registry();
+    auto& pool = registry.storage<RawOpticsComponent>();
+    const auto& scene = std::as_const(registry);
+    const auto* terrain = context.world().terrain();
+    const auto* biomes = context.world().biome_map();
+    const auto* plants = context.world().plant_frame_table();
+    const auto* plant_index = context.world().plant_spatial_index();
+    const auto* creatures = context.world().creature_spatial_index();
+    const auto tick = context.tick_count();
+
+    const auto sample = [&](std::size_t row) {
+        const auto entity = pool.data()[row];
+        const auto* vision = scene.try_get<VisionComponent>(entity);
+        const auto* transform = scene.try_get<TransformComponent>(entity);
+        const auto* heading = scene.try_get<HeadingComponent>(entity);
+        if (vision == nullptr || transform == nullptr || heading == nullptr) return;
+        auto& retina = pool.get(entity);
+        const Vec3 position = transform->position;
+        const double body_radius = optical_body_radius(scene, entity);
+        const auto* genome = scene.try_get<GenomeHandleComponent>(entity);
+        const bool refresh = retina.previous_ray_count == 0 ||
+            TemporalBucketer::entity_due(entity, genome, tick, interval_ticks, bucket_salt);
+        const double range = std::max(0.1, vision->max_range);
+        constexpr double kPi = std::numbers::pi_v<double>;
+        const std::size_t rays = std::clamp<std::size_t>(vision->num_rays, 1, kMaxOpticalRays);
+        const double fov = std::clamp(vision->fov_degrees, 1.0, 360.0) * (kPi / 180.0);
+        const double bin_width = fov / static_cast<double>(rays);
+        const auto angle_at = [&](std::size_t ray) {
+            const int u = 2 * static_cast<int>(ray) - (static_cast<int>(rays) - 1);
+            return static_cast<double>(u) * (0.5 * bin_width);
+        };
+        std::array<OpticalBin, kMaxOpticalRays> bins;
+        if (refresh) {
+            const auto cast_ground = [&](double angle) {
+                const double sine = std::sin(angle);
+                const double cosine = std::cos(angle);
+                const Vec3 direction{heading->forward.x * cosine - heading->forward.z * sine, 0.0,
+                                     heading->forward.x * sine + heading->forward.z * cosine};
+                constexpr int kTerrainSteps = 8;
+                for (int i = 1; i <= kTerrainSteps; ++i) {
+                    const double depth = range * i / kTerrainSteps;
+                    const Vec3 point = position + direction * depth;
+                    if (i == kTerrainSteps || (terrain != nullptr &&
+                        terrain->height(point.x, point.z) >= position.y + vision->eye_height_offset)) {
+                        const auto rgb = ground_albedo(biomes, point);
+                        return OpticalSurface{i == kTerrainSteps ? std::numeric_limits<double>::infinity() : depth,
+                                              1.0, rgb, rgb};
+                    }
+                }
+                return OpticalSurface{};
+            };
+            for (std::size_t ray = 0; ray < rays; ++ray) {
+                const double angle = angle_at(ray);
+                bins[ray] = {cast_ground(angle), cast_ground(angle - 0.5 * bin_width),
+                             cast_ground(angle + 0.5 * bin_width)};
+            }
+        }
+
+        const auto project = [&](const Vec3& target, double radius, const OpticalRgb& first,
+                                 const OpticalRgb& second) {
+            if (radius <= 0.0) return;
+            const Vec3 delta = target - position;
+            const double distance = std::hypot(delta.x, delta.z);
+            const double depth = std::max(0.0, distance - radius);
+            if (depth >= range) return;
+            const double half_width = distance <= radius ? kPi : std::asin(radius / distance);
+            const double bearing = std::atan2(heading->forward.x * delta.z - heading->forward.z * delta.x,
+                                              heading->forward.x * delta.x + heading->forward.z * delta.z);
+            if (std::abs(bearing) > 0.5 * fov + half_width) return;
+            for (std::size_t ray = 0; ray < rays; ++ray) {
+                const double offset = std::abs(std::remainder(bearing - angle_at(ray), 2.0 * kPi));
+                if (offset > half_width + 0.5 * bin_width) continue;
+                auto& bin = bins[ray];
+                const double covered = std::max(0.0,
+                    std::min(half_width - offset, 0.5 * bin_width) +
+                    std::min(half_width + offset, 0.5 * bin_width));
+                if (covered > 0.0 && depth < bin.center.depth) {
+                    bin.center = {depth, covered / bin_width, first, second};
+                }
+                const double ray_angle = angle_at(ray);
+                const auto cover_flank = [&](OpticalSurface& flank, double angle) {
+                    if (depth < flank.depth && std::abs(std::remainder(bearing - angle, 2.0 * kPi)) <= half_width) {
+                        flank = {depth, 1.0, first, second};
+                    }
+                };
+                cover_flank(bin.flank_low, ray_angle - 0.5 * bin_width);
+                cover_flank(bin.flank_high, ray_angle + 0.5 * bin_width);
+            }
+        };
+
+        retina.plant_touch = false;
+        retina.animal_touch = false;
+        const auto visit_plant = [&](const Vec3& target, double radius) {
+            const double dx = target.x - position.x;
+            const double dz = target.z - position.z;
+            const double touch = body_radius + radius;
+            if (!retina.plant_touch && dx * dx + dz * dz <= touch * touch &&
+                optical_contact_visible(terrain, position, target)) {
+                retina.plant_touch = true;
+            }
+            if (refresh) project(target, radius, kLeaf, kLeaf);
+        };
+        if (plants != nullptr && !plants->spatial_offsets.empty()) {
+            for_each_frame_plant_in_radius(*plants, position, refresh ? range + 2.0 : body_radius + 2.0,
+                [&](std::size_t other, double) {
+                    const auto& plant = plants->query_state[other];
+                    visit_plant(plants->query_position[other], plant.radius);
+                });
+        } else if (plant_index != nullptr) {
+            plant_index->for_each_in_radius(registry, position, refresh ? range + 2.0 : body_radius + 2.0,
+                [&](entt::entity other, double) {
+                    const auto* plant = scene.try_get<PlantComponent>(other);
+                    const auto* plant_transform = scene.try_get<TransformComponent>(other);
+                    if (plant != nullptr && plant_transform != nullptr) visit_plant(plant_transform->position, plant->radius);
+                });
+        }
+
+        if (creatures != nullptr) {
+            creatures->for_each_in_radius(registry, position, refresh ? range + 2.0 : body_radius + 2.0,
+                [&](entt::entity other, double distance_sq) {
+                    if (other == entity) return;
+                    const auto* target = scene.try_get<TransformComponent>(other);
+                    if (target == nullptr) return;
+                    const double radius = optical_body_radius(scene, other);
+                    const double touch = body_radius + radius;
+                    if (!retina.animal_touch && distance_sq <= touch * touch &&
+                        optical_contact_visible(terrain, position, target->position)) {
+                        retina.animal_touch = true;
+                    }
+                    if (refresh) {
+                        const auto* coat = scene.try_get<RawOpticsComponent>(other);
+                        if (coat == nullptr) return;
+                        project(target->position, radius, coat->genome.coat(-1.0), coat->genome.coat(1.0));
+                    }
+                }, true);
+        }
+        if (!refresh) return;
+
+        retina.pools = {};
+        for (std::size_t ray = 0; ray < rays; ++ray) {
+            const auto& bin = bins[ray];
+            OpticalRgb surround{};
+            for (std::size_t i = 0; i < surround.size(); ++i) {
+                const double low = 0.5 * (bin.flank_low.first[i] + bin.flank_low.second[i]);
+                const double high = 0.5 * (bin.flank_high.first[i] + bin.flank_high.second[i]);
+                surround[i] = 0.5 * (low + high);
+            }
+            const OpticalFootprintV1 footprint{
+                bin.center.first, bin.center.second, surround,
+                retina.previous_ray_count == rays ? retina.retina[ray] : surround,
+                bin.center.coverage, 1.0 / static_cast<double>(rays),
+            };
+            const auto tickets = optical_tickets(retina.ticket_seed, tick, std::min(ray, rays - 1 - ray));
+            pool_optical_ray(retina.pools, expose(footprint, retina.genome.red_receptor, tickets), ray, rays);
+            retina.retina[ray] = footprint.first_radiance();
+        }
+        retina.previous_ray_count = static_cast<std::uint32_t>(rays);
+    };
+
+    auto* jobs = context.jobs();
+    if (jobs != nullptr && jobs->worker_count() > 0 && pool.size() >= parallel_min_entities) {
+        jobs->parallel_for(pool.size(), parallel_grain_size, sample);
+    } else {
+        for (std::size_t row = 0; row < pool.size(); ++row) sample(row);
+    }
+}
+
+}  // namespace evolution::sim

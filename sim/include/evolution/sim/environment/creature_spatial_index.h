@@ -24,14 +24,14 @@ public:
 
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
     void clear() noexcept;
-    void rebuild(entt::registry& registry);
+    void rebuild(entt::registry& registry, bool include_depleted = false);
     void copy_grid_to_frame(CreatureFrameTable& table) const;
 
     template <typename Func>
     void for_each_in_radius(entt::registry& registry,
                             const Vec3& position,
                             double radius,
-                            Func&& func) const;
+                            Func&& func, bool include_depleted = false) const;
 
     struct CellKey {
         int ix{0};
@@ -69,7 +69,7 @@ template <typename Func>
 void evolution::sim::CreatureSpatialIndex::for_each_in_radius(entt::registry& registry,
                                                               const Vec3& position,
                                                               double radius,
-                                                              Func&& func) const {
+                                                              Func&& func, bool include_depleted) const {
     if (grid_.empty() || !std::isfinite(position.x) || !std::isfinite(position.z) ||
         !std::isfinite(radius) || radius < 0.0 || max_ix_ < min_ix_ || max_iz_ < min_iz_) {
         return;
@@ -104,7 +104,7 @@ void evolution::sim::CreatureSpatialIndex::for_each_in_radius(entt::registry& re
                 }
                 const auto* transform = registry.try_get<TransformComponent>(entity);
                 const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
-                if (transform == nullptr || metabolism == nullptr || metabolism->energy <= 0.0) {
+                if (transform == nullptr || metabolism == nullptr || (!include_depleted && metabolism->energy <= 0.0)) {
                     continue;
                 }
                 const Vec3 delta = transform->position - position;

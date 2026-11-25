@@ -6,6 +6,7 @@
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/plant.h"
 #include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/carcass_system.h"
@@ -51,6 +52,7 @@ struct AffinitySenseContext {
     const CarcassField* carcasses;  ///< null without EVOL_CARCASSES
     std::uint64_t tick;
     double max_perception_age_s;
+    bool raw_optics;
 };
 
 // Builds the contract inputs for one entity and advances its intake/pain traces in `state`.
@@ -171,7 +173,17 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
     in[static_cast<std::size_t>(InputPort::ContactL)] = contact_l;
     in[static_cast<std::size_t>(InputPort::ContactR)] = contact_r;
 
-    if (perception_is_usable) {
+    if (sense.raw_optics) {
+        if (const auto* optics = registry.try_get<RawOpticsComponent>(entity)) {
+            in[static_cast<std::size_t>(InputPort::FoodInReach)] = optics->plant_touch ? 1.0f : 0.0f;
+            in[static_cast<std::size_t>(InputPort::PreyInReach)] = optics->animal_touch ? 1.0f : 0.0f;
+            for (std::size_t band = 0; band < OpticalPorts{}.size(); ++band) {
+                const float scale = band < 3 ? 1.0f : 1.0f / 255.0f;
+                in[kRawOpticalInputStart + 2 * band] = scale * optics->pools[0][band];
+                in[kRawOpticalInputStart + 2 * band + 1] = scale * optics->pools[1][band];
+            }
+        }
+    } else if (perception_is_usable) {
         // Mouth reach indicators. In a carcass world a carnivore's food at the mouth is meat: a
         // carcass within the reach CarcassSystem bites at.
         if (sense.carcasses != nullptr && registry.all_of<CarnivoreTag>(entity)) {
@@ -309,6 +321,7 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
     const auto neural_begin = std::chrono::steady_clock::now();
     const auto* const* carcass_slot = registry.ctx().find<CarcassField*>();
     const CarcassField* carcass_field = carcass_slot != nullptr ? *carcass_slot : nullptr;
+    const auto* tuning = context.world().evolution_tuning();
     const AffinitySenseContext sense{
         .registry = std::as_const(registry),
         .perception = std::as_const(context.perception()),
@@ -317,11 +330,13 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
         .carcasses = carcass_field,
         .tick = context.tick_count(),
         .max_perception_age_s = timing_.max_perception_age_s,
+        .raw_optics = tuning != nullptr && tuning->brain_contract == BrainContractVersion::RawOpticsV1,
     };
     auto step = [&](std::size_t i) {
         GatherAffinityInputs(sense, set.entity[i], set.dt[i], set.state[i],
                              fold_change ? &set.olfaction[i] : nullptr, set.inputs[i]);
-        genetics::StepAffinityBrain(*set.compiled[i], set.state[i], set.inputs[i], set.dt[i], set.outputs[i]);
+        genetics::StepAffinityBrain(*set.compiled[i], set.state[i], set.inputs[i], set.dt[i], set.outputs[i],
+                                    sense.raw_optics ? BrainContractVersion::RawOpticsV1 : BrainContractVersion::SemanticV0);
     };
     constexpr std::size_t kGrain = 32;
     JobSystem* jobs = context.jobs();
