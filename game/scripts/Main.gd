@@ -7,6 +7,10 @@ const MAX_VISIBLE_CREATURES := 12000
 var screenshot_delay := 3.0
 const WorldRendererScript := preload("res://scripts/WorldRenderer.gd")
 const LookDirectorScript := preload("res://scripts/look/LookDirector.gd")
+const BrainInspectorPanelScript := preload("res://scripts/BrainInspectorPanel.gd")
+## Live inspection cadence; the sim thread answers a new selection within a tick.
+const INSPECT_INTERVAL := 1.0 / 6.0
+const INSPECT_RETRY := 0.05
 
 @onready var sim_controller: Node = $SimController
 @onready var world_root: Node3D = $World
@@ -28,6 +32,7 @@ var screenshot_armed := false
 var screenshot_captured := false
 var developer_overlay := false
 var selected_id: int = 0
+var inspect_timer := 0.0
 
 var world_renderer: Node3D
 var look: LookDirector
@@ -38,6 +43,7 @@ var selection_label: Label
 var pause_button: Button
 var step_button: Button
 var camera_mode_label: Label
+var brain_panel: BrainInspectorPanelScript
 
 func _ready() -> void:
 	_configure_perf_probe()
@@ -63,6 +69,7 @@ func _process(delta: float) -> void:
 	_record_frame_time(delta)
 	sim_controller.call("update_product_runtime")
 	_consume_latest_snapshot()
+	_tick_inspection(delta)
 	world_renderer.creature_renderer.advance(delta, bool(sim_controller.get("paused")))
 	look.update(world_renderer.creature_renderer.get("_interpolation"))
 	_update_runtime_controls()
@@ -204,6 +211,18 @@ func _create_hud() -> void:
 	selection_label.text = "Click a creature to inspect its stable identity"
 	selection_box.add_child(selection_label)
 
+	brain_panel = BrainInspectorPanelScript.new()
+	brain_panel.name = "BrainInspectorPanel"
+	brain_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	brain_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	brain_panel.offset_left = -292.0
+	brain_panel.offset_top = -188.0
+	brain_panel.offset_right = -16.0
+	brain_panel.offset_bottom = -188.0
+	brain_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.035, 0.075, 0.09, 0.92), Color(0.40, 0.62, 0.60, 0.48)))
+	layer.add_child(brain_panel)
+	brain_panel.setup(sim_controller, _make_title("NEURAL ACTIVITY"))
+
 	var bottom_panel := PanelContainer.new()
 	bottom_panel.name = "ControlBar"
 	bottom_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -313,9 +332,27 @@ func _pick_entity(screen_position: Vector2) -> void:
 	if picked_id <= 0:
 		return
 	selected_id = picked_id
+	selection_label.text = "STABLE ID  %d\nInspection pending" % selected_id
+	_refresh_inspection()
+
+func _tick_inspection(delta: float) -> void:
+	if selected_id <= 0:
+		return
+	inspect_timer -= delta
+	if inspect_timer <= 0.0:
+		_refresh_inspection()
+
+## Inspection is asynchronous in the product runtime: a pending answer is retried shortly.
+func _refresh_inspection() -> void:
+	inspect_timer = INSPECT_INTERVAL
 	var inspection: Dictionary = sim_controller.call("inspect_entity", selected_id)
-	if inspection.is_empty() or inspection.has("message"):
-		selection_label.text = "STABLE ID  %d\nInspection pending" % selected_id
+	if bool(inspection.get("pending", false)):
+		inspect_timer = INSPECT_RETRY
+		return
+	if not bool(inspection.get("found", false)):
+		selection_label.text = "STABLE ID  %d\nNo longer alive" % selected_id
+		selected_id = 0
+		brain_panel.refresh(0)
 		return
 	selection_label.text = "STABLE ID  %d   SPECIES %d\nENERGY   %.0f / %.0f   AGE %.1fs\nHEALTH   %.0f / %.0f" % [
 		selected_id,
@@ -326,6 +363,8 @@ func _pick_entity(screen_position: Vector2) -> void:
 		float(inspection.get("health", 0.0)),
 		float(inspection.get("max_health", 0.0))
 	]
+	if not brain_panel.refresh(selected_id):
+		inspect_timer = INSPECT_RETRY
 
 func _configure_perf_probe() -> void:
 	var interval_text := OS.get_environment("EVOL_VIEWER_PERF_LOG_INTERVAL")
