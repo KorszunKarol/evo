@@ -15,7 +15,7 @@
 namespace evolution::sim {
 
 EnergyStockSnapshot
-capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
+capture_legacy_energy_stocks(const entt::registry& registry, bool include_gut_seeds) noexcept {
     EnergyStockSnapshot snapshot{};
     const auto creature_view = registry.view<MetabolismComponent>();
     const auto* optical_stock = registry.storage<RawOpticsComponent>();
@@ -45,11 +45,16 @@ capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
     if (const auto* carcasses = registry.ctx().find<CarcassField*>()) {
         snapshot.carcass_stored = (*carcasses)->stock();
     }
+    if (include_gut_seeds) {
+        for (const auto [entity, gut] : registry.view<GutSeedComponent>().each()) {
+            for (std::uint8_t i = 0; i < gut.count; ++i) snapshot.gut_seed_stored += gut.packets[i].energy;
+        }
+    }
     return snapshot;
 }
 
 NitrogenStockSnapshot capture_nitrogen_stocks(
-    const entt::registry& registry, const SoilVolume* soil) noexcept {
+    const entt::registry& registry, const SoilVolume* soil, bool include_gut_seeds) noexcept {
     NitrogenStockSnapshot snapshot{};
     snapshot.soil_mineral = soil != nullptr ? soil->total_nitrogen() : 0.0;
     const auto plant_view = registry.view<PlantComponent>();
@@ -63,6 +68,11 @@ NitrogenStockSnapshot capture_nitrogen_stocks(
     for (const entt::entity entity : digestion_view) {
         snapshot.creature_gut += std::max(
             0.0, digestion_view.get<DigestionComponent>(entity).total_nitrogen());
+    }
+    if (include_gut_seeds) {
+        for (const auto [entity, gut] : registry.view<GutSeedComponent>().each()) {
+            for (std::uint8_t i = 0; i < gut.count; ++i) snapshot.gut_seed += gut.packets[i].nitrogen;
+        }
     }
     return snapshot;
 }

@@ -13,6 +13,7 @@
 #include <numeric>
 
 #include "evolution/sim/environment/ecological_memory.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/lineage_registry.h"
@@ -25,6 +26,26 @@
 namespace evolution::sim {
 
 namespace {
+
+/// Seeds in a dead carrier's gut (EVOL_FLORA_V2 keeps them on the ledger): their energy joins
+/// the body and their N the gut N returned to the soil. Empties the packets.
+struct GutSeedRemains {
+    double energy{0.0};
+    double nitrogen{0.0};
+};
+[[nodiscard]] GutSeedRemains release_gut_seeds(entt::registry& registry, entt::entity entity,
+                                               const SimulationWorld& world) noexcept {
+    GutSeedRemains remains{};
+    const auto* tuning = world.evolution_tuning();
+    auto* gut = registry.try_get<GutSeedComponent>(entity);
+    if (tuning == nullptr || !tuning->flora_v2 || gut == nullptr) return remains;
+    for (std::uint8_t i = 0; i < gut->count; ++i) {
+        remains.energy += gut->packets[i].energy;
+        remains.nitrogen += gut->packets[i].nitrogen;
+    }
+    gut->count = 0;
+    return remains;
+}
 
 [[nodiscard]] double residual_stored_energy(const entt::registry& registry,
                                             entt::entity entity) noexcept {
@@ -128,7 +149,8 @@ void settle_creature_death(entt::registry& registry,
                            std::uint64_t tick,
                            double sim_time,
                            SimulationWorld& world) {
-    const double residual_energy = residual_stored_energy(registry, entity);
+    const GutSeedRemains seeds = release_gut_seeds(registry, entity, world);
+    const double residual_energy = residual_stored_energy(registry, entity) + seeds.energy;
     // With carcasses, the stored energy stays in the world where the body fell (it moves from
     // the creature stock to the carcass stock, so nothing is booked); otherwise it leaves.
     auto* const* carcasses = registry.ctx().find<CarcassField*>();
@@ -155,15 +177,19 @@ void settle_creature_death(entt::registry& registry,
     }
     double returned_nitrogen = 0.0;
     double exported_nitrogen = 0.0;
-    if (auto* digestion = registry.try_get<DigestionComponent>(entity)) {
-        const double remaining = std::max(0.0, digestion->total_nitrogen());
+    auto* digestion = registry.try_get<DigestionComponent>(entity);
+    if (digestion != nullptr || seeds.nitrogen > 0.0) {
+        const double remaining =
+            std::max(0.0, digestion != nullptr ? digestion->total_nitrogen() : 0.0) + seeds.nitrogen;
         if (biological && transform != nullptr && world.soil_volume() != nullptr) {
             returned_nitrogen = world.soil_volume()->add_nitrogen_at(
                 transform->position, remaining);
         }
         exported_nitrogen = std::max(0.0, remaining - returned_nitrogen);
-        for (double& amount : digestion->nitrogen_by_plant_species) {
-            amount = 0.0;
+        if (digestion != nullptr) {
+            for (double& amount : digestion->nitrogen_by_plant_species) {
+                amount = 0.0;
+            }
         }
     }
     world.energy_economy().record_nutrient_return(returned_nitrogen);

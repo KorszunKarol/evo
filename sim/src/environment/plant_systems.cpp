@@ -742,6 +742,11 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
         world.environment_stats() != nullptr ? world.environment_stats()->demography : no_stats;
     double germinated_energy = 0.0;
     double germinated_nitrogen = 0.0;
+    // EVOL_FLORA_V2: gut packets are a ledger stock, so germination is an internal transfer.
+    const bool on_ledger = tuning != nullptr && tuning->flora_v2;
+    double decayed_energy = 0.0;
+    double decayed_nitrogen_returned = 0.0;
+    double decayed_nitrogen_exported = 0.0;
 
     for (const entt::entity carrier : view) {
         auto& gut = view.get<GutSeedComponent>(carrier);
@@ -754,76 +759,95 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
                 continue;
             }
             ++demography.gut_failed;  // Undone below if the seed establishes.
-            const PlantSpecies& form = species_registry->get(packet.species_id);
-            const double x = std::clamp(drop.x, 0.0, static_cast<double>(terrain->width() - 1) * terrain->cell_size());
-            const double z = std::clamp(drop.z, 0.0, static_cast<double>(terrain->height_cells() - 1) * terrain->cell_size());
-            if (terrain->normal(x, z).y < 0.45) continue;
-            if (spatial_index != nullptr) {
-                bool crowded = false;
-                spatial_index->for_each_in_radius(registry, Vec3{x, 0.0, z}, form.radius * 1.35,
-                                                  [&crowded](entt::entity, double) { crowded = true; });
-                if (crowded) continue;
-            }
-            const BiomeId biome = biome_map != nullptr ? biome_map->sample(x, z) : BiomeId::Plains;
-            double depth = 0.0;
-            double shore = std::numeric_limits<double>::infinity();
-            WaterZone zone = WaterZone::Terrestrial;
-            if (water_map != nullptr) {
-                depth = water_map->depth(x, z);
-                shore = water_map->shore_distance(x, z);
-                zone = classify_water_zone(*water_map, x, z);
-            }
-            if (!species_allows_location(form, biome, zone, depth, shore)) continue;
-            const Vec3 site{x, terrain->height(x, z), z};
-            if (volume->sample(site).nitrogen < 0.5F) continue;
-            const auto patch_id = patch_grid != nullptr ? patch_grid->patch_at(site) : kInvalidEcoPatchId;
-            double suitability = 1.0;
-            if (establishment_water_.enabled) {
-                suitability = water_habitat_match(plant_water_availability(world, site, establishment_water_),
-                                                  packet.genome.water_affinity);
-                if (patch_grid != nullptr && patch_grid->enabled()) {
-                    suitability *= patch_grid->light_availability(site, packet.genome.height * 0.35);
-                    suitability *= 1.0 - patch_grid->canopy_cover(patch_id);
+            const bool established = [&]() -> bool {
+                const PlantSpecies& form = species_registry->get(packet.species_id);
+                const double x = std::clamp(drop.x, 0.0, static_cast<double>(terrain->width() - 1) * terrain->cell_size());
+                const double z = std::clamp(drop.z, 0.0, static_cast<double>(terrain->height_cells() - 1) * terrain->cell_size());
+                if (terrain->normal(x, z).y < 0.45) return false;
+                if (spatial_index != nullptr) {
+                    bool crowded = false;
+                    spatial_index->for_each_in_radius(registry, Vec3{x, 0.0, z}, form.radius * 1.35,
+                                                      [&crowded](entt::entity, double) { crowded = true; });
+                    if (crowded) return false;
                 }
-            }
-            const PlantSeedParams params = plant_seed_params(form, packet.genome);
-            const double establish = std::clamp(
-                params.establish_probability * suitability *
-                    (1.0 - config.coat_germination_penalty * packet.genome.seed_coat),
-                0.0, 1.0);
-            const std::uint64_t carrier_key = static_cast<std::uint64_t>(entt::to_integral(carrier));
-            if (unit_from_seed(tick ^ (carrier_key << 24U) ^ (std::uint64_t{i} << 56U) ^ 0x5EEDD15CULL) >= establish) {
-                continue;  // Seed lost: its energy and N already left the ledger at ingestion.
-            }
+                const BiomeId biome = biome_map != nullptr ? biome_map->sample(x, z) : BiomeId::Plains;
+                double depth = 0.0;
+                double shore = std::numeric_limits<double>::infinity();
+                WaterZone zone = WaterZone::Terrestrial;
+                if (water_map != nullptr) {
+                    depth = water_map->depth(x, z);
+                    shore = water_map->shore_distance(x, z);
+                    zone = classify_water_zone(*water_map, x, z);
+                }
+                if (!species_allows_location(form, biome, zone, depth, shore)) return false;
+                const Vec3 site{x, terrain->height(x, z), z};
+                if (volume->sample(site).nitrogen < 0.5F) return false;
+                const auto patch_id = patch_grid != nullptr ? patch_grid->patch_at(site) : kInvalidEcoPatchId;
+                double suitability = 1.0;
+                if (establishment_water_.enabled) {
+                    suitability = water_habitat_match(plant_water_availability(world, site, establishment_water_),
+                                                      packet.genome.water_affinity);
+                    if (patch_grid != nullptr && patch_grid->enabled()) {
+                        suitability *= patch_grid->light_availability(site, packet.genome.height * 0.35);
+                        suitability *= 1.0 - patch_grid->canopy_cover(patch_id);
+                    }
+                }
+                const PlantSeedParams params = plant_seed_params(form, packet.genome);
+                const double establish = std::clamp(
+                    params.establish_probability * suitability *
+                        (1.0 - config.coat_germination_penalty * packet.genome.seed_coat),
+                    0.0, 1.0);
+                const std::uint64_t carrier_key = static_cast<std::uint64_t>(entt::to_integral(carrier));
+                if (unit_from_seed(tick ^ (carrier_key << 24U) ^ (std::uint64_t{i} << 56U) ^ 0x5EEDD15CULL) >= establish) {
+                    return false;  // Seed lost: off-ledger since ingestion (legacy), or decays below (V2).
+                }
 
-            PlantComponent child{};
-            child.species_id = form.id;
-            child.patch_id = patch_id;
-            child.max_energy = form.max_energy;
-            child.radius = form.radius;
-            child.growth_rate = form.growth_rate;
-            child.seed_interval = plant_seed_interval(form, packet.genome);
-            child.cleanup_delay = 8.0;
-            split_funded_plant_stock(child, packet.energy, packet.nitrogen);
-            germinated_energy += child.energy + child.resprout_reserve_energy;
-            --demography.gut_failed;
-            ++demography.gut_established;
-            germinated_nitrogen += packet.nitrogen;
-            context.commands().queue_plant_spawn(
-                [site, child, params, genome = packet.genome,
-                 traits = derive_plant_traits(form, packet.genome, config),
-                 water = establishment_water_.enabled](entt::registry& apply_registry, entt::entity plant) {
-                    apply_registry.emplace<TransformComponent>(plant, TransformComponent{.position = site});
-                    apply_registry.emplace<PlantComponent>(plant, child);
-                    apply_registry.emplace<PlantSeedParams>(plant, params);
-                    apply_registry.emplace<PlantGenome>(plant, genome);
-                    apply_registry.emplace<PlantTraitsComponent>(plant, traits);
-                    if (water) apply_registry.emplace<PlantWaterComponent>(plant);
-                    apply_registry.emplace<NameComponent>(plant, NameComponent{.value = "plant"});
-                    return true;
-                });
+                PlantComponent child{};
+                child.species_id = form.id;
+                child.patch_id = patch_id;
+                child.max_energy = form.max_energy;
+                child.radius = form.radius;
+                child.growth_rate = form.growth_rate;
+                child.seed_interval = plant_seed_interval(form, packet.genome);
+                child.cleanup_delay = 8.0;
+                split_funded_plant_stock(child, packet.energy, packet.nitrogen);
+                germinated_energy += child.energy + child.resprout_reserve_energy;
+                --demography.gut_failed;
+                ++demography.gut_established;
+                germinated_nitrogen += packet.nitrogen;
+                context.commands().queue_plant_spawn(
+                    [site, child, params, genome = packet.genome,
+                     traits = derive_plant_traits(form, packet.genome, config),
+                     water = establishment_water_.enabled](entt::registry& apply_registry, entt::entity plant) {
+                        apply_registry.emplace<TransformComponent>(plant, TransformComponent{.position = site});
+                        apply_registry.emplace<PlantComponent>(plant, child);
+                        apply_registry.emplace<PlantSeedParams>(plant, params);
+                        apply_registry.emplace<PlantGenome>(plant, genome);
+                        apply_registry.emplace<PlantTraitsComponent>(plant, traits);
+                        if (water) apply_registry.emplace<PlantWaterComponent>(plant);
+                        apply_registry.emplace<NameComponent>(plant, NameComponent{.value = "plant"});
+                        return true;
+                    });
+                return true;
+            }();
+            if (!established && on_ledger) {
+                // A seed that fails to establish decays where it was dropped: its N returns to
+                // the soil and its chemical energy is respired.
+                const double returned = volume->add_nitrogen_at(drop, packet.nitrogen);
+                decayed_nitrogen_returned += returned;
+                decayed_nitrogen_exported += std::max(0.0, packet.nitrogen - returned);
+                decayed_energy += packet.energy;
+            }
         }
         gut.count = kept;
+    }
+    if (on_ledger) {
+        if (decayed_energy > 0.0) {
+            world.energy_economy().record_storage_effect(EnergyFlowKind::PlantSeedingAdjustment, -decayed_energy);
+        }
+        world.energy_economy().record_nutrient_return(decayed_nitrogen_returned);
+        world.energy_economy().record_nitrogen_export(decayed_nitrogen_exported);
+        return;
     }
     if (germinated_energy > 0.0) {
         world.energy_economy().record_storage_effect(EnergyFlowKind::PlantSeedingAdjustment, germinated_energy);

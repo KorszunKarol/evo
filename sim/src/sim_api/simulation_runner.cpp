@@ -1,6 +1,7 @@
 #include "evolution/sim_api/simulation_runner.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -406,6 +407,9 @@ std::uint64_t SimulationRunner::hash_plant_render_state(const PlantRenderInstanc
     mix_float(hash, plant.foliage_fraction);
     mix_float(hash, plant.development);
     mix_float(hash, plant.stress);
+    for (const auto& texel : trait_texels(plant.morphology)) {
+        for (const float value : texel) mix(hash, std::bit_cast<std::uint32_t>(value));
+    }
     return hash;
 }
 

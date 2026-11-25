@@ -6,6 +6,7 @@
 
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/plant_morphology.h"
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim_api {
@@ -20,6 +21,8 @@ struct SnapshotConfig {
     bool include_soil{false};
     /// Scent fields, wind and carcasses for the overlay; refreshed with the soil.
     bool include_scent{false};
+    /// EVOL_FLORA_V2 landscape fields for terrain splatting (empty when flora V2 is off).
+    bool include_landscape{true};
 };
 
 struct TerrainSnapshot {
@@ -69,6 +72,19 @@ struct ScentSnapshot {
     std::vector<float> air_meat{};
     float wind_x{0.0F};
     float wind_z{0.0F};
+};
+
+/// EVOL_FLORA_V2 landscape fields, one value per flora cell, row-major x then z. Empty when
+/// flora V2 is off. Refreshed by each coarse flora update; a static state republishes the same bits.
+struct LandscapeFieldSnapshot {
+    int width{0};
+    int depth{0};
+    double cell_size{1.0};
+    std::vector<float> humus{};             ///< Mineral-associated humus lots.
+    std::vector<float> soil_moisture{};     ///< Topsoil water / topsoil capacity, [0, 1].
+    std::vector<float> compaction_trail{};  ///< Trail compaction s at the last update, [0, 1].
+    std::vector<float> canopy_shade{};      ///< 1 - transmitted fraction of the unit-illumination pass.
+    std::vector<float> soil_linear_rgb{};   ///< Humus-darkened linear soil reflectance, 3 per cell.
 };
 
 struct CarcassVisual {
@@ -129,6 +145,15 @@ struct CreatureVisualTraits {
     std::array<BodySegmentVisual, 8> segments{};
 };
 
+/// Locked render contract shared with the GDExtension: 24 binary32 = six RGBA32F texels.
+using sim::PlantMorphology;
+using sim::TraitTexels;
+using sim::trait_texels;
+static_assert(sizeof(PlantMorphology) == 96);
+static_assert(sizeof(TraitTexels) == 6 * 4 * sizeof(float));
+
+/// Fixed growth-form archetype. Superseded by PlantRenderInstance::morphology, which a legacy
+/// plant fills with a projection of its archetype dimensions.
 struct PlantVisualTraits {
     std::uint8_t archetype{0};
     float scale{1.0F};
@@ -165,7 +190,13 @@ struct PlantRenderInstance {
     float foliage_fraction{1.0F};
     float development{1.0F};
     float stress{0.0F};
+    /// Expressed shape. Flora V2 plants carry their funded tissue; legacy plants a projection of
+    /// height, crown and foliage (no stems, lean or sockets).
+    PlantMorphology morphology{};
 };
+
+/// Flora V2 render ids never collide with ECS stable ids.
+inline constexpr sim::EntityStableId kFloraV2IdBit = sim::EntityStableId{1} << 62U;
 
 struct OverlayMetric {
     sim::Vec3 position{};
@@ -196,6 +227,9 @@ struct WorldSnapshot {
     ScentSnapshot scent{};
     std::vector<CarcassVisual> carcasses{};  ///< filled with include_scent (EVOL_CARCASSES)
     std::vector<PlantRenderInstance> plants{};
+    /// EVOL_FLORA_V2 plants (own stable-id space, kFloraV2IdBit set); empty when it is off.
+    std::vector<PlantRenderInstance> flora_v2_plants{};
+    LandscapeFieldSnapshot landscape{};
     std::vector<CreatureRenderInstance> creatures{};
     std::vector<OverlayMetric> overlays{};
     TelemetryHudSnapshot hud{};
