@@ -1,0 +1,119 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+namespace evolution::sim::biomechanics_v2 {
+using Count = std::int64_t;
+constexpr double dt = 1.0 / 60.0;
+constexpr Count per_joule = 1000000;            // microjoules
+constexpr Count plant_energy = 80 * per_joule;  // per gram of nutrient-equivalent tissue
+constexpr Count tissue_energy = 55 * per_joule;
+constexpr Count charge_density = 600 * per_joule;
+constexpr double efficiency = 0.25;
+inline constexpr double uJ_per_energy_unit = 1000.0 * per_joule;
+enum Tissue { muscle, shell, gut, eye, jaw, reserve, tissues };
+
+struct Genome {
+    double adult_kg;
+    std::array<double, tissues> f;
+    double fibre;  // share of digestive catalyst allocated to plant substrate
+};
+// Dyadic shares sum exactly to one. At supported masses, grams times the
+// integer numerator fits below 2^53, so even the expressed tissue grams are exact.
+Genome reference_genome();
+void allocate(std::array<double, tissues>& f);
+struct BodyBudgetV2 {
+    int grams;  // funded soma, including the charge-bearing tissue
+    Count charge_uJ;
+    int brood_g;  // funded, attached embryonic tissue
+    Genome allocation;
+};
+struct LocomotionWrenchV2 {
+    double forward, lateral, yaw;  // newtons, newtons, newton metres
+};
+struct CarcassPoolV2 {
+    std::uint64_t id;
+    int grams;
+    Count energy_uJ;
+    double surface_N_m;
+};
+struct SolarPatchFluxV2 {
+    int plant_g, mineral_g;
+    Count incident_uJ;
+    Count excitation_uJ;
+};
+
+struct Shape {
+    double kg, x, width, arm, inertia, drag, force, power, basal;
+    double line_load, shell_m, gape_g_s, gut_g_s, aperture_m2, terminal;
+};
+Count capacity(int grams, const Genome& g);
+Count portion(Count total, int grams, int part);
+Count uj(double joules);
+
+Shape express(const BodyBudgetV2& body, bool uncoupled = false);
+
+struct BodyVisualV2 {
+    double length_m, width_m, shell_m, limb_radius_m, mouth_diameter_m, eye_diameter_m;
+    double reserve_volume_m3, brood_volume_m3;
+};
+BodyVisualV2 visual(const BodyBudgetV2& b, const Shape& s);
+struct SensorGrantV2 {
+    int rays;
+    std::uint32_t network_ops;
+    Count debit_uJ;
+};
+// One exposure uses 32 neural operations; both consumers share throughput and charge.
+// The caller books this debit as heat before exposing the two eyes or running the network.
+SensorGrantV2 sensory_grant(const BodyBudgetV2& b, const Shape& s, int wanted_rays, std::uint32_t wanted_ops,
+                            double elapsed_s);
+
+struct Motion {
+    double x{0.0}, y{0.0}, vx{0.0}, vy{0.0}, heading{0.0}, omega{0.0};
+};
+Count kinetic(const Shape& s, const Motion& m);
+struct Work {
+    Count debit, heat;
+};
+Work step(const Shape& s, Motion& m, LocomotionWrenchV2 w, Count available);
+// For a material with line resistance Y (N/m), only excess jaw load cuts.
+// The two catalysts share one funded gut. q is wet-equivalent g/s in this assay.
+double oral_rate(const Shape& s, const Genome& g, double resistance, bool plant);
+// Skin and shell have the same resistance law for browse and animal contact.
+double surface_resistance(const Shape& shape);
+Count cutting_work(int grams, double resistance);
+Count contact_wound(Count work, double load, double resistance);
+double lifespan(double reference_seconds, double adult_kg);
+double energy_units(Count energy);
+Count microjoules(double energy);
+
+struct TissuePortion {
+    int grams;
+    Count energy_uJ;
+};
+TissuePortion take(CarcassPoolV2& pool, int grams);
+
+}  // namespace evolution::sim::biomechanics_v2
+
+namespace evolution::sim {
+
+struct BiomechanicsV2 {
+    biomechanics_v2::BodyBudgetV2 budget{};
+    biomechanics_v2::Shape shape{};
+    double yaw_rate{0.0};
+    double mouth_carry_g{0.0};
+    std::uint64_t mouth_lock{0};
+    biomechanics_v2::Count wound_uJ{0};
+    int birth_g{0};
+    int food_g{0};
+    std::uint64_t plant_lock{0};
+    std::uint64_t strike_lock{0};
+    double plant_carry_g{0.0};
+    double strike_carry_g{0.0};
+    biomechanics_v2::Count heat_uJ{0};
+    biomechanics_v2::Count kinetic_uJ{0};
+    std::uint32_t optical_ops{0};
+};
+
+}  // namespace evolution::sim

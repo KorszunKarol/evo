@@ -23,6 +23,7 @@
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/evolution_tuning.h"
+#include "evolution/sim/components/biomechanics_v2.h"
 
 namespace evolution::sim {
 
@@ -106,7 +107,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
                  ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
-                 brain_contract, ray_food_sense, scripted_drives, paid_bodies, canopy_stealth] = record;
+                 brain_contract, ray_food_sense, scripted_drives, paid_bodies, biomechanics_v2_enabled, canopy_stealth] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -140,9 +141,22 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     if (!scripted_drives) {
         writer.fields(scripted_drives);
     }
+    if (biomechanics_v2_enabled) writer.fields(biomechanics_v2_enabled);
     if (canopy_stealth) {
         writer.fields(canopy_stealth);
     }
+}
+
+void append_state_digest(StateDigestBuilder& writer, const BiomechanicsV2& body) {
+    const auto& budget = body.budget;
+    const auto& shape = body.shape;
+    writer.fields(budget.grams, budget.charge_uJ, budget.brood_g, budget.allocation.adult_kg,
+                  budget.allocation.f, budget.allocation.fibre, shape.kg, shape.x, shape.width,
+                  shape.arm, shape.inertia, shape.drag, shape.force, shape.power, shape.basal,
+                  shape.line_load, shape.shell_m, shape.gape_g_s, shape.gut_g_s, shape.aperture_m2,
+                  shape.terminal, body.yaw_rate, body.mouth_carry_g, body.mouth_lock, body.wound_uJ,
+                  body.birth_g, body.food_g, body.plant_lock, body.strike_lock, body.plant_carry_g,
+                  body.strike_carry_g, body.heat_uJ, body.kinetic_uJ, body.optical_ops);
 }
 
 DIGEST_FIELDS(ImmunityComponent, receptors, investment)
@@ -489,6 +503,9 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(VisionResult);
     if (const auto* pool = registry.storage<RawOpticsComponent>(); pool != nullptr && !pool->empty()) {
         DIGEST_POOL(RawOpticsComponent);
+    }
+    if (const auto* pool = registry.storage<BiomechanicsV2>(); pool != nullptr && !pool->empty()) {
+        DIGEST_POOL(BiomechanicsV2);
     }
     DIGEST_POOL(ContactSenseComponent);
     DIGEST_POOL(PursuitComponent);

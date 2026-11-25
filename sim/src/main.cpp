@@ -15,6 +15,7 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/scenario.h"
+#include "evolution/sim/carcass_system.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/lineage_registry.h"
@@ -133,6 +134,12 @@ int main() {
         if (telemetry != nullptr) {
             telemetry->record_completed_frame(tick, duration_ms);
         }
+    }
+    if (resolved.scenario.biomechanics_v2_enabled) {
+        const auto* field = app.registry().ctx().get<CarcassField*>();
+        const auto balance = field->balance(app.registry());
+        spdlog::info("[biomechanics-v2] population={} residual_uJ={} residual_g={}",
+                     app.registry().view<BiomechanicsV2>().size(), balance.energy_uJ, balance.grams);
     }
     if (const char* checkpoint_path = std::getenv("EVOL_ENTITY_CHECKPOINT_PATH");
         checkpoint_path != nullptr && *checkpoint_path != '\0') {

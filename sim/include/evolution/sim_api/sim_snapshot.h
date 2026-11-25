@@ -108,6 +108,12 @@ struct CreatureVisualTraits {
     float body_length{1.0F};
     float body_height{1.0F};
     float body_width{1.0F};
+    float shell_thickness_m{0.0F};
+    float limb_radius_m{0.0F};
+    float mouth_diameter_m{0.0F};
+    float eye_diameter_m{0.0F};
+    float reserve_volume_m3{0.0F};
+    float brood_volume_m3{0.0F};
     /// Heritable genome tint in [0, 1] per channel; drifts under mutation.
     float genome_color_r{0.5F};
     float genome_color_g{0.5F};

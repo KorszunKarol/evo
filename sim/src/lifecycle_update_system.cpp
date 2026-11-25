@@ -6,6 +6,8 @@
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
+#include <cmath>
+#include "evolution/sim/biomechanics_runtime.h"
 #include <limits>
 
 #include <spdlog/spdlog.h>
@@ -148,13 +150,46 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
                 const auto* stage = life_stages->Get(desired_index);
                 if (stage != nullptr) {
                     const double energy_before = metabolism.energy;
-                    ApplyLifeStage(*stage, lifecycle, metabolism, paid_bodies);
+                    if (registry.all_of<BiomechanicsV2>(entity)) {
+                        lifecycle.reproduction_allowed = stage->reproduction_allowed();
+                    } else {
+                        ApplyLifeStage(*stage, lifecycle, metabolism, paid_bodies);
+                    }
                     lifecycle_energy_adjustment += metabolism.energy - energy_before;
                 }
             }
         }
 
-        if (paid_bodies) {
+        if (auto* body = registry.try_get<BiomechanicsV2>(entity)) {
+            namespace bio = biomechanics_v2;
+            auto& budget = body->budget;
+            const int adult = static_cast<int>(std::round(1000.0 * budget.allocation.adult_kg));
+            const double maturity = bio::lifespan(FirstBreedingAge(*genome), budget.allocation.adult_kg);
+            const double age_fraction = maturity > 0.0 ? std::min(1.0, lifecycle.age / maturity) : 1.0;
+            const int target = body->birth_g + static_cast<int>((adult - body->birth_g) * age_fraction);
+            const bool soma_grown = budget.grams >= adult;
+            const int needed = soma_grown ? body->birth_g - budget.brood_g : target - budget.grams;
+            // Construction converts at 80% efficiency. Mineral and charge must both exist.
+            constexpr bio::Count cost_per_gram = bio::tissue_energy * 5 / 4;
+            const auto reserve = bio::capacity(budget.grams, budget.allocation) / 10;
+            const int affordable = static_cast<int>(std::max<bio::Count>(0, budget.charge_uJ - reserve) / cost_per_gram);
+            const int build = std::max(0, std::min({needed, body->food_g, affordable}));
+            if (build > 0) {
+                body->food_g -= build;
+                budget.charge_uJ -= build * cost_per_gram;
+                if (soma_grown) budget.brood_g += build;
+                else budget.grams += build;
+                const auto heat = build * (cost_per_gram - bio::tissue_energy);
+                body->heat_uJ += heat;
+                refresh_biomechanics(registry, entity, *body, tuning->basal_rate_scale);
+                context.world().energy_economy().record_storage_effect(
+                    EnergyFlowKind::MetabolicDissipation, -bio::energy_units(heat));
+            }
+            const auto* stage = life_stages != nullptr && lifecycle.stage_index < life_stages->size()
+                ? life_stages->Get(lifecycle.stage_index) : nullptr;
+            lifecycle.reproduction_allowed = (stage == nullptr || stage->reproduction_allowed()) &&
+                budget.grams >= adult && budget.brood_g >= body->birth_g;
+        } else if (paid_bodies) {
             if (auto* body = registry.try_get<BodyBiomassComponent>(entity)) {
                 construction_heat += GrowPaidBody(*body, lifecycle, metabolism, dt);
                 // Breeding needs the current stage's permission and a fully built body.

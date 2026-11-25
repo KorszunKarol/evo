@@ -45,6 +45,7 @@ struct FounderPriorOptions {
     /// Seed weak scent steering weights (EVOL_SCENT_FOUNDERS=seeded).
     bool scent_seeded{false};
     bool raw_optics{false};
+    bool biomechanics_v2{false};
 };
 
 class GenomeStorage {

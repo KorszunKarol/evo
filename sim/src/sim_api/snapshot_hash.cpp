@@ -77,6 +77,17 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
     mix_float(hash, creature.visual_traits.tail_length);
     mix_float(hash, creature.visual_traits.armour);
     mix_float(hash, creature.visual_traits.mouth);
+    const auto& traits = creature.visual_traits;
+    if (traits.shell_thickness_m != 0.0F || traits.limb_radius_m != 0.0F ||
+        traits.mouth_diameter_m != 0.0F || traits.eye_diameter_m != 0.0F ||
+        traits.reserve_volume_m3 != 0.0F || traits.brood_volume_m3 != 0.0F) {
+        mix_float(hash, traits.shell_thickness_m);
+        mix_float(hash, traits.limb_radius_m);
+        mix_float(hash, traits.mouth_diameter_m);
+        mix_float(hash, traits.eye_diameter_m);
+        mix_float(hash, traits.reserve_volume_m3);
+        mix_float(hash, traits.brood_volume_m3);
+    }
     for (const auto& segment : creature.visual_traits.segments) {
         mix_float(hash, segment.length);
         mix_float(hash, segment.girth);

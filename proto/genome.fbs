@@ -130,6 +130,12 @@ table OpticalGenomeV1 {
   gland_capacity: ubyte;
 }
 
+table BiomechanicsGenomeV2 {
+  adult_kg: double = 1.85;
+  shares: [double];  // muscle, shell, gut, eye, jaw, reserve
+  fibre: double = 0.5;
+}
+
 table Genome {
   version: uint16;
   id: uint64;
@@ -157,6 +163,7 @@ table Genome {
   // Appended last so field indices 0..19 stay those of pre-Affinity genomes and cohort readers.
   affinity: AffinityBrain;
   optics: OpticalGenomeV1;
+  biomechanics: BiomechanicsGenomeV2;
 }
 
 root_type Genome;

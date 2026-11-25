@@ -3,6 +3,7 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
@@ -130,6 +131,14 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
     const auto* loco_intent = registry.try_get<LocomotionIntentComponent>(entity);
     in[static_cast<std::size_t>(InputPort::YawRate)] =
         loco_intent != nullptr ? static_cast<float>(std::clamp(loco_intent->turn, -1.0, 1.0)) : 0.0f;
+
+    if (const auto* body = registry.try_get<BiomechanicsV2>(entity)) {
+        const double speed = std::hypot(kinematics.linear_velocity.x, kinematics.linear_velocity.z);
+        in[static_cast<std::size_t>(InputPort::Speed)] = body->shape.terminal > 0.0
+            ? static_cast<float>(std::min(1.0, speed / body->shape.terminal)) : 0.0F;
+        in[static_cast<std::size_t>(InputPort::YawRate)] =
+            static_cast<float>(std::clamp(body->yaw_rate, -1.0, 1.0));
+    }
 
     const auto* perception_snap = sense.perception.try_get(entity);
     const bool perception_is_usable = perception_snap != nullptr && perception_snap->meta.valid &&
@@ -332,7 +341,36 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
         .max_perception_age_s = timing_.max_perception_age_s,
         .raw_optics = tuning != nullptr && tuning->brain_contract == BrainContractVersion::RawOpticsV1,
     };
+    namespace bio = biomechanics_v2;
+    bio::Count brain_debit = 0;
+    const bool budgeted = tuning != nullptr && tuning->biomechanics_v2_enabled;
+    if (budgeted) {
+        set.admitted.assign(count, true);
+        for (std::size_t i = 0; i < count; ++i) {
+            auto* body = registry.try_get<BiomechanicsV2>(set.entity[i]);
+            if (body == nullptr) continue;
+            const auto& brain = *set.compiled[i];
+            const auto operations = static_cast<std::uint32_t>(
+                4 * brain.edges.size() * brain.affinity_dim + 16 * brain.non_input_count());
+            const auto occupied = sense.raw_optics ? body->optical_ops : 0;
+            const auto grant = bio::sensory_grant(body->budget, body->shape, 0, operations + occupied, set.dt[i]);
+            if (grant.network_ops < operations + occupied) {
+                set.admitted[i] = false;
+                set.inputs[i].fill(0.0f);
+                set.outputs[i].fill(0.0f);
+                set.outputs[i][static_cast<std::size_t>(OutputPort::Thrust)] = -1.0f;
+                continue;
+            }
+            body->budget.charge_uJ -= operations;
+            body->heat_uJ += operations;
+            brain_debit += operations;
+            project_charge(*body, registry.get<MetabolismComponent>(set.entity[i]));
+        }
+        context.world().energy_economy().record_storage_effect(EnergyFlowKind::MetabolicDissipation,
+                                                               -bio::energy_units(brain_debit));
+    }
     auto step = [&](std::size_t i) {
+        if (budgeted && !set.admitted[i]) return;
         GatherAffinityInputs(sense, set.entity[i], set.dt[i], set.state[i],
                              fold_change ? &set.olfaction[i] : nullptr, set.inputs[i]);
         genetics::StepAffinityBrain(*set.compiled[i], set.state[i], set.inputs[i], set.dt[i], set.outputs[i],

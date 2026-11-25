@@ -28,6 +28,7 @@
 #include "evolution/sim/disease_system.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/game_trail_system.h"
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/energy_accounting_system.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
@@ -209,6 +210,16 @@ void apply_founder_maturity(entt::registry& registry,
                                genome_id,
                                world.evolution_tuning());
     }
+    if (auto* body = registry.try_get<BiomechanicsV2>(entity)) {
+        const auto& tuning = *world.evolution_tuning();
+        if (mature_founder) {
+            body->budget.grams = static_cast<int>(std::round(body->budget.allocation.adult_kg * 1000.0));
+        }
+        body->budget.charge_uJ = static_cast<biomechanics_v2::Count>(
+            biomechanics_v2::capacity(body->budget.grams, body->budget.allocation) *
+            std::clamp(tuning.starting_energy_fraction, 0.0, 1.0));
+        refresh_biomechanics(registry, entity, *body, tuning.basal_rate_scale);
+    }
     if (auto* metabolism = registry.try_get<MetabolismComponent>(entity)) {
         metabolism->energy = std::clamp(metabolism->energy, 0.0, metabolism->max_energy);
     }
@@ -313,7 +324,8 @@ void seed_initial_population(entt::registry& registry,
             for (int attempt = 0; attempt < (control_diet ? 512 : 1); ++attempt) {
                 genome_id = storage.create_random(rng(), genetics::FounderPriorOptions{
                     .scent_seeded = scenario.scent.founder_seeded,
-                    .raw_optics = scenario.brain_contract == BrainContractVersion::RawOpticsV1});
+                    .raw_optics = scenario.brain_contract == BrainContractVersion::RawOpticsV1,
+                    .biomechanics_v2 = scenario.biomechanics_v2_enabled});
                 const auto* genome = storage.get(genome_id);
                 const bool carnivore = genome != nullptr && genome->body() != nullptr &&
                                        genome->body()->mass_density() > 780.0f;
@@ -497,6 +509,7 @@ void setup_scenario(SimulationApp& app,
         tuning.brain_contract = scenario.brain_contract;
         tuning.ray_food_sense = scenario.ray_food_sense;
         tuning.scripted_drives = scenario.scripted_drives;
+        tuning.biomechanics_v2_enabled = scenario.biomechanics_v2_enabled;
         tuning.paid_bodies = scenario.paid_bodies;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
@@ -516,7 +529,7 @@ void setup_scenario(SimulationApp& app,
         }
     }
     seed_initial_population(app.registry(), app.world(), storage, scenario);
-    if (scenario.paid_bodies) {
+    if (scenario.paid_bodies && !scenario.biomechanics_v2_enabled) {
         // Founders' tissue is an endowment: it is in the opening stock, like their reserve.
         for (auto [entity, handle, lifecycle, metabolism] :
              app.registry().view<GenomeHandleComponent, LifecycleComponent, MetabolismComponent>().each()) {
@@ -660,9 +673,12 @@ void setup_scenario(SimulationApp& app,
                                         ? 0.0 : scenario.predation_locomotion_pursuit_blend));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                std::make_unique<FeedingSystem>(feeding_tuning));
-    if (scenario.carcasses.enabled) {
+    if (scenario.carcasses.enabled || scenario.biomechanics_v2_enabled) {
         auto carcasses = std::make_unique<CarcassSystem>(scenario.carcasses);
         carcasses->publish(app.registry());
+        if (scenario.biomechanics_v2_enabled) {
+            app.registry().ctx().get<CarcassField*>()->initialize_v2(app.registry());
+        }
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::move(carcasses));
     }
     if (scenario.disease.enabled) {

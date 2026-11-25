@@ -274,6 +274,8 @@ add_library(sim_ecology
     sim/src/perception/raw_optics_geometry.cpp
     sim/src/perception/vision_system.cpp
     sim/src/motor_system.cpp
+    sim/src/biomechanics_v2.cpp
+    sim/src/biomechanics_runtime.cpp
     sim/src/system_state_digest.cpp
     sim/src/maturity_tracking_system.cpp
     sim/src/population_monitor.cpp
@@ -530,6 +532,7 @@ add_executable(sim_tests
     tests/sim/test_plant_spatial_index.cpp
     tests/sim/test_vision_system.cpp
     tests/sim/test_raw_optics.cpp
+    tests/sim/test_biomechanics_v2.cpp
     tests/sim/test_action_observation.cpp
     tests/sim/test_contact_sense.cpp
     tests/sim/test_physics_world_bounds.cpp

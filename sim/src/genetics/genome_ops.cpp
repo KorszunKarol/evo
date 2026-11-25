@@ -1,3 +1,4 @@
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/brain_affinity.h"
 #include "evolution/sim/components/physics.h"
@@ -185,6 +186,29 @@ evolution::genome::GenomeT mutate(evolution::genome::GenomeT genome,
         mutate_step(optical.gland_capacity, 2);
     }
 
+    if (genome.biomechanics) {
+        Pcg32 body_rng(seed ^ 0xC448EAD59238E071ULL);
+        auto& genes = *genome.biomechanics;
+        if (body_rng.next_unit() < mutate_rate_param) {
+            genes.adult_kg = std::clamp(genes.adult_kg * std::exp(body_rng.normal(0.0, weight_sigma)),
+                                       0.125, 64.0);
+        }
+        if (body_rng.next_unit() < mutate_rate_param) {
+            genes.fibre = std::clamp(genes.fibre + body_rng.normal(0.0, weight_sigma), 0.0, 1.0);
+        }
+        if (genes.shares.size() == sim::biomechanics_v2::tissues) {
+            std::array<double, sim::biomechanics_v2::tissues> shares;
+            std::copy(genes.shares.begin(), genes.shares.end(), shares.begin());
+            for (double& share : shares) {
+                if (body_rng.next_unit() < mutate_rate_param) {
+                    share *= std::exp(body_rng.normal(0.0, weight_sigma));
+                }
+            }
+            sim::biomechanics_v2::allocate(shares);
+            genes.shares.assign(shares.begin(), shares.end());
+        }
+    }
+
     // Body mutations
     if (genome.body) {
         if (rng.next_unit() < mutate_rate_struct) {
@@ -342,6 +366,16 @@ evolution::genome::GenomeT crossover(const evolution::genome::GenomeT& a,
         child.optics->red_receptor = inherit(&Optics::red_receptor);
         child.optics->tolerance = inherit(&Optics::tolerance);
         child.optics->gland_capacity = inherit(&Optics::gland_capacity);
+    }
+
+    if (a.biomechanics || b.biomechanics) {
+        Pcg32 body_rng(seed ^ 0x345CB521A1D04277ULL);
+        const auto& left = a.biomechanics ? *a.biomechanics : *b.biomechanics;
+        const auto& right = b.biomechanics ? *b.biomechanics : *a.biomechanics;
+        child.biomechanics = std::make_unique<evolution::genome::BiomechanicsGenomeV2T>(
+            body_rng.next_unit() < 0.5 ? left : right);
+        child.biomechanics->adult_kg = body_rng.next_unit() < 0.5 ? left.adult_kg : right.adult_kg;
+        child.biomechanics->fibre = body_rng.next_unit() < 0.5 ? left.fibre : right.fibre;
     }
 
     // Body: primary parent

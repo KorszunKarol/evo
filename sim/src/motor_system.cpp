@@ -3,6 +3,7 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/physics.h"
@@ -524,6 +525,81 @@ void MotorSystem::tick(SimulationContext &context) {
   auto &registry = context.registry();
   auto &world = context.world();
   auto &decisions = context.decisions();
+  if (auto* pool = std::as_const(registry).storage<BiomechanicsV2>(); pool != nullptr && !pool->empty()) {
+    namespace bio = biomechanics_v2;
+    auto* bodies = &registry.storage<BiomechanicsV2>();
+    auto& transforms = registry.storage<TransformComponent>();
+    auto& velocities = registry.storage<KinematicsComponent>();
+    auto& headings = registry.storage<HeadingComponent>();
+    auto& metabolisms = registry.storage<MetabolismComponent>();
+    auto& feeding_intents = registry.storage<FeedingIntent>();
+    auto& locomotion_states = registry.storage<LocomotionStateComponent>();
+    const auto& colliders = std::as_const(registry).storage<ColliderComponent>();
+    const auto* terrain = world.terrain();
+    const auto& committed_decisions = std::as_const(decisions);
+    const auto total_charge = [&] {
+      bio::Count sum = 0;
+      for (const auto [entity, body] : bodies->each()) sum += body.budget.charge_uJ;
+      return sum;
+    };
+    const auto before = total_charge();
+    const auto drive = [&](entt::entity entity) {
+      if (!bodies->contains(entity)) return;
+      auto& body = bodies->get(entity);
+      auto [transform, kinematics, heading, metabolism, feeding] =
+          std::tie(transforms.get(entity), velocities.get(entity), headings.get(entity),
+                   metabolisms.get(entity), feeding_intents.get(entity));
+      const auto* decision = committed_decisions.try_get(entity);
+      const bool active = decision != nullptr && decision->valid && body.budget.charge_uJ > 0;
+      const double turn = active ? decision->turn : 0.0;
+      const double thrust = active ? decision->throttle : 0.0;
+      const double brake = active ? decision->brake : 0.0;
+      feeding.request_eat = active && decision->eat;
+
+      const auto& position = transform.position;
+      const auto& velocity = kinematics.linear_velocity;
+      const auto& forward = heading.forward;
+      const double speed = std::hypot(velocity.x, velocity.z);
+      const double braking_force = speed > 0.0 ? body.shape.force * brake / speed : 0.0;
+      const double ground = terrain != nullptr ? terrain->height(position.x, position.z) : 0.0;
+      const double clearance = SupportClearance(colliders->get(entity));
+      const bool grounded = position.y - clearance - ground <= kGroundContactTolerance;
+      bio::Motion motion{position.x, position.z, velocity.x, velocity.z,
+                         std::atan2(forward.z, forward.x), body.yaw_rate};
+      const bio::LocomotionWrenchV2 demand{
+          body.shape.force * thrust - braking_force * (velocity.x * forward.x + velocity.z * forward.z),
+          body.shape.force * .5 * turn - braking_force * (velocity.z * forward.x - velocity.x * forward.z),
+          body.shape.force * body.shape.arm * turn,
+      };
+      const auto work = bio::step(body.shape, motion, grounded ? demand : bio::LocomotionWrenchV2{},
+                                  body.budget.charge_uJ);
+      // Physics owns world position and consumes this impulse before collision resolution.
+      kinematics.linear_velocity.x = motion.vx;
+      kinematics.linear_velocity.z = motion.vy;
+      heading.forward = {std::cos(motion.heading), 0.0, std::sin(motion.heading)};
+      body.yaw_rate = motion.omega;
+      body.budget.charge_uJ -= work.debit;
+      body.heat_uJ += work.heat;
+      body.kinetic_uJ = bio::kinetic(body.shape, motion);
+      project_charge(body, metabolism);
+      if (locomotion_states.contains(entity)) {
+        locomotion_states.get(entity).speed_fraction = body.shape.terminal > 0.0
+            ? std::min(1.0, std::hypot(motion.vx, motion.vy) / body.shape.terminal) : 0.0;
+      }
+    };
+    if (const auto* table = world.creature_frame_table(); table != nullptr && !table->entity.empty()) {
+      if (auto* jobs = context.jobs(); jobs != nullptr && jobs->worker_count() > 0 && table->size() >= 48) {
+        jobs->parallel_for(table->size(), 24, [&](std::size_t row) { drive(table->entity[row]); });
+      } else {
+        for (const auto entity : table->entity) drive(entity);
+      }
+    } else {
+      for (const auto entity : registry.view<BiomechanicsV2>()) drive(entity);
+    }
+    world.energy_economy().record_storage_effect(EnergyFlowKind::LocomotionDissipation,
+                                                bio::energy_units(total_charge() - before));
+    return;
+  }
   warm_motor_component_pools(registry);
   std::vector<MotorWorkItem> items;
   if (const auto *creature_table = world.creature_frame_table()) {

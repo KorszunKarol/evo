@@ -1,3 +1,4 @@
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "founder_genomes.h"
 
 #include <algorithm>
@@ -94,6 +95,18 @@ evolution::genome::GenomeT BuildFounderGenome(std::uint64_t seed, FounderPriorOp
     genome.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
         CreateFounderAffinityBrain(rng, options.scent_seeded, genome.body->mass_density > 780.0f,
                                   options.raw_optics));
+    if (options.biomechanics_v2) {
+        Pcg32 body_rng(seed ^ 0xC448EAD59238E071ULL);
+        auto allocation = sim::biomechanics_v2::reference_genome();
+        allocation.adult_kg *= std::exp(body_rng.normal(0.0, 0.35));
+        for (double& share : allocation.f) share *= std::exp(body_rng.normal(0.0, 0.2));
+        allocation.fibre = std::clamp(allocation.fibre + body_rng.normal(0.0, 0.10), 0.0, 1.0);
+        sim::biomechanics_v2::allocate(allocation.f);
+        genome.biomechanics = std::make_unique<evolution::genome::BiomechanicsGenomeV2T>();
+        genome.biomechanics->adult_kg = allocation.adult_kg;
+        genome.biomechanics->shares.assign(allocation.f.begin(), allocation.f.end());
+        genome.biomechanics->fibre = allocation.fibre;
+    }
     if (options.raw_optics) {
         Pcg32 optical_rng(seed ^ 0xFA7A29ADCB1ACB57ULL);
         genome.optics = std::make_unique<evolution::genome::OpticalGenomeV1T>();

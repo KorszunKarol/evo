@@ -1,3 +1,4 @@
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/sim_api/evolution_sim.h"
 #include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/optics.h"
@@ -671,6 +672,16 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                 instance.visual_traits.linear_coat_rgb[channel] = static_cast<float>(coat[channel]);
             }
             instance.visual_traits.stripe_contrast = static_cast<float>(optics->genome.stripe_contrast);
+        }
+        if (const auto* body = registry.try_get<sim::BiomechanicsV2>(entity)) {
+            const auto geometry = sim::biomechanics_v2::visual(body->budget, body->shape);
+            auto& traits = instance.visual_traits;
+            traits.shell_thickness_m = static_cast<float>(geometry.shell_m);
+            traits.limb_radius_m = static_cast<float>(geometry.limb_radius_m);
+            traits.mouth_diameter_m = static_cast<float>(geometry.mouth_diameter_m);
+            traits.eye_diameter_m = static_cast<float>(geometry.eye_diameter_m);
+            traits.reserve_volume_m3 = static_cast<float>(geometry.reserve_volume_m3);
+            traits.brood_volume_m3 = static_cast<float>(geometry.brood_volume_m3);
         }
         instance.visual_traits.diet_visual_class = static_cast<std::uint8_t>(instance.diet);
         instance.visual_traits.species_visual_class = static_cast<std::uint8_t>(instance.species_id % 16);

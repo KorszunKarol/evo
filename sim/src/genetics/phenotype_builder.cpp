@@ -1,3 +1,4 @@
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/components/brain.h"
@@ -526,6 +527,28 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
                                                         sim::DietComponent{sim::DietType::Herbivore});
         registry.remove<sim::CombatComponent>(entity);
         registry.remove<sim::PursuitComponent>(entity);
+    }
+
+    if (tuning != nullptr && tuning->biomechanics_v2_enabled) {
+        auto& body = registry.emplace_or_replace<sim::BiomechanicsV2>(entity);
+        auto& allocation = body.budget.allocation;
+        allocation = sim::biomechanics_v2::reference_genome();
+        if (const auto* genes = genome->biomechanics()) {
+            if (std::isfinite(genes->adult_kg())) allocation.adult_kg = std::clamp(genes->adult_kg(), 0.125, 64.0);
+            if (std::isfinite(genes->fibre())) allocation.fibre = std::clamp(genes->fibre(), 0.0, 1.0);
+            if (const auto* shares = genes->shares(); shares != nullptr && shares->size() == allocation.f.size()) {
+                std::copy(shares->begin(), shares->end(), allocation.f.begin());
+            }
+        }
+        sim::biomechanics_v2::allocate(allocation.f);
+        body.birth_g = std::max(1, static_cast<int>(std::round(
+            1000.0 * allocation.adult_kg * std::clamp(lifecycle.energy_scale, 0.05, 1.0))));
+        body.budget.grams = body.birth_g;
+        body.budget.charge_uJ = static_cast<sim::biomechanics_v2::Count>(
+            sim::biomechanics_v2::capacity(body.birth_g, allocation) * std::clamp(start_frac, 0.0, 1.0));
+        metabolism.max_age = sim::biomechanics_v2::lifespan(metabolism.max_age, allocation.adult_kg);
+        kinematics.linear_damping = 0.0;
+        sim::refresh_biomechanics(registry, entity, body, tuning->basal_rate_scale);
     }
 
     result.ok = true;

@@ -7,7 +7,10 @@
 #include <entt/entt.hpp>
 #include <spdlog/spdlog.h>
 
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/energy_economy.h"
@@ -34,6 +37,49 @@ void CarcassField::add(const Vec3& position, double energy, std::uint64_t tick) 
     if (!(energy > 0.0)) return;
     carcasses.push_back(Carcass{next_id++, position, energy, tick});
     deposited += energy;
+}
+
+namespace bio = biomechanics_v2;
+
+void CarcassField::add_v2(const Vec3& position, const BiomechanicsV2& body, std::uint64_t tick,
+                          double nitrogen, bool export_body) {
+    const auto& budget = body.budget;
+    const int grams = budget.grams + budget.brood_g + body.food_g;
+    const auto energy = budget.charge_uJ + (budget.grams + budget.brood_g) * bio::tissue_energy;
+    settled_heat_uJ += body.heat_uJ + body.kinetic_uJ;
+    if (export_body) {
+        settled_heat_uJ += energy;
+        mineralized_g += grams;
+        return;
+    }
+    const auto id = next_id++;
+    carcasses.push_back({id, position, bio::energy_units(energy), tick,
+                        {id, grams, energy, bio::surface_resistance(body.shape)}, nitrogen});
+    deposited += bio::energy_units(energy);
+}
+
+void CarcassField::initialize_v2(const entt::registry& registry) {
+    biomechanics_v2 = true;
+    for (const auto [entity, body] : registry.view<const BiomechanicsV2>().each()) {
+        opening_g += body.budget.grams + body.budget.brood_g + body.food_g;
+        opening_uJ += (body.budget.grams + body.budget.brood_g) * bio::tissue_energy +
+                      body.budget.charge_uJ + body.kinetic_uJ;
+    }
+}
+
+bio::TissuePortion CarcassField::balance(const entt::registry& registry) const {
+    auto grams = opening_g + forage_g - mineralized_g;
+    auto energy = opening_uJ + forage_uJ - settled_heat_uJ;
+    for (const auto [entity, body] : registry.view<const BiomechanicsV2>().each()) {
+        grams -= body.budget.grams + body.budget.brood_g + body.food_g;
+        energy -= (body.budget.grams + body.budget.brood_g) * bio::tissue_energy +
+                  body.budget.charge_uJ + body.kinetic_uJ + body.heat_uJ;
+    }
+    for (const auto& corpse : carcasses) {
+        grams -= corpse.pool.grams;
+        energy -= corpse.pool.energy_uJ;
+    }
+    return {static_cast<int>(grams), energy};
 }
 
 double CarcassField::stock() const noexcept {
@@ -68,7 +114,96 @@ const Carcass* CarcassField::nearest_within(const Vec3& position, double reach) 
 
 void CarcassSystem::publish(entt::registry& registry) { registry.ctx().insert_or_assign(&field_); }
 
+void CarcassSystem::rebuild_buckets() {
+    field_.buckets.clear();
+    for (std::size_t i = 0; i < field_.carcasses.size(); ++i) {
+        field_.buckets.emplace_back(bucket_key(field_.carcasses[i].position.x, field_.carcasses[i].position.z), i);
+    }
+    std::sort(field_.buckets.begin(), field_.buckets.end());
+}
+
+void CarcassSystem::tick_v2(SimulationContext& context) {
+    auto& registry = context.registry();
+    auto& world = context.world();
+    auto& economy = world.energy_economy();
+    auto* soil = world.soil_volume();
+    const auto tick = context.tick_count();
+    if (tick > 0 && tick % 1800 == 0) {
+        for (auto& corpse : field_.carcasses) {
+            if (corpse.pool.grams <= 0) continue;
+            const int grams = (corpse.pool.grams + 12) / 13;
+            const double nitrogen = corpse.nitrogen * grams / corpse.pool.grams;
+            corpse.nitrogen -= nitrogen;
+            const auto mineralized = bio::take(corpse.pool, grams);
+            field_.settled_heat_uJ += mineralized.energy_uJ;
+            field_.mineralized_g += mineralized.grams;
+            corpse.energy = bio::energy_units(corpse.pool.energy_uJ);
+            const double heat = bio::energy_units(mineralized.energy_uJ);
+            field_.decayed += heat;
+            economy.record_storage_effect(EnergyFlowKind::DeathExport, -heat);
+            const double returned = soil != nullptr ? soil->add_nitrogen_at(corpse.position, nitrogen) : 0.0;
+            economy.record_nutrient_return(returned);
+            economy.record_nitrogen_export(std::max(0.0, nitrogen - returned));
+        }
+    }
+    std::erase_if(field_.carcasses, [](const Carcass& corpse) { return corpse.pool.grams == 0; });
+    rebuild_buckets();
+    const auto* table = world.creature_frame_table();
+    if (table == nullptr) return;
+    for (const auto entity : table->entity) {
+        auto* body = registry.try_get<BiomechanicsV2>(entity);
+        if (body == nullptr) continue;
+        const auto& intent = registry.get<FeedingIntent>(entity);
+        const auto& position = registry.get<TransformComponent>(entity).position;
+        auto& metabolism = registry.get<MetabolismComponent>(entity);
+        if (!intent.request_eat || body->plant_lock != 0 || body->strike_lock != 0 ||
+            metabolism.energy >= metabolism.max_energy || registry.get<HealthComponent>(entity).health <= 0.0) {
+            body->mouth_lock = 0;
+            body->mouth_carry_g = 0.0;
+            continue;
+        }
+        Carcass* target = nullptr;
+        if (body->mouth_lock != 0) {
+            auto it = std::lower_bound(field_.carcasses.begin(), field_.carcasses.end(), body->mouth_lock,
+                [](const Carcass& corpse, std::uint64_t id) { return corpse.id < id; });
+            if (it != field_.carcasses.end() && it->id == body->mouth_lock && it->pool.grams > 0 &&
+                std::hypot(position.x - it->position.x, position.z - it->position.z) <= intent.reach) {
+                target = &*it;
+            }
+        }
+        if (target == nullptr) target = const_cast<Carcass*>(field_.nearest_within(position, intent.reach));
+        if (target == nullptr) {
+            body->mouth_lock = 0;
+            body->mouth_carry_g = 0.0;
+            continue;
+        }
+        const auto rate = bio::oral_rate(body->shape, body->budget.allocation, target->pool.surface_N_m, false);
+        const int grams = std::min(target->pool.grams,
+            mouth_service(target->id, body->mouth_lock, body->mouth_carry_g, rate * context.fixed_dt()));
+        const auto debit = 4 * bio::cutting_work(grams, target->pool.surface_N_m);
+        if (grams <= 0 || debit > body->budget.charge_uJ) continue;
+        body->budget.charge_uJ -= debit;
+        body->heat_uJ += debit;
+        const double nitrogen = target->nitrogen * grams / target->pool.grams;
+        target->nitrogen -= nitrogen;
+        registry.get<DigestionComponent>(entity).nitrogen_by_plant_species[0] += nitrogen;
+        const auto transfer = bio::take(target->pool, grams);
+        const auto absorbed = accept_food(*body, transfer);
+        target->energy = bio::energy_units(target->pool.energy_uJ);
+        project_charge(*body, metabolism);
+        field_.eaten += bio::energy_units(transfer.energy_uJ);
+        economy.record_storage_effect(EnergyFlowKind::DigestionDissipation,
+                                      bio::energy_units(absorbed - debit - transfer.energy_uJ));
+        (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
+            bio::energy_units(absorbed), bio::energy_units(bio::plant_energy), tick, ActionSource::Brain);
+    }
+}
+
 void CarcassSystem::tick(SimulationContext& context) {
+    if (field_.biomechanics_v2) {
+        tick_v2(context);
+        return;
+    }
     auto& registry = context.registry();
     const double dt = context.fixed_dt();
     const std::uint64_t tick = context.tick_count();
@@ -94,11 +229,7 @@ void CarcassSystem::tick(SimulationContext& context) {
 
     // Carcasses by 4 m bucket, so each eater (and each carnivore's mouth sense) checks its 3 x 3
     // neighbourhood.
-    field_.buckets.clear();
-    for (std::size_t i = 0; i < field_.carcasses.size(); ++i) {
-        field_.buckets.emplace_back(bucket_key(field_.carcasses[i].position.x, field_.carcasses[i].position.z), i);
-    }
-    std::sort(field_.buckets.begin(), field_.buckets.end());
+    rebuild_buckets();
     if (field_.carcasses.empty()) return;
 
     // Hungry carnivores that want to eat, in ascending stable id: competing eaters take bites in
@@ -157,7 +288,14 @@ void CarcassSystem::tick(SimulationContext& context) {
 StateDigestCoverage CarcassSystem::append_state_digest(StateDigestBuilder& digest) const {
     digest.fields(field_.config.enabled, field_.config.decay_half_life_s, field_.config.min_energy,
                   field_.config.energy_per_kg, field_.next_id, field_.deposited, field_.decayed, field_.eaten);
+    if (field_.biomechanics_v2) {
+        digest.fields(field_.opening_uJ, field_.opening_g, field_.forage_uJ, field_.forage_g,
+                      field_.settled_heat_uJ, field_.mineralized_g);
+    }
     for (const Carcass& c : field_.carcasses) {
+        if (field_.biomechanics_v2) {
+            digest.fields(c.pool.id, c.pool.grams, c.pool.energy_uJ, c.pool.surface_N_m, c.nitrogen);
+        }
         digest.fields(c.id, c.position.x, c.position.y, c.position.z, c.energy, c.born_tick);
     }
     return StateDigestCoverage::Covered;

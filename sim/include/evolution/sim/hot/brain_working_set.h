@@ -21,6 +21,7 @@ struct AffinityWorkingSet {
     std::vector<genetics::AffinityBrainState> state;
     std::vector<std::array<float, kBilateralInputCount>> inputs;
     std::vector<std::array<float, kBilateralOutputCount>> outputs;
+    std::vector<std::uint8_t> admitted;
     /// Fold-change air backgrounds, sized and used only with EVOL_FOLD_CHANGE_SCENT.
     std::vector<AirOlfactionBackgroundComponent> olfaction;
 

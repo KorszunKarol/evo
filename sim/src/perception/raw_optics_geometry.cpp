@@ -1,4 +1,6 @@
 #include "raw_optics_geometry.h"
+#include "evolution/sim/biomechanics_runtime.h"
+#include "evolution/sim/components/energy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -99,6 +101,30 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
     const auto* creatures = context.world().creature_spatial_index();
     const auto tick = context.tick_count();
 
+    namespace bio = biomechanics_v2;
+    const auto* v2 = std::as_const(registry).storage<BiomechanicsV2>();
+    if (v2 != nullptr) {
+        bio::Count total = 0;
+        for (auto [entity, body, metabolism] : registry.view<BiomechanicsV2, MetabolismComponent>().each()) {
+            body.optical_ops = 0;
+            if (!pool.contains(entity)) continue;
+            auto& retina = pool.get(entity);
+            const auto* genome = scene.try_get<GenomeHandleComponent>(entity);
+            const auto* vision = scene.try_get<VisionComponent>(entity);
+            if (vision == nullptr || (retina.previous_ray_count > 0 &&
+                !TemporalBucketer::entity_due(entity, genome, tick, interval_ticks, bucket_salt))) continue;
+            const int want = static_cast<int>(std::min<std::size_t>(vision->num_rays, kMaxOpticalRays));
+            const auto grant = bio::sensory_grant(body.budget, body.shape, want, 0, context.fixed_dt());
+            body.optical_ops = static_cast<std::uint32_t>(grant.debit_uJ);
+            body.budget.charge_uJ -= grant.debit_uJ;
+            body.heat_uJ += grant.debit_uJ;
+            total += grant.debit_uJ;
+            project_charge(body, metabolism);
+        }
+        context.world().energy_economy().record_storage_effect(EnergyFlowKind::MetabolicDissipation,
+                                                               -bio::energy_units(total));
+    }
+
     const auto sample = [&](std::size_t row) {
         const auto entity = pool.data()[row];
         const auto* vision = scene.try_get<VisionComponent>(entity);
@@ -113,9 +139,15 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
             TemporalBucketer::entity_due(entity, genome, tick, interval_ticks, bucket_salt);
         const double range = std::max(0.1, vision->max_range);
         constexpr double kPi = std::numbers::pi_v<double>;
-        const std::size_t rays = std::clamp<std::size_t>(vision->num_rays, 1, kMaxOpticalRays);
+        const auto* body = v2 != nullptr && v2->contains(entity) ? &v2->get(entity) : nullptr;
+        const std::size_t rays = body != nullptr ? body->optical_ops / 32 :
+            std::clamp<std::size_t>(vision->num_rays, 1, kMaxOpticalRays);
+        if (refresh && rays == 0) {
+            retina.pools = {};
+            retina.previous_ray_count = 0;
+        }
         const double fov = std::clamp(vision->fov_degrees, 1.0, 360.0) * (kPi / 180.0);
-        const double bin_width = fov / static_cast<double>(rays);
+        const double bin_width = fov / static_cast<double>(std::max<std::size_t>(1, rays));
         const auto angle_at = [&](std::size_t ray) {
             const int u = 2 * static_cast<int>(ray) - (static_cast<int>(rays) - 1);
             return static_cast<double>(u) * (0.5 * bin_width);

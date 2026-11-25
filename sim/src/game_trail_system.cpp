@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/physics.h"
 #include "evolution/sim/environment/environment.h"
@@ -93,7 +94,9 @@ void GameTrailSystem::tick(SimulationContext& context) {
         const Footing& start = previous_[prev];
         if (!start.on_ground || !on_ground) continue;
         if (std::hypot(position.x - start.position.x, position.z - start.position.z) > max_step) continue;
-        const double mass = kinematics->inverse_mass > 1e-8 ? 1.0 / kinematics->inverse_mass : 0.0;
+        const auto* body = std::as_const(registry).try_get<BiomechanicsV2>(entity);
+        const double mass = body != nullptr ? body->shape.kg :
+            (kinematics->inverse_mass > 1e-8 ? 1.0 / kinematics->inverse_mass : 0.0);
         grid_.deposit_segment(start.position, position, mass / reference_mass);
     }
     previous_.swap(current_);

@@ -133,7 +133,20 @@ void settle_creature_death(entt::registry& registry,
     // the creature stock to the carcass stock, so nothing is booked); otherwise it leaves.
     auto* const* carcasses = registry.ctx().find<CarcassField*>();
     const auto* body_position = registry.try_get<TransformComponent>(entity);
-    if (carcasses != nullptr && disposition == CreatureDeathDisposition::BiologicalCorpse &&
+    auto* body_v2 = registry.try_get<BiomechanicsV2>(entity);
+    const bool v2_corpse = body_v2 != nullptr && carcasses != nullptr &&
+        disposition == CreatureDeathDisposition::BiologicalCorpse && body_position != nullptr;
+    if (body_v2 != nullptr && carcasses != nullptr) {
+        auto* digestion = registry.try_get<DigestionComponent>(entity);
+        const double nitrogen = digestion != nullptr ? digestion->total_nitrogen() : 0.0;
+        (*carcasses)->add_v2(body_position != nullptr ? body_position->position : Vec3{}, *body_v2, tick,
+                           nitrogen, !v2_corpse);
+        if (!v2_corpse) {
+            const auto tissue = (body_v2->budget.grams + body_v2->budget.brood_g) * biomechanics_v2::tissue_energy;
+            world.energy_economy().record_storage_effect(EnergyFlowKind::DeathExport,
+                -residual_energy - biomechanics_v2::energy_units(tissue));
+        }
+    } else if (carcasses != nullptr && disposition == CreatureDeathDisposition::BiologicalCorpse &&
         body_position != nullptr) {
         (*carcasses)->add(body_position->position, residual_energy, tick);
     } else {
@@ -157,11 +170,13 @@ void settle_creature_death(entt::registry& registry,
     double exported_nitrogen = 0.0;
     if (auto* digestion = registry.try_get<DigestionComponent>(entity)) {
         const double remaining = std::max(0.0, digestion->total_nitrogen());
-        if (biological && transform != nullptr && world.soil_volume() != nullptr) {
+        if (v2_corpse) {
+            // The nitrogen stock follows the material into the corpse.
+        } else if (biological && transform != nullptr && world.soil_volume() != nullptr) {
             returned_nitrogen = world.soil_volume()->add_nitrogen_at(
                 transform->position, remaining);
         }
-        exported_nitrogen = std::max(0.0, remaining - returned_nitrogen);
+        if (!v2_corpse) exported_nitrogen = std::max(0.0, remaining - returned_nitrogen);
         for (double& amount : digestion->nitrogen_by_plant_species) {
             amount = 0.0;
         }

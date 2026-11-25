@@ -1,5 +1,6 @@
 #include "evolution/sim/physics_system.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
 
@@ -143,6 +144,15 @@ void PhysicsSystem::tick(SimulationContext &context) {
   backend_->step(registry, world, context.fixed_dt());
   enforce_world_bounds(registry, world);
   stats_cache_ = backend_->stats();
+  if (auto* pool = std::as_const(registry).storage<BiomechanicsV2>(); pool != nullptr && !pool->empty()) {
+    namespace bio = biomechanics_v2;
+    for (auto [entity, body, kinematics] : registry.view<BiomechanicsV2, KinematicsComponent>().each()) {
+      const auto& velocity = kinematics.linear_velocity;
+      const auto after = bio::kinetic(body.shape, {.vx = velocity.x, .vy = velocity.z, .omega = body.yaw_rate});
+      body.heat_uJ += body.kinetic_uJ - after;
+      body.kinetic_uJ = after;
+    }
+  }
 
   auto contact_view = registry.view<ContactSenseComponent>();
   contact_view.each([](ContactSenseComponent &sense) {

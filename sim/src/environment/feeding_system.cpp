@@ -12,6 +12,7 @@
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/optics.h"
 #include "../perception/raw_optics_geometry.h"
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
@@ -394,9 +395,149 @@ FeedingSystem::FeedingSystem(const Tuning& tuning) noexcept
       debug_interval_s_(tuning.debug_interval_s) {}
 FeedingSystem::~FeedingSystem() = default;
 
+namespace {
+
+void feed_biomechanics(SimulationContext& context) {
+    namespace bio = biomechanics_v2;
+    auto& registry = context.registry();
+    auto& world = context.world();
+    auto* plants = world.plant_spatial_index();
+    const auto* creatures = world.creature_spatial_index();
+    const auto* species = world.plant_species_registry();
+    const auto* table = world.creature_frame_table();
+    if (table == nullptr) return;
+    const double dt = context.fixed_dt();
+    for (const auto entity : table->entity) {
+        auto* body = registry.try_get<BiomechanicsV2>(entity);
+        if (body == nullptr) continue;
+        auto& health = registry.get<HealthComponent>(entity);
+        if (health.health <= 0.0) continue;
+        auto& metabolism = registry.get<MetabolismComponent>(entity);
+        const auto& intent = registry.get<FeedingIntent>(entity);
+        const auto& position = registry.get<TransformComponent>(entity).position;
+        const auto* decision = context.decisions().try_get(entity);
+        const bool strike = decision != nullptr && decision->valid && decision->attack;
+        const auto& shape = body->shape;
+        const auto& allocation = body->budget.allocation;
+
+        if (strike && creatures != nullptr && body->budget.charge_uJ > 0) {
+            entt::entity victim = entt::null;
+            double nearest = std::numeric_limits<double>::infinity();
+            std::uint64_t target_id = 0;
+            creatures->for_each_in_radius(registry, position, intent.reach + 0.25,
+                [&](entt::entity other, double distance_sq) {
+                    if (other == entity) return;
+                    const auto* target = registry.try_get<BiomechanicsV2>(other);
+                    const auto* stable = registry.try_get<EntityStableIdComponent>(other);
+                    if (target == nullptr || stable == nullptr ||
+                        registry.get<HealthComponent>(other).health <= 0.0) return;
+                    const double reach = intent.reach + target->shape.width * 0.5;
+                    if (distance_sq > reach * reach ||
+                        (distance_sq > nearest || (distance_sq == nearest && stable->id >= target_id))) return;
+                    victim = other;
+                    nearest = distance_sq;
+                    target_id = stable->id;
+                });
+            if (victim != entt::null) {
+                auto& target = registry.get<BiomechanicsV2>(victim);
+                const double resistance = bio::surface_resistance(target.shape);
+                const int grams = mouth_service(target_id, body->strike_lock, body->strike_carry_g,
+                    bio::oral_rate(shape, allocation, resistance, false) * dt);
+                const auto work = bio::cutting_work(grams, resistance);
+                const auto debit = work * 4;
+                if (debit > 0 && debit <= body->budget.charge_uJ) {
+                    body->budget.charge_uJ -= debit;
+                    body->heat_uJ += debit;
+                    project_charge(*body, metabolism);
+                    world.energy_economy().record_storage_effect(EnergyFlowKind::PredationConversion,
+                                                                  -bio::energy_units(debit));
+                    auto& victim_health = registry.get<HealthComponent>(victim);
+                    apply_wound(target, victim_health, bio::contact_wound(work, shape.line_load, resistance));
+                    if (victim_health.health <= 0.0) {
+                        defer_creature_death_settlement(context, victim, DeathCause::PREDATION);
+                    }
+                }
+                body->plant_lock = 0;
+                body->plant_carry_g = 0.0;
+                continue;
+            }
+        }
+        body->strike_lock = 0;
+        body->strike_carry_g = 0.0;
+
+        if (!intent.request_eat || plants == nullptr || metabolism.energy >= metabolism.max_energy ||
+            body->mouth_lock != 0) {
+            body->plant_lock = 0;
+            body->plant_carry_g = 0.0;
+            continue;
+        }
+        entt::entity best = entt::null;
+        std::uint64_t best_id = 0;
+        double nearest = std::numeric_limits<double>::infinity();
+        const auto consider = [&](entt::entity plant_entity, double distance_sq) {
+            const auto& plant = registry.get<PlantComponent>(plant_entity);
+            const double reach = intent.reach + plant.radius;
+            const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
+            if (stable == nullptr || !plant.alive || plant.energy < bio::energy_units(bio::plant_energy) ||
+                distance_sq > reach * reach) return;
+            if (stable->id != body->plant_lock &&
+                (distance_sq > nearest || (distance_sq == nearest && stable->id >= best_id))) return;
+            best = plant_entity;
+            best_id = stable->id;
+            nearest = stable->id == body->plant_lock ? -1.0 : distance_sq;
+        };
+        plants->for_each_entity_in_radius(registry, position, intent.reach + 2.0, consider);
+        if (best == entt::null) {
+            body->plant_lock = 0;
+            body->plant_carry_g = 0.0;
+            continue;
+        }
+        auto& plant = registry.get<PlantComponent>(best);
+        const auto* own = registry.try_get<PlantTraitsComponent>(best);
+        const double hardness = own != nullptr ? own->ecology.hardness :
+            (species != nullptr ? species->get(plant.species_id).traits.hardness : 0.0);
+        const double resistance = 38.0 + 192.0 * std::clamp(hardness, 0.0, 1.0);
+        const int service = mouth_service(best_id, body->plant_lock, body->plant_carry_g,
+            bio::oral_rate(shape, allocation, resistance, true) * dt);
+        const int grams = std::min(service, static_cast<int>(plant.energy / bio::energy_units(bio::plant_energy)));
+        const auto work = bio::cutting_work(grams, resistance);
+        const auto debit = work * 4;
+        if (grams <= 0 || debit > body->budget.charge_uJ) continue;
+
+        const auto energy = grams * bio::plant_energy;
+        auto& ledger = *registry.ctx().get<CarcassField*>();
+        ledger.forage_g += grams;
+        ledger.forage_uJ += energy;
+        const double harvest = bio::energy_units(energy);
+        const double nitrogen = plant.nitrogen * (harvest / plant.energy);
+        plant.energy -= harvest;
+        plant.nitrogen -= nitrogen;
+        if (auto* digested = registry.try_get<DigestionComponent>(entity)) {
+            digested->nitrogen_by_plant_species[0] += nitrogen;
+        }
+        body->budget.charge_uJ -= debit;
+        body->heat_uJ += debit;
+        const auto absorbed = accept_food(*body, {grams, energy});
+        apply_wound(*body, health, bio::contact_wound(work, resistance, bio::surface_resistance(shape)));
+        project_charge(*body, metabolism);
+        world.energy_economy().record_storage_effect(EnergyFlowKind::HerbivoryConversion,
+            bio::energy_units(absorbed - debit - energy));
+        (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
+            bio::energy_units(absorbed), bio::energy_units(bio::plant_energy),
+            context.tick_count(), ActionSource::Brain);
+        if (health.health <= 0.0) defer_creature_death_settlement(context, entity, DeathCause::PLANT_THORNS);
+    }
+}
+
+}  // namespace
+
 void FeedingSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
     auto& world = context.world();
+    if (const auto* tuning = world.evolution_tuning(); tuning != nullptr && tuning->biomechanics_v2_enabled) {
+        feed_biomechanics(context);
+        return;
+    }
     auto* plant_index = world.plant_spatial_index();
     auto* creature_index = world.creature_spatial_index();
     auto* stats = world.feeding_statistics();

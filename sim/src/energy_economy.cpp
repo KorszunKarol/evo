@@ -19,6 +19,7 @@ capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
     EnergyStockSnapshot snapshot{};
     const auto creature_view = registry.view<MetabolismComponent>();
     const auto* optical_stock = registry.storage<RawOpticsComponent>();
+    const auto* biomechanics = registry.storage<BiomechanicsV2>();
     for (const entt::entity entity : creature_view) {
         const auto& metabolism = creature_view.get<MetabolismComponent>(entity);
         snapshot.creature_metabolic += metabolism.energy;
@@ -30,6 +31,11 @@ capture_legacy_energy_stocks(const entt::registry& registry) noexcept {
         }
         if (const auto* body = registry.try_get<BodyBiomassComponent>(entity)) {
             snapshot.tissue_stored += kTissueEnergyPerKg * body->tissue_kg;
+        }
+        if (biomechanics != nullptr && biomechanics->contains(entity)) {
+            const auto& body = biomechanics->get(entity);
+            snapshot.tissue_stored += biomechanics_v2::energy_units(
+                (body.budget.grams + body.budget.brood_g) * biomechanics_v2::tissue_energy);
         }
         ++snapshot.creature_count;
     }
@@ -63,6 +69,9 @@ NitrogenStockSnapshot capture_nitrogen_stocks(
     for (const entt::entity entity : digestion_view) {
         snapshot.creature_gut += std::max(
             0.0, digestion_view.get<DigestionComponent>(entity).total_nitrogen());
+    }
+    if (const auto* field = registry.ctx().find<CarcassField*>(); field != nullptr && (*field)->biomechanics_v2) {
+        for (const auto& corpse : (*field)->carcasses) snapshot.creature_gut += corpse.nitrogen;
     }
     return snapshot;
 }

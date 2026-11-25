@@ -297,7 +297,8 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
 
 godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot& world,
                                                    std::uint64_t sequence, int max_instances) {
-    static constexpr int kCreatureMotionStride = 23;
+    // Appended dimensions preserve the field offsets consumed by the GDScript renderer.
+    static constexpr int kCreatureMotionStride = 29;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
     godot::PackedFloat32Array state;
@@ -335,6 +336,12 @@ godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot&
         row[20] = creature.visual_traits.brain_complexity;
         row[21] = creature.infection_load;
         row[22] = creature.immune_investment;
+        row[23] = creature.visual_traits.shell_thickness_m;
+        row[24] = creature.visual_traits.limb_radius_m;
+        row[25] = creature.visual_traits.mouth_diameter_m;
+        row[26] = creature.visual_traits.eye_diameter_m;
+        row[27] = creature.visual_traits.reserve_volume_m3;
+        row[28] = creature.visual_traits.brood_volume_m3;
     }
     out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
     out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
@@ -386,6 +393,12 @@ godot::Dictionary EvolutionSimNode::truth_reference(const sim_api::WorldSnapshot
         row["body_length"] = visual.body_length;
         row["body_height"] = visual.body_height;
         row["body_width"] = visual.body_width;
+        row["shell_thickness_m"] = visual.shell_thickness_m;
+        row["limb_radius_m"] = visual.limb_radius_m;
+        row["mouth_diameter_m"] = visual.mouth_diameter_m;
+        row["eye_diameter_m"] = visual.eye_diameter_m;
+        row["reserve_volume_m3"] = visual.reserve_volume_m3;
+        row["brood_volume_m3"] = visual.brood_volume_m3;
         row["genome_color_r"] = visual.genome_color_r;
         row["genome_color_g"] = visual.genome_color_g;
         row["genome_color_b"] = visual.genome_color_b;

@@ -9,6 +9,7 @@
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/optics.h"
 #include "perception/raw_optics_geometry.h"
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
@@ -277,6 +278,10 @@ struct ChildEndowment {
 }
 
 [[nodiscard]] double EstimateJuvenileMaxEnergy(const evolution::genome::GenomeT& genome) noexcept {
+    if (genome.biomechanics && genome.biomechanics->shares.size() == biomechanics_v2::tissues) {
+        return std::max(0.01, genome.biomechanics->adult_kg *
+            genome.biomechanics->shares[biomechanics_v2::reserve] * 600.0 * JuvenileEnergyScale(genome));
+    }
     const auto traits = genetics::ComputeDerivedTraits(genome);
     return std::max(50.0, traits.mass * 140.0) * JuvenileEnergyScale(genome);
 }
@@ -290,6 +295,11 @@ struct ChildEndowment {
 }
 
 [[nodiscard]] double EstimateJuvenileMaxEnergy(const evolution::genome::Genome& genome) noexcept {
+    if (const auto* genes = genome.biomechanics(); genes != nullptr && genes->shares() != nullptr &&
+        genes->shares()->size() == biomechanics_v2::tissues) {
+        return std::max(0.01, genes->adult_kg() *
+            genes->shares()->Get(biomechanics_v2::reserve) * 600.0 * JuvenileEnergyScale(genome));
+    }
     const double mass = genome.cached() != nullptr
                             ? static_cast<double>(genome.cached()->mass())
                             : genetics::ComputeDerivedTraits(genome).mass;
@@ -876,6 +886,11 @@ void ReproductionSystem::tick(SimulationContext& context) {
                                 return false;
                             }
 
+                            const bool v2 = apply_registry.all_of<BiomechanicsV2>(child_entity);
+                            if (v2 && !fund_biomechanics_birth(apply_registry, *world, child_entity,
+                                                            parent_a, entt::null, offspring_investment_energy, 0.0)) {
+                                return false;
+                            }
                             auto& child_transform = apply_registry.get<TransformComponent>(child_entity);
                             child_transform.position = position;
                             ApplyVerticalExposure(apply_registry, child_entity,
@@ -883,7 +898,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
 	                            auto& child_repro =
 	                                apply_registry.get<ReproductionComponent>(child_entity);
 	                            child_repro.timer = child_repro.cooldown;
-                                if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity)) {
+                                if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity); !v2 && child_metabolism != nullptr) {
                                     // Paid bodies: part of the investment builds the child's starting tissue.
                                     const bool paid_body = world != nullptr && world->evolution_tuning() != nullptr &&
                                                            world->evolution_tuning()->paid_bodies;
@@ -1031,12 +1046,14 @@ void ReproductionSystem::tick(SimulationContext& context) {
                             return true;
                     });
 
-                    parent_metabolism.energy = parent_energy_after;
-                    world.energy_economy().record_reproductive_investment(
-                        offspring_investment_energy);
-                    world.energy_economy().record_storage_effect(
-                        EnergyFlowKind::ReproductionConversion,
-                        -offspring_investment_energy);
+                    if (tuning == nullptr || !tuning->biomechanics_v2_enabled) {
+                        parent_metabolism.energy = parent_energy_after;
+                        world.energy_economy().record_reproductive_investment(
+                            offspring_investment_energy);
+                        world.energy_economy().record_storage_effect(
+                            EnergyFlowKind::ReproductionConversion,
+                            -offspring_investment_energy);
+                    }
                     repro_a.timer = repro_a.cooldown;
                     if (auto* readiness =
                             registry.try_get<ReproductionReadinessComponent>(parent_a)) {
@@ -1489,12 +1506,14 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         readiness->timer_ready = false;
         readiness->mate_signal_ready = false;
     }
-    metabolism_a.energy = parent_a_energy_after;
-    metabolism_b.energy = parent_b_energy_after;
-    context.world().energy_economy().record_reproductive_investment(
-        offspring_investment_energy);
-    context.world().energy_economy().record_storage_effect(
-        EnergyFlowKind::ReproductionConversion, -offspring_investment_energy);
+    if (tuning == nullptr || !tuning->biomechanics_v2_enabled) {
+        metabolism_a.energy = parent_a_energy_after;
+        metabolism_b.energy = parent_b_energy_after;
+        context.world().energy_economy().record_reproductive_investment(
+            offspring_investment_energy);
+        context.world().energy_economy().record_storage_effect(
+            EnergyFlowKind::ReproductionConversion, -offspring_investment_energy);
+    }
 
     // Increment offspring count for parents
     if (auto* fitness_a = registry.try_get<FitnessComponent>(parent_a)) {
@@ -1521,6 +1540,8 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
          birth_infection_b = BirthInfection(registry, parent_b),
          disease_seed_a = genetics::derive_seed(event_seed, 0, 0x56455254U, 1),
          disease_seed_b = genetics::derive_seed(event_seed, 0, 0x56455254U, 2),
+         v2_contribution_a = funded.contribution_a,
+         v2_contribution_b = funded.contribution_b,
          parent_a_position = transform_a.position,
          parent_b_position = view.get<TransformComponent>(parent_b).position,
          offspring_investment_energy,
@@ -1559,13 +1580,18 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
                 return false;
             }
 
+            const bool v2 = apply_registry.all_of<BiomechanicsV2>(child_entity);
+            if (v2 && !fund_biomechanics_birth(apply_registry, *world, child_entity, parent_a, parent_b,
+                                            v2_contribution_a, v2_contribution_b)) {
+                return false;
+            }
             auto& child_transform = apply_registry.get<TransformComponent>(child_entity);
             child_transform.position = midpoint;
             ApplyVerticalExposure(apply_registry, child_entity, birth_infection_a, disease_seed_a);
             ApplyVerticalExposure(apply_registry, child_entity, birth_infection_b, disease_seed_b);
             auto& child_repro = apply_registry.get<ReproductionComponent>(child_entity);
             child_repro.timer = child_repro.cooldown;
-            if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity)) {
+            if (auto* child_metabolism = apply_registry.try_get<MetabolismComponent>(child_entity); !v2 && child_metabolism != nullptr) {
                 // Paid bodies: part of the investment builds the child's starting tissue.
                 const bool paid_body = world != nullptr && world->evolution_tuning() != nullptr &&
                                        world->evolution_tuning()->paid_bodies;

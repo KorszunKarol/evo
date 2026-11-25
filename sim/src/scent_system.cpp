@@ -1,3 +1,4 @@
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/scent_system.h"
 
 #include <algorithm>
@@ -105,9 +106,20 @@ void ScentSystem::tick(SimulationContext& context) {
             if (const auto* signals = registry.try_get<SignalEmissionComponent>(e.entity)) {
                 auto& metabolism = registry.get<MetabolismComponent>(e.entity);
                 const double level = static_cast<double>(signals->signal1) + static_cast<double>(signals->signal2);
-                const double cost = std::min(std::max(0.0, metabolism.energy), config_.signal_cost_eu_s * level * dt);
-                const double paid = level > 0.0 ? cost / (config_.signal_cost_eu_s * level * dt) : 0.0;
-                metabolism.energy -= cost;
+                const double requested = config_.signal_cost_eu_s * level * dt;
+                double cost = std::min(std::max(0.0, metabolism.energy), requested);
+                double paid = level > 0.0 ? cost / requested : 0.0;
+                if (auto* body = registry.try_get<BiomechanicsV2>(e.entity)) {
+                    const auto debit = std::min(body->budget.charge_uJ,
+                        static_cast<biomechanics_v2::Count>(std::ceil(requested * biomechanics_v2::uJ_per_energy_unit)));
+                    body->budget.charge_uJ -= debit;
+                    body->heat_uJ += debit;
+                    project_charge(*body, metabolism);
+                    cost = biomechanics_v2::energy_units(debit);
+                    paid = requested > 0.0 ? std::min(1.0, cost / requested) : 0.0;
+                } else {
+                    metabolism.energy -= cost;
+                }
                 signal_energy_paid_ += cost;
                 air_.deposit(AirChannel::Signal1, transform.position.x, transform.position.z,
                              config_.signal_emission_units_s * signals->signal1 * paid * dt);

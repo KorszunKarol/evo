@@ -108,6 +108,7 @@ struct SimulationScenario {
     /// carry no gene and parents keep the legacy reserve.
     bool ray_prey_sense{false};    ///< Predator target and prey threat from own rays, not the engine.
     bool canopy_stealth{false};    ///< Predator or prey under canopy cover c is seen only within R(1-c).
+    bool biomechanics_v2_enabled{false};
     bool game_trails{false};       ///< Walked ground compacts into trails: cheaper gait, thinner low cover.
     bool juveniles_are_prey{false}; ///< When true, juveniles can be hunted.
     bool ray_mate_cue{false};       ///< Ready-mate cue only from mates the animal's rays end on.
