@@ -55,6 +55,7 @@ struct EvolutionTuning {
     bool paid_bodies{false};     ///< tissue is built from the reserve; children's tissue is paid by parents
     bool biomechanics_v2_enabled{false};
     bool canopy_stealth{false};  ///< a predator or prey under canopy cover c is seen only within R(1-c)
+    bool flora_v2{false};        ///< EVOL_FLORA_V2: gut seeds stay on the energy and N ledgers
 };
 
 }  // namespace evolution::sim

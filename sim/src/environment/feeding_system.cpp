@@ -1334,8 +1334,9 @@ void FeedingSystem::tick(SimulationContext& context) {
                                                             target_energy_before)
                                                   : 0.0;
             // Seeds in eaten fruit: a share of the bite that may survive the gut and travel
-            // with the eater (SeedDispersalSystem). Surviving seed energy and N leave every
-            // ledger stock here and re-enter only if the seed germinates.
+            // with the eater (SeedDispersalSystem). Legacy: surviving seed energy and N leave
+            // every ledger stock here and re-enter only if the seed germinates. EVOL_FLORA_V2:
+            // the packet is a gut-seed stock from ingestion to germination or decay.
             double seed_energy = 0.0;
             double seed_nitrogen = 0.0;
             if (fruit_bite && plant_evolution.enabled && genome_storage.contains(queued_claim.claim.target)) {
@@ -1722,7 +1723,8 @@ void FeedingSystem::tick(SimulationContext& context) {
 
     world.energy_economy().record_storage_effect(
         EnergyFlowKind::HerbivoryConversion, herbivory_storage_delta + seed_dispersal_energy);
-    if (seed_dispersal_energy > 0.0) {
+    const bool gut_seeds_on_ledger = world.evolution_tuning() != nullptr && world.evolution_tuning()->flora_v2;
+    if (seed_dispersal_energy > 0.0 && !gut_seeds_on_ledger) {
         // Seeds carried off in guts are outside every stock until they germinate.
         world.energy_economy().record_storage_effect(EnergyFlowKind::PlantSeedingAdjustment,
                                                      -seed_dispersal_energy);

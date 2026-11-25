@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -84,6 +85,9 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("poll_render_snapshot"), &EvolutionSimNode::poll_render_snapshot);
     godot::ClassDB::bind_method(D_METHOD("get_plant_render_state", "max_instances"),
                                 &EvolutionSimNode::get_plant_render_state,
+                                DEFVAL(50000));
+    godot::ClassDB::bind_method(D_METHOD("get_flora_trait_state", "max_instances"),
+                                &EvolutionSimNode::get_flora_trait_state,
                                 DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_creature_motion_state", "max_instances"),
                                 &EvolutionSimNode::get_creature_motion_state,
@@ -246,6 +250,52 @@ godot::Dictionary EvolutionSimNode::get_plant_render_state(int max_instances) {
     const auto sequence = current_frame_.current
         ? current_frame_.current->header.snapshot_seq : world.tick_count + 1;
     return pack_plants(world, sequence, max_instances, plant_multimesh_buffer_, plant_ids_);
+}
+
+godot::Dictionary EvolutionSimNode::get_flora_trait_state(int max_instances) const {
+    sim_api::WorldSnapshot synchronous;
+    if (!current_frame_.current && sim_) {
+        synchronous = sim_->build_world_snapshot();
+    }
+    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
+    static_assert(sizeof(sim_api::PlantMorphology) == 24 * sizeof(float));
+    const int count = std::min<int>(std::max(0, max_instances), static_cast<int>(world.flora_v2_plants.size()));
+    godot::PackedInt64Array ids;
+    godot::PackedFloat32Array positions;
+    godot::PackedFloat32Array texels;
+    ids.resize(count);
+    positions.resize(count * 3);
+    texels.resize(count * 24);
+    for (int i = 0; i < count; ++i) {
+        const auto& plant = world.flora_v2_plants[static_cast<std::size_t>(i)];
+        ids.ptrw()[i] = static_cast<std::int64_t>(plant.id);
+        positions.ptrw()[3 * i] = static_cast<float>(plant.position.x);
+        positions.ptrw()[3 * i + 1] = static_cast<float>(plant.position.y);
+        positions.ptrw()[3 * i + 2] = static_cast<float>(plant.position.z);
+        std::memcpy(texels.ptrw() + 24 * i, &plant.morphology, sizeof(sim_api::PlantMorphology));
+    }
+    const auto packed = [](const std::vector<float>& values) {
+        godot::PackedFloat32Array out;
+        out.resize(static_cast<std::int64_t>(values.size()));
+        if (!values.empty()) std::memcpy(out.ptrw(), values.data(), values.size() * sizeof(float));
+        return out;
+    };
+    const auto& field = world.landscape;
+    godot::Dictionary out;
+    out["ids"] = ids;
+    out["positions"] = positions;
+    out["texels"] = texels;
+    out["texel_width"] = 6;
+    out["landscape_width"] = field.width;
+    out["landscape_depth"] = field.depth;
+    out["landscape_cell_size"] = field.cell_size;
+    out["humus"] = packed(field.humus);
+    out["soil_moisture"] = packed(field.soil_moisture);
+    out["compaction_trail"] = packed(field.compaction_trail);
+    out["canopy_shade"] = packed(field.canopy_shade);
+    out["soil_linear_rgb"] = packed(field.soil_linear_rgb);
+    out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
+    return out;
 }
 
 godot::Dictionary EvolutionSimNode::pack_plants(const sim_api::WorldSnapshot& world,

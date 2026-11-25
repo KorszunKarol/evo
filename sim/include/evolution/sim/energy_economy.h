@@ -44,11 +44,13 @@ struct EnergyStockSnapshot {
     double plant_stored{0.0};
     double carcass_stored{0.0};
     double tissue_stored{0.0};  ///< paid bodies' structural tissue
+    double gut_seed_stored{0.0};  ///< seeds in transit in guts (EVOL_FLORA_V2 only)
     std::uint64_t creature_count{0};
     std::uint64_t plant_count{0};
 
     [[nodiscard]] double total_stored() const noexcept {
-        return creature_metabolic + creature_gut_substrate + plant_stored + carcass_stored + tissue_stored;
+        return creature_metabolic + creature_gut_substrate + plant_stored + carcass_stored + tissue_stored +
+               gut_seed_stored;
     }
 };
 
@@ -56,9 +58,10 @@ struct NitrogenStockSnapshot {
     double soil_mineral{0.0};
     double plant_stored{0.0};
     double creature_gut{0.0};
+    double gut_seed{0.0};  ///< seed N in transit in guts (EVOL_FLORA_V2 only)
 
     [[nodiscard]] double total_stored() const noexcept {
-        return soil_mineral + plant_stored + creature_gut;
+        return soil_mineral + plant_stored + creature_gut + gut_seed;
     }
 };
 
@@ -94,11 +97,13 @@ struct EnergyAccountingFrame {
     bool finalized{false};
 };
 
+/// include_gut_seeds (EVOL_FLORA_V2): seed packets in guts are a stock, not an export.
 [[nodiscard]] EnergyStockSnapshot
-capture_legacy_energy_stocks(const entt::registry& registry) noexcept;
+capture_legacy_energy_stocks(const entt::registry& registry, bool include_gut_seeds = false) noexcept;
 [[nodiscard]] NitrogenStockSnapshot
 capture_nitrogen_stocks(const entt::registry& registry,
-                        const SoilVolume* soil) noexcept;
+                        const SoilVolume* soil,
+                        bool include_gut_seeds = false) noexcept;
 
 class EnergyEconomyState {
 public:

@@ -33,6 +33,7 @@
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
 #include "evolution/sim/carcass_system.h"
+#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/scent_system.h"
@@ -43,6 +44,78 @@
 namespace evolution::sim_api {
 
 namespace {
+
+/// A legacy plant's archetype dimensions in the V2 render row: half of the foliage area in each
+/// bud stratum, one central stem, no lean or sockets, default leaf optics.
+[[nodiscard]] PlantMorphology legacy_morphology(const PlantRenderInstance& plant,
+                                                const sim::PlantTraitsComponent* own) noexcept {
+    constexpr float kPi = 3.14159265358979F;
+    const float area = std::max(0.0F, plant.foliage_fraction) * kPi * plant.crown_radius * plant.crown_radius;
+    PlantMorphology m{};
+    m.height = plant.height;
+    m.crown_radius = plant.crown_radius;
+    m.browse_floor = area > 0.0F ? 0.22F * plant.height : 0.0F;
+    m.leaf_low_m2 = 0.5F * area;
+    m.leaf_high_m2 = 0.5F * area;
+    m.stem_radius = 0.05F * plant.crown_radius;
+    m.fruit_radius = own != nullptr && own->fruit_energy > 0.0 ? 0.025F : 0.0F;
+    m.fruit_height = 0.83F * plant.height;
+    m.thorn_density = own != nullptr ? static_cast<float>(own->ecology.thorn_damage) : 0.0F;
+    m.toxin_n = own != nullptr ? static_cast<float>(own->ecology.toxicity) : 0.0F;
+    m.leaf_r = 0.08F;
+    m.leaf_g = 0.18F;
+    m.leaf_b = 0.06F;
+    m.leaf_trans_r = 0.12F;
+    m.leaf_trans_g = 0.22F;
+    m.leaf_trans_b = 0.09F;
+    m.root_depth = 0.5F * plant.height;
+    m.fruit_count = m.fruit_radius > 0.0F ? 1.0F : 0.0F;
+    return m;
+}
+
+void fill_flora_v2(const sim::flora_v2::World& flora, const sim::Terrain* terrain, bool include_landscape,
+                   std::uint32_t max_plants, WorldSnapshot& snapshot) {
+    const std::size_t cells = flora.cells.size();
+    snapshot.flora_v2_plants.reserve(std::min<std::size_t>(flora.live_plants(), max_plants));
+    for (std::size_t seat = 0; seat < flora.seats.size() && snapshot.flora_v2_plants.size() < max_plants; ++seat) {
+        const auto& plant = flora.seats[seat];
+        if (plant.id == 0) continue;
+        const std::size_t cell = seat / 2;
+        const double x = (static_cast<double>(cell % flora.width) + 0.3 + 0.4 * static_cast<double>(seat % 2)) * flora.cell_m;
+        const double z = (static_cast<double>(cell / flora.width) + 0.5) * flora.cell_m;
+        PlantRenderInstance instance{};
+        instance.id = kFloraV2IdBit | plant.id;
+        instance.position = sim::Vec3{x, terrain != nullptr ? terrain->height(x, z) : 0.0, z};
+        instance.morphology = flora.morphology[seat];
+        instance.height = instance.morphology.height;
+        instance.crown_radius = instance.morphology.crown_radius;
+        instance.radius = instance.morphology.crown_radius;
+        const double leaves = static_cast<double>(plant.live[sim::flora_v2::low] + plant.live[sim::flora_v2::high]);
+        const double body = static_cast<double>(std::max<sim::flora_v2::Q>(1, sim::flora_v2::total(plant.live)));
+        instance.foliage_fraction = static_cast<float>(leaves / body);
+        instance.energy_fraction = instance.foliage_fraction;
+        snapshot.flora_v2_plants.push_back(instance);
+    }
+    if (!include_landscape) return;
+    auto& field = snapshot.landscape;
+    field.width = flora.width;
+    field.depth = flora.depth;
+    field.cell_size = flora.cell_m;
+    field.humus.resize(cells);
+    field.soil_moisture.resize(cells);
+    field.compaction_trail.resize(cells);
+    field.canopy_shade.resize(cells);
+    field.soil_linear_rgb.resize(3 * cells);
+    for (std::size_t i = 0; i < cells; ++i) {
+        const auto& c = flora.cells[i];
+        field.humus[i] = static_cast<float>(c.humus);
+        field.soil_moisture[i] = static_cast<float>(std::clamp(static_cast<double>(c.top) / static_cast<double>(c.cap()), 0.0, 1.0));
+        field.compaction_trail[i] = static_cast<float>(c.compaction);
+        field.canopy_shade[i] = static_cast<float>(1.0 - flora.irradiance[i]);
+        const auto rgb = sim::flora_v2::soil_color(c.humus);
+        for (int b = 0; b < 3; ++b) field.soil_linear_rgb[3 * i + b] = static_cast<float>(rgb[b]);
+    }
+}
 
 [[nodiscard]] sim::ResolvedScenario resolve_api_scenario(const SimConfig& config) {
     sim::ScenarioRequest request{};
@@ -538,6 +611,7 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             instance.visual_traits.biome = static_cast<std::uint8_t>(
                 biome_map->sample(position.x, position.z));
         }
+        instance.morphology = legacy_morphology(instance, registry.try_get<sim::PlantTraitsComponent>(entity));
         snapshot.hud.total_plant_energy += plant.energy;
         snapshot.plants.push_back(instance);
     };
@@ -569,6 +643,10 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                          plant_view.get<sim::TransformComponent>(entity).position,
                          plant_view.get<sim::PlantComponent>(entity));
         }
+    }
+
+    if (const auto* flora = registry.ctx().find<sim::FloraV2View>(); flora != nullptr && flora->world != nullptr) {
+        fill_flora_v2(*flora->world, world.terrain(), config.include_landscape, config.max_plants, snapshot);
     }
 
     const auto append_creature = [&](entt::entity entity,

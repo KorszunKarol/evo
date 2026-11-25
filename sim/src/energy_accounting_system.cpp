@@ -6,6 +6,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/energy_economy.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/simulation_context.h"
@@ -14,9 +15,11 @@ namespace evolution::sim {
 
 void EnergyAccountingSystem::tick(SimulationContext& context) {
     auto& economy = context.world().energy_economy();
-    const EnergyStockSnapshot stocks = capture_legacy_energy_stocks(context.registry());
+    const auto* tuning = context.world().evolution_tuning();
+    const bool gut_seeds = tuning != nullptr && tuning->flora_v2;
+    const EnergyStockSnapshot stocks = capture_legacy_energy_stocks(context.registry(), gut_seeds);
     const NitrogenStockSnapshot nitrogen = capture_nitrogen_stocks(
-        context.registry(), context.world().soil_volume());
+        context.registry(), context.world().soil_volume(), gut_seeds);
     if (pass_ == Pass::BeginTick) {
         if (auto* patch_grid = context.world().eco_patch_grid();
             patch_grid != nullptr) {

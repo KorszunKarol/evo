@@ -35,6 +35,9 @@ public:
     void stop_product_runtime();
     [[nodiscard]] bool poll_render_snapshot();
     [[nodiscard]] godot::Dictionary get_plant_render_state(int max_instances = 50000);
+    /// EVOL_FLORA_V2 rows for Architecture A: stable ids, world positions, the 24-float
+    /// PlantMorphology per row (six RGBA32F texels) and the landscape splat fields.
+    [[nodiscard]] godot::Dictionary get_flora_trait_state(int max_instances = 50000) const;
     /// Per-creature motion state keyed by stable ID, for frame-rate interpolation
     /// and procedural animation in the viewer. Returns its append-only row stride.
     [[nodiscard]] godot::Dictionary get_creature_motion_state(int max_instances = 50000) const;
