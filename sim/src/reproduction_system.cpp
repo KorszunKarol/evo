@@ -20,7 +20,6 @@
 #include <cmath>
 #include <limits>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <span>
 
@@ -404,10 +403,6 @@ struct ChildEndowment {
         .contribution_a = contribution_a,
         .contribution_b = contribution_b,
     };
-}
-
-[[nodiscard]] double SumResourceEnergy(const std::array<double, kMaxEcologyResourceBuckets>& values) noexcept {
-    return std::accumulate(values.begin(), values.end(), 0.0);
 }
 
 
