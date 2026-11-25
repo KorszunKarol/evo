@@ -2,8 +2,10 @@
 #include <algorithm>
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/energy.h"
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -43,7 +45,10 @@ int main(int argc, char** argv) {
             std::filesystem::create_directories(parent);
         }
         spdlog::set_level(spdlog::level::err);
-        auto resolved = resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"});
+        // SIM_*/EVOL_* overrides apply, so a probe can replay an OEE run's seeds and switches.
+        auto request = ScenarioRequest::from_environment();
+        if (std::getenv("SIM_PRESET") == nullptr) request.scenario_name = "product_viewer";
+        auto resolved = resolve_scenario(std::move(request));
         auto& scenario = resolved.scenario;
         scenario.environment.plants.seed = seed;
         scenario.telemetry.enabled = false;
@@ -105,14 +110,41 @@ int main(int argc, char** argv) {
             if (!sample) return;
             double cover = 0.0;
             const auto* grid = app.world().eco_patch_grid();
-            for (EcoPatchId id = 0; id < grid->patch_count(); ++id) cover += grid->canopy_cover(id);
+            // Canopy cover c = 1 - exp(-sum LAI): every patch, patches holding plants, and the
+            // patches animals stand in (what canopy stealth sees).
+            std::vector<double> patch_cover, stand_cover, animal_cover;
+            for (EcoPatchId id = 0; id < grid->patch_count(); ++id) {
+                const double c = grid->canopy_cover(id);
+                cover += c;
+                patch_cover.push_back(c);
+                if (occupied.contains(id)) stand_cover.push_back(c);
+            }
+            std::size_t genetic_herbivores = 0, genetic_carnivores = 0;
+            for (auto e : app.registry().view<DietComponent, TransformComponent>()) {
+                animal_cover.push_back(grid->canopy_cover(
+                    grid->patch_at(app.registry().get<TransformComponent>(e).position)));
+                const bool carnivore = app.registry().get<DietComponent>(e).type == DietType::Carnivore;
+                ++(carnivore ? genetic_carnivores : genetic_herbivores);
+            }
+            const auto quantiles = [](std::vector<double> v) {
+                if (v.empty()) return Json::object();
+                std::sort(v.begin(), v.end());
+                const auto q = [&](double p) { return v[static_cast<std::size_t>((v.size() - 1) * p)]; };
+                return Json{{"n", v.size()}, {"min", v.front()}, {"p50", q(0.5)}, {"p90", q(0.9)},
+                            {"p99", q(0.99)}, {"max", v.back()},
+                            {"frac_above_0_95", static_cast<double>(std::count_if(v.begin(), v.end(),
+                                [](double c) { return c > 0.95; })) / static_cast<double>(v.size())}};
+            };
             const double n = static_cast<double>(previous.size());
             const auto stocks = capture_nitrogen_stocks(app.registry(), app.world().soil_volume());
             report["samples"].push_back({{"tick", app.tick_count()}, {"sim_time", app.simulation_time()},
                 {"plants", previous.size()}, {"species_counts", counts}, {"births", births}, {"deaths", deaths},
                 {"stress_deaths", stress_deaths}, {"immature", immature}, {"shoreline", shoreline},
                 {"occupied_cells", occupied.size()}, {"grid_cells", grid->patch_count()},
-                {"mean_cover", cover / grid->patch_count()}, {"mean_height", n > 0 ? height / n : 0.0},
+                {"mean_cover", cover / grid->patch_count()}, {"cover_patches", quantiles(patch_cover)},
+                {"cover_stands", quantiles(stand_cover)}, {"cover_animals", quantiles(animal_cover)},
+                {"genetic_herbivores", genetic_herbivores}, {"genetic_carnivores", genetic_carnivores},
+                {"mean_height", n > 0 ? height / n : 0.0},
                 {"mean_stress", n > 0 ? stress / n : 0.0}, {"plant_energy", energy}, {"plant_nitrogen", nitrogen},
                 {"soil_nitrogen", stocks.soil_mineral}, {"creatures", capture_legacy_energy_stocks(app.registry()).creature_count}});
         };
