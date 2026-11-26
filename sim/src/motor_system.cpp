@@ -566,10 +566,23 @@ void MotorSystem::tick(SimulationContext &context) {
       const bool grounded = position.y - clearance - ground <= kGroundContactTolerance;
       bio::Motion motion{position.x, position.z, velocity.x, velocity.z,
                          std::atan2(forward.z, forward.x), body.yaw_rate};
+      // Neuromuscular yaw-rate & foot-traction control: map turn (-1..1) to a grip-limited
+      // target angular velocity and damp sideslip instead of applying unbounded raw torque
+      // (which spun low-inertia bodies to >40 rad/s and exhausted power in rotational heat).
+      const double v_fwd = velocity.x * forward.x + velocity.z * forward.z;
+      const double v_lat = velocity.z * forward.x - velocity.x * forward.z;
+      const double max_yaw_rate = std::min(3.5, 0.85 * 9.81 / std::max(speed, 1.0));
+      const double omega_target = (1.0 - brake) * turn * max_yaw_rate;
+      const double yaw_demand = std::clamp(
+          body.shape.inertia * (omega_target - body.yaw_rate) / 0.10,
+          -body.shape.force * body.shape.arm, body.shape.force * body.shape.arm);
+      const double lat_demand = std::clamp(
+          -body.shape.kg * v_lat / 0.15 - braking_force * v_lat,
+          -0.6 * body.shape.force, 0.6 * body.shape.force);
       const bio::LocomotionWrenchV2 demand{
-          body.shape.force * thrust - braking_force * (velocity.x * forward.x + velocity.z * forward.z),
-          body.shape.force * .5 * turn - braking_force * (velocity.z * forward.x - velocity.x * forward.z),
-          body.shape.force * body.shape.arm * turn,
+          body.shape.force * thrust - braking_force * v_fwd,
+          lat_demand,
+          yaw_demand,
       };
       const auto work = bio::step(body.shape, motion, grounded ? demand : bio::LocomotionWrenchV2{},
                                   body.budget.charge_uJ);
