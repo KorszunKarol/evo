@@ -24,6 +24,7 @@ const SHADOW_SPECIES := [3, 5, 6, 7]
 ## ASSETS index of the floating-leaf species; it gets the waxy pad material.
 const LILY_SPECIES := 2
 const Tuning := preload("res://scripts/VisualTuning.gd")
+const FloraV2RendererScript := preload("res://scripts/FloraV2Renderer.gd")
 const BUFFER_STRIDE: int = 16
 
 class Batch:
@@ -37,9 +38,13 @@ var batches: Array[Batch] = []
 var keys: Array[Vector2i] = []
 var slots: Dictionary[int, Vector2i] = {}
 var _snapshot_seq: int = -1
+## EVOL_FLORA_V2 plants. While it has rows the species batches are hidden and not rebuilt.
+var flora_v2: FloraV2Renderer = FloraV2RendererScript.new()
 
 func setup() -> void:
 	name = "LivingVegetation"
+	flora_v2.setup()
+	add_child(flora_v2)
 	for species in ASSETS.size():
 		for variant in ASSETS[species].size():
 			var batch := Batch.new()
@@ -66,7 +71,20 @@ func _reserve(batch: Batch, count: int) -> void:
 	batch.instance.multimesh.instance_count = batch.capacity
 	batch.instance.multimesh.visible_instance_count = 0
 
+## get_flora_trait_state() rows; an empty result returns to the species batches.
+func apply_flora_state(state: Dictionary) -> void:
+	var active := flora_v2.apply_state(state)
+	for batch in batches:
+		batch.instance.visible = not active
+	if active:
+		# Rebuild the species batches from the next snapshot if V2 flora goes away.
+		_snapshot_seq = -1
+		slots.clear()
+
 func apply_state(state: Dictionary) -> void:
+	flora_v2.set_presentation_tick(int(state.get("tick_count", 0)))
+	if flora_v2.is_active():
+		return
 	var sequence: int = state.snapshot_seq
 	if sequence == _snapshot_seq:
 		return

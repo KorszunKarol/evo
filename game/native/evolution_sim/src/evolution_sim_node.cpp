@@ -348,7 +348,7 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
 godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot& world,
                                                    std::uint64_t sequence, int max_instances) {
     // Appended dimensions preserve the field offsets consumed by the GDScript renderer.
-    static constexpr int kCreatureMotionStride = 29;
+    static constexpr int kCreatureMotionStride = 33;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
     godot::PackedFloat32Array state;
@@ -392,6 +392,11 @@ godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot&
         row[26] = creature.visual_traits.eye_diameter_m;
         row[27] = creature.visual_traits.reserve_volume_m3;
         row[28] = creature.visual_traits.brood_volume_m3;
+        // RawOpticsV1: stripe-mean linear coat and stripe contrast; zeros when optics are off.
+        row[29] = creature.visual_traits.linear_coat_rgb[0];
+        row[30] = creature.visual_traits.linear_coat_rgb[1];
+        row[31] = creature.visual_traits.linear_coat_rgb[2];
+        row[32] = creature.visual_traits.stripe_contrast;
     }
     out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
     out["tick_count"] = static_cast<std::int64_t>(world.tick_count);

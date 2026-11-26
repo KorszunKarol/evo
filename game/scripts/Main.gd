@@ -11,6 +11,11 @@ const BrainInspectorPanelScript := preload("res://scripts/BrainInspectorPanel.gd
 ## Live inspection cadence; the sim thread answers a new selection within a tick.
 const INSPECT_INTERVAL := 1.0 / 6.0
 const INSPECT_RETRY := 0.05
+## Flora V2 commits every 30 ticks; polling every 10 snapshot ticks catches each commit
+## without copying every trait row and landscape field on every frame.
+const FLORA_REFRESH_TICKS := 10
+## Flora V2 has two seats per cell and draws every live seat (160 x 160 cells = 51 200 rows).
+const MAX_FLORA_V2_ROWS := 1 << 17
 
 @onready var sim_controller: Node = $SimController
 @onready var world_root: Node3D = $World
@@ -33,6 +38,7 @@ var screenshot_captured := false
 var developer_overlay := false
 var selected_id: int = 0
 var inspect_timer := 0.0
+var flora_tick := -FLORA_REFRESH_TICKS
 
 var world_renderer: Node3D
 var look: LookDirector
@@ -137,6 +143,10 @@ func _consume_latest_snapshot() -> void:
 		"get_creature_motion_state",
 		MAX_VISIBLE_CREATURES
 	)
+	var tick := int(plant_state.get("tick_count", 0))
+	if tick < flora_tick or tick - flora_tick >= FLORA_REFRESH_TICKS:
+		flora_tick = tick
+		world_renderer.apply_flora_state(sim_controller.call("get_flora_trait_state", MAX_FLORA_V2_ROWS))
 	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
 	if world_renderer.island_section != null:
 		var soil: Dictionary = sim_controller.call("get_soil_section")

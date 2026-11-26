@@ -21,6 +21,25 @@ static func visual_for(row: PackedFloat32Array, offset: int = 0) -> Dictionary:
 	return {"archetype": archetype, "leg_count": LEGS[archetype], "gait": GAITS[archetype], "coat": coat,
 		"density_D": clampf(row[offset + 19], 0.0, 1.0), "brain_B": clampf((row[offset + 20] - 0.992) / 0.0065, 0.0, 1.0), "diet": int(row[offset + 11])}
 
+## BiomechanicsV2 geometry in metres: shell thickness, limb radius, mouth diameter, eye
+## diameter (motion row 23..26). Zero when the row predates it or BiomechanicsV2 is off.
+static func body_v2_for(row: PackedFloat32Array, offset: int, stride: int) -> Vector4:
+	if stride < 27:
+		return Vector4.ZERO
+	return Vector4(row[offset + 23], row[offset + 24], row[offset + 25], row[offset + 26])
+
+## RawOpticsV1 decoded coat genes (p red pigment, g middle albedo, a stripe contrast, 1).
+## The row carries the stripe-mean linear coat (0.12 + 0.64p, 0.10 + 0.68g, 0.12 + 0.64(1 - p)),
+## which inverts exactly; w = 0 when optics are off (all-zero coat) or the row predates it.
+static func optics_for(row: PackedFloat32Array, offset: int, stride: int) -> Vector4:
+	if stride < 33:
+		return Vector4.ZERO
+	var red := row[offset + 29]
+	var middle := row[offset + 30]
+	if red + middle + row[offset + 31] <= 0.0:
+		return Vector4.ZERO
+	return Vector4((red - 0.12) / 0.64, (middle - 0.10) / 0.68, row[offset + 32], 1.0)
+
 # Energy is transient state, applied only after the heritable colour mapping.
 static func energy_coat(coat: Color, energy: float) -> Color:
 	var dull := 1.0 - smoothstep(0.1, 0.5, energy)

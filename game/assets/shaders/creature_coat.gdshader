@@ -8,6 +8,10 @@ shader_type spatial;
 // CUSTOM3 = high-relief SDF gradient normal xyz.
 // UV2 = region (0 skin,2 eye,3 herbivore mouth,4 carnivore jaw), eye pair index.
 // Bones: 0 trunk,1 neck/head,2 tail,3+2*leg upper,4+2*leg lower.
+// instance_traits (CreatureRenderer.gd), two RGBA32F texels per INSTANCE_ID:
+//   0 = BiomechanicsV2 metres (shell thickness, limb radius, mouth diameter, eye diameter);
+//   1 = RawOpticsV1 genes (red pigment p, middle albedo g, stripe contrast a, active flag).
+// All zero (unset texture reads black) keeps the legacy density/brain/pigment mapping.
 
 uniform int gait_type = 0;
 uniform float leg_reach = 0.55;
@@ -17,11 +21,18 @@ uniform bool capsule_head = false;
 uniform vec3 head_pivot;
 uniform vec3 bone_pivots[19];
 uniform vec3 feet[8];
+uniform sampler2D instance_traits : filter_nearest, repeat_disable, hint_default_black;
+// Object-space thigh radius and mouth half-width of this archetype's baked mesh.
+uniform float leg_radius = 0.048;
+uniform float mouth_half_width = 0.068;
+const int TRAIT_ROW_INSTANCES = 256;
 varying vec3 object_point;
 varying vec3 object_normal;
 varying flat float region_id;
 varying float density;
 varying float shell_weight;
+varying flat vec4 raw_optics;
+varying flat float shell_amount;
 
 vec3 rotate_z(vec3 p, float angle) {
 	float c=cos(angle), s=sin(angle);
@@ -61,33 +72,72 @@ void bone_pose(float bone, vec3 point, vec3 normal, vec3 axes, float phase, floa
 	posed_normal=normalize(rotate_z(n,hip)*axes);
 }
 
+// BiomechanicsV2 limb radius: scale the rest-pose distance from the leg bone segment so
+// the baked thigh radius (tapering 0.65 to the knee, 0.55 to the foot) reads limb_metres.
+vec3 thicken_leg(vec3 v, vec4 skin, vec3 axes, float limb_metres) {
+	float upper_weight=skin.x>2.5 ? skin.z : 0.0;
+	float lower_weight=skin.y>2.5 ? 1.0-skin.z : 0.0;
+	float weight=upper_weight+lower_weight;
+	if (weight<=0.0) { return v; }
+	float bone=upper_weight>=lower_weight ? skin.x : skin.y;
+	int leg=int(floor((bone-3.0)*0.5));
+	bool lower=mod(bone-3.0,2.0)>0.5;
+	vec3 a=(lower ? bone_pivots[4+leg*2] : bone_pivots[3+leg*2])*axes;
+	vec3 b=(lower ? feet[leg] : bone_pivots[4+leg*2])*axes;
+	vec3 p=v*axes, ab=b-a;
+	float t=clamp(dot(p-a,ab)/max(dot(ab,ab),1e-8),0.0,1.0);
+	vec3 axis_point=a+ab*t;
+	float baked=leg_radius*0.5*(axes.x+axes.z)*(lower ? mix(0.65,0.55,t) : mix(1.0,0.65,t));
+	float scale=clamp(limb_metres/max(baked,1e-5),0.35,3.0);
+	return (axis_point+(p-axis_point)*mix(1.0,scale,weight))/axes;
+}
+
 void vertex() {
 	vec3 axes=vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
 	region_id=UV2.x;
 	density=INSTANCE_CUSTOM.z;
 	float brain=(INSTANCE_CUSTOM.w-2.0*floor(INSTANCE_CUSTOM.w/2.0))/0.999;
 	float diet=floor(INSTANCE_CUSTOM.w/2.0);
-	float plates=smoothstep(0.22,0.28,density), spines=smoothstep(0.39,0.45,density);
+	ivec2 trait_texel=ivec2((INSTANCE_ID%TRAIT_ROW_INSTANCES)*2,INSTANCE_ID/TRAIT_ROW_INSTANCES);
+	vec4 body_v2=texelFetch(instance_traits,trait_texel,0);
+	raw_optics=texelFetch(instance_traits,trait_texel+ivec2(1,0),0);
+	// BiomechanicsV2 always expresses a positive limb radius; it then owns armour, limbs,
+	// mouth and eyes, and the legacy density latent no longer draws plates or spines.
+	bool v2=body_v2.y>0.0;
+	float plates=v2 ? smoothstep(0.0,0.002,body_v2.x) : smoothstep(0.22,0.28,density);
+	float spines=v2 ? 0.0 : smoothstep(0.39,0.45,density);
 	shell_weight=clamp(CUSTOM0.w+CUSTOM1.w,0.0,1.0)*plates;
+	shell_amount=v2 ? plates : smoothstep(0.20,0.50,density);
+	float head_scale=mix(0.6,1.0,brain);
 	vec3 v=VERTEX;
 	vec3 n=NORMAL;
 	if (region_id>1.5 && region_id<2.5) {
 		float c=0.992+brain*0.0065;
 		float grow=UV2.y<0.5 ? 1.0 : (UV2.y<1.5 ? smoothstep(0.9953,0.9957,c) : smoothstep(0.9973,0.9977,c));
+		// Baked eye radius is 0.012 object units at the body width, before head scaling.
+		if (v2) { grow*=clamp(0.5*body_v2.w/(0.012*axes.z*head_scale),0.25,4.0); }
 		vec3 radius=(v-CUSTOM1.xyz)*axes.z/axes;
 		v=CUSTOM1.xyz+radius*grow;
 		n=normalize(n*axes/axes.z);
 	} else if (region_id>2.5) {
 		v+=CUSTOM1.xyz*(region_id<3.5 ? 1.0-diet : diet);
+		if (v2) { v.z*=clamp(0.5*body_v2.z/(mouth_half_width*axes.z),0.3,3.0); }
 	} else {
+		if (v2) { v=thicken_leg(v,CUSTOM0,axes,body_v2.y); }
 		vec3 plate=CUSTOM1.xyz;
-		plate.y=clamp(plate.y,-0.04,0.04)*min(axes.x,min(axes.y,axes.z))/axes.y;
+		if (v2) {
+			// The shell stands body_v2.x metres proud of the skin along the baked plate direction.
+			vec3 metric=plate*axes;
+			float extent=length(metric);
+			plate=extent>1e-6 ? metric/extent*body_v2.x/axes : vec3(0.0);
+		} else {
+			plate.y=clamp(plate.y,-0.04,0.04)*min(axes.x,min(axes.y,axes.z))/axes.y;
+		}
 		vec3 spine=CUSTOM2.xyz;
 		spine.y=clamp(spine.y,-0.12,0.12);
 		v+=plate*CUSTOM0.w*plates+spine*spines;
 		n=normalize(mix(n,CUSTOM3.xyz,min(plates,spines)));
 	}
-	float head_scale=mix(0.6,1.0,brain);
 	vec3 head_axes=vec3(head_scale);
 	if (capsule_head) { head_axes.y*=clamp(2.0*axes.z/axes.y,0.20,1.0); }
 	if (region_id>1.5 && region_id<2.5) {
@@ -153,6 +203,22 @@ float coat_marks(vec3 hsv, vec3 q, vec3 n) {
 	return marks;
 }
 
+// RawOpticsV1 coat (analysis/raw_optics/findings.md, shader mapping): an even count of
+// longitudinal stripes, box-filtered over the pixel footprint so unresolved stripes integrate
+// to the same mean the CPU eye samples. p, g, a are the decoded genes. Linear reflectance.
+vec3 raw_optics_coat(vec4 genes, float u) {
+	float p=genes.x, g=genes.y, a=genes.z;
+	float phase=6.0*u;
+	float delta=a*min(p,1.0-p);
+	// Integral of a periodic +1/-1 stripe over an interval, including minification.
+	float halfwidth=max(0.00001,0.5*fwidth(phase));
+	float lo=fract(phase-halfwidth);
+	float hi=fract(phase+halfwidth);
+	float stripe=(min(hi,1.0-hi)-min(lo,1.0-lo))/(2.0*halfwidth);
+	float r=p+delta*stripe;
+	return vec3(0.12+0.64*r,0.10+0.68*g,0.12+0.64*(1.0-r));
+}
+
 global uniform vec3 look_rim_color;
 // LookBench readability mask (look-dev only): flat white under an unlit world.
 global uniform float look_mask_pass;
@@ -164,7 +230,7 @@ void fragment() {
 	float mottle=dot(weights,vec3(value_noise(p.yz),value_noise(p.xz),value_noise(p.xy)));
 	float countershade=mix(1.10,0.78,smoothstep(-0.65,0.65,object_normal.y));
 	float extremity=1.0-0.12*(1.0-smoothstep(0.02,0.18,object_point.y));
-	float shell=smoothstep(0.20,0.50,density);
+	float shell=shell_amount;
 	float keratin=mix(1.0,0.68,clamp(shell_weight,0.0,1.0));
 	// Pigment is specified in display RGB; lighting operates in linear RGB.
 	// Exposure of the coat albedo: pigment_for/energy_coat produce values in about
@@ -192,5 +258,15 @@ void fragment() {
 	// for every creature, so it carries no simulation state.
 	float rim=pow(1.0-clamp(dot(NORMAL,VIEW),0.0,1.0),3.0);
 	EMISSION=eye ? vec3(0.0) : look_rim_color*rim;
+	if (raw_optics.w>0.5 && !eye) {
+		// The rendered material equals the optical genome; no painterly light or rim is added,
+		// so pre-tonemap radiance stays comparable with the CPU eye. u spans the baked AABB.
+		ALBEDO=raw_optics_coat(raw_optics,clamp((object_point.x+0.75)/1.5,0.0,1.0));
+		ROUGHNESS=1.0;
+		SPECULAR=0.0;
+		BACKLIGHT=vec3(0.0);
+		SSS_STRENGTH=0.0;
+		EMISSION=vec3(0.0);
+	}
 	if (look_mask_pass>0.5) { ALBEDO=vec3(0.0); SPECULAR=0.0; ROUGHNESS=1.0; EMISSION=vec3(1.0); }
 }
