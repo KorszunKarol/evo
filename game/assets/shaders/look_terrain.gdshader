@@ -7,6 +7,11 @@ shader_type spatial;
 // TRUTH: vertex COLOR = sim biome weights (R forest, G wetland, B alpine, plains
 // the remainder); terrain geometry (slope -> rock, height above water -> lush
 // lowland vs dry crest); water_level (sand / wet mud / lakebed bands).
+// TRUTH (EVOL_FLORA_V2, landscape_active): the flora cell fields. Trail compaction bares the
+// soil to its humus-darkened linear reflectance and its gradient (runoff shed by the sealed
+// core) grows lush verges; humus darkens litter with the sim's soil_color weight; topsoil
+// moisture darkens and smooths porous ground (Lagarde wet-surface model); canopy shade dims
+// the ground by the canopy's absorbed fraction, since V2 foliage casts no shadow.
 // AMBIENT: texture content and the macro/brush noise that breaks up tiling.
 // No TIME, no runtime hash noise. No painted paths: worn ground will come only
 // from real creature trails.
@@ -31,6 +36,16 @@ uniform sampler2D scent_air : filter_linear, repeat_disable;
 uniform vec2 scent_trail_size = vec2(1.0);
 uniform vec2 scent_air_size = vec2(1.0);
 uniform float scent_overlay = 0.0;
+// WorldRenderer.apply_landscape: one texel per flora cell, world origin at (0, 0).
+uniform bool landscape_active = false;
+uniform vec2 landscape_size = vec2(1.0);
+uniform sampler2D landscape_humus : filter_linear, repeat_disable;
+uniform sampler2D landscape_soil_moisture : filter_linear, repeat_disable;
+uniform sampler2D landscape_compaction_trail : filter_linear, repeat_disable;
+uniform sampler2D landscape_canopy_shade : filter_linear, repeat_disable;
+uniform sampler2D landscape_soil_linear_rgb : filter_linear, repeat_disable;
+// Porosity scales Lagarde's wet darkening and smoothing of soil.
+const float SOIL_POROSITY = 0.6;
 
 global uniform vec3 look_rim_color;
 
@@ -125,6 +140,27 @@ void fragment() {
 	w[MUD] += shore * wet * (1.0 - under);
 	w[LAKEBED] += shore * under;
 
+	float trail = 0.0;
+	float humus_weight = 0.0;
+	float soil_wet = 0.0;
+	float shade = 0.0;
+	vec3 soil = vec3(0.0);
+	if (landscape_active) {
+		vec2 luv = p / landscape_size;
+		vec2 step_uv = 1.0 / vec2(textureSize(landscape_compaction_trail, 0));
+		trail = texture(landscape_compaction_trail, luv).r;
+		float dx = texture(landscape_compaction_trail, luv + vec2(step_uv.x, 0.0)).r - texture(landscape_compaction_trail, luv - vec2(step_uv.x, 0.0)).r;
+		float dz = texture(landscape_compaction_trail, luv + vec2(0.0, step_uv.y)).r - texture(landscape_compaction_trail, luv - vec2(0.0, step_uv.y)).r;
+		float verge = clamp(length(vec2(dx, dz)) * 1.5, 0.0, 1.0) * (1.0 - smoothstep(0.15, 0.5, trail)) * (1.0 - shore);
+		for (int i = 0; i < LAYERS; i++) { w[i] *= 1.0 - verge; }
+		w[MEADOW_LUSH] += verge;
+		float humus = max(texture(landscape_humus, luv).r, 0.0);
+		humus_weight = humus / (20.0 + humus);
+		soil_wet = clamp(texture(landscape_soil_moisture, luv).r, 0.0, 1.0) * (1.0 - under);
+		shade = clamp(texture(landscape_canopy_shade, luv).r, 0.0, 1.0) * (1.0 - under);
+		soil = texture(landscape_soil_linear_rgb, luv).rgb;
+	}
+
 	// ---- Height-aware blend --------------------------------------------------
 	// Only layers that contribute are fetched; within a transition, the brighter
 	// (raised) strokes of one layer push through the other, like overlapping paint.
@@ -177,6 +213,13 @@ void fragment() {
 	}
 	// Deep lakebed darkens toward the pond centre.
 	albedo *= mix(1.0, 0.55, smoothstep(-0.2, -2.5, above));
+	if (landscape_active) {
+		float bare = smoothstep(0.2, 0.7, trail) * (1.0 - under);
+		albedo = mix(albedo, soil * mix(0.85, 1.15, m.b), bare);
+		albedo *= mix(1.0, 0.75, humus_weight * (1.0 - bare) * (1.0 - under));
+		albedo *= mix(1.0, 0.3, soil_wet * SOIL_POROSITY);
+		albedo *= 1.0 - 0.6 * shade;
+	}
 
 	if (scent_overlay > 0.0) {
 		vec2 trail = texture(scent_trail, world_point.xz / scent_trail_size).rg;
@@ -191,8 +234,9 @@ void fragment() {
 	ALBEDO = albedo;
 	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), nrm, 0.6 * near);
 	float wet_surface = wet * (1.0 - under);
-	ROUGHNESS = mix(mix(0.95, 0.85, rocky), 0.35, wet_surface);
-	SPECULAR = mix(0.15, 0.5, wet_surface);
+	float soil_gloss = soil_wet * soil_wet * SOIL_POROSITY;
+	ROUGHNESS = mix(mix(mix(0.95, 0.85, rocky), 0.45, soil_gloss), 0.35, wet_surface);
+	SPECULAR = mix(mix(0.15, 0.3, soil_gloss), 0.5, wet_surface);
 	// Faint sky rim on silhouettes keeps distant ridges off the air.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
 	EMISSION = look_rim_color * fres * 0.25;

@@ -5,6 +5,14 @@ extends Node3D
 const Morphology := preload("res://scripts/CreatureMorphology.gd")
 const BodyMesh := preload("res://scripts/CreatureBodyMesh.gd")
 const BUFFER_STRIDE := 20
+## Per-instance trait texels (RGBA32F), indexed by INSTANCE_ID in creature_coat.gdshader:
+## texel 0 = BiomechanicsV2 metres (shell, limb radius, mouth, eye), texel 1 = RawOpticsV1 genes.
+const TRAIT_TEXELS := 2
+const TRAIT_ROW_INSTANCES := 256
+## Object-space thigh radius and mouth half-width the SDF baker uses per archetype
+## (creature_sdf_baker.cpp); the shader scales them to the BiomechanicsV2 metres.
+const LEG_RADIUS := [0.048, 0.048, 0.040, 0.075, 0.048, 0.048]
+const MOUTH_HALF_WIDTH := [0.068, 0.068, 0.045, 0.068, 0.068, 0.068]
 const Tuning := preload("res://scripts/VisualTuning.gd")
 
 class Track:
@@ -21,6 +29,8 @@ class Track:
 	var dims := Vector3.ONE
 	var visual: Dictionary
 	var coat := Color.WHITE
+	var body_v2 := Vector4.ZERO
+	var optics := Vector4.ZERO
 	var seen_seq := -1
 
 class Bucket:
@@ -28,6 +38,10 @@ class Bucket:
 	var buffer := PackedFloat32Array()
 	var count := 0
 	var capacity := 0
+	var traits := PackedFloat32Array()
+	var uploaded := PackedFloat32Array()
+	var traits_texture: ImageTexture
+	var material: ShaderMaterial
 
 var max_visible := 12000
 var tracks: Dictionary[int, Track] = {}
@@ -64,7 +78,10 @@ func setup() -> void:
 		material.set_shader_parameter("feet", mm.mesh.get_meta("feet"))
 		material.set_shader_parameter("capsule_head", archetype == 2 or archetype == 3)
 		material.set_shader_parameter("upright_lean", tan(deg_to_rad(25.0)) if archetype == 3 else 0.0)
+		material.set_shader_parameter("leg_radius", LEG_RADIUS[archetype])
+		material.set_shader_parameter("mouth_half_width", MOUTH_HALF_WIDTH[archetype])
 		bucket.instance.material_override = material
+		bucket.material = material
 		buckets.append(bucket)
 		add_child(bucket.instance)
 		_reserve(bucket, 64)
@@ -78,6 +95,26 @@ func _reserve(bucket: Bucket, count: int) -> void:
 	bucket.buffer.resize(bucket.capacity * BUFFER_STRIDE)
 	bucket.instance.multimesh.instance_count = bucket.capacity
 	bucket.instance.multimesh.visible_instance_count = 0
+	bucket.traits.resize(_trait_rows(bucket.capacity) * TRAIT_ROW_INSTANCES * TRAIT_TEXELS * 4)
+	bucket.traits.fill(0.0)
+	bucket.uploaded = PackedFloat32Array()
+	bucket.traits_texture = null
+
+static func _trait_rows(capacity: int) -> int:
+	return maxi(1, ceili(float(capacity) / TRAIT_ROW_INSTANCES))
+
+## Uploads only when the slot contents changed; a stationary population re-reads identical bits.
+func _upload_traits(bucket: Bucket) -> void:
+	if bucket.traits == bucket.uploaded:
+		return
+	var rows := _trait_rows(bucket.capacity)
+	var image := Image.create_from_data(TRAIT_ROW_INSTANCES * TRAIT_TEXELS, rows, false, Image.FORMAT_RGBAF, bucket.traits.to_byte_array())
+	if bucket.traits_texture == null:
+		bucket.traits_texture = ImageTexture.create_from_image(image)
+		bucket.material.set_shader_parameter("instance_traits", bucket.traits_texture)
+	else:
+		bucket.traits_texture.update(image)
+	bucket.uploaded = bucket.traits.duplicate()
 
 func apply_motion_state(state: Dictionary) -> void:
 	var seq := int(state.get("snapshot_seq", -1))
@@ -126,6 +163,8 @@ func apply_motion_state(state: Dictionary) -> void:
 		track.target_yaw = yaw
 		track.visual = Morphology.visual_for(rows, base)
 		track.coat = Morphology.energy_coat(track.visual.coat, rows[base + 8])
+		track.body_v2 = Morphology.body_v2_for(rows, base, stride)
+		track.optics = Morphology.optics_for(rows, base, stride)
 		track.seen_seq = seq
 		_active.append(track)
 		var bucket: Bucket = buckets[track.visual.archetype]
@@ -140,6 +179,18 @@ func apply_motion_state(state: Dictionary) -> void:
 		tracks.erase(_retired[index])
 	for bucket in buckets:
 		_reserve(bucket, bucket.count)
+		bucket.count = 0
+	# Slot order matches advance(): _active order within each archetype bucket.
+	for track in _active:
+		var bucket := buckets[track.visual.archetype]
+		var t := bucket.count * TRAIT_TEXELS * 4
+		bucket.traits[t] = track.body_v2.x; bucket.traits[t + 1] = track.body_v2.y
+		bucket.traits[t + 2] = track.body_v2.z; bucket.traits[t + 3] = track.body_v2.w
+		bucket.traits[t + 4] = track.optics.x; bucket.traits[t + 5] = track.optics.y
+		bucket.traits[t + 6] = track.optics.z; bucket.traits[t + 7] = track.optics.w
+		bucket.count += 1
+	for bucket in buckets:
+		_upload_traits(bucket)
 	# Upload initialized slots before any membership becomes visible.
 	advance(0.0)
 

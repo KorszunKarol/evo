@@ -9,6 +9,9 @@ const WorldDressingRendererScript := preload("res://scripts/WorldDressingRendere
 const ScentOverlayScript := preload("res://scripts/ScentOverlay.gd")
 ## Splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine); see look_terrain.gdshader.
 const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color(0, 1, 0, 1), Color(0, 0, 1, 1)]
+## EVOL_FLORA_V2 landscape fields -> look_terrain.gdshader `landscape_<field>` samplers.
+## Uploaded as half floats (linear filtering is guaranteed for 16-bit float formats).
+const LANDSCAPE_SCALARS: Array[String] = ["humus", "soil_moisture", "compaction_trail", "canopy_shade"]
 
 var plant_renderer: Node3D
 var creature_renderer: CreatureRendererScript
@@ -36,6 +39,9 @@ var skirtTop: float = 0.0
 var island_section: IslandSection
 var grass: GrassField
 var scent_overlay: ScentOverlay
+var landscape_active: bool = false
+var _landscape_values: Dictionary[String, PackedFloat32Array] = {}
+var _landscape_textures: Dictionary[String, ImageTexture] = {}
 
 func set_biomes(biomes: Dictionary) -> void:
 	biomeIds = biomes.get("ids", PackedInt32Array())
@@ -122,6 +128,44 @@ func apply_dynamic_buffers(
 		viewCamera.frame_world(focus, minf(float(terrainWidth) * terrainCell, 46.0))
 		focused = true
 		print("[WORLD_VISIBLE] terrain=%dx%d cell=%.2f focus=%s" % [terrainWidth, terrainHeight, terrainCell, focus])
+
+## get_flora_trait_state(): V2 plants plus the living landscape fields.
+func apply_flora_state(state: Dictionary) -> void:
+	plant_renderer.apply_flora_state(state)
+	apply_landscape(state)
+
+## Fields change only on flora commits; each one re-uploads only when its values changed.
+func apply_landscape(state: Dictionary) -> void:
+	var width := int(state.get("landscape_width", 0))
+	var depth := int(state.get("landscape_depth", 0))
+	if width <= 0 or depth <= 0:
+		if landscape_active:
+			landscape_active = false
+			_landscape_values.clear()
+			_terrain_material.set_shader_parameter("landscape_active", false)
+		return
+	for field in LANDSCAPE_SCALARS:
+		_upload_landscape(field, state.get(field, PackedFloat32Array()), width, depth, Image.FORMAT_RF, Image.FORMAT_RH)
+	_upload_landscape("soil_linear_rgb", state.get("soil_linear_rgb", PackedFloat32Array()), width, depth, Image.FORMAT_RGBF, Image.FORMAT_RGBH)
+	var cell := float(state.get("landscape_cell_size", 1.0))
+	_terrain_material.set_shader_parameter("landscape_size", Vector2(width, depth) * cell)
+	_terrain_material.set_shader_parameter("landscape_active", true)
+	landscape_active = true
+
+func _upload_landscape(field: String, values: PackedFloat32Array, width: int, depth: int, source: Image.Format, target: Image.Format) -> void:
+	var channels := 3 if source == Image.FORMAT_RGBF else 1
+	if values.size() != width * depth * channels or (_landscape_values.has(field) and _landscape_values[field] == values):
+		return
+	var image := Image.create_from_data(width, depth, false, source, values.to_byte_array())
+	image.convert(target)
+	var texture: ImageTexture = _landscape_textures.get(field)
+	if texture == null or texture.get_size() != Vector2(width, depth):
+		texture = ImageTexture.create_from_image(image)
+		_landscape_textures[field] = texture
+		_terrain_material.set_shader_parameter("landscape_" + field, texture)
+	else:
+		texture.update(image)
+	_landscape_values[field] = values
 
 func sample_height(x: float, z: float) -> float:
 	if terrainHeights.is_empty():
