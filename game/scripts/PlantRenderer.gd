@@ -73,8 +73,15 @@ func _reserve(batch: Batch, count: int) -> void:
 	batch.instance.multimesh.instance_count = batch.capacity
 	batch.instance.multimesh.visible_instance_count = 0
 
-## get_flora_trait_state() rows; an empty result returns to the species batches.
+## get_flora_trait_state() or get_flora_v3_trait_state() rows; an empty result returns to the
+## species batches. PlantMorphologyV3 rows (texel_width 11) only have a Diorama decoder, so they
+## switch a cutout FloraV2Renderer over to FloraDioramaRenderer.
 func apply_flora_state(state: Dictionary) -> void:
+	if FloraTraitPages.is_v3(state) and not (flora_v2 is FloraDioramaRenderer):
+		flora_v2.free()
+		flora_v2 = FloraDioramaRenderer.new()
+		flora_v2.setup()
+		add_child(flora_v2)
 	var active: bool = flora_v2.apply_state(state)
 	for batch in batches:
 		batch.instance.visible = not active

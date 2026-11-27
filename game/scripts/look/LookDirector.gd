@@ -127,6 +127,7 @@ func _apply_preset() -> void:
 	environment.fog_density = preset.fog_density
 	environment.fog_sky_affect = preset.fog_sky_affect
 	environment.fog_aerial_perspective = preset.fog_aerial_perspective
+	environment.fog_sun_scatter = preset.fog_sun_scatter
 	environment.fog_height_density = preset.fog_height_density
 	environment.fog_light_energy = 1.0
 	environment.volumetric_fog_density = preset.volumetric_fog_density
@@ -183,7 +184,8 @@ func _apply_quality() -> void:
 	environment.ssao_radius = preset.ssao_radius
 	environment.ssao_power = preset.ssao_power
 	environment.ssr_enabled = preset.ssr
-	environment.ssr_max_steps = 48
+	environment.ssr_max_steps = preset.ssr_max_steps
+	environment.ssr_depth_tolerance = preset.ssr_depth_tolerance
 	environment.ssr_fade_out = 1.2
 	environment.volumetric_fog_enabled = quality.volumetric_fog and preset.volumetric_fog_density > 0.0
 	var dof := quality.depth_of_field and (preset.dof_near_gap > 0.0 or preset.dof_far_gap > 0.0)
@@ -305,7 +307,8 @@ func _evaluate() -> void:
 	var ambient := _script(preset.ambient_colors, height)
 	environment.ambient_light_color = ambient
 	environment.ambient_light_energy = lerpf(preset.ambient_energy_night, preset.ambient_energy_noon, light_level)
-	environment.fog_light_color = horizon
+	var cool_haze := preset.haze_colors.size() == preset.key_heights.size()
+	environment.fog_light_color = _script(preset.haze_colors, height) if cool_haze else horizon
 	var rim_strength := lerpf(preset.rim_strength_day, preset.rim_strength_night, night)
 	var rim_color := horizon.lerp(preset.moon_color, night * 0.6) * rim_strength
 	RenderingServer.global_shader_parameter_set(&"world_time", presentation_time)

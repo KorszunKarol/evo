@@ -1,10 +1,11 @@
 class_name FloraDioramaRenderer
 extends Node3D
 ## FloraBiomesV2 plants (EVOL_FLORA_V2) drawn as Earthy Naturalist Diorama botanical kits
-## (tools/look/blender/diorama_flora_kit.py). Each PlantMorphology row picks a growth form
-## from its own traits (form_weights), never from species or identity; the kit is a unit-tall
-## form that the GPU scales to the row's height, crown, stem radius, leaf area, browse line,
-## fruit and leaf colour (res://assets/shaders/diorama_flora.gdshaderinc).
+## (tools/look/blender/diorama_flora_kit.py). Each plant row picks a growth form from its own
+## traits (form_weights), never from species or identity; the kit is a unit-tall form that the
+## GPU scales to the row's height, crown, stem radius, leaf area, browse line, fruit and leaf
+## colour (res://assets/shaders/diorama_flora.gdshaderinc). Rows are either the six-texel
+## FloraV2 PlantMorphology or the eleven-texel PlantMorphologyV3 (FloraTraitPages).
 ##
 ## Draw structure: one MultiMeshInstance3D per (form, 32 m tile), so tiles frustum-cull and
 ## groundcover fades out by visibility range. Instances carry only the seat transform (an
@@ -20,20 +21,35 @@ const TILE_METRES := 32.0
 ## Per form: visibility range end in metres (0 = always drawn), shadow casting, wind
 ## stiffness and sway (fraction of height), all viewer-only.
 const VISIBLE_TO: Array[float] = [80.0, 60.0, 90.0, 150.0, 0.0, 0.0]
+## Half a tile diagonal: a tile's AABB centre is at most this much nearer than its farthest seat.
+const TILE_RANGE_MARGIN := 24.0
 const CASTS_SHADOW: Array[bool] = [false, false, false, true, true, true]
 const STIFFNESS: Array[float] = [1.3, 1.0, 1.5, 2.5, 4.0, 5.0]
 const SWAY: Array[float] = [0.08, 0.16, 0.08, 0.03, 0.02, 0.015]
+## Widest crown radius / height in kit units (diorama_scale): a grass sward spreads wide.
+const MAX_SPREAD: Array[float] = [2.2, 3.0, 1.8, 1.8, 1.8, 1.8]
 ## Fruit look per form: bramble berries stay dark and muted, reed fruit is a cattail head.
 const FRUIT_COLOURS := {Form.BRAMBLE: Color(0.17, 0.06, 0.09), Form.REED: Color(0.30, 0.18, 0.09)}
 
 ## Growth-form boundaries (metres, or tip_span / height). Each is a smooth band; a plant in a
 ## band draws in both forms with a complementary dither (diorama_dither_out).
+## Schema 2 (FloraV2 rows) uses wood, height and tip_span; schema 3 uses the V3 traits below.
 ## Shorter than HERB_HEIGHT, or without wood (stem_radius 0), a plant is groundcover.
 const HERB_HEIGHT := 0.25
 const REED_HEIGHT := Vector2(0.55, 0.85)
 const FERN_SPREAD := Vector2(0.3, 0.6)
 const TREE_HEIGHT := Vector2(1.6, 2.6)
 const CONIFER_SPREAD := Vector2(0.2, 0.45)
+## Schema 3. Zero stems is groundcover: dissected fronds (dissection) or broad laminae (low
+## blade_aspect) read as fern; narrow blades as grass, and the toughest, narrowest (high
+## blade_aspect, which rises with LMA) as reed. A single stem is a tree once tall; a multi-stem
+## plant stays a shrub until it is as tall as a coppiced tree. Needles come from leaf mass per
+## area, x = (lma - 40) / 200 (morphology.hpp).
+const FERN_DISSECTION := Vector2(0.3, 0.55)
+const BLADE_ASPECT := Vector2(4.0, 8.0)
+const REED_ASPECT := Vector2(18.0, 24.0)
+const COPPICE_HEIGHT := Vector2(5.0, 7.0)
+const CONIFER_LMA := Vector2(0.4, 0.65)
 ## A second form with less than this share is dropped; shares quantise to the 16 dither levels.
 const BLEND_MIN := 0.12
 ## Seats sit at x = (0.3 | 0.7) cell, z = 0.5 cell; jitter keeps each plant inside its half cell.
@@ -70,6 +86,9 @@ func setup() -> void:
 			material.set_shader_parameter("kit_crown_mid", metrics.crown_mid)
 			material.set_shader_parameter("kit_stiffness", STIFFNESS[form])
 			material.set_shader_parameter("kit_sway", SWAY[form])
+			material.set_shader_parameter("kit_groundcover", form <= Form.REED)
+			material.set_shader_parameter("kit_max_spread", MAX_SPREAD[form])
+			material.set_shader_parameter("kit_far_fade", VISIBLE_TO[form])
 			if leaf:
 				material.set_shader_parameter("foliage_albedo", albedo)
 				material.set_shader_parameter("foliage_normal", normal)
@@ -77,6 +96,7 @@ func setup() -> void:
 				material.set_shader_parameter("bark_albedo", bark)
 				material.set_shader_parameter("bark_normal", bark_normal)
 				material.set_shader_parameter("kit_fruit_slots", float(maxi(1, int(metrics.fruits))))
+				material.set_shader_parameter("kit_fruit_mid", float(metrics.get("fruit_mid", 0.0)))
 				if FRUIT_COLOURS.has(form):
 					material.set_shader_parameter("fruit_color", FRUIT_COLOURS[form])
 			mesh.surface_set_material(surface, material)
@@ -86,7 +106,8 @@ func setup() -> void:
 func is_active() -> bool:
 	return pages.row_count > 0
 
-## Consumes get_flora_trait_state(). Returns whether V2 flora is present.
+## Consumes get_flora_trait_state() or get_flora_v3_trait_state(). Returns whether flora rows
+## are present.
 func apply_state(state: Dictionary) -> bool:
 	var change := pages.commit(state)
 	if change == FloraTraitPages.Change.NONE:
@@ -95,11 +116,12 @@ func apply_state(state: Dictionary) -> bool:
 		_clear_tiles()
 		return false
 	cell_metres = float(state.get("landscape_cell_size", cell_metres))
-	var next := classify(pages.current_rows, pages.row_count)
+	var next := classify(pages.current_rows, pages.row_count, pages.texel_width)
 	if change == FloraTraitPages.Change.MEMBERSHIP or next != choices:
 		choices = next
 		_place_instances()
 	for material in materials:
+		material.set_shader_parameter("flora_texels", pages.texel_width)
 		material.set_shader_parameter("flora_prev", pages.prev_texture)
 		material.set_shader_parameter("flora_curr", pages.curr_texture)
 		material.set_shader_parameter("flora_blend", pages.blend)
@@ -117,8 +139,11 @@ func clear() -> void:
 
 # ---- Growth form ------------------------------------------------------------------------------
 
-## Share of each Form for one PlantMorphology row at `o` (sums to 1).
-static func form_weights(rows: PackedFloat32Array, o: int) -> PackedFloat32Array:
+## Share of each Form for one plant row at float offset `o` (sums to 1). `texels` is the row
+## schema's width (FloraTraitPages.V2_TEXELS or V3_TEXELS).
+static func form_weights(rows: PackedFloat32Array, o: int, texels := FloraTraitPages.V2_TEXELS) -> PackedFloat32Array:
+	if texels == FloraTraitPages.V3_TEXELS:
+		return _form_weights_v3(rows, o)
 	var w := PackedFloat32Array()
 	w.resize(Form.size())
 	var height := rows[o]
@@ -138,20 +163,43 @@ static func form_weights(rows: PackedFloat32Array, o: int) -> PackedFloat32Array
 	w[Form.BRAMBLE] = 1.0 - tree
 	return w
 
-## Needle-leaved share of a tree: a narrow stem network (small tip span for its height) reads
-## as a columnar conifer. PlantMorphologyV3 carries leaf mass per area; when it lands, this is
-## the one place it replaces the crown-shape proxy (high LMA -> needles).
-static func conifer_share(rows: PackedFloat32Array, o: int) -> float:
+## PlantMorphologyV3: t0 height, t1.x stem_count, t2 (lma, dissection, blade_aspect).
+static func _form_weights_v3(rows: PackedFloat32Array, o: int) -> PackedFloat32Array:
+	var w := PackedFloat32Array()
+	w.resize(Form.size())
+	var height := rows[o]
+	var stems := rows[o + 4]
+	if stems < 0.5:
+		var fern := maxf(smoothstep(FERN_DISSECTION.x, FERN_DISSECTION.y, rows[o + 9]), 1.0 - smoothstep(BLADE_ASPECT.x, BLADE_ASPECT.y, rows[o + 10]))
+		var reed := (1.0 - fern) * smoothstep(REED_ASPECT.x, REED_ASPECT.y, rows[o + 10])
+		w[Form.FERN] = fern
+		w[Form.REED] = reed
+		w[Form.GRASS] = 1.0 - fern - reed
+		return w
+	var band := TREE_HEIGHT if stems < 1.5 else COPPICE_HEIGHT
+	var tree := smoothstep(band.x, band.y, height)
+	var conifer := tree * conifer_share(rows, o, FloraTraitPages.V3_TEXELS)
+	w[Form.CONIFER] = conifer
+	w[Form.BROADLEAF] = tree - conifer
+	w[Form.BRAMBLE] = 1.0 - tree
+	return w
+
+## Needle-leaved share of a tree. Schema 3: leaf mass per area (high LMA -> needles).
+## Schema 2 has no LMA: a narrow stem network (small tip span for its height) reads as a
+## columnar conifer.
+static func conifer_share(rows: PackedFloat32Array, o: int, texels := FloraTraitPages.V2_TEXELS) -> float:
+	if texels == FloraTraitPages.V3_TEXELS:
+		return smoothstep(CONIFER_LMA.x, CONIFER_LMA.y, (rows[o + 8] - 40.0) / 200.0)
 	var spread := rows[o + 11] / maxf(rows[o], 0.05)
 	return 1.0 - smoothstep(CONIFER_SPREAD.x, CONIFER_SPREAD.y, spread)
 
 ## Packs each row's two strongest forms and the first's share in 1/16ths: primary | secondary
 ## << 4 | share << 8. Share 16 means a single form.
-static func classify(rows: PackedFloat32Array, count: int) -> PackedInt32Array:
+static func classify(rows: PackedFloat32Array, count: int, texels := FloraTraitPages.V2_TEXELS) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	out.resize(count)
 	for row in count:
-		var w := form_weights(rows, row * FloraTraitPages.ROW_FLOATS)
+		var w := form_weights(rows, row * 4 * texels, texels)
 		var first := 0
 		for form in range(1, w.size()):
 			if w[form] > w[first]:
@@ -179,22 +227,35 @@ static func seat_hash(x: float, z: float) -> Vector3:
 	return Vector3(fposmod(x * 0.7548777 + z * 0.5698403, 1.0), fposmod(x * 0.5698403 + z * 0.4301597 + 0.31, 1.0),
 		fposmod(x * 0.3247179 + z * 0.8191725 + 0.67, 1.0))
 
+## Instance origin of committed row `row`: the seat plus the ambient sub-cell jitter, plus the
+## PlantMorphologyV3 anchor offsets (t10.zw; both zero while two bases may share a seat).
+func seat_of(row: int) -> Vector3:
+	var x := pages.positions[3 * row]
+	var z := pages.positions[3 * row + 2]
+	var h := seat_hash(x, z)
+	var seat := Vector3(x + (h.y - 0.5) * 2.0 * JITTER.x * cell_metres, pages.positions[3 * row + 1], z + (h.z - 0.5) * 2.0 * JITTER.y * cell_metres)
+	if pages.texel_width == FloraTraitPages.V3_TEXELS:
+		var o := row * pages.row_floats
+		seat += Vector3(pages.current_rows[o + 42], 0.0, pages.current_rows[o + 43])
+	return seat
+
 func _place_instances() -> void:
 	var builds: Dictionary[Vector3i, TileBuild] = {}
 	var rows := pages.current_rows
 	var positions := pages.positions
+	var v3 := pages.texel_width == FloraTraitPages.V3_TEXELS
 	for row in pages.row_count:
-		var x := positions[3 * row]
-		var z := positions[3 * row + 2]
-		var h := seat_hash(x, z)
-		var seat := Vector3(x + (h.y - 0.5) * 2.0 * JITTER.x * cell_metres, positions[3 * row + 1], z + (h.z - 0.5) * 2.0 * JITTER.y * cell_metres)
+		var o := row * pages.row_floats
+		var seat := seat_of(row)
+		var turn := seat_hash(positions[3 * row], positions[3 * row + 2]).x
+		var reach := maxf(rows[o + 1], 0.3 * rows[o])
+		if not v3:
+			reach += absf(rows[o + 5]) + absf(rows[o + 6])
 		var choice := choices[row]
 		var share := float(choice >> 8) / 16.0
-		var o := row * FloraTraitPages.ROW_FLOATS
-		var reach := maxf(rows[o + 1], 0.3 * rows[o]) + absf(rows[o + 5]) + absf(rows[o + 6])
-		_emit(builds, choice & 15, seat, h.x, row, 0.0, share, rows[o], reach)
+		_emit(builds, choice & 15, seat, turn, row, 0.0, share, rows[o], reach)
 		if share < 1.0:
-			_emit(builds, (choice >> 4) & 15, seat, h.x, row, share, 1.0, rows[o], reach)
+			_emit(builds, (choice >> 4) & 15, seat, turn, row, share, 1.0, rows[o], reach)
 	for key in tiles:
 		if not builds.has(key):
 			tiles[key].multimesh.instance_count = 0
@@ -234,7 +295,9 @@ func _new_tile(key: Vector3i) -> MultiMeshInstance3D:
 	instance.name = "%s_%d_%d" % [KIT_NAMES[key.x], key.y, key.z]
 	instance.multimesh = multimesh
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if CASTS_SHADOW[key.x] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	instance.visibility_range_end = VISIBLE_TO[key.x]
+	# The shader fades and collapses each plant at VISIBLE_TO (diorama_lod); the tile range only
+	# drops whole tiles once every seat in them is past it.
+	instance.visibility_range_end = VISIBLE_TO[key.x] + TILE_RANGE_MARGIN if VISIBLE_TO[key.x] > 0.0 else 0.0
 	add_child(instance)
 	tiles[key] = instance
 	return instance

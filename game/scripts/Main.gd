@@ -146,7 +146,7 @@ func _consume_latest_snapshot() -> void:
 	var tick := int(plant_state.get("tick_count", 0))
 	if tick < flora_tick or tick - flora_tick >= FLORA_REFRESH_TICKS:
 		flora_tick = tick
-		world_renderer.apply_flora_state(sim_controller.call("get_flora_trait_state", MAX_FLORA_V2_ROWS))
+		world_renderer.apply_flora_state(_flora_state())
 	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
 	if world_renderer.island_section != null:
 		var soil: Dictionary = sim_controller.call("get_soil_section")
@@ -305,6 +305,15 @@ func _panel_style(fill: Color, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 10.0
 	style.content_margin_bottom = 10.0
 	return style
+
+## PlantMorphologyV3 rows (schema 3, 11 texels) when the extension publishes them, otherwise
+## the FloraV2 rows (schema 2, 6 texels).
+func _flora_state() -> Dictionary:
+	if sim_controller.has_method("get_flora_v3_trait_state"):
+		var v3: Dictionary = sim_controller.call("get_flora_v3_trait_state", MAX_FLORA_V2_ROWS)
+		if not PackedInt64Array(v3.get("ids", PackedInt64Array())).is_empty():
+			return v3
+	return sim_controller.call("get_flora_trait_state", MAX_FLORA_V2_ROWS)
 
 func _update_hud(hud: Dictionary) -> void:
 	var sequence := int(hud.get("snapshot_seq", 0))

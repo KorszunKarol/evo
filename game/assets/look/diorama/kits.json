@@ -36,9 +36,11 @@
     8,
     288
    ],
-   "fruits": 0,
-   "vertices": 2735,
-   "triangles": 2480
+   "fruits": 6,
+   "berries": 24,
+   "fruit_mid": 0.60211,
+   "vertices": 2903,
+   "triangles": 2672
   },
   "conifer_tree": {
    "file": "conifer_tree.glb",
@@ -54,6 +56,8 @@
     103
    ],
    "fruits": 0,
+   "berries": 0,
+   "fruit_mid": 0.0,
    "vertices": 2320,
    "triangles": 2396
   },
@@ -71,25 +75,29 @@
     5
    ],
    "fruits": 0,
+   "berries": 0,
+   "fruit_mid": 0.0,
    "vertices": 196,
    "triangles": 168
   },
   "grass_clump": {
    "file": "grass_clump.glb",
-   "crown_radius": 0.42582,
+   "crown_radius": 0.81063,
    "trunk_radius": 0.0,
    "leaf_area": [
-    0.5061,
-    0.52632
+    0.86379,
+    0.84996
    ],
-   "crown_mid": 0.45682,
+   "crown_mid": 0.42071,
    "cards": [
-    6,
-    5
+    9,
+    7
    ],
    "fruits": 0,
-   "vertices": 66,
-   "triangles": 44
+   "berries": 0,
+   "fruit_mid": 0.0,
+   "vertices": 96,
+   "triangles": 64
   },
   "reeds": {
    "file": "reeds.glb",
@@ -105,25 +113,29 @@
     11
    ],
    "fruits": 5,
+   "berries": 5,
+   "fruit_mid": 0.82251,
    "vertices": 280,
    "triangles": 380
   },
   "bramble": {
    "file": "bramble.glb",
-   "crown_radius": 1.33197,
-   "trunk_radius": 0.01588,
+   "crown_radius": 1.56041,
+   "trunk_radius": 0.01536,
    "leaf_area": [
-    1.2745,
-    1.35055
+    2.01753,
+    0.84245
    ],
-   "crown_mid": 0.64549,
+   "crown_mid": 0.6768,
    "cards": [
-    78,
-    84
+    32,
+    14
    ],
-   "fruits": 42,
-   "vertices": 2370,
-   "triangles": 2790
+   "fruits": 4,
+   "berries": 12,
+   "fruit_mid": 0.55857,
+   "vertices": 393,
+   "triangles": 348
   }
  }
 }

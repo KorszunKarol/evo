@@ -59,6 +59,13 @@ extends Resource
 @export var fog_height_density := 0.0
 @export var fog_sky_affect := 0.0
 @export var fog_aerial_perspective := 0.4
+## Distance-haze colour per key height. Empty: the haze is the horizon colour. Set it to keep
+## distant ridges in cool air while the sun stays warm (the sun's own colour comes back through
+## fog_sun_scatter and the volumetric shafts).
+@export var haze_colors := PackedColorArray()
+## Forward scattering of sunlight in the distance fog (Environment.fog_sun_scatter): a warm
+## glow only toward the sun.
+@export var fog_sun_scatter := 0.0
 
 @export_group("Sky")
 @export var sun_disc_cos := 0.99955
@@ -127,6 +134,8 @@ extends Resource
 @export var sun_fog_energy := 1.0
 ## Forward+ screen-space reflections: still ponds mirror the trees.
 @export var ssr := false
+@export var ssr_max_steps := 48
+@export var ssr_depth_tolerance := 0.2
 @export var ssao_radius := 1.2
 @export var ssao_power := 1.5
 ## Miniature (tilt-shift) depth of field around the focus distance set by set_focus_distance():

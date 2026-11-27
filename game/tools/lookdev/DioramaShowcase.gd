@@ -2,13 +2,15 @@ extends Node3D
 ## LOOK-DEV: Earthy Naturalist Diorama glade. A self-contained scene that exercises the whole
 ## Option B stack: LookDirector with the diorama_glade preset (AgX, volumetric sunbeams, SSR,
 ## SSAO, aerial haze, miniature DOF), diorama_terrain fed through the live landscape field
-## contract, the diorama_pond, FloraDioramaRenderer fed PlantMorphology rows, and creatures
-## through the real CreatureRenderer.
+## contract, the diorama_pond, FloraDioramaRenderer fed plant rows, and creatures through the
+## real CreatureRenderer.
 ##
-## Synthetic mode (default): hand-placed trait rows and landscape fields, deterministic.
+## Synthetic mode (default): hand-placed PlantMorphologyV3 rows (schema 3, eleven texels) and
+## landscape fields, deterministic.
 ## Live mode (-- --live, needs the evolution_sim GDExtension): a product_viewer sim with
-## EVOL_FLORA_V2, BiomechanicsV2 and RawOpticsV1 on; its terrain, landscape, plant rows and
-## creature rows drive the same renderers.
+## EVOL_FLORA_V2, BiomechanicsV2 and RawOpticsV1 on; its terrain, landscape, plant rows
+## (get_flora_v3_trait_state when the extension has it, else the FloraV2 rows) and creature
+## rows drive the same renderers.
 ##
 ##   godot --path game res://tools/lookdev/DioramaShowcase.tscn -- [--time=golden|day]
 ##         [--view=glade|creatures] [--capture=/abs/path.png] [--frames=N] [--live] [--live-ticks=N]
@@ -140,7 +142,8 @@ func _trail_value(x: float, z: float) -> float:
 func _build_synthetic() -> void:
 	var rows := PackedFloat32Array()
 	var seats: Array[Vector4] = []
-	# Woodland edges: tall slender broadleaves and pines framing the clearing.
+	# Woodland edges: 6-10 m single-trunk broadleaves (low LMA) and conifers (high LMA)
+	# framing the clearing, mossier toward the wet pond side.
 	for i in 150:
 		var x: float
 		var z := rng.randf_range(8.0, 128.0)
@@ -155,50 +158,61 @@ func _build_synthetic() -> void:
 		if _pond_distance(x, z) < 1.4 or _trail_value(x, z) > 0.05 or Vector2(x - 70.0, z - 84.0).length() < 18.0:
 			continue
 		var conifer := rng.randf() < (0.3 if z > 50.0 else 0.55)
-		var height := rng.randf_range(14.0, 23.0)
+		var height := rng.randf_range(6.0, 10.0)
+		var wet := clampf(1.2 - 0.5 * _pond_distance(x, z), 0.15, 1.0)
 		seats.append(Vector4(x, ground(x, z), z, rows.size()))
-		rows.append_array(_tree_row(height, conifer))
-		tree_crowns.append(Vector3(x, z, height * (0.18 if conifer else 0.28)))
+		rows.append_array(_tree_row(height, conifer, wet))
+		tree_crowns.append(Vector3(x, z, height * (0.2 if conifer else 0.3)))
 	# Misty ridge pines far beyond the glade.
-	for i in 220:
+	for i in 520:
 		var angle := rng.randf_range(-2.4, -0.6)
-		var radius := rng.randf_range(230.0, 420.0)
+		var radius := rng.randf_range(140.0, 420.0)
 		var x := 70.0 + cos(angle) * radius
 		var z := 70.0 + sin(angle) * radius
 		seats.append(Vector4(x, _hill(x, z) - 0.5, z, rows.size()))
-		rows.append_array(_tree_row(rng.randf_range(18.0, 26.0), true))
-	# Meadow grass, ferns along the shade line, reeds in the pond margin, brambles by the trail.
-	for i in 9000:
-		var x := rng.randf_range(30.0, 112.0)
-		var z := 138.0 - 98.0 * pow(rng.randf(), 1.6)
-		if _pond_distance(x, z) < 0.9 or _trail_value(x, z) > 0.35:
-			continue
-		seats.append(Vector4(x, ground(x, z), z, rows.size()))
-		rows.append_array(_herb_row(rng.randf_range(0.35, 0.6), 0.1, Color(0.075, 0.17, 0.05)))
-	for i in 170:
-		var x := rng.randf_range(28.0, 112.0)
+		rows.append_array(_tree_row(rng.randf_range(8.5, 10.0), true, 0.4))
+	# Continuous meadow sward: jittered-grid grass patches whose crowns overlap their neighbours,
+	# clear of the trail and the open water.
+	var spacing := 0.8
+	for gz in int(98.0 / spacing):
+		for gx in int(84.0 / spacing):
+			var x := 29.0 + (gx + rng.randf_range(0.1, 0.9)) * spacing
+			var z := 40.0 + (gz + rng.randf_range(0.1, 0.9)) * spacing
+			if _pond_distance(x, z) < 0.95 or _trail_value(x, z) > 0.22:
+				continue
+			# A low glade sward, taller in the damp pond margin; trail verges are grazed short.
+			var height := rng.randf_range(0.16, 0.3) + 0.14 * exp(-maxf(0.0, _pond_distance(x, z) - 1.0) * 3.0)
+			height *= 1.0 - 0.45 * smoothstep(0.02, 0.22, _trail_value(x, z))
+			seats.append(Vector4(x, ground(x, z), z, rows.size()))
+			rows.append_array(_grass_row(maxf(height, 0.1)))
+	# Woodland ferns along the shade line and in layers around the pond margin.
+	for i in 2400:
+		var x := rng.randf_range(26.0, 114.0)
 		var z := rng.randf_range(30.0, 138.0)
-		var near_pond := absf(_pond_distance(x, z) - 1.25) < 0.3
-		var shaded := _shade_at(x, z) > 0.25
-		if not (near_pond or shaded) or _pond_distance(x, z) < 1.0 or _trail_value(x, z) > 0.2:
+		var margin := absf(_pond_distance(x, z) - 1.2) < 0.35
+		var shaded := _shade_at(x, z) > 0.2
+		if not (margin or shaded) or _pond_distance(x, z) < 0.95 or _trail_value(x, z) > 0.15:
 			continue
 		seats.append(Vector4(x, ground(x, z), z, rows.size()))
-		rows.append_array(_herb_row(rng.randf_range(0.55, 0.95), 1.25, Color(0.08, 0.19, 0.06)))
-	for i in 70:
+		rows.append_array(_fern_row(rng.randf_range(0.36, 0.48)))
+	# Rushes standing in the pond margin.
+	for i in 110:
 		var angle := rng.randf_range(0.0, TAU)
-		var d := rng.randf_range(0.8, 1.02)
+		var d := rng.randf_range(0.82, 1.04)
 		var x := POND_CENTRE.x + cos(angle) * POND_RADII.x * d
 		var z := POND_CENTRE.y + sin(angle) * POND_RADII.y * d
 		if z > 118.0 and absf(x - 60.0) < 6.0:
 			continue
-		var row := _herb_row(rng.randf_range(1.1, 1.6), 0.12, Color(0.09, 0.16, 0.06))
-		row[12] = 0.025
-		row[23] = float(rng.randi_range(0, 3))
 		seats.append(Vector4(x, maxf(ground(x, z), WATER_LEVEL - 0.15), z, rows.size()))
-		rows.append_array(row)
-	for spot: Vector3 in [Vector3(92.0, 112.0, 14.0), Vector3(95.0, 96.0, 0.0), Vector3(48.0, 92.0, 0.0), Vector3(88.0, 70.0, 0.0), Vector3(54.0, 74.0, 0.0)]:
+		rows.append_array(_reed_row(rng.randf_range(0.38, 0.48)))
+	# Understory brambles at the woodland edge; only two carry a ripe fruit.
+	var brambles := [Vector2(92.0, 112.0), Vector2(95.0, 96.0), Vector2(48.0, 92.0), Vector2(88.0, 70.0), Vector2(54.0, 74.0),
+		Vector2(44.0, 120.0), Vector2(99.0, 125.0), Vector2(50.0, 60.0), Vector2(93.0, 55.0), Vector2(42.0, 104.0),
+		Vector2(97.0, 84.0), Vector2(60.0, 128.0)]
+	for i in brambles.size():
+		var spot: Vector2 = brambles[i]
 		seats.append(Vector4(spot.x, ground(spot.x, spot.y), spot.y, rows.size()))
-		rows.append_array(_shrub_row(rng.randf_range(1.1, 1.5), spot.z))
+		rows.append_array(_shrub_row(rng.randf_range(1.1, 1.5), 1 if i in [0, 5] else 0))
 	# Native rows arrive in (z, x) seat order; keep the same contract.
 	seats.sort_custom(func(a: Vector4, b: Vector4) -> bool: return a.z < b.z or (a.z == b.z and a.x < b.x))
 	var ids := PackedInt64Array()
@@ -208,56 +222,132 @@ func _build_synthetic() -> void:
 		var seat := seats[i]
 		ids.append((1 << 62) | (i + 1))
 		positions.append_array(PackedFloat32Array([seat.x, seat.y, seat.z]))
-		texels.append_array(rows.slice(int(seat.w), int(seat.w) + 24))
-	flora.apply_state({"ids": ids, "positions": positions, "texels": texels, "tick_count": 0, "landscape_cell_size": 1.0})
+		texels.append_array(rows.slice(int(seat.w), int(seat.w) + V3_FLOATS))
+	flora.apply_state({"ids": ids, "positions": positions, "texels": texels, "texel_width": FloraTraitPages.V3_TEXELS,
+		"schema_version": 3, "tick_count": 0, "landscape_cell_size": 1.0})
 	_build_terrain(_synthetic_heights(), SIZE + 1, SIZE + 1, 1.0)
 	_apply_synthetic_landscape()
 	_build_pond(func(x: float, z: float) -> float: return ground(x, z), Rect2(POND_CENTRE - POND_RADII * 1.2, POND_RADII * 2.4))
 	_build_hills()
 	_place_creatures()
-	print("[DIORAMA_SHOWCASE] synthetic plants=%d forms=%s" % [ids.size(), _form_counts()])
+	print("[DIORAMA_SHOWCASE] synthetic schema=3 plants=%d forms=%s bearing=%d" % [ids.size(), _form_counts(), _bearing_count()])
 
-static func _row(height: float, crown: float, stem: float, tip_span: float, leaf: Vector2, browse: float, rgb: Color, trans: Color) -> PackedFloat32Array:
+# ---- PlantMorphologyV3 rows (analysis/flora_v3_architecture/morphology.hpp express()) ---------
+
+const V3_FLOATS := 44
+const BAND_LEVELS: Array[float] = [0.05, 0.2, 0.55, 1.2, 2.7, 5.0, 8.0]
+
+## One V3 row. Colours follow express(): leaf, transmittance from x = (lma - 40) / 200, bark
+## from the anchor's wetness, constant moss and fruit reflectance. `bands` are the seven
+## leaf-band areas (m2); browse floor, total leaf area and fruit height derive from them.
+func _v3_row(height: float, crown: float, stems: int, base_radius: float, lma: float, dissection: float, basal: float,
+		bands: PackedFloat32Array, wet: float, moss_fraction := 0.0, ripe := 0, fruit_radius := 0.0, thorns := 0.0) -> PackedFloat32Array:
+	var l := (lma - 40.0) / 200.0
 	var r := PackedFloat32Array()
-	r.resize(24)
-	r[0] = height; r[1] = crown; r[2] = browse; r[3] = leaf.x
-	r[4] = leaf.y; r[8] = stem; r[11] = tip_span
-	r[16] = rgb.r; r[17] = rgb.g; r[18] = rgb.b; r[19] = trans.r
-	r[20] = trans.g; r[21] = trans.b; r[22] = 0.3 * height
+	r.resize(V3_FLOATS)
+	var bottom := 0
+	while bottom < 7 and bands[bottom] <= 0.0:
+		bottom += 1
+	var top := 0
+	for b in 7:
+		if BAND_LEVELS[b] <= height:
+			top = b
+	var area := 0.0
+	for a in bands:
+		area += a
+	r[0] = height; r[1] = crown; r[2] = 0.0 if bottom == 7 else BAND_LEVELS[bottom]; r[3] = area
+	r[4] = stems; r[5] = base_radius; r[6] = 0.3 * base_radius; r[7] = 0.0 if stems <= 1 else minf(crown, 0.2 * height)
+	r[8] = lma; r[9] = dissection * (1.0 - l); r[10] = 2.0 + 24.0 * l * l + (18.0 * basal * (1.0 - l) if stems == 0 else 0.0); r[11] = basal
+	r[12] = ceilf(PI * crown * crown); r[13] = 0.025 + (1.0 - basal) * height; r[14] = thorns; r[15] = ripe
+	if ripe > 0:
+		r[16] = fruit_radius; r[17] = BAND_LEVELS[top]
+	r[18] = 0.73; r[19] = 0.12; r[23] = 0.035
+	r[20] = 0.095 - 0.035 * l; r[21] = 0.23 - 0.10 * l; r[22] = 0.065 - 0.020 * l
+	r[24] = 0.16 - 0.05 * wet; r[25] = 0.105 - 0.03 * wet; r[26] = 0.065 - 0.018 * wet; r[27] = moss_fraction if stems > 0 else 0.0
+	r[28] = 0.066; r[29] = 0.12; r[30] = 0.045; r[31] = 0.15 - 0.085 * l
+	r[32] = 0.24 - 0.135 * l; r[33] = 0.10 - 0.065 * l; r[34] = 0.3 * height
+	for b in 7:
+		r[35 + b] = bands[b]
 	return r
+
+## Leaf-band areas that fill the kit's two strata at this scale: the low-stratum area spread
+## over the bands from `crown_base` x height up to the stratum split (0.45 height, as
+## diorama_flora.gdshaderinc), the high-stratum area over the bands from the split to the top.
+static func _bands(height: float, leaf: Vector2, crown_base: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(7)
+	var split := 0.45 * height
+	var low: Array[int] = []
+	var high: Array[int] = []
+	for b in 7:
+		var level := BAND_LEVELS[b]
+		if level > height:
+			continue
+		if level < split:
+			if level >= crown_base * height:
+				low.append(b)
+		else:
+			high.append(b)
+	if low.is_empty():
+		for b in 7:
+			if BAND_LEVELS[b] < split:
+				low = [b]
+	if high.is_empty():
+		high = low
+	if low.is_empty():
+		low = high
+	for b in low:
+		out[b] += leaf.x / low.size()
+	for b in high:
+		out[b] += leaf.y / high.size()
+	return out
 
 ## Full leaf area of a kit stratum at this plant's scale (what diorama_foliage shows as full).
 func _full_leaf(form: int, height: float, crown: float) -> Vector2:
 	var metrics: Dictionary = kit_metrics[FloraDioramaRenderer.KIT_NAMES[form]]
-	var spread := clampf(crown / float(metrics.crown_radius), 0.45 * height, 1.8 * height)
+	var spread := clampf(crown / float(metrics.crown_radius), 0.45 * height, FloraDioramaRenderer.MAX_SPREAD[form] * height)
 	return Vector2(metrics.leaf_area[0], metrics.leaf_area[1]) * spread * height
 
-func _tree_row(height: float, conifer: bool) -> PackedFloat32Array:
-	var crown := height * (0.2 if conifer else 0.27) * rng.randf_range(0.85, 1.15)
+func _tree_row(height: float, conifer: bool, wet: float) -> PackedFloat32Array:
+	var crown := height * (0.2 if conifer else 0.28) * rng.randf_range(0.85, 1.15)
 	var full := _full_leaf(FloraDioramaRenderer.Form.CONIFER if conifer else FloraDioramaRenderer.Form.BROADLEAF, height, crown)
-	var lineage := rng.randf()
-	var rgb := Color(0.05, 0.12, 0.06) if conifer else Color(0.08 + 0.04 * lineage, 0.17, 0.055 - 0.01 * lineage)
-	var row := _row(height, crown, height * rng.randf_range(0.011, 0.016), height * (0.12 if conifer else 0.7), full * rng.randf_range(0.85, 1.0), 0.22 * height, rgb, Color(0.12, 0.22, 0.09))
-	row[5] = rng.randf_range(-0.04, 0.04) * height
-	row[6] = rng.randf_range(-0.04, 0.04) * height
-	return row
+	var lma := rng.randf_range(190.0, 230.0) if conifer else rng.randf_range(60.0, 100.0)
+	var bands := _bands(height, full * rng.randf_range(0.85, 1.0), 0.2 if conifer else 0.3)
+	var moss := 0.3 * wet * rng.randf_range(0.5, 1.0)
+	return _v3_row(height, crown, 1, height * rng.randf_range(0.011, 0.016), lma, 0.1, 0.0, bands, wet, moss)
 
-func _herb_row(height: float, spread: float, rgb: Color) -> PackedFloat32Array:
-	# Meadow grass grows as broad, overlapping tussocks; reeds stay narrow stands.
-	var crown := height * (0.85 if spread > 0.6 else (0.3 if height > 0.85 else 0.85))
-	var form := FloraDioramaRenderer.Form.FERN if spread > 0.6 else (FloraDioramaRenderer.Form.REED if height > 0.85 else FloraDioramaRenderer.Form.GRASS)
-	var full := _full_leaf(form, height, crown)
-	return _row(height, crown, 0.0, height * spread, full * rng.randf_range(0.8, 1.0), 0.22 * height, rgb, Color(0.13, 0.22, 0.08))
+func _grass_row(height: float) -> PackedFloat32Array:
+	# Patches knit into a sward: each crown reaches its neighbours' (0.8 m grid).
+	var crown := rng.randf_range(0.5, 0.65)
+	var full := _full_leaf(FloraDioramaRenderer.Form.GRASS, height, crown)
+	var bands := _bands(height, full * rng.randf_range(0.85, 1.0), 0.0)
+	return _v3_row(height, crown, 0, 0.0, rng.randf_range(50.0, 80.0), rng.randf_range(0.0, 0.15), rng.randf_range(0.85, 1.0), bands, 0.5)
 
-func _shrub_row(height: float, fruit: float) -> PackedFloat32Array:
+func _fern_row(height: float) -> PackedFloat32Array:
+	var crown := height * rng.randf_range(1.1, 1.4)
+	var full := _full_leaf(FloraDioramaRenderer.Form.FERN, height, crown)
+	var bands := _bands(height, full * rng.randf_range(0.85, 1.0), 0.0)
+	return _v3_row(height, crown, 0, 0.0, rng.randf_range(55.0, 75.0), rng.randf_range(0.75, 0.95), 0.2, bands, 0.7)
+
+func _reed_row(height: float) -> PackedFloat32Array:
+	var crown := height * 0.35
+	var full := _full_leaf(FloraDioramaRenderer.Form.REED, height, crown)
+	var bands := _bands(height, full * rng.randf_range(0.85, 1.0), 0.0)
+	return _v3_row(height, crown, 0, 0.0, rng.randf_range(215.0, 235.0), 0.05, 0.9, bands, 1.0)
+
+func _shrub_row(height: float, ripe: int) -> PackedFloat32Array:
 	var crown := height * 0.9
 	var full := _full_leaf(FloraDioramaRenderer.Form.BRAMBLE, height, crown)
-	var row := _row(height, crown, 0.012, height * 0.8, full * rng.randf_range(0.85, 1.0), 0.22 * height, Color(0.07, 0.15, 0.06), Color(0.1, 0.18, 0.08))
-	row[12] = 0.025 if fruit > 0.0 else 0.0
-	row[13] = 0.83 * height
-	row[14] = 0.6
-	row[23] = fruit
-	return row
+	var bands := _bands(height, full * rng.randf_range(0.85, 1.0), 0.0)
+	# 40 pulp lots: r = cbrt(3 x 40 / (4 pi 1e6)) m (morphology.hpp).
+	return _v3_row(height, crown, 3, 0.012, rng.randf_range(110.0, 140.0), 0.1, 0.0, bands, 0.5, 0.05, ripe, 0.0212, 0.6)
+
+func _bearing_count() -> int:
+	var count := 0
+	for row in flora.pages.row_count:
+		if flora.pages.texel_width == FloraTraitPages.V3_TEXELS and flora.pages.current_rows[row * V3_FLOATS + 15] > 0.0:
+			count += 1
+	return count
 
 func _form_counts() -> Dictionary:
 	var counts := {}
@@ -396,22 +486,27 @@ func _build_hills() -> void:
 	hills.name = "Hills"
 	hills.mesh = st.commit()
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.2, 0.26, 0.17)
+	# Forested ridges: dark canopy mottling that the cool distance haze turns blue-grey.
+	material.albedo_color = Color(0.09, 0.14, 0.08)
+	material.albedo_texture = load("res://assets/look/macro_noise.png")
+	material.uv1_triplanar = true
+	material.uv1_scale = Vector3(0.025, 0.025, 0.025)
 	material.roughness = 1.0
 	hills.material_override = material
 	hills.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(hills)
 
 ## Four evolved bodies in the sunlit clearing, drawn through the product CreatureRenderer from
-## stride-33 motion rows: three upright grazers (one plated) and a striped crawler at the pond.
+## stride-33 motion rows: three russet upright grazers (one plated) and a dark umber carnivore
+## crawler stalking the pond margin.
 func _place_creatures() -> void:
 	var rows := PackedFloat32Array()
 	var ids := PackedInt64Array()
 	var specs := [
-		[Vector2(73.0, 99.0), 0.4, Vector3(1.55, 1.6, 0.5), 2, Color(0.78, 0.48, 0.26), 0.12, Vector4(0.0, 0.035, 0.06, 0.028), Vector4.ZERO],
-		[Vector2(77.5, 101.5), -0.2, Vector3(1.6, 1.55, 0.52), 2, Color(0.72, 0.42, 0.22), 0.12, Vector4(0.0, 0.036, 0.06, 0.028), Vector4.ZERO],
-		[Vector2(81.0, 97.0), 2.6, Vector3(1.5, 1.5, 0.5), 2, Color(0.62, 0.5, 0.3), 0.3, Vector4(0.018, 0.04, 0.06, 0.026), Vector4.ZERO],
-		[Vector2(66.5, 113.5), 2.2, Vector3(0.65, 0.34, 0.3), 0, Color(0.45, 0.32, 0.2), 0.1, Vector4(0.0, 0.02, 0.03, 0.016), Vector4(0.7, 0.35, 0.9, 1.0)],
+		[Vector2(73.0, 99.0), 0.4, Vector3(1.55, 1.6, 0.5), 2, Color(0.74, 0.4, 0.2), 0.12, Vector4(0.0, 0.035, 0.06, 0.028), 0],
+		[Vector2(77.5, 101.5), -0.2, Vector3(1.6, 1.55, 0.52), 2, Color(0.68, 0.38, 0.19), 0.12, Vector4(0.0, 0.036, 0.06, 0.028), 0],
+		[Vector2(81.0, 97.0), 2.6, Vector3(1.5, 1.5, 0.5), 2, Color(0.6, 0.42, 0.24), 0.3, Vector4(0.018, 0.04, 0.06, 0.026), 0],
+		[Vector2(66.5, 113.5), 2.2, Vector3(0.65, 0.34, 0.3), 0, Color(0.2, 0.14, 0.1), 0.1, Vector4(0.0, 0.022, 0.034, 0.016), 1],
 	]
 	for i in specs.size():
 		var spec: Array = specs[i]
@@ -421,6 +516,7 @@ func _place_creatures() -> void:
 		row[0] = at.x; row[1] = ground(at.x, at.y); row[2] = at.y
 		row[3] = cos(spec[1]); row[4] = sin(spec[1])
 		row[8] = 0.8
+		row[11] = spec[7]
 		var dims: Vector3 = spec[2]
 		row[12] = dims.x; row[13] = dims.y; row[14] = dims.z
 		row[15] = spec[3]
@@ -429,9 +525,6 @@ func _place_creatures() -> void:
 		row[19] = spec[5]; row[20] = 0.996
 		var body: Vector4 = spec[6]
 		row[23] = body.x; row[24] = body.y; row[25] = body.z; row[26] = body.w
-		var genes: Vector4 = spec[7]
-		if genes.w > 0.0:
-			row[29] = 0.12 + 0.64 * genes.x; row[30] = 0.10 + 0.68 * genes.y; row[31] = 0.12 + 0.64 * (1.0 - genes.x); row[32] = genes.z
 		rows.append_array(row)
 		ids.append(i + 1)
 	creatures.apply_motion_state({"snapshot_seq": 1, "sim_time": 0.0, "stride": 33, "ids": ids, "state": rows})
@@ -461,7 +554,12 @@ func _build_live() -> void:
 		var j := clampi(roundi(z / cell), 0, depth - 1)
 		return heights[j * width + i]
 	_build_pond(height_at, Rect2(0.0, 0.0, width * cell, depth * cell))
-	var state: Dictionary = sim.call("get_flora_trait_state", 1 << 17)
+	# PlantMorphologyV3 rows when the extension publishes them, else the FloraV2 rows.
+	var state: Dictionary = {}
+	if sim.has_method("get_flora_v3_trait_state"):
+		state = sim.call("get_flora_v3_trait_state", 1 << 17)
+	if PackedInt64Array(state.get("ids", PackedInt64Array())).is_empty():
+		state = sim.call("get_flora_trait_state", 1 << 17)
 	flora.apply_state(state)
 	var lw := int(state.get("landscape_width", 0))
 	var ld := int(state.get("landscape_depth", 0))
@@ -477,7 +575,7 @@ func _build_live() -> void:
 	look.set_focus_distance(camera.position.distance_to(centre))
 	var heights_m := PackedFloat32Array()
 	for row in flora.pages.row_count:
-		heights_m.append(flora.pages.current_rows[row * FloraTraitPages.ROW_FLOATS])
+		heights_m.append(flora.pages.current_rows[row * flora.pages.row_floats])
 	heights_m.sort()
 	var tail := heights_m.size() - 1
 	print("[DIORAMA_SHOWCASE] live plants=%d forms=%s creatures=%d height p50=%.2f p95=%.2f max=%.2f m" % [flora.pages.row_count, _form_counts(), creatures.tracks.size(),

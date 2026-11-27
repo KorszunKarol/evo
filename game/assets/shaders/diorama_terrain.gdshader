@@ -18,14 +18,21 @@ uniform sampler2D landscape_compaction_trail : filter_linear, repeat_disable;
 uniform sampler2D landscape_canopy_shade : filter_linear, repeat_disable;
 uniform sampler2D landscape_soil_linear_rgb : filter_linear, repeat_disable;
 // Linear palette (documentary: olive meadow, moss, straw, rich damp brown soil).
-uniform vec3 meadow_color = vec3(0.055, 0.13, 0.022);
-uniform vec3 meadow_sun_color = vec3(0.11, 0.21, 0.03);
+// The meadow mean matches diorama_foliage turf_color, so grass roots dissolve into the ground.
+uniform vec3 meadow_color = vec3(0.075, 0.15, 0.026);
+uniform vec3 meadow_sun_color = vec3(0.14, 0.23, 0.035);
 uniform vec3 moss_color = vec3(0.035, 0.085, 0.018);
 uniform vec3 straw_color = vec3(0.24, 0.2, 0.08);
 uniform vec3 dirt_color = vec3(0.105, 0.062, 0.034);
 uniform vec3 litter_color = vec3(0.14, 0.075, 0.03);
 uniform vec3 pebble_color = vec3(0.2, 0.18, 0.15);
 const float DIRT_FLOOR = 0.018;
+// Turf is a canopy of upright blades, not a flat sheet: under a low sun it catches light like
+// the blades standing in it. The meadow's shading normal leans this far toward the sun
+// (diorama_foliage leans groundcover roots the same way), so the sward and its blades share
+// one lit tone. AMBIENT shading only; bare soil keeps its true normal.
+uniform float turf_sun_lean = 0.3;
+global uniform vec3 sun_direction;
 
 varying vec3 world_point;
 
@@ -56,11 +63,13 @@ void fragment() {
 	float above = world_point.y - water_level;
 	float shore = 1.0 - smoothstep(0.02, 0.16 + 0.12 * broad.r, above);
 	wet = max(wet, shore);
-	// Trail edges erode into the turf along the detail height instead of a clean line.
-	float bare = smoothstep(0.2, 0.55, trail + (detail.a - 0.5) * 0.35 + (broad.r - 0.5) * 0.15);
+	// Trails cut a crisp bare edge through the turf, broken only finely by the detail height.
+	float bare = smoothstep(0.3, 0.42, trail + (detail.a - 0.5) * 0.18 + (broad.r - 0.5) * 0.08);
 	bare = max(bare, shore * smoothstep(0.3, 0.6, broad.a + 0.3));
 	float dry = smoothstep(0.5, 0.85, macro + 0.25 * broad.r) * (1.0 - shade) * (1.0 - wet);
-	vec3 meadow = mix(meadow_color, meadow_sun_color, detail.r * (1.0 - 0.6 * shade));
+	// Two detail scales so the turf tone never shows the 2.2 m tile.
+	float turf = mix(detail.r, broad.r, 0.45);
+	vec3 meadow = mix(meadow_color, meadow_sun_color, turf * (1.0 - 0.6 * shade));
 	meadow = mix(meadow, moss_color * (0.8 + 0.4 * detail.r), clamp(shade * 0.85 + humus * 0.25, 0.0, 1.0));
 	meadow = mix(meadow, straw_color * (0.75 + 0.5 * detail.r), dry * 0.3);
 	meadow = mix(meadow, litter_color * (0.7 + 0.6 * detail.r), detail.b * shade * 0.8);
@@ -77,7 +86,12 @@ void fragment() {
 	float hx = texture(ground_detail, p / detail_metres + vec2(texel.x, 0.0)).a - texture(ground_detail, p / detail_metres - vec2(texel.x, 0.0)).a;
 	float hz = texture(ground_detail, p / detail_metres + vec2(0.0, texel.y)).a - texture(ground_detail, p / detail_metres - vec2(0.0, texel.y)).a;
 	NORMAL_MAP = normalize(vec3(-hx * 6.0, hz * 6.0, 1.0)) * 0.5 + 0.5;
-	NORMAL_MAP_DEPTH = mix(0.6, 1.0, bare);
+	// Soft turf (blades carry the meadow's relief); full relief on bare ground.
+	NORMAL_MAP_DEPTH = mix(0.25, 1.0, bare);
+	if (sun_direction.y > 0.0) {
+		vec3 sun_view = normalize((VIEW_MATRIX * vec4(sun_direction, 0.0)).xyz);
+		NORMAL = normalize(mix(NORMAL, sun_view, turf_sun_lean * (1.0 - bare)));
+	}
 	AO = mix(0.75, 1.0, detail.a);
 	AO_LIGHT_AFFECT = 0.25;
 }
