@@ -15,6 +15,7 @@
 #include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
+#include <atomic>
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
@@ -384,6 +385,7 @@ void sort_candidates_deterministic(std::vector<PlantFeedCandidate>& candidates) 
 
 }  // namespace
 
+std::atomic<long long> g_dbg[12]{};
 // Capacity and validated spatial row lists persist. Decision inputs/outputs
 // are reset each tick; workers never resize these outer arrays.
 struct FeedingSystem::Scratch {
@@ -400,8 +402,9 @@ FeedingSystem::~FeedingSystem() = default;
 namespace {
 
 // FloraV3 mouth contact. Crown owners near the mouth come from the published shadow CSR of the
-// 3x3 cells around it plus their home seats (trunks, fruit-only plants). Horizontal reach meets
-// the funded crown; vertical reach meets the lowest nonempty band, and ripe fruit independently.
+// 3x3 cells around it plus their home seats (trunks, fruit-only plants); fallen fruit lies in its
+// landing cell. Horizontal reach meets the funded crown or the fallen fruit;
+// vertical reach meets the lowest nonempty band, and ripe fruit independently.
 // One lot is one nutrient-equivalent gram (4 C, 1 N, 1 W, 4 x 20 J).
 bool browse_flora_v3(SimulationContext& context, entt::entity entity, BiomechanicsV2* body) {
     namespace bio = biomechanics_v2;
@@ -415,14 +418,25 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
     auto& metabolism = registry.get<MetabolismComponent>(entity);
     const auto& intent = registry.get<FeedingIntent>(entity);
     const auto& pos = registry.get<TransformComponent>(entity).position;
-    const double reach = body != nullptr ? bio::visual(body->budget, body->shape).width_m
+    // Standing head lift: a body reaches about 1.6 body lengths up (0.30 m at 0.3 kg, 0.55 m at
+    // 1.85 kg, 0.77 m at 5 kg), so shrub bands are browsed while tree crowns stay out of reach.
+    const double reach = body != nullptr ? 1.6 * bio::visual(body->budget, body->shape).length_m
                                          : registry.get<MorphologyComponent>(entity).height;
     const bool gut_free = gut->count < GutSeedComponent::kCapacity;
     const int cell = grid.cell_at(pos.x, pos.z);
     const int ix = cell % grid.width;
     const int iz = cell / grid.width;
     int best = -1;
+    bool best_fallen = false;
     double nearest = std::numeric_limits<double>::infinity();
+    // A fallen fruit is locked by its tagged packet id, so it never aliases the plant it settles into.
+    const auto pick = [&](int seat, bool fallen, flora::Id lock, double distance) {
+        if (lock == gut->browse_lock || distance < nearest || (distance == nearest && seat < best)) {
+            best = seat;
+            best_fallen = fallen;
+            nearest = lock == gut->browse_lock ? -1.0 : distance;
+        }
+    };
     // Idempotent per seat, so a crown listed by several cells needs no separate deduplication.
     const auto consider = [&](int seat) {
         const auto& plant = grid.plants[seat];
@@ -433,10 +447,7 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
         if (!leaves && !fruit) return;
         const double distance = std::hypot(pos.x - grid.anchor_x(seat), pos.z - grid.anchor_z(seat));
         if (distance > intent.reach + shape.crown_radius) return;
-        if (plant.id == gut->browse_lock || distance < nearest || (distance == nearest && seat < best)) {
-            best = seat;
-            nearest = plant.id == gut->browse_lock ? -1.0 : distance;
-        }
+        pick(seat, false, plant.id, distance);
     };
     for (int z = std::max(0, iz - 1); z <= std::min(grid.depth - 1, iz + 1); ++z) {
         for (int x = std::max(0, ix - 1); x <= std::min(grid.width - 1, ix + 1); ++x) {
@@ -445,30 +456,59 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
             for (int slot = 0; slot < flora::kSlots; ++slot) consider(flora::kSlots * c + slot);
         }
     }
+    // Fruit lands at most one cell from its source seat.
+    if (gut_free && reach >= flora::kLevels[0]) {
+        const int span = static_cast<int>(std::ceil(intent.reach / grid.cell_m)) + 1;
+        for (int z = std::max(0, iz - span); z <= std::min(grid.depth - 1, iz + span); ++z) {
+            for (int x = std::max(0, ix - span); x <= std::min(grid.width - 1, ix + span); ++x) {
+                for (int slot = 0; slot < flora::kSlots; ++slot) {
+                    const int seat = flora::kSlots * (z * grid.width + x) + slot;
+                    const auto& pack = grid.packets[seat];
+                    if (pack.pulp == 0 || pack.due == flora::kInGut) continue;
+                    // The grid does not resolve where in its landing cell the fruit lies: the mouth
+                    // meets it within reach of the cell's square.
+                    const int landing = pack.destination * flora::kSlots;
+                    const double half = 0.5 * grid.cell_m;
+                    const double distance = std::hypot(std::max(0.0, std::abs(pos.x - grid.anchor_x(landing)) - half),
+                                                       std::max(0.0, std::abs(pos.z - grid.anchor_z(landing)) - half));
+                    ++g_dbg[8];
+                    if (distance <= intent.reach) { ++g_dbg[9]; pick(seat, true, flora::kHandleTag | pack.id, distance); }
+                }
+            }
+        }
+    }
+    ++g_dbg[0];
+    if (!gut_free) ++g_dbg[1];
     if (best < 0) {
         gut->browse_lock = 0;
         gut->browse_carry = 0.0;
         return false;
     }
+    ++g_dbg[2];
+    if (best_fallen) ++g_dbg[3];
     const auto& plant = grid.plants[best];
     const auto& shape = grid.morphology[best];
+    const auto& fallen = grid.packets[best];
     // The same line resistance sets the oral rate and the cutting work. A reachable ripe fruit
     // engages the mouth (World::quote), so its service accrues at the pulp resistance.
-    const double leaf_y = flora::leaf_resistance(plant);
-    const bool fruit = shape.ripe_count > 0.0F && shape.fruit_height <= reach && gut_free &&
-                       grid.packets[best].lots == 0;
+    const double leaf_y = best_fallen ? flora::kPulpResistance : flora::leaf_resistance(plant);
+    const bool fruit = best_fallen || (shape.ripe_count > 0.0F && shape.fruit_height <= reach && gut_free &&
+                                       grid.packets[best].lots == 0);
     const double rate = body != nullptr
         ? bio::oral_rate(body->shape, body->budget.allocation, fruit ? flora::kPulpResistance : leaf_y, true)
         : intent.rate / bio::energy_units(bio::plant_energy);
-    if (plant.id != gut->browse_lock) {
-        gut->browse_lock = plant.id;
+    const flora::Id lock = best_fallen ? flora::kHandleTag | fallen.id : plant.id;
+    if (lock != gut->browse_lock) {
+        gut->browse_lock = lock;
         gut->browse_carry = 0.0;
     }
-    if (body != nullptr) body->plant_lock = plant.id;
-    gut->browse_carry = std::min(gut->browse_carry + rate * context.fixed_dt(),
-        static_cast<double>(flora::living(plant) + 1));
-    const flora::BiteRequest request{.seat = best, .plant_id = plant.id, .reach = reach,
-                                     .service = static_cast<int>(gut->browse_carry), .gut_slot_free = gut_free};
+    if (body != nullptr) body->plant_lock = lock;
+    const int whole = best_fallen ? fallen.pulp + fallen.lots : flora::living(plant);
+    gut->browse_carry = std::min(gut->browse_carry + rate * context.fixed_dt(), static_cast<double>(whole + 1));
+    const flora::BiteRequest request{.seat = best, .plant_id = best_fallen ? fallen.id : plant.id, .reach = reach,
+                                     .service = static_cast<int>(gut->browse_carry), .gut_slot_free = gut_free,
+                                     .fallen = best_fallen};
+    if (fruit) { ++g_dbg[4]; g_dbg[5] = std::max<long long>(g_dbg[5], static_cast<long long>(gut->browse_carry)); g_dbg[6] += static_cast<long long>(rate * 1000); ++g_dbg[7]; }
     const flora::BiteQuote quote = grid.quote(request);
     if (quote.service() == 0) return true;
     // A mixed bite pays each material portion at its own resistance.

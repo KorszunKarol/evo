@@ -405,13 +405,16 @@ void World::local(int i) {
         if (p.embryo != 0) {
             ++p.ripe_age;
             Packet& packet = packets[s];
-            // Dry packages drop at once; uneaten fruit falls after kRipeRounds, pulp to litter.
+            // Dry packages drop at once; uneaten fruit falls after kRipeRounds and lies intact on
+            // the ground for kFallenRounds before it settles.
             if (packet.lots == 0 && (p.flesh == 0 || p.ripe_age >= kRipeRounds)) {
                 const int dx = static_cast<int>(draw(key, t, s, 23) % 3U) - 1;
                 const int dz = static_cast<int>(draw(key, t, s, 24) % 3U) - 1;
+                const bool fleshed = p.flesh > 0;
                 packet = {Id(t + 1) * Id(nseats) + Id(s) + 1, p.lineage, genome(draw(key, t, p.id, 25), &p.g),
-                          landing(width, depth, i, dx, dz), p.embryo, p.generation + 1, t + 1, false, p.flesh > 0};
-                c.litter += p.flesh;
+                          landing(width, depth, i, dx, dz), p.embryo, p.generation + 1,
+                          t + 1 + (fleshed ? kFallenRounds : 0), false, fleshed, p.flesh};
+                stats.fallen += fleshed ? 1 : 0;
                 p.embryo = p.flesh = p.ripe_age = 0;
             }
         }
@@ -453,6 +456,7 @@ void World::settle() {
         if (pack.lots == 0 || pack.due > round) continue;
         const int dest = pack.destination;
         Cell& c = cells[dest];
+        c.litter += pack.pulp;
         bool born = false;
         for (int k = 0; k < kSlots && !c.open_water && c.water >= 8; ++k) {
             Plant& place = plants[kSlots * dest + k];
@@ -494,19 +498,27 @@ void World::update(double daylight, JobSystem* jobs) {
 BiteQuote World::quote(const BiteRequest& request) const noexcept {
     BiteQuote q{};
     if (request.seat < 0 || static_cast<std::size_t>(request.seat) >= plants.size()) return q;
+    const int service = request.service;
+    if (request.fallen) {
+        // A fallen fruit is eaten like one on the branch.
+        const Packet& pack = packets[request.seat];
+        if (pack.pulp > 0 && pack.due != kInGut && pack.id == request.plant_id && kLevels[0] <= request.reach &&
+            request.gut_slot_free) {
+            q.pulp = std::min(service, pack.pulp);
+            q.embryo = q.pulp == pack.pulp ? pack.lots : 0;
+        }
+        return q;
+    }
     const Plant& p = plants[request.seat];
     if (p.id == 0 || p.id != request.plant_id) return q;
     const Footprint f = shape(p, cell_m);
-    const int service = request.service;
-    // A reachable intact ripe fruit engages the mouth: it is taken whole with its embryo once the
-    // contact's service covers both, and no leaf is cut meanwhile. With a full gut or packet slot
+    // A reachable ripe fruit engages the mouth: its pulp is eaten bite by bite, the embryo is
+    // swallowed with the last pulp, and no leaf is cut meanwhile. With a full gut or packet slot
     // the fruit stays on the plant and the leaves are served.
     if (p.flesh > 0 && p.embryo > 0 && kLevels[f.top_band] <= request.reach && request.gut_slot_free &&
         packets[request.seat].lots == 0) {
-        if (service >= p.flesh + p.embryo) {
-            q.pulp = p.flesh;
-            q.embryo = p.embryo;
-        }
+        q.pulp = std::min(service, p.flesh);
+        q.embryo = q.pulp == p.flesh ? p.embryo : 0;
         return q;
     }
     for (int leaves = std::min(reachable_leaves(p, f, request.reach), service); leaves > 0; --leaves) {
@@ -526,6 +538,21 @@ BiteQuote World::commit(const BiteRequest& request, Id* handle) noexcept {
     if (q.service() == 0) return q;
     const int seat = request.seat;
     const int cell = seat / kSlots;
+    if (request.fallen) {
+        Packet& pack = packets[seat];
+        pack.pulp -= q.pulp;
+        if (q.embryo != 0) {
+            pack.due = kInGut;
+            pack.carried = true;
+            if (handle != nullptr) *handle = kHandleTag | pack.id;
+            ++counts[cell].swallowed;
+            ++counts[cell].fallen_swallowed;
+        }
+        const Inventory moved = lot_atoms(q.pulp);
+        for (int j = 0; j < 4; ++j) exported[j] += moved[j];
+        counts[cell].bites += q.pulp;
+        return q;
+    }
     Plant& p = plants[seat];
     const Footprint f = shape(p, cell_m);
     const float old_floor = express(p, f, 0.0).browse_floor;
@@ -537,6 +564,7 @@ BiteQuote World::commit(const BiteRequest& request, Id* handle) noexcept {
     }
     p.thorn -= q.thorn;
     p.eaten_leaves += q.leaf;
+    p.flesh -= q.pulp;
     if (q.embryo != 0) {
         const Id id = Id(round + 1) * Id(plants.size()) + Id(seat) + 1;
         packets[seat] = {id, p.lineage, genome(draw(key, round, p.id, 25), &p.g), cell, p.embryo, p.generation + 1,
@@ -578,11 +606,11 @@ Inventory World::inventory(bool* ok) const {
         for (int k = 0; k < kSlots; ++k) {
             const Plant& p = plants[kSlots * i + k];
             const Packet& pack = packets[kSlots * i + k];
-            good = good && std::min({p.wood, p.roots, p.thorn, p.reserve, p.embryo, p.flesh, pack.lots}) >= 0 &&
+            good = good && std::min({p.wood, p.roots, p.thorn, p.reserve, p.embryo, p.flesh, pack.lots, pack.pulp}) >= 0 &&
                    *std::min_element(p.leaf.begin(), p.leaf.end()) >= 0;
             good = good && (p.embryo == 0 || p.embryo == kEmbryoLots) && (p.flesh == 0 || p.embryo != 0) &&
-                   (pack.lots == 0 || pack.lots == kEmbryoLots);
-            tissue += living(p) + pack.lots;
+                   (pack.lots == 0 || pack.lots == kEmbryoLots) && (pack.pulp == 0 || pack.lots != 0);
+            tissue += living(p) + pack.lots + pack.pulp;
         }
         const Inventory atoms = lot_atoms(tissue);
         inv[kC] += c.air_c + atoms[kC];
@@ -620,6 +648,8 @@ Metrics World::totals() const noexcept {
         all.bites += m.bites;
         all.browse_raises += m.browse_raises;
         all.swallowed += m.swallowed;
+        all.fallen += m.fallen;
+        all.fallen_swallowed += m.fallen_swallowed;
     }
     return all;
 }
@@ -636,7 +666,7 @@ void World::append_state_digest(StateDigestBuilder& digest) const {
         digest.fields(c.air_c, c.mineral, c.water, c.vapour, c.litter, c.heat, c.rain, c.compaction, c.wetness,
                       c.open_water, ground_light[i], irradiance[i]);
         const Metrics& m = counts[i];
-        digest.fields(m.deaths, m.fruits, m.bites, m.browse_raises, m.swallowed);
+        digest.fields(m.deaths, m.fruits, m.bites, m.browse_raises, m.swallowed, m.fallen, m.fallen_swallowed);
     }
     for (const Plant& p : plants) {
         digest.add(p.id);
@@ -652,7 +682,7 @@ void World::append_state_digest(StateDigestBuilder& digest) const {
         if (a.lots == 0) continue;
         digest.add(a.lineage);
         genes(a.genome);
-        digest.fields(a.destination, a.lots, a.generation, a.due, a.carried, a.fleshed);
+        digest.fields(a.destination, a.lots, a.generation, a.due, a.carried, a.fleshed, a.pulp);
     }
     const Metrics& s = settled;
     digest.fields(s.births, s.carried_births, s.fruit_births, s.dry_births, s.drowned, s.failed);

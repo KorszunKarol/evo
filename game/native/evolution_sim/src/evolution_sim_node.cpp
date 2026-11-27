@@ -8,6 +8,7 @@
 #include <string>
 
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -15,7 +16,9 @@
 #include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/vector2.hpp>
+#include <godot_cpp/variant/vector3i.hpp>
 
 namespace evolution::godot_extension {
 
@@ -88,6 +91,9 @@ void EvolutionSimNode::_bind_methods() {
                                 DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_flora_v3_trait_state", "max_instances"),
                                 &EvolutionSimNode::get_flora_v3_trait_state, DEFVAL(50000));
+    godot::ClassDB::bind_method(D_METHOD("pack_flora_diorama_tiles", "positions", "rows", "texel_width", "cell_metres",
+                                         "tile_metres", "row_slots"),
+                                &EvolutionSimNode::pack_flora_diorama_tiles);
     godot::ClassDB::bind_method(D_METHOD("get_flora_trait_state", "max_instances"),
                                 &EvolutionSimNode::get_flora_trait_state,
                                 DEFVAL(50000));
@@ -252,6 +258,43 @@ godot::Dictionary EvolutionSimNode::get_plant_render_state(int max_instances) {
     const auto sequence = current_frame_.current
         ? current_frame_.current->header.snapshot_seq : world.tick_count + 1;
     return pack_plants(world, sequence, max_instances, plant_multimesh_buffer_, plant_ids_);
+}
+
+godot::Dictionary EvolutionSimNode::pack_flora_diorama_tiles(const godot::PackedFloat32Array& positions,
+                                                             const godot::PackedFloat32Array& rows, int texel_width,
+                                                             double cell_metres, double tile_metres,
+                                                             int row_slots) const {
+    FloraDioramaPack& pack = diorama_pack_;
+    const auto row_count = static_cast<std::size_t>(positions.size() / 3);
+    const bool ok = pack_flora_diorama(positions.ptr(), row_count, rows.ptr(), static_cast<std::size_t>(rows.size()),
+                                       texel_width, cell_metres, tile_metres, row_slots, pack);
+    godot::PackedInt32Array choices;
+    godot::TypedArray<godot::Vector3i> keys;
+    godot::Array buffers;
+    godot::Array aabbs;
+    if (ok) {
+        choices.resize(static_cast<std::int64_t>(pack.choices.size()));
+        std::copy(pack.choices.begin(), pack.choices.end(), choices.ptrw());
+        for (std::size_t k = 0; k < pack.keys.size(); ++k) {
+            const auto& key = pack.keys[k];
+            keys.push_back(godot::Vector3i(key[0], key[1], key[2]));
+            godot::PackedFloat32Array buffer;
+            const std::size_t begin = 16 * static_cast<std::size_t>(pack.offsets[k]);
+            const std::size_t end = 16 * static_cast<std::size_t>(pack.offsets[k + 1]);
+            buffer.resize(static_cast<std::int64_t>(end - begin));
+            std::copy(pack.buffer.begin() + static_cast<std::ptrdiff_t>(begin),
+                      pack.buffer.begin() + static_cast<std::ptrdiff_t>(end), buffer.ptrw());
+            buffers.push_back(buffer);
+            const auto& box = pack.aabbs[k];
+            aabbs.push_back(godot::AABB(godot::Vector3(box[0], box[1], box[2]), godot::Vector3(box[3], box[4], box[5])));
+        }
+    }
+    godot::Dictionary out;
+    out["choices"] = choices;
+    out["keys"] = keys;
+    out["buffers"] = buffers;
+    out["aabbs"] = aabbs;
+    return out;
 }
 
 godot::Dictionary EvolutionSimNode::get_flora_trait_state(int max_instances) const {

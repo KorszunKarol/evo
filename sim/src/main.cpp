@@ -19,6 +19,7 @@
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
+#include <atomic>
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/scenario_resolution.h"
@@ -99,6 +100,7 @@ std::size_t max_exported_genomes_from_env() {
 
 }  // namespace
 
+namespace evolution::sim { extern std::atomic<long long> g_dbg[12]; }
 int main() {
     using namespace evolution::sim;
 
@@ -169,7 +171,8 @@ int main() {
         const auto& grid = *flora->world;
         const auto metrics = grid.totals();
         std::size_t herbivores = 0, carnivores = 0, live = 0, ripe = 0;
-        std::size_t meadow = 0, fern = 0, shrub = 0, broadleaf = 0, conifer = 0;
+        std::size_t meadow = 0, fern = 0, shrub = 0, broadleaf = 0, conifer = 0, herbs = 0, tall = 0;
+        double herb_area = 0.0, leaf_area = 0.0;
         std::vector<double> heights;
         for (const auto [entity, diet] : app.registry().view<const DietComponent>().each()) {
             if (diet.type == DietType::Herbivore) ++herbivores;
@@ -183,6 +186,11 @@ int main() {
             const auto& f = grid.shapes[seat];
             const int cell = static_cast<int>(seat) / flora_v3::kSlots;
             heights.push_back(f.height);
+            const double area = static_cast<double>(flora_v3::leaf_lots(p)) / std::max(1, f.lma);
+            leaf_area += area;
+            herbs += p.wood == 0 ? 1 : 0;
+            herb_area += p.wood == 0 ? area : 0.0;
+            tall += f.height >= 5 ? 1 : 0;
             bool overhead = false;
             for (int j = grid.offsets[cell]; j < grid.offsets[cell + 1]; ++j) {
                 const auto& other = grid.shapes[grid.edges[j].seat];
@@ -198,17 +206,32 @@ int main() {
             }
         }
         std::sort(heights.begin(), heights.end());
+        std::size_t open = 0, land = 0;
+        for (std::size_t i = 0; i < grid.cells.size(); ++i) {
+            if (grid.cells[i].open_water) continue;
+            ++land;
+            open += grid.irradiance[i] >= 0.5F ? 1 : 0;
+        }
         const auto residual = grid.residual();
-        spdlog::info("[flora-v3] live={} meadow={} fern={} shrub={} tall_broadleaf={} tall_conifer={} ripe_pct={:.2f} "
-                     "height_p50={:.2f} height_max={:.2f} births={} fruits_built={} swallowed={} carried_births={} fruit_births={} drowned={} failed={} "
-                     "bites_g={} browse_raises={} herbivores={} carnivores={} residual_CNWE={},{},{},{} balanced={}",
-                     live, meadow, fern, shrub, broadleaf, conifer, live != 0 ? 100.0 * ripe / live : 0.0,
-                     heights.empty() ? 0.0 : heights[heights.size() / 2], heights.empty() ? 0.0 : heights.back(),
-                     metrics.births, metrics.fruits, metrics.swallowed, metrics.carried_births, metrics.fruit_births,
-                     metrics.drowned, metrics.failed, metrics.bites,
-                     metrics.browse_raises, herbivores, carnivores, residual[0], residual[1], residual[2], residual[3],
-                     grid.balanced());
+        const auto* counts = app.world().population_event_counters();
+        const auto percentile = [&](double q) {
+            return heights.empty() ? 0.0 : heights[static_cast<std::size_t>(q * static_cast<double>(heights.size() - 1))];
+        };
+        spdlog::info("[flora-v3] live={} herbs={} herb_leaf_area_share={:.3f} open_ground_share={:.3f} meadow={} fern={} "
+                     "shrub={} tall={} tall_broadleaf={} tall_conifer={} ripe_pct={:.2f} height_p50={:.2f} height_p95={:.2f} "
+                     "height_max={:.2f} births={} fruits_built={} fallen={} fallen_swallowed={} swallowed={} carried_births={} "
+                     "fruit_births={} drowned={} failed={} bites_g={} browse_raises={} creature_births={} herbivores={} "
+                     "carnivores={} residual_CNWE={},{},{},{} balanced={}",
+                     live, herbs, leaf_area > 0.0 ? herb_area / leaf_area : 0.0,
+                     land != 0 ? static_cast<double>(open) / static_cast<double>(land) : 0.0, meadow, fern, shrub, tall,
+                     broadleaf, conifer, live != 0 ? 100.0 * ripe / live : 0.0, percentile(0.5), percentile(0.95),
+                     heights.empty() ? 0.0 : heights.back(), metrics.births, metrics.fruits, metrics.fallen,
+                     metrics.fallen_swallowed, metrics.swallowed, metrics.carried_births, metrics.fruit_births,
+                     metrics.drowned, metrics.failed, metrics.bites, metrics.browse_raises,
+                     counts != nullptr ? counts->births_total : 0, herbivores, carnivores, residual[0], residual[1],
+                     residual[2], residual[3], grid.balanced());
     }
+    spdlog::info("[dbg] calls={} gut_full={} best={} best_fallen={} fruit_calls={} max_carry={} mean_rate_mg_s={} fallen_scanned={} fallen_in_reach={}", g_dbg[0].load(), g_dbg[1].load(), g_dbg[2].load(), g_dbg[3].load(), g_dbg[4].load(), g_dbg[5].load(), g_dbg[7] ? g_dbg[6] / g_dbg[7] : 0, g_dbg[8].load(), g_dbg[9].load());
     if (const char* checkpoint_path = std::getenv("EVOL_ENTITY_CHECKPOINT_PATH");
         checkpoint_path != nullptr && *checkpoint_path != '\0') {
         try {
