@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/simulation_context.h"
 
@@ -78,6 +79,13 @@ void refresh_population_snapshot(entt::registry& registry,
             ++snapshot.plant_count;
         }
     });
+    if (const auto* v3 = registry.ctx().find<FloraV3View>(); v3 != nullptr && v3->world != nullptr) {
+        for (const auto& p : v3->world->plants) {
+            if (p.id != 0) {
+                ++snapshot.plant_count;
+            }
+        }
+    }
 
     const double world_area = derive_world_area(world.terrain(), monitor.config);
     snapshot.creature_density = static_cast<double>(snapshot.creature_count) / std::max(1.0, world_area);

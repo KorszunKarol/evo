@@ -544,6 +544,18 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
     }
     (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
         gain, bio::energy_units(bio::plant_energy), context.tick_count(), ActionSource::Brain);
+    if (auto* fitness_ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
+        const std::uint8_t bucket = (best_fallen || plant.wood > 0) ? std::uint8_t{1} : std::uint8_t{0};
+        fitness_ledger->gross_resource_energy[bucket] += bio::energy_units(energy);
+        fitness_ledger->net_resource_energy[bucket] += gain;
+        fitness_ledger->resource_attempts[bucket] += 1.0;
+        ++fitness_ledger->feeding_events;
+    }
+    if (auto* ecology_signature = registry.try_get<EcologySignatureComponent>(entity)) {
+        if (!best_fallen && plant.wood == 0) ecology_signature->grass_energy += gain;
+        if (!best_fallen && leaf_y >= 100.0) ecology_signature->hard_plant_energy += gain;
+        ++ecology_signature->feeding_events;
+    }
     return true;
 }
 
