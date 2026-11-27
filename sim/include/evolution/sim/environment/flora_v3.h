@@ -26,6 +26,8 @@ using Id = std::uint64_t;
 inline constexpr int kBands = 7, kMaxRadius = 4, kSlots = 2;
 inline constexpr std::array<float, kBands> kLevels{0.05F, 0.20F, 0.55F, 1.2F, 2.7F, 5.0F, 8.0F};
 inline constexpr int kEmbryoLots = 32, kRipeRounds = 5, kMaturityRounds = 14;
+/// Rounds an uneaten fleshy fruit lies intact on the ground (at kLevels[0]) before its pulp rots.
+inline constexpr int kFallenRounds = 4;
 /// Gut handles carry this tag so a V2 or legacy id can never address a V3 packet.
 inline constexpr Id kHandleTag = Id{1} << 63U;
 using Layers = std::array<int, kBands>;
@@ -62,7 +64,7 @@ struct Cell {
     Q litter{0}, heat{0};
     int rain{0};             ///< Wet-season recharge demand per round.
     double compaction{0.0};  ///< Trail seal s in [0, 1] at the last commit.
-    double wetness{0.0};     ///< Biome rain forcing in [0, 1].
+    double wetness{0.0};     ///< Moisture index v in [0, 1] (valley rank and biome) that sets `rain`.
     bool open_water{false};  ///< Unrootable; crowns may still shade it.
 };
 /// Normalized soil moisture for presentation (moss finish, splat): water / (water + opening).
@@ -87,13 +89,15 @@ struct Edge {
 };
 
 /// One funded embryo, held in its source seat's slot from release to settlement. `carried`: an
-/// animal swallowed it; while it is in a gut, `due` is kInGut.
+/// animal swallowed it; while it is in a gut, `due` is kInGut. `pulp`: the flesh of a fallen fruit
+/// lying intact at `destination` until it is eaten or settles (then it goes to that cell's litter).
 inline constexpr int kInGut = std::numeric_limits<int>::max();
 struct Packet {
     Id id{0}, lineage{0};
     Genome genome{};
     int destination{0}, lots{0}, generation{0}, due{0};
     bool carried{false}, fleshed{false};
+    int pulp{0};
 };
 
 struct Config {
@@ -105,6 +109,7 @@ struct Config {
 struct Metrics {
     Q births{0}, carried_births{0}, fruit_births{0}, dry_births{0}, deaths{0}, fruits{0};
     Q bites{0}, browse_raises{0}, swallowed{0}, drowned{0}, failed{0};
+    Q fallen{0}, fallen_swallowed{0};
 };
 
 /// One mouth contact. Vertical reach is metres above the anchor's ground.
@@ -114,13 +119,16 @@ struct BiteRequest {
     double reach{0.0};
     int service{0};  ///< Whole grams of oral service available for this contact.
     bool gut_slot_free{false};
+    /// Addresses the fallen fruit in `seat`'s packet slot; `plant_id` is then the packet id.
+    bool fallen{false};
 };
 /// Exact tissue moved by one contact. Leaves, prickles and pulp go to the mouth; the embryo stays
-/// in the packet bank under `handle` while the carrier holds it.
+/// in the packet bank under `handle` while the carrier holds it. Pulp is eaten bite by bite and
+/// the embryo is swallowed whole with the last pulp, at no oral service.
 struct BiteQuote {
     int leaf{0}, thorn{0}, pulp{0}, embryo{0};
     [[nodiscard]] int grams() const noexcept { return leaf + thorn + pulp; }
-    [[nodiscard]] int service() const noexcept { return leaf + thorn + pulp + embryo; }
+    [[nodiscard]] int service() const noexcept { return grams(); }
 };
 
 /// The flora grid. Two seats per cell (seat = 2 cell + slot), one packet slot per seat, and a

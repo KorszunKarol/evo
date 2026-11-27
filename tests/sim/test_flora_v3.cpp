@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -151,6 +152,7 @@ TEST(FloraV3, MicrocosmClosesEveryRoundAndMatchesAcrossWorkers) {
         }
         EXPECT_GT(w.totals().births, 0);
         EXPECT_GT(w.totals().deaths, 0);
+        EXPECT_GT(w.totals().fallen, 0);
     }
     EXPECT_EQ(traces[0], traces[1]);
 }
@@ -326,7 +328,8 @@ TEST(FloraV3, FruitIsEarnedMaturityGatedAndCustodyIsExact) {
     EXPECT_EQ(bank.totals().births, 2);
     EXPECT_EQ(bank.cells[0].litter, flora::kEmbryoLots);
     EXPECT_TRUE(bank.balanced());
-    // A reachable ripe fruit engages the contact: no leaf is cut until the service covers it whole.
+    // A reachable ripe fruit engages the contact: its pulp is eaten bite by bite, no leaf is cut, and
+    // the embryo goes with the last pulp.
     auto mixed = land(1, 1);
     auto& bush = mixed.plants[0];
     bush.id = 2;
@@ -336,16 +339,107 @@ TEST(FloraV3, FruitIsEarnedMaturityGatedAndCustodyIsExact) {
     bush.embryo = flora::kEmbryoLots;
     mixed.publish(nullptr);
     mixed.open_ledger();
-    const flora::BiteRequest partial{.seat = 0, .plant_id = 2, .reach = 0.3, .service = 10, .gut_slot_free = true};
-    EXPECT_EQ(mixed.quote(partial).service(), 0);
+    const flora::BiteRequest partial{.seat = 0, .plant_id = 2, .reach = 0.3, .service = 5, .gut_slot_free = true};
+    const auto bite = mixed.quote(partial);
+    EXPECT_EQ(bite.pulp, 5);
+    EXPECT_EQ(bite.leaf + bite.embryo, 0);
+    EXPECT_EQ(mixed.commit(partial, nullptr).pulp, 5);
+    EXPECT_EQ(bush.flesh, 3);
+    mixed.publish(nullptr);
+    EXPECT_GT(mixed.morphology[0].ripe_count, 0.0F);
+    EXPECT_TRUE(mixed.balanced());
     auto ample = partial;
     ample.service = 45;
     const auto fruit = mixed.quote(ample);
-    EXPECT_EQ(fruit.pulp + fruit.embryo, 40);
+    EXPECT_EQ(fruit.pulp, 3);
+    EXPECT_EQ(fruit.embryo, flora::kEmbryoLots);
     EXPECT_EQ(fruit.leaf, 0);
     auto gut_full = partial;
     gut_full.gut_slot_free = false;
-    EXPECT_EQ(mixed.quote(gut_full).leaf, 10);
+    EXPECT_EQ(mixed.quote(gut_full).leaf, 5);
+}
+
+
+// A rain strip of the round equations, v = x / (W - 1), rain = 18 + 2450 v^2: the wet end grows
+// tall single-stem crowns and closes the ground; the dry, dry-season-limited end stays open.
+TEST(FloraV3, RainGradientOpensDryGroundAndGrowsWetWoodland) {
+    constexpr int W = 120, D = 8;
+    auto w = land(W, D);
+    for (int z = 0; z < D; ++z) {
+        for (int x = 0; x < W; ++x) {
+            const double v = x / double(W - 1);
+            w.cells[z * W + x].rain = static_cast<int>(18 + 2450 * v * v);
+        }
+    }
+    w.seed_founders();
+    PrimaryProductionConfig production{};
+    for (int r = 0; r < 360; ++r) {
+        w.update(solar_daylight(production, r * 0.5), nullptr);
+        ASSERT_TRUE(w.balanced()) << "round " << r;
+    }
+    struct Band {
+        double light{0.0}, herb{0.0}, area{0.0};
+        std::vector<double> heights;
+    };
+    // v < 0.25 (rain < 171) and v > 0.8 (rain > 1586).
+    Band dry, wet;
+    for (int z = 0; z < D; ++z) {
+        for (int x = 0; x < W; ++x) {
+            const double v = x / double(W - 1);
+            Band* band = v < 0.25 ? &dry : v > 0.8 ? &wet : nullptr;
+            if (band == nullptr) continue;
+            band->light += w.irradiance[z * W + x];
+            for (int k = 0; k < flora::kSlots; ++k) {
+                const int s = flora::kSlots * (z * W + x) + k;
+                const auto& p = w.plants[s];
+                if (p.id == 0) continue;
+                const double area = flora::leaf_lots(p) / double(w.shapes[s].lma);
+                band->area += area;
+                band->herb += p.wood == 0 ? area : 0.0;
+                band->heights.push_back(w.shapes[s].height);
+            }
+        }
+    }
+    const auto p95 = [](std::vector<double> h) {
+        std::sort(h.begin(), h.end());
+        return h.empty() ? 0.0 : h[(h.size() - 1) * 95 / 100];
+    };
+    const double dry_cells = 0.25 * W * D, wet_cells = 0.2 * W * D;
+    EXPECT_GT(dry.light / dry_cells, 0.5);
+    EXPECT_LT(wet.light / wet_cells, 0.15);
+    EXPECT_GT(p95(wet.heights), 4.5);
+    EXPECT_LT(p95(dry.heights), 4.0);
+    EXPECT_GT(dry.herb / dry.area, wet.herb / wet.area);
+}
+
+// product_viewer: the moisture index ranks land by height, so uplands sit in the dry-season-
+// limited regime and the lowest forest and wetland in the tall-woodland regime.
+TEST(FloraV3, ProductViewerRainSpansUplandMeadowToValleyWoodland) {
+    ScenarioRequest request{.scenario_name = "product_viewer"};
+    request.raw_overrides.push_back({"EVOL_FLORA_V3", "1", "test"});
+    const auto scenario = resolve_scenario(request).scenario;
+    SimulationApp app(SimulationConfig{});
+    genetics::GenomeStorage genomes;
+    setup_scenario(app, genomes, scenario);
+    const auto& grid = *app.registry().ctx().get<FloraV3View>().world;
+    std::size_t land = 0, dry = 0, wet = 0;
+    for (const auto& c : grid.cells) {
+        if (c.open_water) continue;
+        ++land;
+        EXPECT_GE(c.wetness, 0.0);
+        EXPECT_LE(c.wetness, 1.0);
+        const double law = 18 + 2450 * c.wetness * c.wetness;
+        EXPECT_GE(c.rain, static_cast<int>(law));
+        EXPECT_LE(c.rain, static_cast<int>(law + 15));
+        dry += c.rain < 200 ? 1 : 0;
+        wet += c.rain > 1100 ? 1 : 0;
+    }
+    ASSERT_GT(land, 0U);
+    const double dry_share = static_cast<double>(dry) / static_cast<double>(land);
+    const double wet_share = static_cast<double>(wet) / static_cast<double>(land);
+    EXPECT_GT(dry_share, 0.30);
+    EXPECT_LT(dry_share, 0.55);
+    EXPECT_GT(wet_share, 0.15);
 }
 
 struct MouthFixture {
@@ -354,7 +448,7 @@ struct MouthFixture {
     CarcassField ledger;
     entt::entity actor{entt::null};
 
-    MouthFixture() {
+    explicit MouthFixture(int grams = 1850) {
         auto& registry = fixture.app().registry();
         auto tuning = std::make_unique<EvolutionTuning>();
         tuning->biomechanics_v2_enabled = true;
@@ -363,7 +457,7 @@ struct MouthFixture {
         const auto genome = fixture.storage().create_random(19, {.biomechanics_v2 = true});
         actor = fixture.spawn_herbivore({1.5, 0.0, 1.5}, genome);
         auto& body = registry.get<BiomechanicsV2>(actor);
-        body.budget.grams = 1850;
+        body.budget.grams = grams;
         body.budget.allocation = bio::reference_genome();
         body.budget.charge_uJ = bio::capacity(body.budget.grams, body.budget.allocation) / 2;
         refresh_biomechanics(registry, actor, body, 1.0);
@@ -450,6 +544,131 @@ TEST(FloraV3, MouthBrowsesThroughBodyLedgerAndCarriesFundedEmbryo) {
     EXPECT_EQ(gut.count, 0);
     EXPECT_EQ(m.grid.packets[8].due, m.grid.round + 1);
     EXPECT_FALSE(m.grid.drop_packet(handle, 0));
+    m.expect_closed();
+}
+
+
+// Standing head lift (1.6 body lengths) reaches shrub fruit that the body width never did; the
+// crown fruit of a tall tree stays out of reach on the branch.
+TEST(FloraV3, PhysicalReachEatsShrubFruitNotTreeCrownFruit) {
+    MouthFixture m(2500);
+    auto& registry = m.fixture.app().registry();
+    const auto& body = registry.get<BiomechanicsV2>(m.actor);
+    const auto vis = bio::visual(body.budget, body.shape);
+    auto& shrub = m.grid.plants[8];
+    shrub.id = 6;
+    shrub.wood = 10;
+    shrub.roots = 40;
+    shrub.flesh = 8;
+    shrub.embryo = flora::kEmbryoLots;
+    m.grid.publish(nullptr);
+    const float fruit_height = m.grid.morphology[8].fruit_height;
+    ASSERT_EQ(fruit_height, flora::kLevels[2]);
+    EXPECT_LT(vis.width_m, fruit_height);
+    EXPECT_GE(1.6 * vis.length_m, fruit_height);
+    m.grid.open_ledger();
+    m.feed(1200);
+    const auto& gut = registry.get<GutSeedComponent>(m.actor);
+    ASSERT_EQ(gut.count, 1);
+    EXPECT_EQ(shrub.flesh + shrub.embryo, 0);
+    EXPECT_EQ(m.grid.totals().swallowed, 1);
+    m.expect_closed();
+
+    // A 5 m crown fruit: nothing is eaten from the branch.
+    MouthFixture t(5000);
+    t.grid.plants[8] = tree(7, 20000, 0);
+    t.grid.plants[8].flesh = 8;
+    t.grid.plants[8].embryo = flora::kEmbryoLots;
+    t.grid.publish(nullptr);
+    ASSERT_GE(t.grid.morphology[8].fruit_height, 5.0F);
+    t.grid.open_ledger();
+    t.feed(600);
+    EXPECT_EQ(t.fixture.app().registry().get<GutSeedComponent>(t.actor).count, 0);
+    EXPECT_EQ(t.grid.plants[8].flesh, 8);
+    t.expect_closed();
+}
+
+// An uneaten fleshy fruit falls from a tall crown and lies intact on its landing cell for
+// kFallenRounds: a ground mouth takes the pulp and the same funded embryo handle, and uneaten
+// pulp rots to the landing cell's litter while the embryo settles.
+TEST(FloraV3, FallenTreeFruitIsEatenWithExactCustodyOrRotsToLitter) {
+    for (const bool eat : {true, false}) {
+        auto w = land(3, 3);
+        auto& p = w.plants[8];
+        p = tree(9, 20000, 1300);
+        p.flesh = 8;
+        p.embryo = flora::kEmbryoLots;
+        p.ripe_age = flora::kRipeRounds - 1;
+        w.publish(nullptr);
+        ASSERT_GT(w.shapes[8].height, 5.0);
+        w.open_ledger();
+        w.illuminate(0, true, nullptr);
+        w.local(4);
+        const auto& pack = w.packets[8];
+        ASSERT_EQ(pack.lots, flora::kEmbryoLots);
+        EXPECT_EQ(pack.pulp, 8);
+        EXPECT_EQ(pack.due, w.round + 1 + flora::kFallenRounds);
+        EXPECT_EQ(p.flesh + p.embryo, 0);
+        EXPECT_EQ(w.totals().fallen, 1);
+        EXPECT_TRUE(w.balanced());
+        const int landing = pack.destination;
+        const auto litter = w.cells[landing].litter;
+        const flora::BiteRequest ground{.seat = 8, .plant_id = pack.id, .reach = 0.06, .service = 40,
+                                        .gut_slot_free = true, .fallen = true};
+        auto stale = ground;
+        stale.plant_id = p.id;
+        EXPECT_EQ(w.quote(stale).service(), 0);
+        // A bite short of the pulp leaves the rest, embryo included, on the ground.
+        auto hungry = ground;
+        hungry.service = 5;
+        EXPECT_EQ(w.commit(hungry, nullptr).pulp, 5);
+        EXPECT_EQ(w.packets[8].pulp, 3);
+        EXPECT_EQ(w.packets[8].due, w.round + 1 + flora::kFallenRounds);
+        EXPECT_TRUE(w.balanced());
+        auto low = ground;
+        low.reach = 0.04;
+        EXPECT_EQ(w.quote(low).service(), 0);
+        if (eat) {
+            flora::Id handle = 0;
+            const auto moved = w.commit(ground, &handle);
+            EXPECT_EQ(moved.pulp, 3);
+            EXPECT_EQ(moved.embryo, flora::kEmbryoLots);
+            EXPECT_EQ(handle, flora::kHandleTag | pack.id);
+            EXPECT_EQ(w.packets[8].pulp, 0);
+            EXPECT_EQ(w.exported, flora::lot_atoms(8));
+            EXPECT_EQ(w.quote(ground).service(), 0);
+            EXPECT_EQ(w.totals().fallen_swallowed, 1);
+            EXPECT_TRUE(w.balanced());
+            EXPECT_TRUE(w.drop_packet(handle, 0));
+            EXPECT_FALSE(w.drop_packet(handle, 0));
+        }
+        for (int r = 0; r <= flora::kFallenRounds; ++r) {
+            ++w.round;
+            w.settle();
+            EXPECT_TRUE(w.balanced());
+        }
+        EXPECT_EQ(w.packets[8].lots, 0);
+        EXPECT_EQ(w.totals().births, 1);
+        EXPECT_EQ(w.totals().carried_births, eat ? 1 : 0);
+        EXPECT_EQ(w.cells[landing].litter, litter + (eat ? 0 : 3));
+    }
+}
+
+// The same fallen fruit through the body ledger: grams and microjoules close exactly.
+TEST(FloraV3, MouthEatsFallenFruitThroughBodyLedger) {
+    MouthFixture m;
+    auto& registry = m.fixture.app().registry();
+    // Fallen from a seat of the corner cell onto the cell under the mouth.
+    m.grid.packets[0] = {77, 1, {}, 4, flora::kEmbryoLots, 1, m.grid.round + 1 + flora::kFallenRounds, false, true, 8};
+    m.grid.publish(nullptr);
+    m.grid.open_ledger();
+    m.feed(1200);
+    const auto& gut = registry.get<GutSeedComponent>(m.actor);
+    ASSERT_EQ(gut.count, 1);
+    EXPECT_EQ(gut.packets[0].flora_packet_id, flora::kHandleTag | 77);
+    EXPECT_EQ(m.grid.packets[0].pulp, 0);
+    EXPECT_EQ(m.grid.packets[0].due, flora::kInGut);
+    EXPECT_EQ(m.grid.exported, flora::lot_atoms(8));
     m.expect_closed();
 }
 

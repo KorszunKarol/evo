@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include <spdlog/spdlog.h>
 
@@ -39,8 +40,19 @@ FloraV3System::FloraV3System(const flora_v3::Config& config, const SimulationWor
     world_.reset(width, depth, cell, seed, config);
     const WaterMap* water = world.water_map();
     const BiomeMap* biomes = world.biome_map();
-    const double low = terrain != nullptr ? terrain->min_y() : 0.0;
-    const double span = terrain != nullptr ? std::max(1e-9, terrain->max_y() - low) : 1.0;
+    // Valley index: the share of land cells standing higher than this one (0 at the summit, 1 on
+    // the lowest shore), so every island spans the whole moisture gradient whatever its relief.
+    std::vector<double> land;
+    land.reserve(world_.cells.size());
+    const auto ground = [&](int ix, int iz) { return terrain != nullptr ? terrain->height((ix + 0.5) * cell, (iz + 0.5) * cell) : 0.0; };
+    for (int iz = 0; iz < depth; ++iz) {
+        for (int ix = 0; ix < width; ++ix) {
+            const bool wet = water != nullptr && water->depth((ix + 0.5) * cell, (iz + 0.5) * cell) > 0.0;
+            if (!wet) land.push_back(ground(ix, iz));
+        }
+    }
+    std::sort(land.begin(), land.end());
+    const double ranks = static_cast<double>(std::max<std::size_t>(1, land.size() - 1));
     for (int iz = 0; iz < depth; ++iz) {
         for (int ix = 0; ix < width; ++ix) {
             const double x = (ix + 0.5) * cell;
@@ -48,15 +60,18 @@ FloraV3System::FloraV3System(const flora_v3::Config& config, const SimulationWor
             const int i = iz * width + ix;
             flora_v3::Cell& c = world_.cells[static_cast<std::size_t>(i)];
             c.open_water = water != nullptr && water->depth(x, z) > 0.0;
-            c.wetness = biomes != nullptr ? biome_wetness(biomes->sample(x, z)) : 0.4;
-            // Reference rain law 18 + 2450 v^2 + 15u (bench.cpp), with the valley index v from
-            // relative terrain height averaged with the biome forcing.
-            const double valley = terrain != nullptr ? 1.0 - (terrain->height(x, z) - low) / span : 0.5;
-            const double v = std::clamp(0.5 * (valley + c.wetness), 0.0, 1.0);
+            const double forcing = biomes != nullptr ? biome_wetness(biomes->sample(x, z)) : 0.4;
+            const auto above = land.end() - std::upper_bound(land.begin(), land.end(), ground(ix, iz));
+            const double valley = std::min(1.0, static_cast<double>(above) / ranks);
+            // The upper ~40% of land falls in the dry-season-limited regime (v < 0.27, rain < 200)
+            // and the lowest fifth of forest and wetland in the tall-woodland regime (v > 0.75,
+            // rain > 1400); measured on a rain strip of the round equations (see the tests).
+            c.wetness = std::clamp(1.25 * valley - 0.25 + 0.6 * (forcing - 0.75), 0.0, 1.0);
             std::uint64_t h = (seed ^ (0x5eedULL + static_cast<std::uint64_t>(i))) * 0xbf58476d1ce4e5b9ULL;
             h = (h ^ (h >> 31)) * 0x94d049bb133111ebULL;
             const double jitter = static_cast<double>((h ^ (h >> 29)) >> 11) * 0x1p-53;
-            c.rain = static_cast<int>(18 + 2450 * v * v + 15 * jitter);
+            // Reference rain law 18 + 2450 v^2 + 15u (bench.cpp).
+            c.rain = static_cast<int>(18 + 2450 * c.wetness * c.wetness + 15 * jitter);
         }
     }
     world_.seed_founders();

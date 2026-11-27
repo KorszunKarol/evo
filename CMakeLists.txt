@@ -390,6 +390,7 @@ if(EVOLUTION_BUILD_GODOT_EXTENSION)
 add_library(evolution_sim_gdextension SHARED
     game/native/evolution_sim/src/creature_sdf_baker.cpp
     game/native/evolution_sim/src/evolution_sim_node.cpp
+    game/native/evolution_sim/src/flora_diorama_packer.cpp
     game/native/evolution_sim/src/register_types.cpp
 )
 

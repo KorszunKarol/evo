@@ -11,6 +11,7 @@
 #include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
+#include "evolution/godot_extension/flora_diorama_packer.h"
 #include "evolution/sim_api/evolution_sim.h"
 #include "evolution/sim_api/product_runtime.h"
 
@@ -41,6 +42,12 @@ public:
     /// EVOL_FLORA_V3 rows: stable ids, anchor positions, the 44-float PlantMorphologyV3 per row
     /// (eleven RGBA32F texels) and the landscape splat fields.
     [[nodiscard]] godot::Dictionary get_flora_v3_trait_state(int max_instances = 50000) const;
+    /// Native FloraDioramaRenderer classify() + _place_instances(): "choices" (per row), and per
+    /// ascending (form, tile x, tile z) key in "keys" its MultiMesh "buffers" and "aabbs".
+    [[nodiscard]] godot::Dictionary pack_flora_diorama_tiles(const godot::PackedFloat32Array& positions,
+                                                             const godot::PackedFloat32Array& rows, int texel_width,
+                                                             double cell_metres, double tile_metres,
+                                                             int row_slots) const;
     /// Per-creature motion state keyed by stable ID, for frame-rate interpolation
     /// and procedural animation in the viewer. Returns its append-only row stride.
     [[nodiscard]] godot::Dictionary get_creature_motion_state(int max_instances = 50000) const;
@@ -97,6 +104,7 @@ private:
     sim_api::RenderFrameView current_frame_{};
     godot::PackedFloat32Array plant_multimesh_buffer_{};
     godot::PackedInt64Array plant_ids_{};
+    mutable FloraDioramaPack diorama_pack_{};
     sim_api::SimConfig config_{};
     bool paused_{false};
 };
