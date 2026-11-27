@@ -148,13 +148,8 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 		_build_diorama_dressing()
 	return terrain_instance.mesh != null
 
-func apply_dynamic_buffers(
-	plant_state: Dictionary,
-	creature_state: Dictionary
-) -> void:
-	plant_renderer.flora.set_presentation_tick(int(plant_state.get("tick_count", 0)))
-	if island_section != null:
-		island_section.apply_plants(plant_state, get_process_delta_time())
+func apply_dynamic_buffers(creature_state: Dictionary) -> void:
+	plant_renderer.flora.set_presentation_tick(int(creature_state.get("tick_count", 0)))
 	creature_renderer.apply_motion_state(creature_state)
 	var rows: PackedFloat32Array = creature_state["state"]
 	var stride := int(creature_state["stride"])
@@ -180,6 +175,8 @@ func apply_dynamic_buffers(
 func apply_flora_state(state: Dictionary) -> void:
 	plant_renderer.flora.apply_state(state)
 	apply_landscape(state)
+	if island_section != null:
+		island_section.apply_flora(state)
 
 ## Fields change only on flora commits; each one re-uploads only when its values changed.
 func apply_landscape(state: Dictionary) -> void:

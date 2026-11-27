@@ -9,13 +9,23 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/creature_death_settlement.h"
-#include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/hot/creature_frame_query.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/telemetry_system.h"
 
 namespace evolution::sim {
 namespace {
+
+[[nodiscard]] constexpr std::uint64_t mix_seed(std::uint64_t x) noexcept {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27U)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31U);
+}
+
+[[nodiscard]] constexpr double unit_from_seed(std::uint64_t x) noexcept {
+    return static_cast<double>(mix_seed(x) >> 11U) * 0x1.0p-53;
+}
 
 class EventRandom {
 public:

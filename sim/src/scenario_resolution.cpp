@@ -707,15 +707,7 @@ void apply_raw_override(SimulationScenario& scenario,
     } else if (n == "EVOL_PLANT_WATER_UPTAKE") {
         parse_double(r, warnings, [&](double v) { scenario.water_ecology.plant_water.plant_uptake_per_growth = std::max(0.0, v); record(applied, r); });
     }
-    if (n == "EVOL_PATCH_ECOLOGY") {
-        scenario.patch_ecology.enabled = bool_flag(r.value);
-        record(applied, r);
-    } else if (n == "EVOL_PATCH_ECOLOGY_EFFECTS") {
-        const bool enabled = bool_flag(r.value);
-        scenario.patch_ecology.affect_plant_growth = enabled;
-        scenario.patch_ecology.affect_plant_seeding = enabled;
-        record(applied, r);
-    } else if (n == "EVOL_PATCH_ABLATION") {
+    if (n == "EVOL_PATCH_ABLATION") {
         const std::string value = r.value;
         auto has_token = [&](std::string_view token) {
             std::size_t start = 0;
@@ -733,28 +725,12 @@ void apply_raw_override(SimulationScenario& scenario,
             }
             return false;
         };
-        if (has_token("no_depletion")) scenario.patch_ecology.enable_depletion = false;
-        if (has_token("no_recovery_lag")) scenario.patch_ecology.enable_recovery_lag = false;
-        if (has_token("no_succession_stage")) scenario.patch_ecology.enable_succession_stage = false;
-        if (has_token("no_corpse_nutrients")) scenario.patch_ecology.enable_corpse_nutrients = false;
         if (has_token("no_patch_sensors")) scenario.enable_patch_sensors = false;
         if (has_token("no_patch_food_gradient_sensors")) scenario.enable_patch_food_gradient_sensors = false;
         if (has_token("no_food_payoff_sensors")) scenario.enable_food_payoff_sensors = false;
         if (has_token("no_personal_patch_memory")) scenario.enable_personal_patch_memory = false;
         if (has_token("no_plant_defense_costs")) scenario.enable_plant_defense_costs = false;
         if (has_token("no_reproduction_density_gate")) scenario.enable_reproduction_density_gate = false;
-        record(applied, r);
-    } else if (n == "EVOL_PATCH_DEPLETION") {
-        scenario.patch_ecology.enable_depletion = bool_flag(r.value);
-        record(applied, r);
-    } else if (n == "EVOL_PATCH_RECOVERY_LAG") {
-        scenario.patch_ecology.enable_recovery_lag = bool_flag(r.value);
-        record(applied, r);
-    } else if (n == "EVOL_PATCH_SUCCESSION_STAGE") {
-        scenario.patch_ecology.enable_succession_stage = bool_flag(r.value);
-        record(applied, r);
-    } else if (n == "EVOL_PATCH_CORPSE_NUTRIENTS") {
-        scenario.patch_ecology.enable_corpse_nutrients = bool_flag(r.value);
         record(applied, r);
     } else if (n == "EVOL_PATCH_SENSORS") {
         scenario.enable_patch_sensors = bool_flag(r.value);
@@ -795,23 +771,6 @@ void apply_raw_override(SimulationScenario& scenario,
     } else if (n == "EVOL_IMPORT_GENOME_COHORT") {
         scenario.imported_genome_cohort = r.value;
         record(applied, r);
-    } else if (n == "EVOL_PATCH_CELL_SIZE") {
-        parse_double(r, warnings, [&](double v) {
-            scenario.patch_ecology.cell_size = std::max(0.5, v);
-            scenario.patch_ecology.width_cells = 0;
-            scenario.patch_ecology.height_cells = 0;
-            record(applied, r);
-        });
-    } else if (n == "EVOL_PATCH_TELEMETRY_INTERVAL_TICKS") {
-        parse_u64(r, warnings, [&](std::uint64_t v) {
-            scenario.patch_ecology.telemetry_interval_ticks = static_cast<std::uint32_t>(std::max<std::uint64_t>(1, v));
-            record(applied, r);
-        });
-    } else if (n == "EVOL_PATCH_TELEMETRY_TOP_N") {
-        parse_u64(r, warnings, [&](std::uint64_t v) {
-            scenario.patch_ecology.telemetry_top_patch_count = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(v, 1, 4096));
-            record(applied, r);
-        });
     }
 }
 
@@ -851,7 +810,6 @@ void apply_raw_override(SimulationScenario& scenario,
         {"tuning", {{"basal_rate_scale", s.basal_rate_scale}, {"plant_growth_scale", s.plant_growth_scale}, {"max_age_seconds", s.max_age_seconds}, {"starting_energy_fraction", s.starting_energy_fraction}, {"feeding_rate_scale", s.feeding_rate_scale}, {"reproduction_energy_threshold_scale", s.reproduction_energy_threshold_scale}, {"asexual_offspring_start_energy_fraction", s.asexual_offspring_start_energy_fraction}, {"sexual_offspring_start_energy_fraction", s.sexual_offspring_start_energy_fraction}, {"heritable_diet", s.heritable_diet}, {"morphology_neutral", s.morphology_neutral}, {"forage_radius", s.forage_radius}, {"niche_competition_alpha", s.niche_competition_alpha}, {"reserve_horizon_founder_min_s", s.reserve_horizon_founder_min_s}, {"reserve_horizon_founder_max_s", s.reserve_horizon_founder_max_s}, {"game_trails", s.game_trails}, {"flora_v3", s.flora_v3_enabled}, {"repair_rate_per_min", s.repair_rate_per_min}, {"carnivores_allowed", s.carnivores_allowed}}},
         {"brain_and_movement", {{"initial_brain_kind", "affinity"}, {"vision_interval_ticks", s.vision_interval_ticks}, {"brain_interval_ticks", s.brain_interval_ticks}, {"max_perception_age_s", s.max_perception_age_s}, {"enable_personal_patch_memory", s.enable_personal_patch_memory}, {"enable_patch_sensors", s.enable_patch_sensors}, {"enable_patch_food_gradient_sensors", s.enable_patch_food_gradient_sensors}, {"enable_food_payoff_sensors", s.enable_food_payoff_sensors}}},
         {"ecological_memory", {{"enabled", s.ecological_memory.enabled}, {"width_cells", s.ecological_memory.width_cells}, {"height_cells", s.ecological_memory.height_cells}, {"cell_size", s.ecological_memory.cell_size}, {"perception_influence", s.ecological_memory.perception_influence}, {"plant_growth_influence", s.ecological_memory.plant_growth_influence}, {"behavior_influence", s.ecological_memory.behavior_influence}, {"randomize_perception_samples", s.ecological_memory.randomize_perception_samples}, {"random_field_seed", s.ecological_memory.random_field_seed}, {"telemetry_interval_ticks", s.ecological_memory.telemetry_interval_ticks}}},
-        {"patch_ecology", {{"enabled", s.patch_ecology.enabled}, {"enable_canopy_competition", s.patch_ecology.enable_canopy_competition}, {"affect_plant_growth", s.patch_ecology.affect_plant_growth}, {"affect_plant_seeding", s.patch_ecology.affect_plant_seeding}, {"enable_depletion", s.patch_ecology.enable_depletion}, {"enable_recovery_lag", s.patch_ecology.enable_recovery_lag}, {"enable_succession_stage", s.patch_ecology.enable_succession_stage}, {"enable_corpse_nutrients", s.patch_ecology.enable_corpse_nutrients}, {"enable_plant_defense_costs", s.enable_plant_defense_costs}, {"enable_reproduction_density_gate", s.enable_reproduction_density_gate}, {"width_cells", s.patch_ecology.width_cells}, {"height_cells", s.patch_ecology.height_cells}, {"cell_size", s.patch_ecology.cell_size}, {"carrying_capacity_per_patch", s.patch_ecology.carrying_capacity_per_patch}, {"telemetry_interval_ticks", s.patch_ecology.telemetry_interval_ticks}, {"telemetry_top_patch_count", s.patch_ecology.telemetry_top_patch_count}}},
         {"water_ecology", {{"enabled", s.water_ecology.enabled}, {"telemetry_interval_ticks", s.water_ecology.telemetry_interval_ticks}, {"creature_hydration", {{"enabled", s.water_ecology.creature_hydration.enabled}, {"max_water", s.water_ecology.creature_hydration.max_water}, {"basal_thirst_rate", s.water_ecology.creature_hydration.basal_thirst_rate}, {"movement_thirst_scale", s.water_ecology.creature_hydration.movement_thirst_scale}, {"drink_reach", s.water_ecology.creature_hydration.drink_reach}, {"drink_rate", s.water_ecology.creature_hydration.drink_rate}, {"drink_threshold", s.water_ecology.creature_hydration.drink_threshold}, {"critical_threshold", s.water_ecology.creature_hydration.critical_threshold}, {"dehydration_energy_drain", s.water_ecology.creature_hydration.dehydration_energy_drain}, {"dehydration_damage_rate", s.water_ecology.creature_hydration.dehydration_damage_rate}, {"lethal_dry_time_s", s.water_ecology.creature_hydration.lethal_dry_time_s}}}, {"plant_water", {{"enabled", s.water_ecology.plant_water.enabled}, {"soil_water_max", s.water_ecology.plant_water.soil_water_max}, {"shore_recharge_radius", s.water_ecology.plant_water.shore_recharge_radius}, {"rain_regen_rate", s.water_ecology.plant_water.rain_regen_rate}, {"evaporation_rate", s.water_ecology.plant_water.evaporation_rate}, {"soil_update_interval_ticks", s.water_ecology.plant_water.soil_update_interval_ticks}, {"plant_uptake_per_growth", s.water_ecology.plant_water.plant_uptake_per_growth}, {"min_growth_multiplier", s.water_ecology.plant_water.min_growth_multiplier}, {"max_growth_multiplier", s.water_ecology.plant_water.max_growth_multiplier}, {"drought_stress_threshold", s.water_ecology.plant_water.drought_stress_threshold}, {"lethal_stress_time_s", s.water_ecology.plant_water.lethal_stress_time_s}}}}},
         {"telemetry", {{"enabled", s.telemetry.enabled}, {"profile", to_string(s.telemetry.profile)}, {"output_dir", s.telemetry.output_dir.string()}, {"run_id", s.telemetry.run_id}, {"brain_trace_sample_rate", s.telemetry.brain_trace_sample_rate}, {"movement_trace_sample_rate", s.telemetry.movement_trace_sample_rate}, {"debug_event_sample_rate", s.telemetry.debug_event_sample_rate}, {"feeding_event_sample_rate", s.telemetry.feeding_event_sample_rate}, {"flush_interval_ticks", s.telemetry.flush_interval_ticks}, {"runtime_metrics_enabled", s.telemetry.runtime_metrics_enabled}}},
         {"reproduction", {{"immune_receptor_bit_mutation_probability", s.reproduction.immune_receptor_bit_mutation_probability}, {"immune_investment_mutation_probability", s.reproduction.immune_investment_mutation_probability}, {"immune_investment_mutation_sigma", s.reproduction.immune_investment_mutation_sigma}, {"reserve_horizon_mutation_sd_s", s.reproduction.reserve_horizon_mutation_sd_s}, {"mutate_rate_struct", s.reproduction.mutate_rate_struct}, {"mutate_rate_param", s.reproduction.mutate_rate_param}, {"weight_sigma", s.reproduction.weight_sigma}, {"mutation_rate_scale", s.reproduction.mutation_rate_scale}, {"mutation_sigma_scale", s.reproduction.mutation_sigma_scale}, {"body_distance_weight", s.reproduction.body_distance_weight}, {"affinity_curl", s.reproduction.affinity_curl}, {"affinity_distance_mode", s.reproduction.affinity_distance_mode == genetics::AffinityDistanceMode::Behavioral ? "behavioral" : "expressed"}, {"min_successful_feeds_for_reproduction", s.min_successful_feeds_for_reproduction}, {"min_recent_successful_feeds_for_reproduction", s.min_recent_successful_feeds_for_reproduction}, {"successful_feed_window_ticks", s.successful_feed_window_ticks}, {"require_brain_attributed_feeds_for_reproduction", s.require_brain_attributed_feeds_for_reproduction}}},

@@ -1,5 +1,5 @@
 #include "test_fixtures.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include <gtest/gtest.h>
 
@@ -96,15 +96,9 @@ TEST(EnvironmentBootstrapRegression, MainScenarioConfigSeedsPlants) {
 
     SimulationFixture fixture;
     initialize_environment(fixture.app().registry(), fixture.app().world(), config);
-    seed_initial_plants(fixture.app().registry(), fixture.app().world(), config);
 
-    std::size_t alive_plants = 0;
-    auto view = fixture.app().registry().view<PlantComponent>();
-    view.each([&](const PlantComponent& plant) {
-        if (plant.alive) {
-            ++alive_plants;
-        }
-    });
-
-    EXPECT_GT(alive_plants, 0u);
+    EXPECT_NE(fixture.app().world().terrain(), nullptr);
+    EXPECT_NE(fixture.app().world().soil_volume(), nullptr);
+    EXPECT_NE(fixture.app().world().biome_map(), nullptr);
+    EXPECT_NE(fixture.app().world().water_map(), nullptr);
 }

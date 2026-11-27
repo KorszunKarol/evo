@@ -8,7 +8,9 @@
 
 #include "evolution/sim/environment/compaction_grid.h"
 #include "evolution/sim/environment/environment.h"
-#include "evolution/sim/environment/plant_systems.h"
+#include "evolution/sim/scenario.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/state_digest.h"
@@ -115,6 +117,27 @@ StateDigestCoverage FloraV3System::append_state_digest(StateDigestBuilder& diges
     digest.fields(solar_day_length_s_, minimum_light_fraction_, ledger_failures_);
     world_.append_state_digest(digest);
     return StateDigestCoverage::Covered;
+}
+
+void SeedDispersalSystem::tick(SimulationContext& context) {
+    auto& registry = context.registry();
+    const auto* flora = registry.ctx().find<FloraV3View>();
+    if (flora == nullptr || flora->world == nullptr) return;
+    // A stale handle is acknowledged as nothing to settle and leaves both ledgers unchanged.
+    const std::uint64_t tick = context.tick_count();
+    for (auto [carrier, gut, transform] : registry.view<GutSeedComponent, TransformComponent>().each()) {
+        std::uint8_t kept = 0;
+        for (std::uint8_t i = 0; i < gut.count; ++i) {
+            const GutSeedPacket packet = gut.packets[i];
+            if (packet.release_tick > tick || packet.flora_packet_id == 0) {
+                gut.packets[kept++] = packet;
+                continue;
+            }
+            (void)flora->world->drop_packet(packet.flora_packet_id,
+                                            flora->world->cell_at(transform.position.x, transform.position.z));
+        }
+        gut.count = kept;
+    }
 }
 
 }  // namespace evolution::sim

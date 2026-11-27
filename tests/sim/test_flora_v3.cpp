@@ -16,12 +16,11 @@
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/perception.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/canopy_gi.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/environment_colors.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/job_system.h"
@@ -716,7 +715,7 @@ TEST(FloraV3, MouthBrowsesThroughBodyLedgerAndCarriesFundedEmbryo) {
     m.expect_closed();
 
     // Expiry deposits the packet at the carrier exactly once.
-    SeedDispersalSystem dispersal{PlantWaterEcologyConfig{}};
+    SeedDispersalSystem dispersal{};
     SimulationContext later(registry, 1.0 / 60.0, 0.0, gut.packets[0].release_tick, FramePhase::ResolveWorld,
                             nullptr, &m.fixture.app().world());
     const auto handle = gut.packets[0].flora_packet_id;
@@ -914,7 +913,6 @@ TEST(FloraV3, ProductViewerReplayFloraV3AllPillars) {
         genetics::GenomeStorage genomes;
         setup_scenario(app, genomes, scenario);
         auto& registry = app.registry();
-        EXPECT_TRUE(registry.view<PlantComponent>().empty()) << "no hidden legacy plants";
         const auto* flora = registry.ctx().get<FloraV3View>().world;
         ASSERT_NE(flora, nullptr);
         if (workers == 4) {
@@ -952,7 +950,6 @@ TEST(FloraV3, SnapshotRowsMatchLedgerAndObserversChangeNothing) {
             sim.tick_n(31);
             const auto snapshot = sim.build_world_snapshot({.include_landscape = observe});
             ASSERT_FALSE(snapshot.flora_v3_plants.empty());
-            EXPECT_TRUE(snapshot.plants.empty());
             if (!observe) {
                 EXPECT_FALSE(snapshot.canopy_optics);
                 continue;

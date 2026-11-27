@@ -273,12 +273,10 @@ void SimulationRunner::maybe_publish_snapshot(bool force) {
 
 void SimulationRunner::populate_snapshot_diff(RenderSnapshot& snapshot, bool force) {
     std::unordered_map<StableId, std::uint64_t> current_creatures;
-    std::unordered_map<StableId, std::uint64_t> current_plants;
     current_creatures.reserve(snapshot.world.creatures.size());
-    current_plants.reserve(snapshot.world.plants.size());
 
     snapshot.diff.clear_keep_capacity();
-    snapshot.diff.full_refresh = force || (last_creature_state_.empty() && last_plant_state_.empty());
+    snapshot.diff.full_refresh = force || last_creature_state_.empty();
 
     for (std::size_t i = 0; i < snapshot.world.creatures.size(); ++i) {
         const auto& creature = snapshot.world.creatures[i];
@@ -296,22 +294,6 @@ void SimulationRunner::populate_snapshot_diff(RenderSnapshot& snapshot, bool for
             append_dirty_index(snapshot.diff.dirty_creature_ranges, static_cast<std::uint32_t>(i));
         }
     }
-    for (std::size_t i = 0; i < snapshot.world.plants.size(); ++i) {
-        const auto& plant = snapshot.world.plants[i];
-        const StableId id = plant.id;
-        const std::uint64_t state_hash = hash_plant_render_state(plant);
-        current_plants.emplace(id, state_hash);
-        if (snapshot.diff.full_refresh) {
-            continue;
-        }
-        const auto previous = last_plant_state_.find(id);
-        if (previous == last_plant_state_.end()) {
-            snapshot.diff.spawned_plants.push_back(id);
-            append_dirty_index(snapshot.diff.dirty_plant_ranges, static_cast<std::uint32_t>(i));
-        } else if (previous->second != state_hash) {
-            append_dirty_index(snapshot.diff.dirty_plant_ranges, static_cast<std::uint32_t>(i));
-        }
-    }
 
     if (!snapshot.diff.full_refresh) {
         for (const auto& [id, _] : last_creature_state_) {
@@ -319,29 +301,17 @@ void SimulationRunner::populate_snapshot_diff(RenderSnapshot& snapshot, bool for
                 snapshot.diff.removed_creatures.push_back(id);
             }
         }
-        for (const auto& [id, _] : last_plant_state_) {
-            if (!current_plants.contains(id)) {
-                snapshot.diff.removed_plants.push_back(id);
-            }
-        }
     } else {
         if (!snapshot.world.creatures.empty()) {
             snapshot.diff.dirty_creature_ranges.push_back(
                 DirtyRange{0, static_cast<std::uint32_t>(snapshot.world.creatures.size())});
         }
-        if (!snapshot.world.plants.empty()) {
-            snapshot.diff.dirty_plant_ranges.push_back(
-                DirtyRange{0, static_cast<std::uint32_t>(snapshot.world.plants.size())});
-        }
     }
 
     std::sort(snapshot.diff.spawned_creatures.begin(), snapshot.diff.spawned_creatures.end());
     std::sort(snapshot.diff.removed_creatures.begin(), snapshot.diff.removed_creatures.end());
-    std::sort(snapshot.diff.spawned_plants.begin(), snapshot.diff.spawned_plants.end());
-    std::sort(snapshot.diff.removed_plants.begin(), snapshot.diff.removed_plants.end());
 
     last_creature_state_ = std::move(current_creatures);
-    last_plant_state_ = std::move(current_plants);
 }
 
 std::uint64_t SimulationRunner::hash_creature_render_state(const CreatureRenderInstance& creature) const noexcept {
@@ -385,30 +355,6 @@ std::uint64_t SimulationRunner::hash_creature_render_state(const CreatureRenderI
         mix_float(hash, segment.leg_length);
         mix_float(hash, segment.leg_thickness);
         mix(hash, segment.legs);
-    }
-    return hash;
-}
-
-std::uint64_t SimulationRunner::hash_plant_render_state(const PlantRenderInstance& plant) const noexcept {
-    std::uint64_t hash = 1469598103934665603ULL;
-    mix_float(hash, plant.position.x);
-    mix_float(hash, plant.position.y);
-    mix_float(hash, plant.position.z);
-    mix_float(hash, plant.radius);
-    mix_float(hash, plant.energy_fraction);
-    mix(hash, plant.species_id);
-    mix(hash, static_cast<std::uint64_t>(plant.zone));
-    mix(hash, plant.visual_traits.archetype);
-    mix_float(hash, plant.visual_traits.scale);
-    mix(hash, plant.visual_traits.biome);
-    mix(hash, plant.visual_traits.water_zone);
-    mix_float(hash, plant.height);
-    mix_float(hash, plant.crown_radius);
-    mix_float(hash, plant.foliage_fraction);
-    mix_float(hash, plant.development);
-    mix_float(hash, plant.stress);
-    for (const auto& texel : trait_texels(plant.morphology)) {
-        for (const float value : texel) mix(hash, std::bit_cast<std::uint32_t>(value));
     }
     return hash;
 }

@@ -1,6 +1,6 @@
 #include "evolution/sim/stats_system.h"
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include <cmath>
 
@@ -8,6 +8,7 @@
 
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_context.h"
 
@@ -54,14 +55,14 @@ void StatsSystem::emit_report(SimulationContext& context) {
 
     double plant_energy_sum = 0.0;
     std::size_t plant_count = 0;
-    auto plant_view = registry.view<PlantComponent>();
-    plant_view.each([&](const PlantComponent& plant) {
-        if (!plant.alive) {
-            return;
+    if (const auto* v3 = registry.ctx().find<FloraV3View>(); v3 != nullptr && v3->world != nullptr) {
+        for (const auto& p : v3->world->plants) {
+            if (p.id != 0) {
+                plant_energy_sum += static_cast<double>(flora_v3::living(p)) * 0.08;
+                ++plant_count;
+            }
         }
-        plant_energy_sum += plant.energy;
-        ++plant_count;
-    });
+    }
     const double mean_plant_energy = plant_count > 0
                                          ? plant_energy_sum / static_cast<double>(plant_count)
                                          : 0.0;
@@ -84,9 +85,6 @@ void StatsSystem::emit_report(SimulationContext& context) {
     }
 
     double feeding_rate = 0.0;
-    if (auto* stats = world.feeding_statistics()) {
-        feeding_rate = stats->energy_transferred_last_tick / context.fixed_dt();
-    }
 
     double creature_density = 0.0;
     double herbivore_to_plant_ratio = 0.0;

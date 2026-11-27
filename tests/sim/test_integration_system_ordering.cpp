@@ -2,12 +2,11 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/feeding_system.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/metabolism_system.h"
@@ -23,39 +22,14 @@ namespace {
 
 void register_pipeline_baseline(Scheduler& scheduler) {
     scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<SoilSystem>());
-    scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<PlantGrowthSystem>());
-    scheduler.add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantSeedingSystem>(2026));
-    scheduler.add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantCleanupSystem>());
     scheduler.add_system(Scheduler::SystemStage::RefreshDerivedState,
                          std::make_unique<DerivedStateRefreshSystem>());
     scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
     scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MetabolismSystem>());
 }
 
-void refresh_derived_state(entt::registry& registry, SimulationWorld* world = nullptr) {
-    DerivedStateRefreshSystem refresh;
-    SimulationContext context(
-        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, world);
-    refresh.tick(context);
-}
-
-void set_brain_eat_decision(SimulationContext& context, entt::entity entity) {
-    auto& decision = context.decisions().get_or_create(entity);
-    decision.eat = true;
-    decision.eat_source = ActionSource::Brain;
-    decision.fresh_this_tick = true;
-    decision.valid = true;
-    decision.last_update_tick = context.tick_count();
-    decision.age_s = 0.0;
-    decision.meta.valid = true;
-    decision.meta.fresh_this_tick = true;
-    decision.meta.last_update_tick = context.tick_count();
-    decision.meta.age_s = 0.0;
-}
-
 void register_world_accounting(Scheduler& scheduler) {
     scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<SoilSystem>());
-    scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<PlantGrowthSystem>());
     scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MetabolismSystem>());
 }
 
@@ -77,9 +51,6 @@ TEST(IntegrationSystemOrdering, DeterministicRun) {
     (void)fixture1.spawn_herbivore(Vec3{10, 0, 10}, genome_id1);
     (void)fixture2.spawn_herbivore(Vec3{10, 0, 10}, genome_id2);
 
-    (void)fixture1.spawn_plant(Vec3{15, 0, 15}, 0, 10.0);
-    (void)fixture2.spawn_plant(Vec3{15, 0, 15}, 0, 10.0);
-
     // Register systems in same order
     register_pipeline_baseline(fixture1.app().scheduler());
     register_pipeline_baseline(fixture2.app().scheduler());
@@ -97,128 +68,6 @@ TEST(IntegrationSystemOrdering, DeterministicRun) {
     EXPECT_EQ(snap1.herbivore_count, snap2.herbivore_count);
     EXPECT_NEAR(snap1.total_biomass, snap2.total_biomass, 1e-3);
     EXPECT_EQ(snap1.state_hash, snap2.state_hash) << "State should be identical";
-}
-
-TEST(IntegrationSystemOrdering, SoilBeforePlantGrowth) {
-    SimulationFixture fixture;
-    auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
-
-    auto& registry = fixture.app().registry();
-    auto* soil = fixture.app().world().soil_volume();
-    ASSERT_NE(soil, nullptr);
-
-    // Set soil to low value
-    for (int x = 0; x < soil->width(); ++x) {
-        for (int z = 0; z < soil->depth(); ++z) {
-            soil->at(x, 0, z).nitrogen = 1.0F;
-        }
-    }
-
-    const entt::entity plant = fixture.spawn_plant(Vec3{50, 0, 50}, 0, 5.0);
-    auto& plant_comp = registry.get<PlantComponent>(plant);
-    const double initial_energy = plant_comp.energy;
-
-    // Run soil then growth
-    SoilSystem soil_system;
-    PlantGrowthSystem growth_system;
-
-    SimulationContext context(
-        registry, 0.016, 0.0, 0, FramePhase::WorldUpdate, nullptr, &fixture.app().world());
-    soil_system.tick(context);
-    growth_system.tick(context);
-
-    EXPECT_GT(plant_comp.energy, initial_energy) << "Plant should grow after soil update";
-}
-
-TEST(IntegrationSystemOrdering, BrainControlledHerbivoreRequiresEatDecisionToFeed) {
-    SimulationFixture fixture;
-    auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
-
-    auto& registry = fixture.app().registry();
-    const GenomeId genome_id = fixture.create_test_genome(12345);
-    const entt::entity herbivore = fixture.spawn_herbivore(Vec3{10, 0, 10}, genome_id);
-    const entt::entity plant = fixture.spawn_plant(Vec3{10.5, 0, 10}, 0, 20.0);
-
-    auto& metabolism = registry.get<MetabolismComponent>(herbivore);
-    metabolism.energy = metabolism.max_energy * 0.5;
-    auto& intent = registry.get<FeedingIntent>(herbivore);
-    intent.request_eat = true;
-    intent.rate = 100.0;
-
-    refresh_derived_state(registry, &fixture.app().world());
-
-    FeedingSystem feeding_system;
-    SimulationContext context(
-        registry, 0.1, 0.0, 0, FramePhase::ResolveEcology, nullptr, &fixture.app().world());
-    feeding_system.tick(context);
-
-    EXPECT_EQ(registry.get<EcologicalFitnessLedgerComponent>(herbivore).feeding_events, 0U);
-    EXPECT_DOUBLE_EQ(registry.get<PlantComponent>(plant).energy, 20.0);
-}
-
-TEST(IntegrationSystemOrdering, PlantCleanupAfterDepletion) {
-    SimulationFixture fixture;
-    auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
-
-    auto& registry = fixture.app().registry();
-
-    const entt::entity plant = fixture.spawn_plant(Vec3{10, 0, 10}, 0, 0.1);
-    auto& plant_comp = registry.get<PlantComponent>(plant);
-    plant_comp.alive = false;
-    plant_comp.time_since_depleted = 15.0;  // Past cleanup delay
-
-    const std::size_t initial_count = registry.storage<entt::entity>().in_use();
-
-    PlantCleanupSystem cleanup_system;
-    SimulationContext context(
-        registry, 0.016, 0.0, 0, FramePhase::ResolveWorld, nullptr, &fixture.app().world());
-    cleanup_system.tick(context);
-
-    EXPECT_LT(registry.storage<entt::entity>().in_use(), initial_count)
-        << "Dead plants should be cleaned up";
-}
-
-TEST(IntegrationSystemOrdering, GrazedLivingPlantsCanRegrowBeforeCleanup) {
-    SimulationFixture fixture;
-    auto config = create_test_env_config(2025);
-    initialize_environment(fixture.app().registry(), fixture.app().world(), config);
-
-    auto& registry = fixture.app().registry();
-    const entt::entity plant = fixture.spawn_plant(Vec3{10, 0, 10}, 0, 0.0);
-    auto& plant_comp = registry.get<PlantComponent>(plant);
-    plant_comp.alive = true;
-    plant_comp.energy = 0.0;
-    plant_comp.max_energy = 20.0;
-    plant_comp.growth_rate = 4.0;
-    plant_comp.cleanup_delay = 10.0;
-
-    ASSERT_NE(fixture.app().world().soil_volume(), nullptr);
-    auto* soil = fixture.app().world().soil_volume();
-    const int sx = std::clamp(static_cast<int>(10.0 / soil->voxel_size()), 0, soil->width() - 1);
-    const int sz = std::clamp(static_cast<int>(10.0 / soil->voxel_size()), 0, soil->depth() - 1);
-    auto voxel = soil->at(sx, 0, sz);
-    voxel.nitrogen = 10.0F;
-
-    PlantGrowthSystem growth_system(1.0);
-    for (std::uint64_t tick = 0; tick < 5 && plant_comp.energy == 0.0; ++tick) {
-        SimulationContext context(
-            registry, 1.0, static_cast<double>(tick), tick, FramePhase::WorldUpdate, nullptr, &fixture.app().world());
-        growth_system.tick(context);
-    }
-
-    ASSERT_TRUE(registry.valid(plant));
-    EXPECT_TRUE(plant_comp.alive);
-    EXPECT_GT(plant_comp.energy, 0.0);
-
-    PlantCleanupSystem cleanup_system;
-    SimulationContext cleanup_context(
-        registry, 1.0, 5.0, 5, FramePhase::ResolveWorld, nullptr, &fixture.app().world());
-    cleanup_system.tick(cleanup_context);
-
-    EXPECT_TRUE(registry.valid(plant)) << "Regrown plants should not be removed by cleanup";
 }
 
 TEST(IntegrationSystemOrdering, MultipleRunsDeterministic) {

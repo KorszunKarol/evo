@@ -216,7 +216,6 @@ add_library(sim_runtime
     sim/src/simulation_app.cpp
     sim/src/simulation_world.cpp
     sim/src/hot/creature_frame_table.cpp
-    sim/src/hot/plant_frame_table.cpp
     sim/src/lineage_registry.cpp
 )
 
@@ -227,13 +226,9 @@ add_library(sim_environment
     sim/src/environment/soil_system.cpp
     sim/src/environment/soil_volume.cpp
     sim/src/environment/ecological_memory.cpp
-    sim/src/environment/patch_ecology.cpp
-    sim/src/environment/plant_genetics.cpp
-    sim/src/environment/plant_systems.cpp
     sim/src/environment/water_ecology_system.cpp
     sim/src/environment/creature_spatial_index.cpp
     sim/src/environment/feeding_system.cpp
-    sim/src/diagnostics/plant_diagnostics.cpp
 )
 
 add_library(sim_physics
@@ -417,9 +412,6 @@ target_link_libraries(sim_app PRIVATE
     sim_core
 )
 
-add_executable(plant_community_probe tools/ecology/plant_community_probe.cpp)
-target_link_libraries(plant_community_probe PRIVATE sim_core)
-
 add_executable(genome_census tools/ecology/genome_census.cpp)
 target_link_libraries(genome_census PRIVATE sim_core)
 
@@ -496,7 +488,6 @@ add_executable(sim_tests
     tests/genetics/test_trait_extraction.cpp
     tests/genetics/test_compatibility_distance.cpp
     tests/genetics/test_mutation_crossover.cpp
-    tests/sim/test_plant_evolution.cpp
     tests/genetics/test_body_plan.cpp
     tests/sim/test_maturity_tracking.cpp
     tests/sim/test_job_system.cpp
@@ -507,7 +498,6 @@ add_executable(sim_tests
     tests/sim/test_species_clustering.cpp
     tests/sim/test_biome_water_determinism.cpp
     tests/sim/test_water_ecology.cpp
-    tests/sim/test_plant_species_mapping.cpp
     tests/sim/test_reproduction_determinism.cpp
     tests/sim/test_integration_system_ordering.cpp
     tests/sim/test_telemetry.cpp
@@ -518,10 +508,8 @@ add_executable(sim_tests
     tests/sim/test_scenario_resolution.cpp
     tests/sim/test_ecs_lifecycle.cpp
     tests/sim/test_energy_economy.cpp
-    tests/sim/test_plant_community.cpp
     tests/sim/test_integration_invariants.cpp
     tests/sim/test_creature_spatial_index.cpp
-    tests/sim/test_plant_spatial_index.cpp
     tests/sim/test_frame_tables.cpp
     tests/sim/test_raw_optics.cpp
     tests/sim/test_biomechanics_v2.cpp
@@ -534,7 +522,6 @@ add_executable(sim_tests
     tests/sim/test_scenario_bootstrap_feeding.cpp
     tests/sim/test_scaling_controls.cpp
     tests/sim/test_sim_api.cpp
-    tests/sim/ecology/test_patch_ecology.cpp
     tests/sim/test_game_trails.cpp
     tests/sim/test_flora_v3.cpp
     tests/sim/test_canonical_stack.cpp

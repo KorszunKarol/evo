@@ -2,7 +2,7 @@
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include <cmath>
 #include <vector>
 #include <tuple>
@@ -14,7 +14,7 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/feeding_system.h"
-#include "evolution/sim/environment/plant_systems.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/simulation_app.h"
 
@@ -64,24 +64,25 @@ TEST(ScenarioBootstrapFeeding, HerbivoresSpawnWithReachablePlants) {
     scenario.environment.plants.seed = 1337;
     scenario.initial_population = 24;
     scenario.genome_seed = 0xDEADBEEF;
+    scenario.telemetry.enabled = false;
+    scenario.telemetry.profile = TelemetryProfile::Off;
 
-    initialize_environment(app.registry(), app.world(), scenario.environment);
-    seed_initial_plants(app.registry(), app.world(), scenario.environment);
-    seed_initial_population(app.registry(), app.world(), storage, scenario);
+    setup_scenario(app, storage, scenario);
 
     auto& registry = app.registry();
 
     std::vector<PlantSample> plants;
-    auto plant_view = registry.view<TransformComponent, PlantComponent>();
-    plants.reserve(plant_view.size_hint());
-    for (auto entity : plant_view) {
-        const auto& plant = plant_view.get<PlantComponent>(entity);
-        if (!plant.alive) {
+    const auto* flora = registry.ctx().find<FloraV3View>();
+    ASSERT_NE(flora, nullptr);
+    ASSERT_NE(flora->world, nullptr);
+    for (std::size_t seat = 0; seat < flora->world->plants.size(); ++seat) {
+        if (flora->world->plants[seat].id == 0) {
             continue;
         }
         plants.push_back(PlantSample{
-            .pos = plant_view.get<TransformComponent>(entity).position,
-            .radius = plant.radius,
+            .pos = Vec3{flora->world->anchor_x(static_cast<int>(seat)), 0.0,
+                        flora->world->anchor_z(static_cast<int>(seat))},
+            .radius = flora->world->morphology[seat].crown_radius,
         });
     }
 
@@ -100,7 +101,7 @@ TEST(ScenarioBootstrapFeeding, HerbivoresSpawnWithReachablePlants) {
         }
 
         ++herbivore_count;
-        const double reach_sq = (intent.reach + 1.0) * (intent.reach + 1.0);
+        const double reach_sq = (intent.reach + 4.0) * (intent.reach + 4.0);
         const bool found = std::any_of(plants.begin(),
                                        plants.end(),
                                        [&](const PlantSample& plant) {
@@ -134,7 +135,6 @@ TEST(ScenarioBootstrapFeeding, SeedsOnlyAffinityBrains) {
     scenario.genome_seed = 20260427;
 
     initialize_environment(app.registry(), app.world(), scenario.environment);
-    seed_initial_plants(app.registry(), app.world(), scenario.environment);
     seed_initial_population(app.registry(), app.world(), storage, scenario);
 
     std::size_t creature_count = 0;

@@ -1,14 +1,13 @@
 #include "test_fixtures.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include <algorithm>
 
 #include <gtest/gtest.h>
 
 #include "evolution/sim/creature_death_settlement.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/environment/water_ecology_system.h"
 #include "evolution/sim/population_monitor.h"
@@ -176,58 +175,6 @@ TEST(WaterEcology, ZeroHealthDeathIsDeferredAndSettlesDuplicateRequestsOnce) {
 
     EXPECT_FALSE(registry.valid(creature));
     EXPECT_EQ(world.population_event_counters()->deaths_total, 1u);
-}
-
-TEST(WaterEcology, PlantWaterStressChangesGrowth) {
-    WaterEcologyFixture fixture;
-    fixture.SetUp();
-    const auto* water_map = fixture.app().world().water_map();
-    const auto* terrain = fixture.app().world().terrain();
-    ASSERT_NE(water_map, nullptr);
-    ASSERT_NE(terrain, nullptr);
-    const Vec3 dry_position = find_dry_position(*water_map, *terrain);
-    auto& registry = fixture.app().registry();
-    const entt::entity plant = fixture.spawn_plant(dry_position, 2, 1.0);
-    registry.emplace_or_replace<PlantWaterComponent>(plant);
-    if (auto* soil = fixture.app().world().soil_volume()) {
-        for (int z = 0; z < soil->depth(); ++z) {
-            for (int x = 0; x < soil->width(); ++x) {
-                soil->at(x, 0, z).nitrogen = 10.0F;
-            }
-        }
-    }
-    if (auto* volume = fixture.app().world().soil_volume()) {
-        for (int z = 0; z < volume->depth(); ++z) {
-            for (int y = 0; y < volume->height(); ++y) {
-                for (int x = 0; x < volume->width(); ++x) {
-                    auto voxel = volume->at(x, y, z);
-                    voxel.nitrogen = 10.0F;
-                    voxel.water = 0.0F;
-                }
-            }
-        }
-    }
-
-    PlantWaterEcologyConfig water_config{};
-    water_config.enabled = true;
-    water_config.min_growth_multiplier = 0.10;
-    water_config.max_growth_multiplier = 1.20;
-    water_config.shore_recharge_radius = 1.0;
-    PlantGrowthSystem water_growth(1.0, water_config);
-    PlantGrowthSystem legacy_growth(1.0);
-
-    SimulationContext context(registry, 1.0, 0.0, 0, FramePhase::WorldUpdate, nullptr, &fixture.app().world());
-    legacy_growth.tick(context);
-    const double legacy_energy = registry.get<PlantComponent>(plant).energy;
-
-    registry.get<PlantComponent>(plant).energy = 1.0;
-    water_growth.tick(context);
-    const double water_energy = registry.get<PlantComponent>(plant).energy;
-
-    EXPECT_NEAR(registry.get<PlantWaterComponent>(plant).growth_multiplier,
-                water_config.min_growth_multiplier,
-                0.15);
-    EXPECT_LT(water_energy, legacy_energy);
 }
 
 TEST(WaterEcology, DirtySoilWaterColumnBypassesInactiveCadence) {

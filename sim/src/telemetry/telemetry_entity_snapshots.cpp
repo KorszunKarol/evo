@@ -7,10 +7,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
   auto &registry = context.registry();
 
   // Copy all live state before enqueueing; the writer never touches the registry.
-  struct PatchSnapshotValues {
-    EcoPatchId id;
-    PatchGrowthFactors sample;
-  };
   struct CreaturePayloadValues {
     std::optional<ReproductionComponent> reproduction;
     std::optional<ActuationComponent> actuation;
@@ -21,30 +17,15 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     std::optional<EcologicalTraitComponent> ecology;
     std::optional<PatchStrategyTraitsComponent> patch_strategy;
     std::optional<EcologySignatureComponent> signature;
-    std::optional<PatchMemoryComponent> patch_memory;
-    std::optional<PatchLifeHistoryComponent> life_history;
     std::optional<LineageComponent> lineage;
-    std::optional<PatchSnapshotValues> patch;
     std::optional<BrainComponent> brain;
     std::optional<MorphologyComponent> morphology;
     std::optional<ImmunityComponent> immunity;
     std::optional<InfectionComponent> infection;
     std::optional<ImmuneMemoryComponent> immune_memory;
   };
-  struct PlantPayloadValues {
-    double seed_timer;
-    double radius;
-    std::uint8_t species_id;
-    std::optional<PlantWaterComponent> water;
-    std::optional<PlantSpeciesTraits> traits;
-    std::optional<PatchSnapshotValues> patch;
-    std::optional<PlantGenome> genome;
-    double fruit_energy{0.0};
-    std::uint8_t death_cause{0};
-  };
   struct SnapshotRow {
     std::uint32_t entity_id;
-    bool plant;
     genetics::GenomeId genome_id;
     std::uint32_t species_id;
     Vec3 position;
@@ -53,7 +34,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
     double age;
     std::uint32_t stage;
     bool alive;
-    std::variant<CreaturePayloadValues, PlantPayloadValues> payload;
+    CreaturePayloadValues payload;
   };
   const auto lineage_json = [](const LineageComponent& lineage) {
     return Json{
@@ -254,111 +235,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           {"matured_offspring", ledger->matured_offspring},
       };
     }
-    if (const auto& patch_memory = data.patch_memory) {
-      Json slots = Json::array();
-      std::uint32_t total_visits = 0;
-      auto patch_entropy = [&](std::uint64_t window_ticks) {
-        double total = 0.0;
-        std::array<double, PatchMemoryComponent::kSlotCount> weights{};
-        for (std::size_t i = 0; i < patch_memory->slots.size(); ++i) {
-          const auto &slot = patch_memory->slots[i];
-          if (slot.patch_id == PlantComponent::kNoPatch ||
-              slot.visit_count == 0 ||
-              tick < slot.last_visit_tick ||
-              tick - slot.last_visit_tick > window_ticks) {
-            continue;
-          }
-          weights[i] = std::max(0.0, slot.last_energy_gain) +
-                       static_cast<double>(slot.visit_count) * 1e-3;
-          total += weights[i];
-        }
-        if (total <= 1e-12) {
-          return 0.0;
-        }
-        double entropy = 0.0;
-        std::size_t active = 0;
-        for (const double weight : weights) {
-          if (weight <= 0.0) {
-            continue;
-          }
-          ++active;
-          const double p = weight / total;
-          entropy -= p * std::log(p);
-        }
-        return active > 1 ? entropy / std::log(static_cast<double>(active)) : 0.0;
-      };
-      std::uint32_t dominant_patch_id = PlantComponent::kNoPatch;
-      double dominant_patch_weight = -1.0;
-      std::uint32_t depleted_revisits = 0;
-      std::uint32_t recovered_revisits = 0;
-      std::uint32_t danger_entries = 0;
-      std::uint32_t active_slots = 0;
-      for (const auto &slot : patch_memory->slots) {
-        if (slot.patch_id == PlantComponent::kNoPatch ||
-            slot.visit_count == 0) {
-          continue;
-        }
-        ++active_slots;
-        total_visits += slot.visit_count;
-        const double slot_weight = std::max(0.0, slot.last_energy_gain) +
-                                   static_cast<double>(slot.visit_count) * 1e-3;
-        if (slot_weight > dominant_patch_weight) {
-          dominant_patch_weight = slot_weight;
-          dominant_patch_id = slot.patch_id;
-        }
-        depleted_revisits += slot.last_grazing_level > 0.65 ? 1U : 0U;
-        recovered_revisits +=
-            (slot.last_grazing_level < 0.25 && slot.last_energy_gain > 0.0)
-                ? 1U
-                : 0U;
-        danger_entries += slot.last_hazard_damage > 0.05 ? 1U : 0U;
-        slots.push_back({
-            {"patch_id", slot.patch_id},
-            {"last_visit_tick", slot.last_visit_tick},
-            {"last_feed_rate", slot.last_feed_rate},
-            {"last_hazard_damage", slot.last_hazard_damage},
-            {"last_grazing_level", slot.last_grazing_level},
-            {"last_energy_gain", slot.last_energy_gain},
-            {"visit_count", slot.visit_count},
-        });
-      }
-      payload["patch_memory"] = {
-          {"current_patch_id", patch_memory->current_patch_id},
-          {"previous_patch_id", patch_memory->previous_patch_id},
-          {"current_patch_entry_tick",
-           patch_memory->current_patch_entry_tick},
-          {"last_patch_switch_tick", patch_memory->last_patch_switch_tick},
-          {"total_visits", total_visits},
-          {"slots", slots},
-      };
-      const double denom = static_cast<double>(std::max<std::uint32_t>(1, active_slots));
-      payload["patch_window_metrics"] = {
-          {"dominant_patch_id_window",
-           dominant_patch_id == PlantComponent::kNoPatch ? 0 : dominant_patch_id},
-          {"patch_use_entropy_300", patch_entropy(300)},
-          {"patch_use_entropy_1800", patch_entropy(1800)},
-          {"depleted_patch_revisit_rate",
-           static_cast<double>(depleted_revisits) / denom},
-          {"recovered_patch_revisit_rate",
-           static_cast<double>(recovered_revisits) / denom},
-          {"danger_patch_entry_rate", static_cast<double>(danger_entries) / denom},
-      };
-    }
-    if (data.patch) {
-      const auto patch_id = data.patch->id;
-      const auto& sample = data.patch->sample;
-      payload["patch_ecology"] = {
-          {"current_patch_id", patch_id == kInvalidEcoPatchId ? 0 : patch_id},
-          {"patch_stage", static_cast<std::uint8_t>(sample.stage)},
-          {"patch_food_density", sample.total_biomass},
-          {"patch_grazing", sample.grazing_short + sample.grazing_long},
-          {"patch_danger", sample.danger},
-          {"patch_corpse_nutrients", sample.corpse_nutrients},
-          {"patch_moisture", sample.moisture},
-      };
-      payload["patch_window_metrics"]["corpse_bloom_entry_rate"] =
-          sample.corpse_nutrients > 0.20 ? 1.0 : 0.0;
-    }
     if (ledger.has_value()) {
       auto resource_entropy = [&]() {
         double total = 0.0;
@@ -395,77 +271,8 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       payload["patch_window_metrics"]["mature_offspring_count"] =
           ledger->matured_offspring;
     }
-    if (const auto& life_history = data.life_history) {
-      payload["patch_life_history"] = {
-          {"birth_patch_id", life_history->birth_patch_id},
-          {"birth_patch_stage", life_history->birth_patch_stage},
-          {"birth_patch_food_density", life_history->birth_patch_food_density},
-          {"birth_patch_grazing", life_history->birth_patch_grazing},
-          {"birth_patch_danger", life_history->birth_patch_danger},
-          {"offspring_investment_energy", life_history->offspring_investment_energy},
-          {"offspring_survived_to_maturity", life_history->survived_to_maturity},
-          {"age_at_maturity", life_history->age_at_maturity},
-          {"energy_at_maturity", life_history->energy_at_maturity},
-      };
-    }
     if (data.lineage.has_value()) {
       payload["lineage"] = lineage_json(*data.lineage);
-    }
-
-    return payload;
-  };
-  const auto plant_payload = [](const PlantPayloadValues& data) {
-    Json payload{{"seed_timer", data.seed_timer}, {"radius", data.radius}};
-    if (data.patch) {
-      const auto patch_id = data.patch->id;
-      const auto& sample = data.patch->sample;
-      payload["patch_ecology"] = {
-          {"patch_id", patch_id == kInvalidEcoPatchId ? 0 : patch_id},
-          {"resource_guild", static_cast<std::uint8_t>(data.species_id % kEcoPatchGuildCount)},
-          {"patch_stage", static_cast<std::uint8_t>(sample.stage)},
-          {"patch_grazing_short", sample.grazing_short},
-          {"patch_grazing_long", sample.grazing_long},
-          {"patch_moisture", sample.moisture},
-          {"patch_nutrient_fast", sample.nutrient_fast},
-          {"patch_corpse", sample.corpse_nutrients},
-          {"local_biomass_same_guild", sample.guild_biomass},
-          {"local_biomass_total", sample.total_biomass},
-      };
-    }
-    if (const auto& water = data.water) {
-      payload["plant_water"] = {
-          {"availability", water->availability},
-          {"stress", water->stress},
-          {"growth_multiplier", water->growth_multiplier},
-          {"drought_time", water->drought_time},
-          {"water_zone", water->water_zone},
-      };
-    }
-    if (data.traits) {
-      const auto& traits = *data.traits;
-      payload["traits"] = {
-          {"energy_density", traits.energy_density},
-          {"digestibility", traits.digestibility},
-          {"hardness", traits.hardness},
-          {"toxicity", traits.toxicity},
-          {"height", traits.height},
-          {"water_affinity", traits.water_affinity},
-          {"handling_time", traits.handling_time},
-          {"thorn_damage", traits.thorn_damage},
-          {"regrowth_efficiency", traits.regrowth_efficiency},
-      };
-    }
-    payload["death_cause"] = data.death_cause;  // 0 living, 1 depletion, 2 drought.
-    if (data.genome) {
-      const auto& g = *data.genome;
-      payload["genome"] = {
-          {"lineage", g.lineage},
-          {"generation", g.generation},
-          {"seed_provision", g.seed_provision},
-          {"fruit_investment", g.fruit_investment},
-          {"seed_coat", g.seed_coat},
-          {"fruit_energy", data.fruit_energy},
-      };
     }
 
     return payload;
@@ -473,14 +280,6 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
   const auto copy_component = [&registry]<typename T>(entt::entity entity) -> std::optional<T> {
     if (const auto* value = registry.try_get<T>(entity)) {
       return *value;
-    }
-    return std::nullopt;
-  };
-  const auto copy_patch = [&context](const Vec3& position, std::uint8_t species_id)
-      -> std::optional<PatchSnapshotValues> {
-    if (const auto* grid = context.world().eco_patch_grid(); grid != nullptr && grid->enabled()) {
-      const auto id = grid->patch_at(position);
-      return PatchSnapshotValues{id, grid->sample(id, species_id)};
     }
     return std::nullopt;
   };
@@ -505,10 +304,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
           copy_component.operator()<EcologicalTraitComponent>(entity),
           copy_component.operator()<PatchStrategyTraitsComponent>(entity),
           copy_component.operator()<EcologySignatureComponent>(entity),
-          copy_component.operator()<PatchMemoryComponent>(entity),
-          copy_component.operator()<PatchLifeHistoryComponent>(entity),
           copy_component.operator()<LineageComponent>(entity),
-          copy_patch(transform.position, 0),
           copy_component.operator()<BrainComponent>(entity),
           copy_component.operator()<MorphologyComponent>(entity),
           copy_component.operator()<ImmunityComponent>(entity),
@@ -520,51 +316,24 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       const SpeciesId species =
           (genome != nullptr && species_index != nullptr) ? species_index->get_species(genome->id) : 0;
       rows.push_back(SnapshotRow{
-          EntityId(entity), false, genome != nullptr ? genome->id : 0, species,
+          EntityId(entity), genome != nullptr ? genome->id : 0, species,
           transform.position,
           kinematics != nullptr ? kinematics->linear_velocity : Vec3{0.0, 0.0, 0.0},
           metabolism.energy, lifecycle != nullptr ? lifecycle->age : metabolism.age,
           lifecycle != nullptr ? lifecycle->stage_index : 0U,
           metabolism.energy > 0.0, std::move(payload)});
     }
-
-    auto plant_view = registry.view<TransformComponent, PlantComponent>();
-    for (auto entity : plant_view) {
-      if (config_.profile != TelemetryProfile::Forensic &&
-          !ShouldCaptureSample(config_.plant_snapshot_sample_rate,
-                               EntityId(entity))) {
-        continue;
-      }
-
-      const auto &transform = plant_view.get<TransformComponent>(entity);
-      const auto &plant = plant_view.get<PlantComponent>(entity);
-      PlantPayloadValues payload{
-          plant.seed_timer, plant.radius, plant.species_id,
-          copy_component.operator()<PlantWaterComponent>(entity), std::nullopt,
-          copy_patch(transform.position, plant.species_id),
-          copy_component.operator()<PlantGenome>(entity)};
-      if (const auto* species = context.world().plant_species_registry()) {
-        payload.traits = plant_ecology_traits(registry, entity, species->get(plant.species_id));
-      }
-      payload.death_cause = plant.death_cause;
-      if (const auto* own = registry.try_get<PlantTraitsComponent>(entity)) {
-        payload.fruit_energy = own->fruit_energy;
-      }
-      rows.push_back(SnapshotRow{
-          EntityId(entity), true, 0, plant.species_id, transform.position,
-          Vec3{0.0, 0.0, 0.0}, plant.energy, plant.age_seconds, 0, plant.alive, std::move(payload)});
-    }
   }
   if (rows.empty()) {
     return;
   }
   if (!impl_->enqueue([tick = context.tick_count(), reason = std::string(reason),
-                       rows = std::move(rows), creature_payload, plant_payload](Impl& impl) {
+                       rows = std::move(rows), creature_payload](Impl& impl) {
     for (const auto& row : rows) {
       auto *stmt = impl.insert_snapshot.get();
       sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(tick));
       sqlite3_bind_int64(stmt, 2, row.entity_id);
-      BindText(stmt, 3, row.plant ? "plant" : "creature");
+      BindText(stmt, 3, "creature");
       sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(row.genome_id));
       sqlite3_bind_int64(stmt, 5, row.species_id);
       BindReal(stmt, 6, row.position.x);
@@ -579,9 +348,7 @@ void TelemetrySystem::MaybeRecordEntitySnapshots(SimulationContext &context,
       sqlite3_bind_int(stmt, 15, BoolInt(row.alive));
       BindText(stmt, 16, reason);
       // Construct one JSON tree at a time, after all live-state reads have ended.
-      const Json payload = row.plant
-          ? plant_payload(std::get<PlantPayloadValues>(row.payload))
-          : creature_payload(std::get<CreaturePayloadValues>(row.payload), tick);
+      const Json payload = creature_payload(row.payload, tick);
       BindText(stmt, 17, payload.dump());
       impl.insert_snapshot.step("insert entity snapshot");
       ++impl.buffered_writes;

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -13,7 +16,6 @@
 #include "evolution/sim/components/disease.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/ecological_memory.h"
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/scent_field.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/population_monitor.h"
@@ -66,6 +68,29 @@ struct PrimaryProductionConfig {
     double nitrogen_half_saturation{0.50};
     bool plant_development_enabled{false};
 };
+
+[[nodiscard]] inline double solar_day_fraction(const PrimaryProductionConfig& config, double sim_time) noexcept {
+    const double day_length = config.solar_day_length_s;
+    if (day_length <= 0.0) {
+        return 0.0;
+    }
+    const double fraction = std::fmod(sim_time / day_length, 1.0);
+    return fraction < 0.0 ? fraction + 1.0 : fraction;
+}
+
+/// External light fraction driving plant capture, in [minimum_light_fraction, 1].
+/// Shared by FloraV3System and the viewer snapshot so rendered daylight matches simulation light.
+[[nodiscard]] inline double solar_daylight(const PrimaryProductionConfig& config, double sim_time) noexcept {
+    const double day_length = config.solar_day_length_s;
+    if (day_length <= 0.0) {
+        return 1.0;
+    }
+    const double phase = 2.0 * std::numbers::pi_v<double> * sim_time / day_length;
+    return std::clamp(config.minimum_light_fraction +
+                          (1.0 - config.minimum_light_fraction) * 0.5 * (1.0 + std::cos(phase)),
+                      0.0,
+                      1.0);
+}
 
 /**
  * @brief High-level configuration for running an evolution experiment.
@@ -137,7 +162,6 @@ struct SimulationScenario {
     std::uint32_t brain_interval_ticks{1}; ///< Creature brain bucket interval; 1 preserves legacy brain accumulators.
     double max_perception_age_s{0.25}; ///< Maximum cached perception age accepted by brain consumers.
     EcologicalMemoryConfig ecological_memory{}; ///< Optional world-owned ecological trace field.
-    PatchEcologyConfig patch_ecology{}; ///< Successional patch ecology substrate.
     WaterEcologyConfig water_ecology{}; ///< Optional hydration and plant-water ecology loop.
 };
 

@@ -1,6 +1,5 @@
 #include "evolution/sim/scenario_registry.h"
 #include "evolution/sim/scenario_resolution.h"
-#include "evolution/sim/environment/plant_systems.h"
 
 #include <cstdlib>
 #include <string>
@@ -153,11 +152,9 @@ TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
 
     const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
     const auto json = nlohmann::json::parse(resolved.provenance.json);
-    const auto& patch = json.at("scenario").at("patch_ecology");
     const auto& brain = json.at("scenario").at("brain_and_movement");
     const auto& reproduction = json.at("scenario").at("reproduction");
 
-    EXPECT_FALSE(resolved.scenario.patch_ecology.enable_depletion);
     EXPECT_FALSE(resolved.scenario.enable_patch_sensors);
     EXPECT_FALSE(resolved.scenario.enable_patch_food_gradient_sensors);
     EXPECT_FALSE(resolved.scenario.enable_food_payoff_sensors);
@@ -169,9 +166,6 @@ TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
     EXPECT_DOUBLE_EQ(resolved.scenario.asexual_offspring_start_energy_fraction, 0.33);
     EXPECT_DOUBLE_EQ(resolved.scenario.sexual_offspring_start_energy_fraction, 0.44);
     EXPECT_TRUE(resolved.scenario.freeze_evolution);
-    EXPECT_FALSE(patch.at("enable_depletion").get<bool>());
-    EXPECT_FALSE(patch.at("enable_plant_defense_costs").get<bool>());
-    EXPECT_FALSE(patch.at("enable_reproduction_density_gate").get<bool>());
     EXPECT_FALSE(brain.at("enable_patch_sensors").get<bool>());
     EXPECT_FALSE(brain.at("enable_patch_food_gradient_sensors").get<bool>());
     EXPECT_FALSE(brain.at("enable_food_payoff_sensors").get<bool>());

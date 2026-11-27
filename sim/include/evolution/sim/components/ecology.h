@@ -9,6 +9,21 @@
 
 namespace evolution::sim {
 
+/// A FloraV3 seed packet in transit in a creature's gut (eaten with ripe or fallen fruit). The
+/// packet is a FloraV3 ledger stock; at release_tick it is dropped where the carrier stands.
+struct GutSeedPacket {
+    std::uint64_t release_tick{0};
+    std::uint64_t flora_packet_id{0};  ///< Native integer packet, owned by the flora ledger.
+};
+
+struct GutSeedComponent {
+    static constexpr std::size_t kCapacity = 4;
+    std::array<GutSeedPacket, kCapacity> packets{};
+    std::uint8_t count{0};
+    std::uint64_t browse_lock{0};  ///< FloraV3 plant or fallen-fruit handle the mouth is working on
+    double browse_carry{0.0};      ///< oral service carried toward the next whole lot
+};
+
 /**
  * @brief Derived ecological capabilities used by trait-mediated resource access.
  *

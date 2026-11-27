@@ -1,6 +1,6 @@
 #include "evolution/sim/reproduction_system.h"
 #include "evolution/sim/lifecycle_update_system.h"
-#include "evolution/sim/environment/plant_spatial_query.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/disease.h"
@@ -13,7 +13,7 @@
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/hot/creature_frame_query.h"
 #include "diagnostics/reproduction_diagnostics.h"
@@ -35,7 +35,6 @@
 #include "evolution/genetics/trait_extraction.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/species_index_system.h"
@@ -372,55 +371,67 @@ struct ParentSeedState {
 
 
 [[nodiscard]] double NearestPlantDistance(entt::registry& registry,
-                                          const SimulationWorld* world,
+                                          const SimulationWorld* /*world*/,
                                           const Vec3& position) {
-    const auto* plant_index = world != nullptr ? world->plant_spatial_index() : nullptr;
-    if (plant_index == nullptr) {
+    const auto* view = registry.ctx().find<FloraV3View>();
+    if (view == nullptr || view->world == nullptr) {
         return -1.0;
     }
-    double nearest_dist_sq = std::numeric_limits<double>::infinity();
-    plant_index->for_each_in_radius(registry, position, 256.0, [&](entt::entity plant_entity, double dist_sq) {
-        const auto* plant = registry.try_get<PlantComponent>(plant_entity);
-        if (plant != nullptr && plant->alive && plant->energy > 0.0) {
-            nearest_dist_sq = std::min(nearest_dist_sq, dist_sq);
+    const auto& grid = *view->world;
+    const int center = grid.cell_at(position.x, position.z);
+    const int cx = center % grid.width;
+    const int cz = center / grid.width;
+    double nearest_sq = std::numeric_limits<double>::infinity();
+    for (int r = 0; r <= 12 && !std::isfinite(nearest_sq); ++r) {
+        for (int z = std::max(0, cz - r); z <= std::min(grid.depth - 1, cz + r); ++z) {
+            for (int x = std::max(0, cx - r); x <= std::min(grid.width - 1, cx + r); ++x) {
+                if (std::max(std::abs(x - cx), std::abs(z - cz)) != r) continue;
+                const int base = (z * grid.width + x) * flora_v3::kSlots;
+                for (int slot = 0; slot < flora_v3::kSlots; ++slot) {
+                    const int seat = base + slot;
+                    if (grid.plants[seat].id == 0) continue;
+                    const double dx = position.x - grid.anchor_x(seat);
+                    const double dz = position.z - grid.anchor_z(seat);
+                    nearest_sq = std::min(nearest_sq, dx * dx + dz * dz);
+                }
+            }
         }
-    });
-    return std::isfinite(nearest_dist_sq) ? std::sqrt(std::max(0.0, nearest_dist_sq)) : -1.0;
-}
-
-void FillColdStartDiagnostics(entt::registry& registry,
-                              entt::entity child_entity,
-                              entt::entity parent_entity,
-                              SimulationWorld* world,
-                              PatchLifeHistoryComponent& life_history) {
-    const auto* child_metabolism = registry.try_get<MetabolismComponent>(child_entity);
-    life_history.spawn_energy_fraction = EnergyFraction(child_metabolism);
-    life_history.child_start_energy_fraction = life_history.spawn_energy_fraction;
-    life_history.spawn_hunger = HungerFraction(child_metabolism);
-    life_history.child_max_energy = child_metabolism != nullptr ? child_metabolism->max_energy : 0.0;
-    if (const auto* transform = registry.try_get<TransformComponent>(child_entity)) {
-        life_history.birth_nearest_plant_distance = NearestPlantDistance(registry, world, transform->position);
     }
-    if (const auto* parent_experience =
-            registry.try_get<FeedingExperienceComponent>(parent_entity)) {
-        life_history.parent_lifetime_feed_count = parent_experience->successful_feeds;
-        life_history.parent_brain_attributed_feed_fraction =
-            BrainAttributedFeedFraction(parent_experience);
-    }
+    return std::isfinite(nearest_sq) ? std::sqrt(std::max(0.0, nearest_sq)) : -1.0;
 }
 
 void EmitOffspringColdStart(TelemetrySystem* telemetry,
                             double sim_time,
                             entt::registry& registry,
+                            SimulationWorld* world,
                             entt::entity child_entity,
+                            entt::entity parent_entity,
                             genetics::GenomeId child_id,
                             SpeciesId species_id,
-                            const PatchLifeHistoryComponent& life_history,
                             LineageId child_lineage,
                             LineageId founder_lineage,
-                            std::uint32_t generation) {
+                            std::uint32_t generation,
+                            double offspring_investment_energy,
+                            double parent_energy_before,
+                            double parent_energy_after,
+                            std::uint32_t parent_successful_feeds,
+                            double effective_reproduction_threshold) {
     if (telemetry == nullptr) {
         return;
+    }
+    const auto* child_metabolism = registry.try_get<MetabolismComponent>(child_entity);
+    const double spawn_energy_fraction = EnergyFraction(child_metabolism);
+    const double nearest_plant = [&]() {
+        if (const auto* transform = registry.try_get<TransformComponent>(child_entity)) {
+            return NearestPlantDistance(registry, world, transform->position);
+        }
+        return -1.0;
+    }();
+    std::uint32_t parent_lifetime_feeds = 0;
+    double parent_brain_feed_frac = 0.0;
+    if (const auto* parent_experience = registry.try_get<FeedingExperienceComponent>(parent_entity)) {
+        parent_lifetime_feeds = parent_experience->successful_feeds;
+        parent_brain_feed_frac = BrainAttributedFeedFraction(parent_experience);
     }
     telemetry->emit_offspring_cold_start(
         sim_time,
@@ -431,24 +442,18 @@ void EmitOffspringColdStart(TelemetrySystem* telemetry,
             .lineage_id = child_lineage,
             .founder_lineage = founder_lineage,
             .generation = generation,
-            .birth_patch_id = life_history.birth_patch_id,
-            .birth_patch_stage = life_history.birth_patch_stage,
-            .birth_patch_food_density = life_history.birth_patch_food_density,
-            .birth_patch_grazing = life_history.birth_patch_grazing,
-            .birth_patch_danger = life_history.birth_patch_danger,
-            .offspring_investment_energy = life_history.offspring_investment_energy,
-            .spawn_energy_fraction = life_history.spawn_energy_fraction,
-            .spawn_hunger = life_history.spawn_hunger,
-            .child_max_energy = life_history.child_max_energy,
-            .child_start_energy_fraction = life_history.child_start_energy_fraction,
-            .parent_energy_before = life_history.parent_energy_before,
-            .parent_energy_after = life_history.parent_energy_after,
-            .parent_successful_feeds = life_history.parent_successful_feeds,
-            .effective_reproduction_threshold = life_history.effective_reproduction_threshold,
-            .nearest_reachable_plant_distance = life_history.birth_nearest_plant_distance,
-            .parent_lifetime_feed_count = life_history.parent_lifetime_feed_count,
-            .parent_brain_attributed_feed_fraction =
-                life_history.parent_brain_attributed_feed_fraction,
+            .offspring_investment_energy = offspring_investment_energy,
+            .spawn_energy_fraction = spawn_energy_fraction,
+            .spawn_hunger = HungerFraction(child_metabolism),
+            .child_max_energy = child_metabolism != nullptr ? child_metabolism->max_energy : 0.0,
+            .child_start_energy_fraction = spawn_energy_fraction,
+            .parent_energy_before = parent_energy_before,
+            .parent_energy_after = parent_energy_after,
+            .parent_successful_feeds = parent_successful_feeds,
+            .effective_reproduction_threshold = effective_reproduction_threshold,
+            .nearest_reachable_plant_distance = nearest_plant,
+            .parent_lifetime_feed_count = parent_lifetime_feeds,
+            .parent_brain_attributed_feed_fraction = parent_brain_feed_frac,
         });
 }
 
@@ -1025,49 +1030,9 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
                                          ? child_lineage
                                          : founder_lineage;
             spawn_d.generation = parent_generation + 1;
-            if (world != nullptr && world->eco_patch_grid() != nullptr &&
-                world->eco_patch_grid()->enabled()) {
-                auto* patch_grid = world->eco_patch_grid();
-                const EcoPatchId patch_id = patch_grid->patch_at(child_transform.position);
-                const auto sample = patch_grid->sample(patch_id, 0);
-                spawn_d.birth_patch_id = patch_id == kInvalidEcoPatchId ? 0 : patch_id;
-                const EcoPatchId parent_a_patch_id = patch_grid->patch_at(parent_a_position);
-                const EcoPatchId parent_b_patch_id = patch_grid->patch_at(parent_b_position);
-                spawn_d.parent_a_patch_id = parent_a_patch_id == kInvalidEcoPatchId ? 0 : parent_a_patch_id;
-                spawn_d.parent_b_patch_id = parent_b_patch_id == kInvalidEcoPatchId ? 0 : parent_b_patch_id;
-                spawn_d.birth_patch_stage = static_cast<std::uint8_t>(sample.stage);
-                spawn_d.birth_patch_food_density = sample.total_biomass;
-                spawn_d.birth_patch_grazing = sample.grazing_short + sample.grazing_long;
-                spawn_d.birth_patch_danger = sample.danger;
-                patch_grid->queue_impact(PatchImpact{
-                    .tick = tick,
-                    .patch_id = patch_id,
-                    .kind = PatchImpactKind::Birth,
-                    .source_entity_id = static_cast<std::uint64_t>(entt::to_integral(parent_a)),
-                    .target_entity_id = static_cast<std::uint64_t>(entt::to_integral(child_entity)),
-                    .lineage_id = child_lineage,
-                    .founder_lineage = spawn_d.founder_lineage,
-                    .generation = spawn_d.generation,
-                    .energy_milli = static_cast<std::int32_t>(spawn_d.birth_patch_food_density * 1000.0),
-                });
-            }
             if (species_index != nullptr) {
                 spawn_d.species_id = species_index->get_species(child_id);
             }
-            auto& life_history = apply_registry.emplace_or_replace<PatchLifeHistoryComponent>(
-                child_entity,
-                PatchLifeHistoryComponent{
-                    .birth_patch_id = spawn_d.birth_patch_id,
-                    .birth_patch_stage = spawn_d.birth_patch_stage,
-                    .birth_patch_food_density = spawn_d.birth_patch_food_density,
-                    .birth_patch_grazing = spawn_d.birth_patch_grazing,
-                    .birth_patch_danger = spawn_d.birth_patch_danger,
-                    .offspring_investment_energy = offspring_investment_energy,
-                    .parent_energy_before = parent_energy_before,
-                    .parent_energy_after = parent_energy_after,
-                    .parent_successful_feeds = parent_successful_feeds,
-                    .effective_reproduction_threshold = effective_reproduction_threshold});
-            FillColdStartDiagnostics(apply_registry, child_entity, parent_a, world, life_history);
             if (telemetry != nullptr) {
                 telemetry->emit_spawn(sim_time, spawn_d);
                 telemetry->emit_lineage(
@@ -1080,13 +1045,6 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
                         .lineage_id = spawn_d.lineage_id,
                         .founder_lineage = spawn_d.founder_lineage,
                         .generation = spawn_d.generation,
-                        .birth_patch_id = spawn_d.birth_patch_id,
-                        .parent_a_patch_id = spawn_d.parent_a_patch_id,
-                        .parent_b_patch_id = spawn_d.parent_b_patch_id,
-                        .birth_patch_stage = spawn_d.birth_patch_stage,
-                        .birth_patch_food_density = spawn_d.birth_patch_food_density,
-                        .birth_patch_danger = spawn_d.birth_patch_danger,
-                        .birth_patch_grazing = spawn_d.birth_patch_grazing,
                         .offspring_investment_energy = spawn_d.offspring_investment_energy,
                     });
                 if (!traits_vec.empty()) {
@@ -1095,13 +1053,19 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
                 EmitOffspringColdStart(telemetry,
                                        sim_time,
                                        apply_registry,
+                                       world,
                                        child_entity,
+                                       parent_a,
                                        child_id,
                                        spawn_d.species_id,
-                                       life_history,
                                        child_lineage,
                                        spawn_d.founder_lineage,
-                                       spawn_d.generation);
+                                       spawn_d.generation,
+                                       offspring_investment_energy,
+                                       parent_energy_before,
+                                       parent_energy_after,
+                                       parent_successful_feeds,
+                                       effective_reproduction_threshold);
             }
             if (auto* parent_reproduction =
                     apply_registry.try_get<ReproductionComponent>(parent_a)) {

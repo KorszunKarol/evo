@@ -5,7 +5,7 @@
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/perception.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include <memory>
 
 #include <gtest/gtest.h>
@@ -17,7 +17,6 @@
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
 #include "evolution/sim/environment/feeding_system.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/motor_system.h"
@@ -88,31 +87,6 @@ TEST(EcologicalMemoryField, DiffusionStaysFiniteAndIndependent) {
     EXPECT_LE(corpse.max, 4.0);
     EXPECT_GT(corpse.active_cells, 1U);
     EXPECT_DOUBLE_EQ(traffic.max, 0.0);
-}
-
-TEST(EcologicalMemorySystems, PlantGrowthDependsOnDaylightAndSoilNitrogen) {
-    auto grow = [](float nitrogen, double time) {
-        entt::registry registry;
-        SimulationWorld world(registry);
-        auto soil = std::make_unique<SoilVolume>(SoilVolumeConfig{
-            .width = 1, .height = 1, .depth = 1, .voxel_size = 4.0});
-        soil->at(0, 0, 0).nitrogen = nitrogen;
-        world.set_soil_volume(std::move(soil));
-        const auto entity = registry.create();
-        registry.emplace<TransformComponent>(entity, TransformComponent{Vec3{0.0, 0.0, 0.0}});
-        auto& plant = registry.emplace<PlantComponent>(entity);
-        plant.energy = 1.0;
-        SimulationContext context(registry, 1.0, time, 0, FramePhase::WorldUpdate, nullptr, &world);
-        PlantGrowthSystem growth(1.0);
-        growth.tick(context);
-        EXPECT_LE(plant.energy, plant.max_energy);
-        return plant.energy;
-    };
-    const double noon = grow(10.0F, 0.0);
-    const double night = grow(10.0F, 300.0);
-    EXPECT_GT(noon, night);
-    EXPECT_GT(night, 1.0);
-    EXPECT_DOUBLE_EQ(grow(0.0F, 0.0), 1.0);
 }
 
 TEST(EcologicalMemorySystems, DisabledMemoryProducesNoInfluence) {

@@ -4,7 +4,7 @@
 #include <algorithm>
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -18,6 +18,7 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/scenario_resolution.h"
 
 using namespace evolution::sim;
@@ -124,14 +125,18 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Plants by species and depth (final state).
+        // Plants by depth and slope (final FloraV3 state).
         std::map<int, std::array<long, kD>> plants_by_species;
         std::map<int, std::array<long, kS>> plants_by_species_slope;
-        for (auto entity : app.registry().view<PlantComponent, TransformComponent>()) {
-            const auto& plant = app.registry().get<PlantComponent>(entity);
-            const Vec3 p = app.registry().get<TransformComponent>(entity).position;
-            plants_by_species[plant.species_id][Bin(kDepthEdges, Depth(water, p.x, p.z))]++;
-            plants_by_species_slope[plant.species_id][Bin(kSlopeEdgesDeg, SlopeDeg(*terrain, p.x, p.z))]++;
+        if (const auto* flora = app.registry().ctx().find<FloraV3View>(); flora != nullptr && flora->world != nullptr) {
+            const auto& fw = *flora->world;
+            for (std::size_t seat = 0; seat < fw.plants.size(); ++seat) {
+                if (fw.plants[seat].id == 0) continue;
+                const double x = fw.anchor_x(static_cast<int>(seat));
+                const double z = fw.anchor_z(static_cast<int>(seat));
+                plants_by_species[0][Bin(kDepthEdges, Depth(water, x, z))]++;
+                plants_by_species_slope[0][Bin(kSlopeEdgesDeg, SlopeDeg(*terrain, x, z))]++;
+            }
         }
 
         const auto grid = [](const auto& g) {

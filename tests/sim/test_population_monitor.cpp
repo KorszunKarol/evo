@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/population_monitor.h"
@@ -23,12 +23,6 @@ entt::entity spawn_creature(entt::registry& registry, bool herbivore, bool carni
     return e;
 }
 
-entt::entity spawn_plant(entt::registry& registry, bool alive) {
-    const entt::entity e = registry.create();
-    registry.emplace<PlantComponent>(e, PlantComponent{.alive = alive});
-    return e;
-}
-
 }  // namespace
 
 TEST(PopulationMonitor, CountsCreatureAndPlantBuckets) {
@@ -42,8 +36,6 @@ TEST(PopulationMonitor, CountsCreatureAndPlantBuckets) {
     spawn_creature(registry, true, false);
     spawn_creature(registry, true, false);
     spawn_creature(registry, false, true);
-    spawn_plant(registry, true);
-    spawn_plant(registry, false);
 
     SimulationContext ctx(registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshPopulationState, nullptr, &world);
     system.tick(ctx);
@@ -52,7 +44,7 @@ TEST(PopulationMonitor, CountsCreatureAndPlantBuckets) {
     EXPECT_EQ(monitor.latest.creature_count, 3u);
     EXPECT_EQ(monitor.latest.herbivore_count, 2u);
     EXPECT_EQ(monitor.latest.carnivore_count, 1u);
-    EXPECT_EQ(monitor.latest.plant_count, 1u);
+    EXPECT_EQ(monitor.latest.plant_count, 0u);
     EXPECT_DOUBLE_EQ(monitor.latest.creature_density, 0.03);
 }
 

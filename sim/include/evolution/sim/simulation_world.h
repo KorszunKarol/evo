@@ -13,12 +13,8 @@ namespace evolution::sim {
 class BiomeMap;
 struct EnvironmentStats;
 struct EvolutionTuning;
-struct FeedingStatistics;
 struct EcologicalMemoryConfig;
-class EcoPatchGrid;
 struct CreatureFrameTable;
-struct PlantFrameTable;
-class PlantSpeciesRegistry;
 struct PopulationConfig;
 struct PopulationEventCounters;
 struct PopulationMonitor;
@@ -26,7 +22,6 @@ class Terrain;
 class WaterMap;
 class CreatureSpatialIndex;
 class EcologicalMemoryField;
-class PlantSpatialIndex;
 class SoilVolume;
 class SpeciesIndexSystem;
 class TelemetrySystem;
@@ -73,20 +68,14 @@ public:
     void set_biome_map(std::unique_ptr<BiomeMap> biome_map) noexcept;
     void set_water_map(std::unique_ptr<WaterMap> water_map) noexcept;
     [[nodiscard]] std::uint64_t water_map_revision() const noexcept { return water_map_revision_; }
-    void set_plant_species_registry(std::unique_ptr<PlantSpeciesRegistry> plant_species_registry) noexcept;
     void set_evolution_tuning(std::unique_ptr<EvolutionTuning> evolution_tuning) noexcept;
     void set_ecological_memory(std::unique_ptr<EcologicalMemoryField> ecological_memory) noexcept;
-    void set_eco_patch_grid(std::unique_ptr<EcoPatchGrid> eco_patch_grid) noexcept;
 
     void set_forage_radius(double radius) noexcept { forage_radius_ = radius; }
     [[nodiscard]] double forage_radius() const noexcept;
 
     void ensure_population_state(const PopulationConfig& config);
-    void initialize_spatial_indexes(double plant_cell_size,
-                                    int plant_grid_dim_x,
-                                    int plant_grid_dim_z,
-                                    double creature_cell_size);
-    void ensure_feeding_statistics();
+    void initialize_spatial_indexes(double creature_cell_size);
     void ensure_environment_stats();
     void ensure_hot_frame_tables();
 
@@ -103,11 +92,7 @@ public:
     [[nodiscard]] WaterMap* water_map() noexcept;
     [[nodiscard]] const WaterMap* water_map() const noexcept;
 
-    [[nodiscard]] PlantSpeciesRegistry* plant_species_registry() noexcept;
-    [[nodiscard]] const PlantSpeciesRegistry* plant_species_registry() const noexcept;
 
-    [[nodiscard]] PlantSpatialIndex* plant_spatial_index() noexcept;
-    [[nodiscard]] const PlantSpatialIndex* plant_spatial_index() const noexcept;
 
     [[nodiscard]] CreatureSpatialIndex* creature_spatial_index() noexcept;
     [[nodiscard]] const CreatureSpatialIndex* creature_spatial_index() const noexcept;
@@ -115,11 +100,7 @@ public:
     [[nodiscard]] CreatureFrameTable* creature_frame_table() noexcept;
     [[nodiscard]] const CreatureFrameTable* creature_frame_table() const noexcept;
 
-    [[nodiscard]] PlantFrameTable* plant_frame_table() noexcept;
-    [[nodiscard]] const PlantFrameTable* plant_frame_table() const noexcept;
 
-    [[nodiscard]] FeedingStatistics* feeding_statistics() noexcept;
-    [[nodiscard]] const FeedingStatistics* feeding_statistics() const noexcept;
 
     [[nodiscard]] EnvironmentStats* environment_stats() noexcept;
     [[nodiscard]] const EnvironmentStats* environment_stats() const noexcept;
@@ -134,8 +115,6 @@ public:
     [[nodiscard]] const EvolutionTuning* evolution_tuning() const noexcept;
     [[nodiscard]] EcologicalMemoryField* ecological_memory() noexcept;
     [[nodiscard]] const EcologicalMemoryField* ecological_memory() const noexcept;
-    [[nodiscard]] EcoPatchGrid* eco_patch_grid() noexcept;
-    [[nodiscard]] const EcoPatchGrid* eco_patch_grid() const noexcept;
     void ensure_lineage_registry();
     [[nodiscard]] LineageRegistry* lineage_registry() noexcept;
     [[nodiscard]] const LineageRegistry* lineage_registry() const noexcept;
@@ -167,15 +146,10 @@ private:
     std::unique_ptr<BiomeMap> biome_map_{};
     std::unique_ptr<WaterMap> water_map_{};
     std::uint64_t water_map_revision_{0};
-    std::unique_ptr<PlantSpeciesRegistry> plant_species_registry_{};
     std::unique_ptr<EvolutionTuning> evolution_tuning_{};
     std::unique_ptr<EcologicalMemoryField> ecological_memory_{};
-    std::unique_ptr<EcoPatchGrid> eco_patch_grid_{};
-    std::unique_ptr<PlantSpatialIndex> plant_spatial_index_{};
     std::unique_ptr<CreatureSpatialIndex> creature_spatial_index_{};
     std::unique_ptr<CreatureFrameTable> creature_frame_table_{};
-    std::unique_ptr<PlantFrameTable> plant_frame_table_{};
-    std::unique_ptr<FeedingStatistics> feeding_statistics_{};
     std::unique_ptr<EnvironmentStats> environment_stats_{};
     std::unique_ptr<PopulationMonitor> population_monitor_{};
     std::unique_ptr<PopulationEventCounters> population_event_counters_{};

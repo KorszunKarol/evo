@@ -17,8 +17,6 @@
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/environment_colors.h"
-#include "evolution/sim/environment/plant_spatial_query.h"
-#include "evolution/sim/hot/plant_frame_query.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/temporal_bucketer.h"
 
@@ -99,8 +97,6 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
     const auto& scene = std::as_const(registry);
     const auto* terrain = context.world().terrain();
     const auto* biomes = context.world().biome_map();
-    const auto* plants = context.world().plant_frame_table();
-    const auto* plant_index = context.world().plant_spatial_index();
     const auto* creatures = context.world().creature_spatial_index();
     const auto tick = context.tick_count();
     const auto* flora_v3_view = scene.ctx().find<FloraV3View>();
@@ -319,19 +315,6 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                     }
                 }
             }
-        } else if (plants != nullptr && !plants->spatial_offsets.empty()) {
-            for_each_frame_plant_in_radius(*plants, position, refresh ? range + 2.0 : body_radius + 2.0,
-                [&](std::size_t other, double) {
-                    const auto& plant = plants->query_state[other];
-                    visit_plant(plants->query_position[other], plant.radius);
-                });
-        } else if (plant_index != nullptr) {
-            plant_index->for_each_in_radius(registry, position, refresh ? range + 2.0 : body_radius + 2.0,
-                [&](entt::entity other, double) {
-                    const auto* plant = scene.try_get<PlantComponent>(other);
-                    const auto* plant_transform = scene.try_get<TransformComponent>(other);
-                    if (plant != nullptr && plant_transform != nullptr) visit_plant(plant_transform->position, plant->radius);
-                });
         }
 
         if (creatures != nullptr) {

@@ -40,7 +40,6 @@ public:
     [[nodiscard]] godot::Dictionary start_product_runtime();
     void stop_product_runtime();
     [[nodiscard]] bool poll_render_snapshot();
-    [[nodiscard]] godot::Dictionary get_plant_render_state(int max_instances = 50000);
     /// EVOL_FLORA_V3 rows: stable ids, anchor positions, the 44-float PlantMorphologyV3 per row
     /// (eleven RGBA32F texels) and the landscape splat fields.
     [[nodiscard]] godot::Dictionary get_flora_v3_trait_state(int max_instances = 50000) const;
@@ -99,9 +98,6 @@ protected:
     static void _bind_methods();
 
 private:
-    static godot::Dictionary pack_plants(const sim_api::WorldSnapshot& world, std::uint64_t sequence,
-                                         int limit, godot::PackedFloat32Array& buffer,
-                                         godot::PackedInt64Array& ids);
     static godot::Dictionary pack_creatures(const sim_api::WorldSnapshot& world, std::uint64_t sequence, int limit);
     static godot::Dictionary truth_reference(const sim_api::WorldSnapshot& world);
     [[nodiscard]] sim_api::EvolutionSim& sim();
@@ -111,8 +107,6 @@ private:
     std::unique_ptr<sim_api::EvolutionSim> sim_{};
     std::unique_ptr<sim_api::ProductRuntime> runtime_{};
     sim_api::RenderFrameView current_frame_{};
-    godot::PackedFloat32Array plant_multimesh_buffer_{};
-    godot::PackedInt64Array plant_ids_{};
     struct FloraTraitCommit {
         godot::PackedInt64Array ids;
         godot::PackedFloat32Array positions;

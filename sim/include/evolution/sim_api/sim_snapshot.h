@@ -153,24 +153,9 @@ struct CreatureVisualTraits {
     std::array<BodySegmentVisual, 8> segments{};
 };
 
-/// Locked render contract shared with the GDExtension: 24 binary32 = six RGBA32F texels.
-using sim::PlantMorphology;
-using sim::TraitTexels;
-using sim::trait_texels;
-static_assert(sizeof(PlantMorphology) == 96);
-static_assert(sizeof(TraitTexels) == 6 * 4 * sizeof(float));
 /// FloraV3 render contract: 44 binary32 = eleven RGBA32F texels.
 using sim::PlantMorphologyV3;
 static_assert(sizeof(PlantMorphologyV3) == 176);
-
-/// Fixed growth-form archetype. Superseded by PlantRenderInstance::morphology, which a legacy
-/// plant fills with a projection of its archetype dimensions.
-struct PlantVisualTraits {
-    std::uint8_t archetype{0};
-    float scale{1.0F};
-    std::uint8_t biome{0};
-    std::uint8_t water_zone{0};
-};
 
 struct CreatureRenderInstance {
     sim::EntityStableId id{0};
@@ -186,24 +171,6 @@ struct CreatureRenderInstance {
     float ground_clearance{0.0F}; ///< Physics origin to lower support point, in metres.
     float infection_load{0.0F};
     float immune_investment{0.0F};
-};
-
-struct PlantRenderInstance {
-    sim::EntityStableId id{0};
-    sim::Vec3 position{};
-    float radius{0.0F};
-    float energy_fraction{0.0F};
-    std::uint8_t species_id{0};
-    sim::WaterZone zone{sim::WaterZone::Terrestrial};
-    PlantVisualTraits visual_traits{};
-    float height{0.25F};
-    float crown_radius{0.75F};
-    float foliage_fraction{1.0F};
-    float development{1.0F};
-    float stress{0.0F};
-    /// Expressed shape. Flora V2 plants carry their funded tissue; legacy plants a projection of
-    /// height, crown and foliage (no stems, lean or sockets).
-    PlantMorphology morphology{};
 };
 
 /// Flora V3 render ids never collide with ECS stable ids.
@@ -248,8 +215,7 @@ struct WorldSnapshot {
     SoilSnapshot soil{};
     ScentSnapshot scent{};
     std::vector<CarcassVisual> carcasses{};  ///< filled with include_scent (EVOL_CARCASSES)
-    std::vector<PlantRenderInstance> plants{};
-    /// EVOL_FLORA_V3 plants (kFloraV3IdBit set); empty when it is off.
+    /// EVOL_FLORA_V3 plants (kFloraV3IdBit set).
     std::vector<FloraV3PlantRow> flora_v3_plants{};
     LandscapeFieldSnapshot landscape{};
     std::shared_ptr<const CanopyOpticalSnapshot> canopy_optics{};

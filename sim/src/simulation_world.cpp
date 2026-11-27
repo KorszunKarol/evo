@@ -10,10 +10,8 @@
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/hot/creature_frame_table.h"
-#include "evolution/sim/hot/plant_frame_table.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 
@@ -132,21 +130,12 @@ void SimulationWorld::set_water_map(std::unique_ptr<WaterMap> water_map) noexcep
     ++water_map_revision_;
 }
 
-void SimulationWorld::set_plant_species_registry(
-    std::unique_ptr<PlantSpeciesRegistry> plant_species_registry) noexcept {
-    plant_species_registry_ = std::move(plant_species_registry);
-}
-
 void SimulationWorld::set_evolution_tuning(std::unique_ptr<EvolutionTuning> evolution_tuning) noexcept {
     evolution_tuning_ = std::move(evolution_tuning);
 }
 
 void SimulationWorld::set_ecological_memory(std::unique_ptr<EcologicalMemoryField> ecological_memory) noexcept {
     ecological_memory_ = std::move(ecological_memory);
-}
-
-void SimulationWorld::set_eco_patch_grid(std::unique_ptr<EcoPatchGrid> eco_patch_grid) noexcept {
-    eco_patch_grid_ = std::move(eco_patch_grid);
 }
 
 double SimulationWorld::forage_radius() const noexcept {
@@ -163,22 +152,9 @@ void SimulationWorld::ensure_population_state(const PopulationConfig& config) {
     }
 }
 
-void SimulationWorld::initialize_spatial_indexes(double plant_cell_size,
-                                                 int plant_grid_dim_x,
-                                                 int plant_grid_dim_z,
-                                                 double creature_cell_size) {
-    plant_spatial_index_ =
-        std::make_unique<PlantSpatialIndex>(plant_cell_size, plant_grid_dim_x, plant_grid_dim_z);
+void SimulationWorld::initialize_spatial_indexes(double creature_cell_size) {
     creature_spatial_index_ = std::make_unique<CreatureSpatialIndex>(creature_cell_size);
     if (creature_frame_table_) creature_frame_table_->spatial_source = nullptr;
-}
-
-void SimulationWorld::ensure_feeding_statistics() {
-    if (!feeding_statistics_) {
-        feeding_statistics_ = std::make_unique<FeedingStatistics>();
-    } else {
-        feeding_statistics_->energy_transferred_last_tick = 0.0;
-    }
 }
 
 void SimulationWorld::ensure_environment_stats() {
@@ -190,9 +166,6 @@ void SimulationWorld::ensure_environment_stats() {
 void SimulationWorld::ensure_hot_frame_tables() {
     if (!creature_frame_table_) {
         creature_frame_table_ = std::make_unique<CreatureFrameTable>();
-    }
-    if (!plant_frame_table_) {
-        plant_frame_table_ = std::make_unique<PlantFrameTable>();
     }
 }
 
@@ -228,22 +201,6 @@ const WaterMap* SimulationWorld::water_map() const noexcept {
     return water_map_.get();
 }
 
-PlantSpeciesRegistry* SimulationWorld::plant_species_registry() noexcept {
-    return plant_species_registry_.get();
-}
-
-const PlantSpeciesRegistry* SimulationWorld::plant_species_registry() const noexcept {
-    return plant_species_registry_.get();
-}
-
-PlantSpatialIndex* SimulationWorld::plant_spatial_index() noexcept {
-    return plant_spatial_index_.get();
-}
-
-const PlantSpatialIndex* SimulationWorld::plant_spatial_index() const noexcept {
-    return plant_spatial_index_.get();
-}
-
 CreatureSpatialIndex* SimulationWorld::creature_spatial_index() noexcept {
     return creature_spatial_index_.get();
 }
@@ -258,22 +215,6 @@ CreatureFrameTable* SimulationWorld::creature_frame_table() noexcept {
 
 const CreatureFrameTable* SimulationWorld::creature_frame_table() const noexcept {
     return creature_frame_table_.get();
-}
-
-PlantFrameTable* SimulationWorld::plant_frame_table() noexcept {
-    return plant_frame_table_.get();
-}
-
-const PlantFrameTable* SimulationWorld::plant_frame_table() const noexcept {
-    return plant_frame_table_.get();
-}
-
-FeedingStatistics* SimulationWorld::feeding_statistics() noexcept {
-    return feeding_statistics_.get();
-}
-
-const FeedingStatistics* SimulationWorld::feeding_statistics() const noexcept {
-    return feeding_statistics_.get();
 }
 
 EnvironmentStats* SimulationWorld::environment_stats() noexcept {
@@ -314,14 +255,6 @@ EcologicalMemoryField* SimulationWorld::ecological_memory() noexcept {
 
 const EcologicalMemoryField* SimulationWorld::ecological_memory() const noexcept {
     return ecological_memory_.get();
-}
-
-EcoPatchGrid* SimulationWorld::eco_patch_grid() noexcept {
-    return eco_patch_grid_.get();
-}
-
-const EcoPatchGrid* SimulationWorld::eco_patch_grid() const noexcept {
-    return eco_patch_grid_.get();
 }
 
 void SimulationWorld::ensure_lineage_registry() {

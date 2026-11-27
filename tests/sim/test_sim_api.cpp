@@ -17,7 +17,6 @@
 #include <gtest/gtest.h>
 
 #include "evolution/genetics/body_plan.h"
-#include "evolution/sim/environment/plant_systems.h"
 
 namespace evolution::sim_api {
 namespace {
@@ -341,27 +340,19 @@ TEST(SimApi, QueuesCommandsAtTickBoundary) {
         .include_water = false,
         .include_biomes = false,
     });
-    ASSERT_FALSE(before.plants.empty());
-    sim::EntityStableId initial_max_id = 0;
-    for (const auto& plant : before.plants) {
-        initial_max_id = std::max(initial_max_id, plant.id);
-    }
-    for (const auto& creature : before.creatures) {
-        initial_max_id = std::max(initial_max_id, creature.id);
-    }
+    ASSERT_FALSE(before.creatures.empty());
+    const auto target_id = before.creatures.front().id;
 
     SimCommand add{};
     add.type = SimCommandType::AddEnergy;
-    add.target = before.plants.front().id;
+    add.target = target_id;
     add.amount = 1.0;
     EXPECT_TRUE(sim.submit_command(add).ok());
 
-    SimCommand spawn{};
-    spawn.type = SimCommandType::SpawnPlant;
-    spawn.world_position = sim::Vec3{4.0, 0.0, 4.0};
-    spawn.species_id = 1;
-    spawn.amount = 5.0;
-    EXPECT_TRUE(sim.submit_command(spawn).ok());
+    SimCommand kill{};
+    kill.type = SimCommandType::KillEntity;
+    kill.target = target_id;
+    EXPECT_TRUE(sim.submit_command(kill).ok());
 
     sim.tick();
 
@@ -370,12 +361,10 @@ TEST(SimApi, QueuesCommandsAtTickBoundary) {
         .include_water = false,
         .include_biomes = false,
     });
-    EXPECT_GT(after.plants.size(), before.plants.size());
-    const auto spawned = std::find_if(after.plants.begin(), after.plants.end(), [](const auto& plant) {
-        return plant.position.x == 4.0 && plant.position.z == 4.0;
-    });
-    ASSERT_NE(spawned, after.plants.end());
-    EXPECT_GT(spawned->id, initial_max_id);
+    EXPECT_LT(after.creatures.size(), before.creatures.size());
+    const auto still_alive = std::find_if(after.creatures.begin(), after.creatures.end(),
+                                          [&](const auto& c) { return c.id == target_id; });
+    EXPECT_EQ(still_alive, after.creatures.end());
 }
 
 TEST(SimApi, ResolvesSharedRegistryScenarioNames) {
@@ -551,13 +540,12 @@ TEST(ProductRuntime, QueuesCommandsThroughRuntimeBoundary) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     ASSERT_TRUE(before);
-    const auto plant_count_before = before.current->world.plants.size();
+    ASSERT_FALSE(before.current->world.creatures.empty());
+    const auto target_id = before.current->world.creatures.front().id;
 
     ProductCommand command{};
-    command.sim_command.type = SimCommandType::SpawnPlant;
-    command.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
-    command.sim_command.species_id = 1U;
-    command.sim_command.amount = 5.0;
+    command.sim_command.type = SimCommandType::KillEntity;
+    command.sim_command.target = target_id;
     EXPECT_NE(runtime.submit_command(command), 0U);
 
     runtime.step_one_tick();
@@ -573,7 +561,7 @@ TEST(ProductRuntime, QueuesCommandsThroughRuntimeBoundary) {
 
     runtime.stop();
     ASSERT_TRUE(after);
-    EXPECT_GT(after.current->world.plants.size(), plant_count_before);
+    EXPECT_LT(after.current->world.creatures.size(), before.current->world.creatures.size());
     EXPECT_EQ(runtime.stats().submitted_commands, 1U);
 }
 
@@ -592,15 +580,15 @@ TEST(ProductRuntime, RetainsCommandsUntilTheirTargetTick) {
     RenderFrameView frame;
     ASSERT_TRUE(wait_for_frame(runtime, frame));
     const std::uint64_t initial_tick = frame.current->header.tick;
-    const std::size_t initial_plant_count = frame.current->world.plants.size();
+    ASSERT_FALSE(frame.current->world.creatures.empty());
+    const auto target_id = frame.current->world.creatures.front().id;
+    const std::size_t initial_creature_count = frame.current->world.creatures.size();
     const std::uint64_t target_tick = initial_tick + 4;
 
     ProductCommand command{};
     command.target_tick = target_tick;
-    command.sim_command.type = SimCommandType::SpawnPlant;
-    command.sim_command.world_position = sim::Vec3{4.0, 0.0, 4.0};
-    command.sim_command.species_id = 1U;
-    command.sim_command.amount = 5.0;
+    command.sim_command.type = SimCommandType::KillEntity;
+    command.sim_command.target = target_id;
     EXPECT_NE(runtime.submit_command(command), 0U);
 
     for (std::uint64_t tick = initial_tick + 1; tick < target_tick; ++tick) {
@@ -612,7 +600,7 @@ TEST(ProductRuntime, RetainsCommandsUntilTheirTargetTick) {
     runtime.step_one_tick();
     ASSERT_TRUE(wait_for_frame(runtime, frame, target_tick));
     EXPECT_EQ(runtime.stats().submitted_commands, 1U);
-    EXPECT_GT(frame.current->world.plants.size(), initial_plant_count);
+    EXPECT_LT(frame.current->world.creatures.size(), initial_creature_count);
 
     runtime.stop();
 }
@@ -718,21 +706,20 @@ TEST(ProductRuntime, SnapshotHashIgnoresSequenceButCapturesWorldAndDiffState) {
     a.header.sim_time_s = 1.0;
     a.world.tick_count = 10;
     a.world.sim_time = 1.0;
-    a.world.plants.push_back(PlantRenderInstance{
+    a.world.creatures.push_back(CreatureRenderInstance{
         .id = 11,
         .position = sim::Vec3{1.0, 0.0, 2.0},
-        .radius = 0.5F,
-        .energy_fraction = 0.75F,
+        .energy_fraction = 0.75,
         .species_id = 2,
     });
     a.diff.full_refresh = false;
-    a.diff.dirty_plant_ranges.push_back(DirtyRange{0, 1});
+    a.diff.dirty_creature_ranges.push_back(DirtyRange{0, 1});
 
     RenderSnapshot b = a;
     b.header.snapshot_seq = 99;
     EXPECT_EQ(hash_render_snapshot(a), hash_render_snapshot(b));
 
-    b.world.plants.front().energy_fraction = 0.25F;
+    b.world.creatures.front().energy_fraction = 0.25;
     EXPECT_NE(hash_render_snapshot(a), hash_render_snapshot(b));
 }
 

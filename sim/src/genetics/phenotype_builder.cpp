@@ -10,7 +10,7 @@
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/physics.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
@@ -379,7 +379,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     }
     auto& patch_strategy = registry.emplace_or_replace<sim::PatchStrategyTraitsComponent>(entity);
     ConfigurePatchStrategyTraits(patch_strategy, ecology, result.traits);
-    registry.emplace_or_replace<sim::PatchLifeHistoryComponent>(entity);
     auto& locomotion_traits = registry.emplace_or_replace<sim::LocomotionTraitsComponent>(entity);
     ConfigureLocomotionTraits(locomotion_traits, ecology, result.traits, physics);
     registry.emplace_or_replace<sim::LocomotionIntentComponent>(entity);
@@ -479,11 +478,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         }
         optics.courtship.tolerance = optics.genome.tolerance;
         optics.ticket_seed = genome->rng_seed() ^ static_cast<std::uint64_t>(entt::to_integral(entity));
-    }
-    if (tuning == nullptr || tuning->enable_personal_patch_memory) {
-        registry.emplace_or_replace<sim::PatchMemoryComponent>(entity);
-    } else {
-        registry.remove<sim::PatchMemoryComponent>(entity);
     }
 
     auto& fitness = registry.emplace_or_replace<sim::FitnessComponent>(entity);

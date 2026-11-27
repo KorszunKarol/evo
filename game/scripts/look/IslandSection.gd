@@ -183,27 +183,28 @@ func apply_soil(soil: Dictionary) -> void:
 		_image.set_pixel(i, 0, px)
 	_texture.update(_image)
 
-## Root envelope under plants near the cut, from the plant render buffer
-## (stride 16: basis columns + origin in 0..11). Throttled to PLANT_REFRESH_S.
-func apply_plants(plant_state: Dictionary, delta_s: float) -> void:
-	_plant_clock += delta_s
-	if _image == null or _plant_clock < PLANT_REFRESH_S:
+## Root envelope under FloraV3 plants near the cut, from positions (stride 3)
+## and PlantMorphologyV3 texels (stride 44: height=0, crown=1, root_depth=34).
+func apply_flora(flora_state: Dictionary) -> void:
+	if _image == null:
 		return
-	_plant_clock = 0.0
-	var buffer: PackedFloat32Array = plant_state.get("buffer", PackedFloat32Array())
-	var count: int = plant_state.get("ids", PackedInt64Array()).size()
+	var positions: PackedFloat32Array = flora_state.get("positions", PackedFloat32Array())
+	var texels: PackedFloat32Array = flora_state.get("texels", PackedFloat32Array())
+	var stride := int(flora_state.get("texel_width", 11)) * 4
+	var count: int = mini(positions.size() / 3, texels.size() / maxi(1, stride))
 	_roots.fill(0.0)
 	var cells := _ring.size()
 	for p in count:
-		var b := p * 16
-		var x := buffer[b + 3]
-		var z := buffer[b + 11]
-		var crown := Vector3(buffer[b], buffer[b + 4], buffer[b + 8]).length() * 0.5
+		var x := positions[p * 3]
+		var z := positions[p * 3 + 2]
+		var t := p * stride
+		var height := texels[t]
+		var crown := texels[t + 1]
 		var to_edge := minf(minf(x, _span.x - x), minf(z, _span.y - z))
 		if to_edge - crown > ROOT_REACH:
 			continue
-		var height := Vector3(buffer[b + 1], buffer[b + 5], buffer[b + 9]).length()
-		var depth := minf(ROOT_DEPTH_MAX, height * ROOT_DEPTH_PER_HEIGHT + crown * ROOT_DEPTH_PER_CROWN)
+		var root_depth := texels[t + 34] if stride > 34 else 0.0
+		var depth := minf(ROOT_DEPTH_MAX, maxf(root_depth, height * ROOT_DEPTH_PER_HEIGHT + crown * ROOT_DEPTH_PER_CROWN))
 		# Roots seen on the face fade with the plant's distance from it.
 		depth *= 1.0 - clampf((to_edge - crown * 0.5) / ROOT_REACH, 0.0, 1.0) * 0.6
 		var centre := _perimeter_coordinate(x, z, to_edge)

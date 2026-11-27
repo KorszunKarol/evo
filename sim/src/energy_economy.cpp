@@ -1,7 +1,7 @@
 #include "evolution/sim/energy_economy.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/optics.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,22 +37,10 @@ capture_legacy_energy_stocks(const entt::registry& registry, bool include_gut_se
         ++snapshot.creature_count;
     }
 
-    const auto plant_view = registry.view<PlantComponent>();
-    for (const entt::entity entity : plant_view) {
-        const auto& plant = plant_view.get<PlantComponent>(entity);
-        snapshot.plant_stored +=
-            std::max(0.0, plant.energy) +
-            std::max(0.0, plant.resprout_reserve_energy);
-        ++snapshot.plant_count;
-    }
     if (const auto* carcasses = registry.ctx().find<CarcassField*>()) {
         snapshot.carcass_stored = (*carcasses)->stock();
     }
-    if (include_gut_seeds) {
-        for (const auto [entity, gut] : registry.view<GutSeedComponent>().each()) {
-            for (std::uint8_t i = 0; i < gut.count; ++i) snapshot.gut_seed_stored += gut.packets[i].energy;
-        }
-    }
+    (void)include_gut_seeds;
     return snapshot;
 }
 
@@ -60,13 +48,6 @@ NitrogenStockSnapshot capture_nitrogen_stocks(
     const entt::registry& registry, const SoilVolume* soil, bool include_gut_seeds) noexcept {
     NitrogenStockSnapshot snapshot{};
     snapshot.soil_mineral = soil != nullptr ? soil->total_nitrogen() : 0.0;
-    const auto plant_view = registry.view<PlantComponent>();
-    for (const entt::entity entity : plant_view) {
-        const auto& plant = plant_view.get<PlantComponent>(entity);
-        snapshot.plant_stored +=
-            std::max(0.0, plant.nitrogen) +
-            std::max(0.0, plant.resprout_reserve_nitrogen);
-    }
     const auto digestion_view = registry.view<DigestionComponent>();
     for (const entt::entity entity : digestion_view) {
         snapshot.creature_gut += std::max(
@@ -75,11 +56,7 @@ NitrogenStockSnapshot capture_nitrogen_stocks(
     if (const auto* field = registry.ctx().find<CarcassField*>(); field != nullptr) {
         for (const auto& corpse : (*field)->carcasses) snapshot.creature_gut += corpse.nitrogen;
     }
-    if (include_gut_seeds) {
-        for (const auto [entity, gut] : registry.view<GutSeedComponent>().each()) {
-            for (std::uint8_t i = 0; i < gut.count; ++i) snapshot.gut_seed += gut.packets[i].nitrogen;
-        }
-    }
+    (void)include_gut_seeds;
     return snapshot;
 }
 

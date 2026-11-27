@@ -59,7 +59,7 @@ TEST(RawOptics, StaticMetamerAndLabelBlindGeometry) {
         entt::registry registry;
         SimulationWorld world(registry);
         set_raw_optics(world);
-        world.initialize_spatial_indexes(2.0, 16, 16, 2.0);
+        world.initialize_spatial_indexes(2.0);
         const auto observer = registry.create();
         registry.emplace<TransformComponent>(observer, TransformComponent{Vec3{3.0, 0.0, 3.0}});
         registry.emplace<MetabolismComponent>(observer);

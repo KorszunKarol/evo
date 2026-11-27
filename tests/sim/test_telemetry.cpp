@@ -4,7 +4,7 @@
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 #include <filesystem>
 #include <limits>
@@ -14,7 +14,6 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/simulation_context.h"
@@ -354,28 +353,9 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
   registry.emplace<evolution::sim::MetabolismComponent>(creature);
   registry.emplace<evolution::sim::GenomeHandleComponent>(
       creature, evolution::sim::GenomeHandleComponent{.id = 99});
-  auto& memory = registry.emplace<evolution::sim::PatchMemoryComponent>(creature);
-  memory.current_patch_id = 17;
-  memory.slots[0].patch_id = 17;
-  memory.slots[0].visit_count = 3;
-  memory.slots[0].last_energy_gain = 4.5;
   auto& experience = registry.emplace<evolution::sim::FeedingExperienceComponent>(creature);
   experience.record_successful_feed(0);
   registry.emplace<evolution::sim::EcologicalFitnessLedgerComponent>(creature);
-  const entt::entity plant = registry.create();
-  registry.emplace<evolution::sim::TransformComponent>(
-      plant, evolution::sim::TransformComponent{.position = {2.0, 0.0, 4.0}});
-  evolution::sim::PlantComponent plant_component{};
-  plant_component.patch_id = 2;
-  plant_component.energy = 3.0;
-  registry.emplace<evolution::sim::PlantComponent>(plant, plant_component);
-  const entt::entity dormant_plant = registry.create();
-  evolution::sim::PlantComponent dormant_component{};
-  dormant_component.patch_id = 2;
-  dormant_component.alive = false;
-  dormant_component.energy = 1.0;
-  registry.emplace<evolution::sim::PlantComponent>(dormant_plant,
-                                                   dormant_component);
 
   evolution::sim::JobSystem jobs(
       evolution::sim::JobSystemConfig{.worker_count = 1});
@@ -439,26 +419,8 @@ TEST(TelemetrySystem, WritesTickMetricsSystemTimingsAndSnapshots) {
   EXPECT_EQ(db.scalar_int(
                 "SELECT COUNT(*) FROM entity_snapshots WHERE kind='creature';"),
             1);
-  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.patch_memory.current_patch_id') "
-                          "FROM entity_snapshots WHERE kind='creature';"), 17);
-  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.patch_memory.total_visits') "
-                          "FROM entity_snapshots WHERE kind='creature';"), 3);
-  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT json_extract(payload_json, '$.patch_memory.slots[0].last_energy_gain') "
-                                 "FROM entity_snapshots WHERE kind='creature';"), 4.5);
   EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.selection.recent_successful_feeds_500') "
                           "FROM entity_snapshots WHERE kind='creature';"), 1);
-  EXPECT_EQ(
-      db.scalar_int(
-          "SELECT live_plants FROM plant_patch_summaries WHERE patch_id=2;"),
-      1);
-  EXPECT_EQ(
-      db.scalar_int(
-          "SELECT dormant_plants FROM plant_patch_summaries WHERE patch_id=2;"),
-      1);
-  EXPECT_DOUBLE_EQ(
-      db.scalar_real(
-          "SELECT total_energy FROM plant_patch_summaries WHERE patch_id=2;"),
-      4.0);
 
   std::filesystem::remove_all(temp_dir);
 }
@@ -591,92 +553,20 @@ TEST(TelemetrySystem, WritesPatchMemoryEvents) {
   std::filesystem::remove_all(temp_dir);
 }
 
-TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
+TEST(TelemetrySystem, WritesLifecycleAndFeedingEventPayloadFields) {
   const auto temp_dir = make_temp_dir();
 
   evolution::sim::TelemetryConfig config{};
   config.output_dir = temp_dir;
-  config.run_id = "patch_ecology_run";
+  config.run_id = "lifecycle_events_run";
   config.profile = evolution::sim::TelemetryProfile::Forensic;
   evolution::sim::TelemetrySystem telemetry(config);
-
-  evolution::sim::PatchTelemetrySnapshot snapshot{};
-  snapshot.tick = 12;
-  snapshot.window_id = 4;
-  snapshot.sim_time = 0.2;
-  snapshot.patch_id = 3;
-  snapshot.ix = 1;
-  snapshot.iz = 2;
-  snapshot.biome_id = 2;
-  snapshot.water_zone = 1;
-  snapshot.stage = evolution::sim::EcoPatchStage::CorpseBloom;
-  snapshot.nutrient_fast = 1.25;
-  snapshot.nutrient_slow = 0.75;
-  snapshot.moisture = 0.8;
-  snapshot.grazing_short = 0.4;
-  snapshot.grazing_long = 0.2;
-  snapshot.traffic = 0.1;
-  snapshot.danger = 0.3;
-  snapshot.corpse_nutrients = 2.5;
-  snapshot.disturbance = 0.6;
-  snapshot.total_biomass = 9.5;
-  snapshot.plant_count = 11;
-  snapshot.creature_density = 0.25;
-  snapshot.recent_visits = 3.0;
-  snapshot.carrying_capacity = 80.0;
-  snapshot.recent_food_gain = 4.0;
-  snapshot.recent_births = 2.0;
-  snapshot.recent_deaths = 1.0;
-  snapshot.version = 7;
-  snapshot.biomass[0] = 5.0;
-  snapshot.seed_bank[0] = 1.5;
-  telemetry.record_patch_snapshot(snapshot);
-  snapshot = {}; // The queued snapshot must own the original arrays and scalars.
-
-  evolution::sim::PatchImpact impact{};
-  impact.tick = 12;
-  impact.patch_id = 3;
-  impact.kind = evolution::sim::PatchImpactKind::Graze;
-  impact.source_entity_id = 11;
-  impact.source_stable_id = 42;
-  impact.target_entity_id = 12;
-  impact.target_stable_id = 84;
-  impact.lineage_id = 9;
-  impact.founder_lineage = 5;
-  impact.generation = 3;
-  impact.plant_species_id = 6;
-  impact.resource_guild = 6;
-  impact.amount_milli = 1500;
-  impact.energy_milli = 2500;
-  impact.pre_stage = evolution::sim::EcoPatchStage::GrassForb;
-  impact.post_stage = evolution::sim::EcoPatchStage::DegradedOvergrazed;
-  impact.pre_total_biomass = 11.0;
-  impact.post_total_biomass = 9.5;
-  impact.pre_grazing = 0.1;
-  impact.post_grazing = 0.6;
-  impact.pre_corpse = 0.2;
-  impact.post_corpse = 0.25;
-  telemetry.emit_patch_event(0.2, impact);
-  impact = {};
 
   evolution::sim::FeedingEventData feeding{};
   feeding.actor_id = 7;
   feeding.target_id = 8;
   feeding.resource_guild = 6;
-  feeding.pre_patch_total_biomass = 11.0;
-  feeding.post_patch_total_biomass = 9.5;
-  feeding.pre_patch_grazing_short = 0.1;
-  feeding.pre_patch_grazing_long = 0.05;
-  feeding.pre_patch_corpse = 0.2;
-  feeding.pre_patch_danger = 0.3;
   feeding.eco_patch_id = 3;
-  feeding.patch_stage = static_cast<std::uint8_t>(evolution::sim::EcoPatchStage::CorpseBloom);
-  feeding.patch_total_biomass = 9.5;
-  feeding.patch_grazing_short = 0.4;
-  feeding.patch_grazing_long = 0.2;
-  feeding.patch_corpse_nutrients = 2.5;
-  feeding.patch_danger = 0.3;
-  feeding.patch_moisture = 0.8;
   feeding.energy_transferred = 2.5;
   feeding.eat_source =
       static_cast<std::uint8_t>(evolution::sim::ActionSource::Brain);
@@ -701,11 +591,6 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
   evolution::sim::SpawnEventData spawn{};
   spawn.entity_id = 10;
   spawn.genome_id = 99;
-  spawn.birth_patch_id = 3;
-  spawn.birth_patch_stage = static_cast<std::uint8_t>(evolution::sim::EcoPatchStage::CorpseBloom);
-  spawn.birth_patch_food_density = 9.5;
-  spawn.birth_patch_grazing = 0.6;
-  spawn.birth_patch_danger = 0.3;
   spawn.offspring_investment_energy = 4.5;
   spawn.lineage_id = 77;
   spawn.founder_lineage = 5;
@@ -721,13 +606,6 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
           .lineage_id = 77,
           .founder_lineage = 5,
           .generation = 3,
-          .birth_patch_id = 3,
-          .parent_a_patch_id = 3,
-          .birth_patch_stage = static_cast<std::uint8_t>(
-              evolution::sim::EcoPatchStage::CorpseBloom),
-          .birth_patch_food_density = 9.5,
-          .birth_patch_danger = 0.3,
-          .birth_patch_grazing = 0.6,
           .offspring_investment_energy = 4.5,
       });
   telemetry.emit_offspring_matured(
@@ -738,12 +616,6 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
           .lineage_id = 77,
           .founder_lineage = 5,
           .generation = 3,
-          .birth_patch_id = 3,
-          .birth_patch_stage = static_cast<std::uint8_t>(
-              evolution::sim::EcoPatchStage::CorpseBloom),
-          .birth_patch_food_density = 9.5,
-          .birth_patch_grazing = 0.6,
-          .birth_patch_danger = 0.3,
           .offspring_investment_energy = 4.5,
           .age_at_maturity = 30.0,
           .energy_at_maturity = 120.0,
@@ -756,12 +628,6 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
           .lineage_id = 77,
           .founder_lineage = 5,
           .generation = 3,
-          .birth_patch_id = 3,
-          .birth_patch_stage = static_cast<std::uint8_t>(
-              evolution::sim::EcoPatchStage::CorpseBloom),
-          .birth_patch_food_density = 9.5,
-          .birth_patch_grazing = 0.6,
-          .birth_patch_danger = 0.3,
           .offspring_investment_energy = 4.5,
           .spawn_energy_fraction = 0.42,
           .spawn_hunger = 0.58,
@@ -783,7 +649,6 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
           .lineage_id = 77,
           .founder_lineage = 5,
           .generation = 3,
-          .birth_patch_id = 3,
           .ticks_to_first_feed = 24.0,
           .eat_source = static_cast<std::uint8_t>(evolution::sim::ActionSource::Brain),
           .energy_transferred = 2.25,
@@ -791,62 +656,15 @@ TEST(TelemetrySystem, WritesPatchEcologySnapshotsEventsAndPayloadFields) {
       });
   telemetry.flush();
 
-  const SqliteDb db(temp_dir / "patch_ecology_run" / "telemetry.sqlite");
-  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM patch_snapshots;"), 1);
-  EXPECT_EQ(db.scalar_int("SELECT COUNT(*) FROM patch_events;"), 1);
-  EXPECT_EQ(db.scalar_text("SELECT stage FROM patch_snapshots;"), "corpse_bloom");
-  EXPECT_EQ(db.scalar_text("SELECT run_id FROM patch_snapshots;"),
-            "patch_ecology_run");
-  EXPECT_EQ(db.scalar_int("SELECT window_id FROM patch_snapshots;"), 4);
-  EXPECT_EQ(db.scalar_int("SELECT biome_id FROM patch_snapshots;"), 2);
-  EXPECT_EQ(db.scalar_int("SELECT water_zone FROM patch_snapshots;"), 1);
-  EXPECT_EQ(db.scalar_int("SELECT plant_count FROM patch_snapshots;"), 11);
-  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT biomass_g0 FROM patch_snapshots;"),
-                   5.0);
-  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT seed_bank_g0 FROM patch_snapshots;"),
-                   1.5);
-  EXPECT_DOUBLE_EQ(
-      db.scalar_real("SELECT patch_carrying_capacity FROM patch_snapshots;"),
-      80.0);
-  EXPECT_EQ(db.scalar_text("SELECT event_type FROM patch_events;"), "graze");
-  EXPECT_EQ(db.scalar_int("SELECT source_entity_id FROM patch_events;"), 11);
-  EXPECT_EQ(db.scalar_int("SELECT target_entity_id FROM patch_events;"), 12);
-  EXPECT_EQ(db.scalar_int("SELECT founder_lineage FROM patch_events;"), 5);
-  EXPECT_EQ(db.scalar_int("SELECT generation FROM patch_events;"), 3);
-  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT amount FROM patch_events;"), 1.5);
-  EXPECT_EQ(db.scalar_text("SELECT pre_stage FROM patch_events;"), "grass_forb");
-  EXPECT_EQ(db.scalar_text("SELECT post_stage FROM patch_events;"),
-            "degraded_overgrazed");
-  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT pre_total_biomass FROM patch_events;"),
-                   11.0);
-  EXPECT_DOUBLE_EQ(db.scalar_real("SELECT post_total_biomass FROM patch_events;"),
-                   9.5);
-  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.eco_patch_id') "
-                          "FROM events WHERE type='feeding_event' LIMIT 1;"),
-            3);
+  const SqliteDb db(temp_dir / "lifecycle_events_run" / "telemetry.sqlite");
   EXPECT_EQ(
       db.scalar_int("SELECT json_extract(payload_json, '$.resource_guild') "
                     "FROM events WHERE type='feeding_event' LIMIT 1;"),
       6);
-  EXPECT_DOUBLE_EQ(
-      db.scalar_real("SELECT json_extract(payload_json, '$.pre_patch_total_biomass') "
-                     "FROM events WHERE type='feeding_event' LIMIT 1;"),
-      11.0);
-  EXPECT_DOUBLE_EQ(
-      db.scalar_real("SELECT json_extract(payload_json, '$.post_patch_total_biomass') "
-                     "FROM events WHERE type='feeding_event' LIMIT 1;"),
-      9.5);
-  EXPECT_EQ(db.scalar_int("SELECT json_extract(payload_json, '$.birth_patch_id') "
-                          "FROM events WHERE type='entity_spawn' LIMIT 1;"),
-            3);
   EXPECT_EQ(
       db.scalar_int("SELECT json_extract(payload_json, '$.founder_lineage') "
                     "FROM events WHERE type='lineage_link' LIMIT 1;"),
       5);
-  EXPECT_EQ(
-      db.scalar_int("SELECT json_extract(payload_json, '$.birth_patch_id') "
-                    "FROM events WHERE type='lineage_link' LIMIT 1;"),
-      3);
   EXPECT_EQ(
       db.scalar_int("SELECT json_extract(payload_json, '$.founder_lineage') "
                     "FROM events WHERE type='offspring_matured' LIMIT 1;"),

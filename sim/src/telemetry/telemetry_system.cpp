@@ -44,20 +44,11 @@ struct EnergyStats {
 }
 
 [[nodiscard]] std::size_t CountAlivePlants(entt::registry &registry) {
-  std::size_t count = 0;
-  auto view = registry.view<PlantComponent>();
-  for (auto entity : view) {
-    if (view.get<PlantComponent>(entity).alive) {
-      ++count;
-    }
+  if (const auto *flora3 = registry.ctx().find<FloraV3View>();
+      flora3 != nullptr && flora3->world != nullptr) {
+    return flora3->world->live_plants();
   }
-  if (count == 0) {
-    if (const auto *flora3 = registry.ctx().find<FloraV3View>();
-        flora3 != nullptr && flora3->world != nullptr) {
-      count = flora3->world->live_plants();
-    }
-  }
-  return count;
+  return 0;
 }
 
 [[nodiscard]] double TotalFrameMs(const FrameTelemetry &telemetry) {
@@ -165,76 +156,7 @@ TelemetrySystem::~TelemetrySystem() {
 // exit window gives the gain rate at the moment of leaving. Visits cut short by death or by
 // the end of the run are not emitted.
 void TelemetrySystem::RecordForagingVisits(SimulationContext &context) {
-  if (config_.event_mode == TelemetryCaptureMode::Off ||
-      context.tick_count() % kForagingSampleTicks != 0) {
-    return;
-  }
-  const auto *grid = context.world().eco_patch_grid();
-  if (grid == nullptr || !grid->enabled()) {
-    return;
-  }
-  constexpr auto kAllPlantGuilds = std::numeric_limits<std::uint8_t>::max();
-  const std::uint64_t tick = context.tick_count();
-  const double dt = context.fixed_dt();
-  const auto *species_index = context.world().species_index_system();
-  auto &registry = context.registry();
-  auto view = registry.view<TransformComponent, EcologicalFitnessLedgerComponent, DietComponent>();
-  for (auto entity : view) {
-    const auto id = static_cast<std::uint32_t>(entt::to_integral(entity));
-    const auto &ledger = view.get<EcologicalFitnessLedgerComponent>(entity);
-    double intake = ledger.prey_energy_gained;
-    for (const double gross : ledger.gross_resource_energy) {
-      intake += gross;
-    }
-    const EcoPatchId patch = grid->patch_at(view.get<TransformComponent>(entity).position);
-    auto [it, opened] = foraging_visits_.try_emplace(id);
-    ForagingVisit &visit = it->second;
-    // An entity id reused after a death must not continue the dead creature's visit.
-    const bool stale = !opened && visit.seen_tick + kForagingSampleTicks != tick;
-    if (!opened && !stale && patch != visit.patch_id && visit.samples > 0) {
-      const std::size_t window = std::min<std::size_t>(visit.samples, kForagingExitWindow);
-      const double window_start =
-          visit.intake_ring[(visit.samples - window) % kForagingExitWindow];
-      const double window_s = static_cast<double>(window * kForagingSampleTicks) * dt;
-      const double residence_s = static_cast<double>(tick - visit.entry_tick) * dt;
-      const auto *genome = registry.try_get<GenomeHandleComponent>(entity);
-      const genetics::GenomeId genome_id = genome != nullptr ? genome->id : 0;
-      const auto *metabolism = registry.try_get<MetabolismComponent>(entity);
-      const double energy_frac =
-          metabolism != nullptr ? metabolism->energy / std::max(1e-6, metabolism->max_energy) : 0.0;
-      Json payload{{"patch_id", visit.patch_id == kInvalidEcoPatchId ? -1 : static_cast<std::int64_t>(visit.patch_id)},
-                   {"next_patch_id", patch == kInvalidEcoPatchId ? -1 : static_cast<std::int64_t>(patch)},
-                   {"residence_s", residence_s},
-                   {"intake", intake - visit.entry_intake},
-                   {"exit_rate", window_s > 0.0 ? (intake - window_start) / window_s : 0.0},
-                   {"entry_biomass", visit.entry_biomass},
-                   {"exit_biomass", visit.patch_id == kInvalidEcoPatchId
-                                        ? 0.0
-                                        : grid->sample(visit.patch_id, kAllPlantGuilds).total_biomass},
-                   {"energy_frac", energy_frac},
-                   {"herbivore", view.get<DietComponent>(entity).type == DietType::Herbivore}};
-      record_event(TelemetryEventType::FORAGING_VISIT, tick, context.simulation_time(), id, 0,
-                   genome_id,
-                   species_index != nullptr ? species_index->get_species(genome_id) : 0,
-                   "info", payload.dump());
-    }
-    if (opened || stale || patch != visit.patch_id) {
-      visit = ForagingVisit{};
-      visit.patch_id = patch;
-      visit.entry_tick = tick;
-      visit.entry_intake = intake;
-      visit.entry_biomass =
-          patch == kInvalidEcoPatchId ? 0.0 : grid->sample(patch, kAllPlantGuilds).total_biomass;
-    }
-    visit.intake_ring[visit.samples % kForagingExitWindow] = intake;
-    ++visit.samples;
-    visit.seen_tick = tick;
-  }
-  if (tick % (kForagingSampleTicks * 200) == 0) {
-    std::erase_if(foraging_visits_, [&](const auto &entry) {
-      return entry.second.seen_tick != tick;
-    });
-  }
+  (void)context;
 }
 
 void TelemetrySystem::tick(SimulationContext &context) {
@@ -255,63 +177,6 @@ void TelemetrySystem::tick(SimulationContext &context) {
   RecordRuntimeMetrics(context);
   RecordReproductionFunnel(context);
   RecordForagingVisits(context);
-  if (auto *grid = context.world().eco_patch_grid();
-      grid != nullptr && grid->enabled()) {
-    const auto& patch_config = grid->config();
-    const std::uint64_t interval = std::max<std::uint64_t>(1, patch_config.telemetry_interval_ticks);
-    if (context.tick_count() % interval == 0) {
-      for (const PatchImpact& impact : grid->last_resolved_impacts()) {
-        emit_patch_event(context.simulation_time(), impact);
-      }
-      std::vector<std::uint32_t> plant_counts(grid->patch_count(), 0);
-      std::vector<std::uint32_t> creature_counts(grid->patch_count(), 0);
-      auto plant_view = context.registry().view<TransformComponent, PlantComponent>();
-      for (auto entity : plant_view) {
-        const auto& transform = plant_view.get<TransformComponent>(entity);
-        const auto& plant = plant_view.get<PlantComponent>(entity);
-        if (!plant.alive) {
-          continue;
-        }
-        const EcoPatchId patch_id = grid->patch_at(transform.position);
-        if (patch_id != kInvalidEcoPatchId && patch_id < plant_counts.size()) {
-          ++plant_counts[patch_id];
-        }
-      }
-      auto creature_view = context.registry().view<TransformComponent, MetabolismComponent>();
-      for (auto entity : creature_view) {
-        const auto& transform = creature_view.get<TransformComponent>(entity);
-        const EcoPatchId patch_id = grid->patch_at(transform.position);
-        if (patch_id != kInvalidEcoPatchId && patch_id < creature_counts.size()) {
-          ++creature_counts[patch_id];
-        }
-      }
-
-      auto rows = grid->collect_telemetry(context.tick_count(),
-                                          context.simulation_time(),
-                                          std::max<std::uint32_t>(1, patch_config.telemetry_top_patch_count));
-      const auto* biome_map = context.world().biome_map();
-      const auto* water_map = context.world().water_map();
-      const double patch_area = std::max(1e-6, grid->cell_size() * grid->cell_size());
-      for (PatchTelemetrySnapshot& row : rows) {
-        row.window_id = context.tick_count() / interval;
-        if (row.patch_id != kInvalidEcoPatchId && row.patch_id < plant_counts.size()) {
-          row.plant_count = plant_counts[row.patch_id];
-          row.creature_density = static_cast<double>(creature_counts[row.patch_id]) / patch_area;
-        }
-        row.recent_visits = row.traffic;
-        row.carrying_capacity = patch_config.carrying_capacity_per_patch;
-        const Vec3 center = grid->patch_center(row.patch_id);
-        if (biome_map != nullptr) {
-          row.biome_id = static_cast<std::uint8_t>(biome_map->sample(center.x, center.z));
-        }
-        if (water_map != nullptr) {
-          row.water_zone = static_cast<std::uint8_t>(classify_water_zone(*water_map, center.x, center.z));
-        }
-        record_patch_snapshot(row);
-      }
-      grid->clear_interval_counters();
-    }
-  }
 
   const bool periodic_snapshot =
       config_.entity_snapshot_interval_ticks > 0 &&
@@ -1067,129 +932,6 @@ void TelemetrySystem::record_memory_grid(
   }
 }
 
-void TelemetrySystem::emit_patch_event(double sim_time, const PatchImpact &impact) {
-  if (!config_.enabled || impl_ == nullptr || config_.event_mode == TelemetryCaptureMode::Off) {
-    return;
-  }
-  Json payload{{"patch_id", impact.patch_id},
-               {"event_type", to_string(impact.kind)},
-               {"source_entity_id", impact.source_entity_id},
-               {"source_stable_id", impact.source_stable_id},
-               {"target_entity_id", impact.target_entity_id},
-               {"target_stable_id", impact.target_stable_id},
-               {"lineage_id", impact.lineage_id},
-               {"founder_lineage", impact.founder_lineage},
-               {"generation", impact.generation},
-               {"plant_species_id", impact.plant_species_id},
-               {"resource_guild", impact.resource_guild},
-               {"amount", static_cast<double>(impact.amount_milli) / 1000.0},
-               {"energy_delta", static_cast<double>(impact.energy_milli) / 1000.0},
-               {"damage_delta", static_cast<double>(impact.damage_milli) / 1000.0},
-               {"pre_stage", to_string(impact.pre_stage)},
-               {"post_stage", to_string(impact.post_stage)},
-               {"pre_total_biomass", impact.pre_total_biomass},
-               {"post_total_biomass", impact.post_total_biomass},
-               {"pre_grazing", impact.pre_grazing},
-               {"post_grazing", impact.post_grazing},
-               {"pre_corpse", impact.pre_corpse},
-               {"post_corpse", impact.post_corpse}};
-  record_event(TelemetryEventType::PATCH_EVENT,
-               impact.tick,
-               sim_time,
-               0,
-               0,
-               0,
-               0,
-               "debug",
-               payload.dump());
-  if (!impl_->enqueue([sim_time, impact](Impl& impl) {
-    auto *stmt = impl.insert_patch_event.get();
-    sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(impact.tick));
-    BindReal(stmt, 2, sim_time);
-    sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(impact.patch_id));
-    BindText(stmt, 4, to_string(impact.kind));
-    sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(impact.source_entity_id));
-    sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(impact.source_stable_id));
-    sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(impact.target_entity_id));
-    sqlite3_bind_int64(stmt, 8, static_cast<sqlite3_int64>(impact.target_stable_id));
-    sqlite3_bind_int64(stmt, 9, static_cast<sqlite3_int64>(impact.lineage_id));
-    sqlite3_bind_int64(stmt, 10, static_cast<sqlite3_int64>(impact.founder_lineage));
-    sqlite3_bind_int64(stmt, 11, static_cast<sqlite3_int64>(impact.generation));
-    sqlite3_bind_int64(stmt, 12, static_cast<sqlite3_int64>(impact.plant_species_id));
-    sqlite3_bind_int64(stmt, 13, static_cast<sqlite3_int64>(impact.resource_guild));
-    BindReal(stmt, 14, static_cast<double>(impact.amount_milli) / 1000.0);
-    BindReal(stmt, 15, static_cast<double>(impact.energy_milli) / 1000.0);
-    BindReal(stmt, 16, static_cast<double>(impact.damage_milli) / 1000.0);
-    BindText(stmt, 17, to_string(impact.pre_stage));
-    BindText(stmt, 18, to_string(impact.post_stage));
-    BindReal(stmt, 19, impact.pre_total_biomass);
-    BindReal(stmt, 20, impact.post_total_biomass);
-    BindReal(stmt, 21, impact.pre_grazing);
-    BindReal(stmt, 22, impact.post_grazing);
-    BindReal(stmt, 23, impact.pre_corpse);
-    BindReal(stmt, 24, impact.post_corpse);
-    impl.insert_patch_event.step("insert patch event");
-    ++impl.buffered_writes;
-  }, config_.max_buffered_events)) {
-    ++events_dropped_total_;
-  }
-}
-
-void TelemetrySystem::record_patch_snapshot(const PatchTelemetrySnapshot &snapshot) {
-  if (!config_.enabled || impl_ == nullptr) {
-    return;
-  }
-  if (!impl_->enqueue([snapshot, run_id = config_.run_id](Impl& impl) {
-    Json biomass = Json::array();
-    Json seed_bank = Json::array();
-    for (std::size_t i = 0; i < snapshot.biomass.size(); ++i) {
-      biomass.push_back(snapshot.biomass[i]);
-      seed_bank.push_back(snapshot.seed_bank[i]);
-    }
-    auto *stmt = impl.insert_patch_snapshot.get();
-    BindText(stmt, 1, run_id);
-    sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(snapshot.tick));
-    sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(snapshot.window_id));
-    BindReal(stmt, 4, snapshot.sim_time);
-    sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(snapshot.patch_id));
-    sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(snapshot.ix));
-    sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(snapshot.iz));
-    sqlite3_bind_int64(stmt, 8, static_cast<sqlite3_int64>(snapshot.biome_id));
-    sqlite3_bind_int64(stmt, 9, static_cast<sqlite3_int64>(snapshot.water_zone));
-    BindText(stmt, 10, to_string(snapshot.stage));
-    BindReal(stmt, 11, snapshot.nutrient_fast);
-    BindReal(stmt, 12, snapshot.nutrient_slow);
-    BindReal(stmt, 13, snapshot.moisture);
-    BindReal(stmt, 14, snapshot.grazing_short);
-    BindReal(stmt, 15, snapshot.grazing_long);
-    BindReal(stmt, 16, snapshot.traffic);
-    BindReal(stmt, 17, snapshot.danger);
-    BindReal(stmt, 18, snapshot.corpse_nutrients);
-    BindReal(stmt, 19, snapshot.disturbance);
-    BindReal(stmt, 20, snapshot.total_biomass);
-    for (std::size_t i = 0; i < snapshot.biomass.size(); ++i) {
-      BindReal(stmt, static_cast<int>(21 + i), snapshot.biomass[i]);
-    }
-    for (std::size_t i = 0; i < snapshot.seed_bank.size(); ++i) {
-      BindReal(stmt, static_cast<int>(29 + i), snapshot.seed_bank[i]);
-    }
-    BindText(stmt, 37, biomass.dump());
-    BindText(stmt, 38, seed_bank.dump());
-    sqlite3_bind_int64(stmt, 39, static_cast<sqlite3_int64>(snapshot.plant_count));
-    BindReal(stmt, 40, snapshot.creature_density);
-    BindReal(stmt, 41, snapshot.recent_visits);
-    BindReal(stmt, 42, snapshot.recent_food_gain);
-    BindReal(stmt, 43, snapshot.recent_births);
-    BindReal(stmt, 44, snapshot.recent_deaths);
-    BindReal(stmt, 45, snapshot.carrying_capacity);
-    sqlite3_bind_int64(stmt, 46, static_cast<sqlite3_int64>(snapshot.version));
-    impl.insert_patch_snapshot.step("insert patch snapshot");
-    ++impl.buffered_writes;
-  }, config_.max_buffered_events)) {
-    ++events_dropped_total_;
-  }
-}
-
 void TelemetrySystem::force_snapshot(std::string reason) {
   if (config_.anomaly_snapshots && forced_snapshot_reason_.empty()) {
     forced_snapshot_reason_ = std::move(reason);
@@ -1301,57 +1043,14 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
               static_cast<std::uint64_t>(hydration_values.size() / 10)))];
     }
 
-    double plant_water_sum = 0.0;
-    double plant_stress_sum = 0.0;
-    std::uint64_t plant_water_count = 0;
-    std::uint64_t drought_count = 0;
-    auto plant_water_view = registry.view<PlantWaterComponent>();
-    for (auto entity : plant_water_view) {
-      const auto &water = plant_water_view.get<PlantWaterComponent>(entity);
-      plant_water_sum += water.availability;
-      plant_stress_sum += water.stress;
-      ++plant_water_count;
-      if (water.drought_time > 0.0)
-        ++drought_count;
-    }
-
-    const auto* environment_stats = context.world().environment_stats();
-    if (hydration_count > 0 || plant_water_count > 0 || environment_stats != nullptr) {
+    if (hydration_count > 0) {
       Json payload{
           {"mean_hydration",
-           hydration_count > 0
-               ? hydration_sum / static_cast<double>(hydration_count)
-               : 1.0},
+           hydration_sum / static_cast<double>(hydration_count)},
           {"p10_hydration", hydration_p10},
           {"thirsty_count", thirsty_count},
           {"dehydrated_count", dehydrated_count},
-          {"mean_plant_water_availability",
-           plant_water_count > 0
-               ? plant_water_sum / static_cast<double>(plant_water_count)
-               : 1.0},
-          {"mean_plant_water_stress",
-           plant_water_count > 0
-               ? plant_stress_sum / static_cast<double>(plant_water_count)
-               : 0.0},
-          {"drought_stressed_plants", drought_count},
       };
-      if (environment_stats != nullptr) {
-        const auto& d = environment_stats->demography;  // Cumulative since tick 0.
-        payload["plant_demography"] = {
-            {"seed_attempts", d.seed_attempts},
-            {"rejected_crowded", d.rejected_crowded},
-            {"rejected_terrain", d.rejected_terrain},
-            {"rejected_capacity", d.rejected_capacity},
-            {"rejected_establishment", d.rejected_establishment},
-            {"rejected_soil", d.rejected_soil},
-            {"wind_established", d.wind_established},
-            {"gut_seeds_carried", d.gut_seeds_carried},
-            {"gut_established", d.gut_established},
-            {"gut_failed", d.gut_failed},
-            {"deaths_drought", d.deaths_drought},
-            {"deaths_other", d.deaths_other},
-        };
-      }
       record_event(TelemetryEventType::TICK_SNAPSHOT, context.tick_count(),
                    context.simulation_time(), 0, 0, 0, 0, "info",
                    payload.dump());
@@ -1362,51 +1061,7 @@ void TelemetrySystem::RecordTick(SimulationContext &context) {
     return;
   }
 
-  struct PatchSummary {
-    std::uint64_t live{0};
-    std::uint64_t dormant{0};
-    double total_energy{0.0};
-    double max_energy{0.0};
-  };
-  std::map<std::uint32_t, PatchSummary> patches;
-  auto plant_view = registry.view<PlantComponent>();
-  for (auto entity : plant_view) {
-    const auto &plant = plant_view.get<PlantComponent>(entity);
-    if (plant.patch_id == PlantComponent::kNoPatch) {
-      continue;
-    }
-    auto &summary = patches[plant.patch_id];
-    if (plant.alive) {
-      ++summary.live;
-    } else {
-      ++summary.dormant;
-    }
-    summary.total_energy += plant.energy;
-    summary.max_energy = std::max(summary.max_energy, plant.energy);
-  }
-  if (!patches.empty() && !impl_->enqueue([tick = context.tick_count(),
-      sim_time = context.simulation_time(), patches = std::move(patches)](Impl& impl) {
-    for (const auto &[patch_id, summary] : patches) {
-      const std::uint64_t plant_total = summary.live + summary.dormant;
-      auto *stmt = impl.insert_plant_patch.get();
-      sqlite3_bind_int64(stmt, 1,
-                         static_cast<sqlite3_int64>(tick));
-      BindReal(stmt, 2, sim_time);
-      sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(patch_id));
-      sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(summary.live));
-      sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(summary.dormant));
-      BindReal(stmt, 6, summary.total_energy);
-      BindReal(stmt, 7,
-               plant_total > 0
-                   ? summary.total_energy / static_cast<double>(plant_total)
-                   : 0.0);
-      BindReal(stmt, 8, summary.max_energy);
-      impl.insert_plant_patch.step("insert plant patch summary");
-      ++impl.buffered_writes;
-    }
-  }, config_.max_buffered_events)) {
-    ++events_dropped_total_;
-  }
+  (void)context;
 }
 
 void TelemetrySystem::RecordDiseaseSummary(SimulationContext &context) {

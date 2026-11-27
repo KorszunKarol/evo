@@ -98,8 +98,6 @@ struct CreatureHydrationConfig;
 void append_state_digest(StateDigestBuilder& digest, const CreatureHydrationConfig& config);
 struct PrimaryProductionConfig;
 void append_state_digest(StateDigestBuilder& digest, const PrimaryProductionConfig& config);
-struct PatchEcologyConfig;
-void append_state_digest(StateDigestBuilder& digest, const PatchEcologyConfig& config);
 
 struct NamedStateDigest {
     std::string name;

@@ -6,7 +6,6 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/species_index_system.h"

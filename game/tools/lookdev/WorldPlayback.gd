@@ -63,9 +63,6 @@ func get_static_water() -> Dictionary:
 func get_static_biomes() -> Dictionary:
 	return world["biomes"]
 
-func get_plant_render_state(_max: int) -> Dictionary:
-	return world["plants"]
-
 func get_flora_v3_trait_state(_max: int) -> Dictionary:
 	return world.get("flora", {})
 

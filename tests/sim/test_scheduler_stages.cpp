@@ -1,6 +1,6 @@
 #include <memory>
 #include "evolution/sim/components/core.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include <string_view>
 #include <vector>
 
@@ -130,7 +130,6 @@ TEST(FrameCommandBuffer, DeferredSpawnHasStableNonReusedIdBeforeMaterialization)
             const auto* stable = target.try_get<EntityStableIdComponent>(entity);
             identity_observed = stable != nullptr && stable->id != 0;
             target.emplace<TransformComponent>(entity);
-            target.emplace<PlantComponent>(entity);
             return true;
         });
 
@@ -138,9 +137,9 @@ TEST(FrameCommandBuffer, DeferredSpawnHasStableNonReusedIdBeforeMaterialization)
 
     EXPECT_TRUE(identity_observed);
     EXPECT_EQ(failed_spawn_id, 1U);
-    auto plants = registry.view<EntityStableIdComponent, PlantComponent>();
-    ASSERT_EQ(plants.size_hint(), 1U);
-    EXPECT_EQ(plants.get<EntityStableIdComponent>(*plants.begin()).id, 2U);
+    auto spawned = registry.view<EntityStableIdComponent, TransformComponent>();
+    ASSERT_EQ(spawned.size_hint(), 1U);
+    EXPECT_EQ(spawned.get<EntityStableIdComponent>(*spawned.begin()).id, 2U);
 }
 
 TEST(SchedulerStages, FixedIntervalSkipsUntilDueAndAccumulatesEffectiveDt) {

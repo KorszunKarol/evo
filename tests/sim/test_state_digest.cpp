@@ -6,7 +6,7 @@
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/physics.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include <cmath>
 #include <limits>
@@ -14,14 +14,12 @@
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/ecological_memory.h"
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/lineage_registry.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/evolution_tuning.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/scheduler.h"
 #include "evolution/sim/environment/water_ecology_system.h"
@@ -63,8 +61,8 @@ TEST(StateDigest, IgnoresCapacityButDetectsNestedMemoryChanges) {
     registry.emplace<EntityStableIdComponent>(entity, EntityStableId{42});
     auto& name = registry.emplace<NameComponent>(entity);
     name.value = "affinity";
-    auto& memory = registry.emplace<PatchMemoryComponent>(entity);
-    memory.slots[3].last_position.x = 0.1;
+    auto& memory = registry.emplace<MemoryComponent>(entity);
+    memory.last_feed_bearing = 0.1;
     auto& brain = registry.emplace<AffinityBrainStateComponent>(entity);
     brain.x[7] = 0.3F;
     const auto expected = digest_registry_state(registry);
@@ -73,19 +71,19 @@ TEST(StateDigest, IgnoresCapacityButDetectsNestedMemoryChanges) {
     brain.x[7] = std::nextafter(0.3F, 1.0F);
     EXPECT_NE(digest_registry_state(registry), expected);
     brain.x[7] = 0.3F;
-    memory.slots[3].last_position.x = std::nextafter(0.1, 1.0);
+    memory.last_feed_bearing = std::nextafter(0.1, 1.0);
     EXPECT_NE(digest_registry_state(registry), expected);
 }
 
-TEST(StateDigest, DetectsTagPresenceAndDeadPlantState) {
+TEST(StateDigest, DetectsTagPresenceAndComponentState) {
     entt::registry registry;
     const auto entity = registry.create();
-    auto& plant = registry.emplace<PlantComponent>(entity);
-    plant.alive = false;
+    auto& metab = registry.emplace<MetabolismComponent>(entity);
+    metab.energy = 10.0;
     const auto expected = digest_registry_state(registry);
-    plant.resprout_reserve_nitrogen += 0.1;
+    metab.energy += 0.1;
     EXPECT_NE(digest_registry_state(registry), expected);
-    plant.resprout_reserve_nitrogen -= 0.1;
+    metab.energy -= 0.1;
     registry.emplace<HerbivoreTag>(entity);
     EXPECT_NE(digest_registry_state(registry), expected);
     registry.remove<HerbivoreTag>(entity);
@@ -185,24 +183,6 @@ TEST(EnvironmentStateDigest, MemoryIgnoresReportingCountersButRetainsTraces) {
     EXPECT_EQ(environment_digest(other_reporting_cadence), initial);
 }
 
-TEST(EnvironmentStateDigest, PatchPendingImpactsAreScientificAndReportsAreNot) {
-    PatchEcologyConfig config;
-    config.enabled = true;
-    EcoPatchGrid patches(config);
-    patches.resize_for_world(16, 16);
-    const auto initial = environment_digest(patches);
-    patches.queue_impact(PatchImpact{.patch_id = 0, .kind = PatchImpactKind::Graze,
-                                    .amount_milli = 1000, .energy_milli = 5000});
-    EXPECT_NE(environment_digest(patches), initial);
-    patches.apply_queued_impacts();
-    const auto applied = environment_digest(patches);
-    (void)patches.collect_telemetry(1, 1.0 / 60, 4);
-    patches.clear_interval_counters();
-    EXPECT_EQ(environment_digest(patches), applied);
-    patches.record_consumer_demand(Vec3{1, 0, 1}, 0.5);
-    EXPECT_NE(environment_digest(patches), applied);
-}
-
 TEST(EnvironmentStateDigest, WorldOwnerPresenceAndTerrainSamplesAreCovered) {
     SimulationWorld world;
     const auto empty = digest_environment_state(world);
@@ -289,13 +269,7 @@ TEST(WorldControlStateDigest, PreservesAllocatorWithoutInitializingIt) {
     EXPECT_NE(digest_world_control_state(first), digest_world_control_state(second));
 }
 
-TEST(SystemStateDigest, RetainsSeedingEngineAndSoilConfiguration) {
-    PlantSeedingSystem first(7), second(7);
-    EXPECT_EQ(environment_digest(first), environment_digest(second));
-    first.reseed(8);
-    EXPECT_NE(environment_digest(first), environment_digest(second));
-    first.reseed(7);
-    EXPECT_EQ(environment_digest(first), environment_digest(second));
+TEST(SystemStateDigest, RetainsSoilConfiguration) {
     SoilSystem soil;
     const auto initial = environment_digest(soil);
     soil.set_tick_interval(0.5);
@@ -393,7 +367,6 @@ TEST(SystemStateDigest, DetectsSystemSpecificConfiguration) {
               environment_digest(DerivedStateRefreshSystem(DerivedStateRefreshSystem::Mode::SpatialOnly, {}, 2, 1)));
     EXPECT_NE(environment_digest(HydrationSystem(CreatureHydrationConfig{.drink_rate = 1.0})),
               environment_digest(HydrationSystem(CreatureHydrationConfig{.drink_rate = 2.0})));
-    EXPECT_NE(environment_digest(PlantGrowthSystem(1.0)), environment_digest(PlantGrowthSystem(2.0)));
 }
 
 TEST(SystemStateDigest, VisionRetainsScientificSettingsOnly) {
@@ -411,8 +384,6 @@ TEST(SystemStateDigest, VisionRetainsScientificSettingsOnly) {
 TEST(SystemStateDigest, StatsReportingIsAnExplicitObserver) {
     StateDigestBuilder digest;
     EXPECT_EQ(StatsSystem{}.append_state_digest(digest), StateDigestCoverage::Observer);
-    EXPECT_EQ(PlantCleanupSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
-    EXPECT_EQ(PatchImpactResolveSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
 }
 
 TEST(SystemStateDigest, ReproductionRetainsSeedConfigurationAndGates) {

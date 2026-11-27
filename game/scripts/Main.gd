@@ -1,7 +1,6 @@
 extends Node3D
 
 const DEFAULT_PERF_LOG_INTERVAL := 1.0
-const MAX_VISIBLE_PLANTS := 30000
 const MAX_VISIBLE_CREATURES := 12000
 ## EVOL_VIEWER_SCREENSHOT is captured after this many seconds (EVOL_VIEWER_SCREENSHOT_DELAY).
 var screenshot_delay := 3.0
@@ -158,21 +157,17 @@ func _consume_latest_snapshot() -> void:
 		return
 	if not static_ready:
 		_apply_static_world(sim_controller.call("get_static_terrain"), sim_controller.call("get_static_water"))
-	var plant_state: Dictionary = sim_controller.call(
-		"get_plant_render_state",
-		MAX_VISIBLE_PLANTS
-	)
 	var creature_state: Dictionary = sim_controller.call(
 		"get_creature_motion_state",
 		MAX_VISIBLE_CREATURES
 	)
-	var tick := int(plant_state.get("tick_count", 0))
+	var tick := int(creature_state.get("tick_count", 0))
 	if tick < flora_tick or tick - flora_tick >= FLORA_REFRESH_TICKS:
 		flora_tick = tick
 		world_renderer.apply_flora_state(_flora_state())
 		if meadow != null and meadow.visible:
 			meadow.apply_landscape(world_renderer)
-	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
+	world_renderer.call("apply_dynamic_buffers", creature_state)
 	if world_renderer.island_section != null:
 		var soil: Dictionary = sim_controller.call("get_soil_section")
 		world_renderer.island_section.apply_soil(soil)

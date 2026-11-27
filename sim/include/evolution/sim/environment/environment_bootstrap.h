@@ -54,15 +54,4 @@ void initialize_environment(entt::registry& registry,
                             SimulationWorld& world,
                             const EnvironmentConfig& config);
 
-/**
- * @brief Seeds plants across the terrain using deterministic random sampling.
- *
- * @param registry entt::registry& Registry receiving the plant entities.
- * @param config const EnvironmentConfig& Environment configuration used for terrain references.
- */
-void seed_initial_plants(entt::registry& registry, const EnvironmentConfig& config);
-void seed_initial_plants(entt::registry& registry,
-                         SimulationWorld& world,
-                         const EnvironmentConfig& config);
-
 }  // namespace evolution::sim

@@ -91,9 +91,6 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("start_product_runtime"), &EvolutionSimNode::start_product_runtime);
     godot::ClassDB::bind_method(D_METHOD("stop_product_runtime"), &EvolutionSimNode::stop_product_runtime);
     godot::ClassDB::bind_method(D_METHOD("poll_render_snapshot"), &EvolutionSimNode::poll_render_snapshot);
-    godot::ClassDB::bind_method(D_METHOD("get_plant_render_state", "max_instances"),
-                                &EvolutionSimNode::get_plant_render_state,
-                                DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_flora_v3_trait_state", "max_instances"),
                                 &EvolutionSimNode::get_flora_v3_trait_state, DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_canopy_gi_state", "sun_elevation_sin"),
@@ -240,7 +237,6 @@ void EvolutionSimNode::stop_product_runtime() {
         runtime_.reset();
     }
     current_frame_ = {};
-    plant_ids_.resize(0);
     flora_trait_commit_ = {};
     canopy_gi_commit_.reset();
     canopy_gi_jobs_.reset();
@@ -315,17 +311,6 @@ godot::Dictionary EvolutionSimNode::get_canopy_gi_state(double sun_elevation_sin
     out.make_read_only();
     canopy_gi_commit_ = CanopyGiCommit{optics.commit_tick, sun_bin, out};
     return out;
-}
-
-godot::Dictionary EvolutionSimNode::get_plant_render_state(int max_instances) {
-    sim_api::WorldSnapshot synchronous;
-    if (!current_frame_.current && sim_) {
-        synchronous = sim_->build_world_snapshot();
-    }
-    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
-    const auto sequence = current_frame_.current
-        ? current_frame_.current->header.snapshot_seq : world.tick_count + 1;
-    return pack_plants(world, sequence, max_instances, plant_multimesh_buffer_, plant_ids_);
 }
 
 godot::Dictionary EvolutionSimNode::prepare_flora_trait_pages(const godot::PackedInt64Array& ids,
@@ -463,43 +448,6 @@ godot::Dictionary EvolutionSimNode::get_flora_v3_trait_state(int max_instances) 
     out["compaction_trail"] = packed(field.compaction_trail);
     out["canopy_shade"] = packed(field.canopy_shade);
     out["soil_linear_rgb"] = packed(field.soil_linear_rgb);
-    return out;
-}
-
-godot::Dictionary EvolutionSimNode::pack_plants(const sim_api::WorldSnapshot& world,
-                                                std::uint64_t sequence, int max_instances,
-                                                godot::PackedFloat32Array& buffer,
-                                                godot::PackedInt64Array& ids) {
-    const int count = std::min<int>(std::max(0, max_instances),
-                                    static_cast<int>(world.plants.size()));
-    buffer.resize(count * 16);
-    ids.resize(count);
-    auto* writer = buffer.ptrw();
-    auto* id_writer = ids.ptrw();
-    for (int i = 0; i < count; ++i) {
-        const auto& plant = world.plants[static_cast<std::size_t>(i)];
-        id_writer[i] = static_cast<std::int64_t>(plant.id);
-        const float sx = std::max(0.02F, plant.crown_radius * 2.0F);
-        const float sy = std::max(0.02F, plant.height);
-        // AMBIENT: identity selects art orientation/variant, never state tint.
-        const auto pattern = static_cast<std::uint32_t>((plant.id * 2654435761ULL) & 0xffffU);
-        const float yaw = static_cast<float>(pattern) * (6.28318530718F / 65536.0F);
-        const float c = std::cos(yaw);
-        const float sn = std::sin(yaw);
-        float* row = writer + i * 16;
-        row[0] = c * sx; row[1] = 0.0F; row[2] = sn * sx; row[3] = static_cast<float>(plant.position.x);
-        row[4] = 0.0F; row[5] = sy; row[6] = 0.0F; row[7] = static_cast<float>(plant.position.y);
-        row[8] = -sn * sx; row[9] = 0.0F; row[10] = c * sx; row[11] = static_cast<float>(plant.position.z);
-        row[12] = static_cast<float>(plant.species_id);
-        row[13] = plant.foliage_fraction;
-        row[14] = plant.stress;
-        row[15] = static_cast<float>(pattern) / 65536.0F;
-    }
-    godot::Dictionary out;
-    out["ids"] = ids;
-    out["buffer"] = buffer;
-    out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
-    out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
     return out;
 }
 
@@ -648,26 +596,17 @@ godot::Dictionary EvolutionSimNode::truth_reference(const sim_api::WorldSnapshot
         row["segments"] = segments;
         creatures.push_back(row);
     }
-    for (const auto& plant : world.plants) {
+    for (const auto& plant : world.flora_v3_plants) {
         godot::Dictionary row;
         row["id"] = static_cast<std::int64_t>(plant.id);
         row["position"] = to_godot(plant.position);
         row["position_x"] = plant.position.x;
         row["position_y"] = plant.position.y;
         row["position_z"] = plant.position.z;
-        row["radius"] = plant.radius;
-        row["energy_fraction"] = plant.energy_fraction;
-        row["species_id"] = plant.species_id;
-        row["height"] = plant.height;
-        row["crown_radius"] = plant.crown_radius;
-        row["foliage_fraction"] = plant.foliage_fraction;
-        row["development"] = plant.development;
-        row["stress"] = plant.stress;
-        row["zone"] = static_cast<int>(plant.zone);
-        row["archetype"] = plant.visual_traits.archetype;
-        row["scale"] = plant.visual_traits.scale;
-        row["biome"] = plant.visual_traits.biome;
-        row["water_zone"] = plant.visual_traits.water_zone;
+        row["height"] = plant.morphology.height;
+        row["crown_radius"] = plant.morphology.crown_radius;
+        row["leaf_area"] = plant.morphology.leaf_area;
+        row["root_depth"] = plant.morphology.root_depth;
         plants.push_back(row);
     }
     godot::Dictionary out;
@@ -685,23 +624,7 @@ godot::Dictionary EvolutionSimNode::probe_visual_truth_field(std::int64_t id, bo
         : (sim_ ? sim_->build_world_snapshot() : sim_api::WorldSnapshot{});
     const std::string name = field.utf8().get_data();
     bool changed = false;
-    if (plant_kind) {
-        for (auto& plant : world.plants) {
-            if (plant.id != static_cast<sim::EntityStableId>(id)) continue;
-            if (name == "position_x") { plant.position.x = static_cast<decltype(plant.position.x)>(value); changed = true; }
-            else if (name == "position_y") { plant.position.y = static_cast<decltype(plant.position.y)>(value); changed = true; }
-            else if (name == "position_z") { plant.position.z = static_cast<decltype(plant.position.z)>(value); changed = true; }
-            else if (name == "radius") { plant.radius = static_cast<decltype(plant.radius)>(value); changed = true; }
-            else if (name == "energy_fraction") { plant.energy_fraction = static_cast<decltype(plant.energy_fraction)>(value); changed = true; }
-            else if (name == "height") { plant.height = static_cast<decltype(plant.height)>(value); changed = true; }
-            else if (name == "crown_radius") { plant.crown_radius = static_cast<decltype(plant.crown_radius)>(value); changed = true; }
-            else if (name == "foliage_fraction") { plant.foliage_fraction = static_cast<decltype(plant.foliage_fraction)>(value); changed = true; }
-            else if (name == "development") { plant.development = static_cast<decltype(plant.development)>(value); changed = true; }
-            else if (name == "stress") { plant.stress = static_cast<decltype(plant.stress)>(value); changed = true; }
-            else if (name == "species_id") { plant.species_id = static_cast<decltype(plant.species_id)>(value); changed = true; }
-            break;
-        }
-    } else {
+    if (!plant_kind) {
         for (auto& creature : world.creatures) {
             if (creature.id != static_cast<sim::EntityStableId>(id)) continue;
             if (name == "position_x") { creature.position.x = static_cast<decltype(creature.position.x)>(value); changed = true; }
@@ -744,11 +667,8 @@ godot::Dictionary EvolutionSimNode::probe_visual_truth_field(std::int64_t id, bo
     godot::Dictionary out;
     out["ok"] = changed;
     if (!changed) return out;
-    godot::PackedFloat32Array buffer;
-    godot::PackedInt64Array ids;
     out["reference"] = truth_reference(world);
     out["creatures"] = pack_creatures(world, 1, 50000);
-    out["plants"] = pack_plants(world, 1, 50000, buffer, ids);
     return out;
 }
 
@@ -809,12 +729,6 @@ godot::Dictionary EvolutionSimNode::get_current_render_hud() const {
     out["p50_frame_ms"] = hud.p50_frame_ms;
     out["solar_phase"] = hud.solar_phase;
     out["daylight"] = hud.daylight;
-    godot::PackedInt32Array species_counts;
-    species_counts.resize(8);
-    for (const auto& plant : snapshot.world.plants) {
-        if (plant.species_id < 8) species_counts.set(plant.species_id, species_counts[plant.species_id] + 1);
-    }
-    out["plant_species_counts"] = species_counts;
     out["snapshot_seq"] = static_cast<std::int64_t>(snapshot.header.snapshot_seq);
     return out;
 }

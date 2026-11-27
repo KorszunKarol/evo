@@ -5,13 +5,12 @@
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/perception.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/feeding_system.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/lifecycle_update_system.h"
 #include "evolution/sim/metabolism_system.h"
@@ -32,8 +31,6 @@ public:
         SetUp();
         auto& scheduler = app().scheduler();
         scheduler.add_system(Scheduler::SystemStage::WorldUpdate, std::make_unique<SoilSystem>());
-        scheduler.add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantSeedingSystem>(2026));
-        scheduler.add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantCleanupSystem>());
         scheduler.add_system(Scheduler::SystemStage::RefreshDerivedState,
                              std::make_unique<DerivedStateRefreshSystem>());
         scheduler.add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
@@ -58,18 +55,6 @@ protected:
 };
 
 namespace {
-double live_plant_energy(entt::registry& registry) {
-    double total = 0.0;
-    auto view = registry.view<PlantComponent>();
-    for (auto entity : view) {
-        const auto& plant = view.get<PlantComponent>(entity);
-        if (plant.alive) {
-            total += plant.energy;
-        }
-    }
-    return total;
-}
-
 void set_cached_brain_eat_decision(SimulationApp& app, entt::entity entity) {
     auto& brain = app.registry().get<BrainComponent>(entity);
     brain.update_interval = 1000.0;
@@ -405,12 +390,6 @@ TEST_F(ScenarioTests, ResourceDepletion) {
         }, genome);
     }
     
-    for (int i = 0; i < 50; ++i) {
-        double x = (i % 10) * 6.0 - 3.0;
-        double z = (i / 10) * 6.0 - 3.0;
-        (void)fixture.spawn_plant({x, 0.0, z}, 0, 5.0);
-    }
-    
     fixture.run_steps(500);
     
     auto snap = fixture.take_snapshot();
@@ -428,11 +407,6 @@ TEST_F(ScenarioTests, ResourceDepletion) {
             0.0,
             std::sin(angle) * radius
         }, genome2);
-    }
-    for (int i = 0; i < 50; ++i) {
-        double x = (i % 10) * 6.0 - 3.0;
-        double z = (i / 10) * 6.0 - 3.0;
-        (void)fixture2.spawn_plant({x, 0.0, z}, 0, 5.0);
     }
     fixture2.run_steps(500);
     auto snap2 = fixture2.take_snapshot();
@@ -464,12 +438,6 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
         });
     }
     
-    for (int i = 0; i < 10; ++i) {
-        double x = (i % 5) * 10.0 - 5.0;
-        double z = (i / 5) * 10.0 - 5.0;
-        (void)fixture.spawn_plant({x, 0.0, z}, 0, 2.0);
-    }
-    
     fixture.run_steps(200);
     
     auto snap = fixture.take_snapshot();
@@ -496,11 +464,6 @@ TEST_F(ScenarioTests, ExtinctionEvent) {
             metab.basal_rate = 80.0;
             intent.rate = 2.0;
         });
-    }
-    for (int i = 0; i < 10; ++i) {
-        double x = (i % 5) * 10.0 - 5.0;
-        double z = (i / 5) * 10.0 - 5.0;
-        (void)fixture2.spawn_plant({x, 0.0, z}, 0, 2.0);
     }
     fixture2.run_steps(200);
     auto snap2 = fixture2.take_snapshot();

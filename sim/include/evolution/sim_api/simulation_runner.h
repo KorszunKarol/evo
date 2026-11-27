@@ -45,7 +45,6 @@ private:
     void refresh_inspection();
     void populate_snapshot_diff(RenderSnapshot& snapshot, bool force);
     [[nodiscard]] std::uint64_t hash_creature_render_state(const CreatureRenderInstance& creature) const noexcept;
-    [[nodiscard]] std::uint64_t hash_plant_render_state(const PlantRenderInstance& plant) const noexcept;
 
     CommandQueue& commands_;
     SnapshotRingBuffer& snapshots_;
@@ -57,7 +56,6 @@ private:
     // Owned exclusively by the simulation thread while the runner is active.
     std::vector<ProductCommand> pending_commands_{};
     std::unordered_map<StableId, std::uint64_t> last_creature_state_{};
-    std::unordered_map<StableId, std::uint64_t> last_plant_state_{};
 
     std::atomic<bool> running_{false};
     std::atomic<bool> paused_{false};

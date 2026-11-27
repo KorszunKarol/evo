@@ -10,7 +10,7 @@
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/physics.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
@@ -177,30 +177,13 @@ DIGEST_FIELDS(ColliderComponent,
     aabb, capsule)
 DIGEST_FIELDS(RigidbodyComponent,
     is_static, is_kinematic)
-DIGEST_FIELDS(PlantComponent,
-    species_id, patch_id, energy, max_energy, nitrogen,
-    resprout_reserve_energy, max_resprout_reserve_energy, resprout_reserve_nitrogen, growth_rate, radius,
-    seed_interval, seed_timer, time_since_depleted, cleanup_delay, alive, establishment_cluster, development, age_seconds, death_cause)
-// Defined with the plant species registry digest (environment/state_digest.cpp).
-void append_state_digest(StateDigestBuilder& digest, const PlantSpeciesTraits& traits);
-DIGEST_FIELDS(PlantGenome,
-    toxicity, thorn_damage, hardness, digestibility, energy_density, height, water_affinity,
-    seed_provision, fruit_investment, seed_coat, lineage, generation)
-DIGEST_FIELDS(PlantTraitsComponent,
-    ecology, growth_multiplier, nitrogen_per_energy_multiplier, fruit_investment, fruit_energy, seed_coat,
-    matches_form)
 void append_state_digest(StateDigestBuilder& digest, const GutSeedPacket& packet) {
-    digest.fields(packet.genome, packet.energy, packet.nitrogen, packet.release_tick, packet.species_id);
-    if (packet.flora_packet_id != 0) digest.add(packet.flora_packet_id);
+    digest.fields(packet.release_tick, packet.flora_packet_id);
 }
 void append_state_digest(StateDigestBuilder& digest, const GutSeedComponent& gut) {
     digest.fields(gut.packets, gut.count);
     if (gut.browse_lock != 0 || gut.browse_carry != 0.0) digest.fields(gut.browse_lock, gut.browse_carry);
 }
-DIGEST_FIELDS(PlantWaterComponent,
-    availability, stress, growth_multiplier, drought_time, water_zone)
-DIGEST_FIELDS(PlantSeedParams,
-    seed_min_energy, seed_cost, seed_radius, establish_probability, minimum_development)
 DIGEST_FIELDS(FeedingIntent,
     request_eat, reach, rate)
 DIGEST_FIELDS(HydrationComponent,
@@ -284,12 +267,6 @@ DIGEST_FIELDS(LineageComponent,
 DIGEST_FIELDS(ParentageComponent,
     parent_a, parent_b, parent_lineage_a, parent_lineage_b, birth_time,
     survival_credit_applied)
-DIGEST_FIELDS(PatchLifeHistoryComponent,
-    birth_patch_id, birth_patch_stage, birth_patch_food_density, birth_patch_grazing, birth_patch_danger,
-    offspring_investment_energy, spawn_energy_fraction, spawn_hunger, child_max_energy, child_start_energy_fraction,
-    parent_energy_before, parent_energy_after, parent_successful_feeds, effective_reproduction_threshold, birth_nearest_plant_distance,
-    parent_lifetime_feed_count, parent_brain_attributed_feed_fraction, first_feed_recorded, ticks_to_first_feed, first_feed_eat_source,
-    first_feed_energy_gain, death_before_feed_recorded, survived_to_maturity, age_at_maturity, energy_at_maturity)
 DIGEST_FIELDS(NameComponent,
     value)
 DIGEST_FIELDS(ActuationComponent,
@@ -298,11 +275,6 @@ DIGEST_FIELDS(ActuationComponent,
     eat_source, move_source, update_skip)
 DIGEST_FIELDS(AffinityBrainStateComponent,
     x, mod, elig, v, last_energy_frac, last_health_frac, intake_trace, pain_trace)
-DIGEST_FIELDS(PatchMemorySlot,
-    patch_id, last_position, last_visit_tick, last_feed_rate, last_hazard_damage,
-    last_grazing_level, last_energy_gain, entry_grazing_level, entry_plant_density, visit_count)
-DIGEST_FIELDS(PatchMemoryComponent,
-    slots, current_patch_id, previous_patch_id, current_patch_entry_tick, last_patch_switch_tick)
 DIGEST_FIELDS(BrainComponent,
     input_count, output_count, update_interval, accumulator, modules, hidden_units, connections)
 DIGEST_FIELDS(LifecycleComponent,
@@ -413,11 +385,6 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(CapsuleYCollider);
     DIGEST_POOL(ColliderComponent);
     DIGEST_POOL(RigidbodyComponent);
-    DIGEST_POOL(PlantComponent);
-    DIGEST_POOL(PlantWaterComponent);
-    DIGEST_POOL(PlantSeedParams);
-    DIGEST_POOL(PlantGenome);
-    DIGEST_POOL(PlantTraitsComponent);
     DIGEST_POOL(GutSeedComponent);
     DIGEST_POOL(FeedingIntent);
     DIGEST_POOL(HydrationComponent);
@@ -456,12 +423,9 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(GenomeHandleComponent);
     DIGEST_POOL(LineageComponent);
     DIGEST_POOL(ParentageComponent);
-    DIGEST_POOL(PatchLifeHistoryComponent);
     DIGEST_POOL(NameComponent);
     DIGEST_POOL(ActuationComponent);
     DIGEST_POOL(AffinityBrainStateComponent);
-    DIGEST_POOL(PatchMemorySlot);
-    DIGEST_POOL(PatchMemoryComponent);
     DIGEST_POOL(BrainComponent);
     DIGEST_POOL(LifecycleComponent);
     DIGEST_POOL(ReproductionComponent);

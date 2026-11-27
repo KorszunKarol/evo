@@ -3,7 +3,7 @@
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
@@ -33,7 +33,6 @@
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/ecological_memory.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_system.h"
 #include "evolution/sim/environment/water_ecology_system.h"
 #include "evolution/sim/maturity_tracking_system.h"
@@ -94,12 +93,6 @@ void attach_water_ecology_components(entt::registry& registry,
                                      const WaterEcologyConfig& config) {
     if (!config.enabled) {
         return;
-    }
-    if (config.plant_water.enabled) {
-        auto plants = registry.view<PlantComponent>();
-        for (auto entity : plants) {
-            [[maybe_unused]] auto& water = registry.get_or_emplace<PlantWaterComponent>(entity);
-        }
     }
     if (config.creature_hydration.enabled) {
         auto creatures = registry.view<MetabolismComponent>();
@@ -279,23 +272,13 @@ void seed_initial_population(entt::registry& registry,
     std::mt19937_64 rng(scenario.genome_seed);
     std::vector<Vec3> plant_positions;
     if (const auto* flora = registry.ctx().find<FloraV3View>(); flora != nullptr && flora->world != nullptr) {
-        // No legacy plants: founders start beside living V3 anchors, which are all on land.
+        // Founders start beside living V3 anchors, which are all on land.
         const auto& grid = *flora->world;
         for (std::size_t seat = 0; seat < grid.plants.size(); ++seat) {
             if (grid.plants[seat].id == 0) continue;
             const double x = grid.anchor_x(static_cast<int>(seat));
             const double z = grid.anchor_z(static_cast<int>(seat));
             plant_positions.push_back(Vec3{x, terrain->height(x, z), z});
-        }
-    } else {
-        auto plants = registry.view<TransformComponent, PlantComponent>();
-        plant_positions.reserve(plants.size_hint());
-        for (auto entity : plants) {
-            const auto& plant = plants.get<PlantComponent>(entity);
-            if (!plant.alive) {
-                continue;
-            }
-            plant_positions.push_back(plants.get<TransformComponent>(entity).position);
         }
     }
     spdlog::info("Initial population seed context: sampled_plant_positions={}", plant_positions.size());
@@ -528,18 +511,6 @@ void setup_scenario(SimulationApp& app,
                                                    scenario.primary_production.solar_day_length_s,
                                                    scenario.primary_production.minimum_light_fraction);
         flora_v3->publish(app.registry());
-    } else {
-        seed_initial_plants(app.registry(), app.world(), scenario.environment);
-    }
-    if (scenario.primary_production.plant_development_enabled) {
-        for (auto entity : app.registry().view<PlantComponent>()) {
-            auto& plant = app.registry().get<PlantComponent>(entity);
-            if (auto* seeds = app.registry().try_get<PlantSeedParams>(entity)) {
-                seeds->minimum_development = 0.65;
-            }
-            plant.development = std::clamp(
-                (plant.energy + plant.resprout_reserve_energy) / plant.max_energy, 0.05, 1.0);
-        }
     }
     seed_initial_population(app.registry(), app.world(), storage, scenario);
     attach_water_ecology_components(app.registry(), scenario.water_ecology);
@@ -564,23 +535,6 @@ void setup_scenario(SimulationApp& app,
                      memory_config.height_cells,
                      memory_config.cell_size,
                      memory_config.telemetry_interval_ticks);
-    }
-
-    if (scenario.patch_ecology.enabled) {
-        auto patch_config = scenario.patch_ecology;
-        auto grid = std::make_unique<EcoPatchGrid>(patch_config);
-        grid->resize_for_world(static_cast<double>(terrain->width()) * terrain->cell_size(),
-                               static_cast<double>(terrain->height_cells()) * terrain->cell_size());
-        grid->refresh_plant_aggregates(app.registry(), 128.0, app.world().plant_species_registry());
-        app.world().set_eco_patch_grid(std::move(grid));
-        for (auto entity : app.registry().view<PlantComponent, TransformComponent>()) {
-            auto& plant = app.registry().get<PlantComponent>(entity);
-            plant.patch_id = app.world().eco_patch_grid()->patch_at(
-                app.registry().get<TransformComponent>(entity).position);
-        }
-        spdlog::info("Patch ecology enabled: cell_size={} interval_ticks={}",
-                     patch_config.cell_size,
-                     patch_config.telemetry_interval_ticks);
     }
 
     SimplePhysicsConfig physics_config{};
@@ -609,39 +563,8 @@ void setup_scenario(SimulationApp& app,
         app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
                                    std::make_unique<SoilWaterSystem>(scenario.water_ecology.plant_water));
     }
-    // FloraV3 replaces every legacy plant tick; SeedDispersalSystem stays for gut packets.
-    const bool legacy_plants = !scenario.flora_v3_enabled;
-    // Plant growth acts on minute timescales; 10 Hz with the accumulated dt keeps its budget
-    // while costing a sixth of the per-tick work (4k+ plants).
-    if (legacy_plants) {
-        app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
-                                   std::make_unique<PlantGrowthSystem>(scenario.plant_growth_scale,
-                                                                       scenario.water_ecology.plant_water,
-                                                                       scenario.primary_production),
-                                   SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks,
-                                                      .interval_ticks = std::max<std::uint32_t>(1, scenario.plant_growth_interval_ticks)});
-    }
-    if (legacy_plants && scenario.patch_ecology.enabled) {
-        // Growth consumes the previous tick's derived light/space cache. The
-        // refreshed cache then feeds this tick's brain inputs and telemetry.
-        app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
-                                   std::make_unique<PatchResourceSystem>(scenario.patch_ecology));
-    }
-    PlantSeedingSystem::Tuning plant_seeding_tuning{};
-    if (scenario.primary_production.plant_development_enabled) {
-        plant_seeding_tuning.establishment_water = scenario.water_ecology.plant_water;
-    }
-    plant_seeding_tuning.seed = scenario.environment.plants.seed + 7;
-    plant_seeding_tuning.update_interval_s = std::max(0.0, scenario.population.seeding_update_interval_s);
-    if (legacy_plants) {
-        app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
-                                   std::make_unique<PlantSeedingSystem>(plant_seeding_tuning));
-    }
     app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
-                               std::make_unique<SeedDispersalSystem>(plant_seeding_tuning.establishment_water));
-    if (legacy_plants) {
-        app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantCleanupSystem>());
-    }
+                               std::make_unique<SeedDispersalSystem>());
     app.scheduler().add_system(Scheduler::SystemStage::RefreshDerivedState,
                                std::make_unique<DerivedStateRefreshSystem>(
                                    DerivedStateRefreshSystem::Mode::SpatialOnly,
@@ -699,10 +622,6 @@ void setup_scenario(SimulationApp& app,
     reproduction_system->set_require_brain_attributed_feeds(
         scenario.require_brain_attributed_feeds_for_reproduction);
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::move(reproduction_system));
-    if (scenario.patch_ecology.enabled) {
-        app.scheduler().add_system(Scheduler::SystemStage::CommitEcology,
-                                   std::make_unique<PatchImpactResolveSystem>());
-    }
     if (scenario.enable_population_system) {
         app.scheduler().add_system(Scheduler::SystemStage::RefreshPopulationState,
                                    std::make_unique<PopulationSystem>(scenario.population));
@@ -842,11 +761,6 @@ SimulationScenario make_default_scenario() {
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.25;
-    s.patch_ecology.enabled = true;
-    s.patch_ecology.cell_size = 8.0;
-    s.patch_ecology.telemetry_interval_ticks = 300;
-    s.patch_ecology.telemetry_top_patch_count = 24;
-    s.patch_ecology.carrying_capacity_per_patch = 80.0;
 
     return s;
 }
@@ -1160,18 +1074,6 @@ void configure_patch_validation_base(SimulationScenario& s, std::string run_id) 
     s.telemetry.movement_trace_sample_rate = 0.08;
     s.telemetry.brain_trace_sample_rate = 0.04;
 
-    s.patch_ecology.enabled = true;
-    s.patch_ecology.affect_plant_growth = true;
-    s.patch_ecology.affect_plant_seeding = true;
-    s.patch_ecology.cell_size = 6.0;
-    s.patch_ecology.carrying_capacity_per_patch = 52.0;
-    s.patch_ecology.grazing_short_half_life_s = 24.0;
-    s.patch_ecology.grazing_long_half_life_s = 180.0;
-    s.patch_ecology.corpse_half_life_s = 160.0;
-    s.patch_ecology.danger_half_life_s = 90.0;
-    s.patch_ecology.telemetry_interval_ticks = 120;
-    s.patch_ecology.telemetry_top_patch_count = 40;
-
     s.environment.terrain.width_cells = 120;
     s.environment.terrain.height_cells = 120;
     s.environment.terrain.cell_size = 1.5;
@@ -1236,9 +1138,6 @@ SimulationScenario make_patch_overgraze_recovery_scenario() {
     s.initial_population = 140;
     s.environment.plants.initial_count = 320;
     s.population.target_cap = 430;
-    s.patch_ecology.carrying_capacity_per_patch = 42.0;
-    s.patch_ecology.grazing_short_half_life_s = 18.0;
-    s.patch_ecology.grazing_long_half_life_s = 260.0;
     s.plant_growth_scale = 0.17;
     s.basal_rate_scale = 2.25;
     return s;
@@ -1261,8 +1160,6 @@ SimulationScenario make_patch_mosaic_validation_scenario() {
     s.population.max_carry_capacity = 680;
     s.population.plant_soft_capacity = 1300;
     s.population.plant_high_pressure_capacity = 2000;
-    s.patch_ecology.cell_size = 6.5;
-    s.patch_ecology.telemetry_top_patch_count = 56;
     s.forage_radius = 92.0;
     return s;
 }
@@ -1306,35 +1203,30 @@ SimulationScenario make_uniform_resource_negative_control_scenario() {
     s.environment.plants.initial_count = 420;
     s.niche_competition_alpha = 0.02;
     s.ecological_memory.enabled = false;
-    s.patch_ecology.enabled = false;
     return s;
 }
 
 SimulationScenario make_patch_no_depletion_scenario() {
     SimulationScenario s = make_patch_mosaic_validation_scenario();
     s.telemetry.run_id = "patch_no_depletion";
-    s.patch_ecology.enable_depletion = false;
     return s;
 }
 
 SimulationScenario make_patch_no_recovery_lag_scenario() {
     SimulationScenario s = make_patch_mosaic_validation_scenario();
     s.telemetry.run_id = "patch_no_recovery_lag";
-    s.patch_ecology.enable_recovery_lag = false;
     return s;
 }
 
 SimulationScenario make_patch_no_succession_stage_scenario() {
     SimulationScenario s = make_patch_mosaic_validation_scenario();
     s.telemetry.run_id = "patch_no_succession_stage";
-    s.patch_ecology.enable_succession_stage = false;
     return s;
 }
 
 SimulationScenario make_patch_no_corpse_nutrients_scenario() {
     SimulationScenario s = make_patch_mosaic_validation_scenario();
     s.telemetry.run_id = "patch_no_corpse_nutrients";
-    s.patch_ecology.enable_corpse_nutrients = false;
     return s;
 }
 

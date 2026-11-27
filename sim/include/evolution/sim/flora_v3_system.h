@@ -38,6 +38,18 @@ private:
     std::uint64_t ledger_failures_{0};
 };
 
+/// Releases FloraV3 seed packets from guts: at its release tick a packet is dropped into the
+/// FloraV3 cell under its carrier, where the flora ledger decides whether it establishes.
+class SeedDispersalSystem final : public ISystem {
+public:
+    void tick(SimulationContext& context) override;
+    StateDigestCoverage append_state_digest(StateDigestBuilder& digest) const override {
+        (void)digest;  // Stateless: packets live in GutSeedComponent.
+        return StateDigestCoverage::Covered;
+    }
+    [[nodiscard]] std::string_view name() const noexcept override { return "seed_dispersal"; }
+};
+
 /// Handle to the flora V3 world, in registry.ctx() while EVOL_FLORA_V3 is on.
 struct FloraV3View {
     flora_v3::World* world{nullptr};

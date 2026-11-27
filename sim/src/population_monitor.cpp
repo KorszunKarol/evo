@@ -1,6 +1,6 @@
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,12 +73,6 @@ void refresh_population_snapshot(entt::registry& registry,
         }
     }
 
-    auto plants = registry.view<PlantComponent>();
-    plants.each([&](const PlantComponent& plant) {
-        if (plant.alive) {
-            ++snapshot.plant_count;
-        }
-    });
     if (const auto* v3 = registry.ctx().find<FloraV3View>(); v3 != nullptr && v3->world != nullptr) {
         for (const auto& p : v3->world->plants) {
             if (p.id != 0) {

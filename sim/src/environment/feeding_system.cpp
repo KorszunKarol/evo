@@ -1,9 +1,7 @@
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/carcass_system.h"
-#include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/evolution_tuning.h"
-#include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/disease.h"
@@ -18,7 +16,7 @@
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
@@ -36,10 +34,8 @@
 #include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
-#include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/hot/creature_frame_query.h"
-#include "evolution/sim/hot/plant_frame_query.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/telemetry_system.h"
 
@@ -221,10 +217,8 @@ void feed_biomechanics(SimulationContext& context) {
     namespace bio = biomechanics_v2;
     auto& registry = context.registry();
     auto& world = context.world();
-    auto* plants = world.plant_spatial_index();
     const bool flora_enabled = registry.ctx().contains<FloraV3View>();
     const auto* creatures = world.creature_spatial_index();
-    const auto* species = world.plant_species_registry();
     const auto* table = world.creature_frame_table();
     if (table == nullptr) return;
     const double dt = context.fixed_dt();
@@ -304,75 +298,9 @@ void feed_biomechanics(SimulationContext& context) {
             }
             continue;
         }
-        if (flora_enabled) {
-            if (browse_flora(context, entity, body)) continue;
-            body->plant_lock = 0;
-            body->plant_carry_g = 0.0;
-            continue;
-        }
-        if (plants == nullptr) continue;
-        entt::entity best = entt::null;
-        std::uint64_t best_id = 0;
-        double nearest = std::numeric_limits<double>::infinity();
-        const auto consider = [&](entt::entity plant_entity, double distance_sq) {
-            const auto& plant = registry.get<PlantComponent>(plant_entity);
-            const double reach = intent.reach + plant.radius;
-            const auto* stable = registry.try_get<EntityStableIdComponent>(plant_entity);
-            if (stable == nullptr || !plant.alive || plant.energy < bio::energy_units(bio::plant_energy) ||
-                distance_sq > reach * reach) return;
-            if (stable->id != body->plant_lock &&
-                (distance_sq > nearest || (distance_sq == nearest && stable->id >= best_id))) return;
-            best = plant_entity;
-            best_id = stable->id;
-            nearest = stable->id == body->plant_lock ? -1.0 : distance_sq;
-        };
-        plants->for_each_entity_in_radius(registry, position, intent.reach + 2.0, consider);
-        if (best == entt::null) {
-            body->plant_lock = 0;
-            body->plant_carry_g = 0.0;
-            continue;
-        }
-        auto& plant = registry.get<PlantComponent>(best);
-        const auto* own = registry.try_get<PlantTraitsComponent>(best);
-        const double hardness = own != nullptr ? own->ecology.hardness :
-            (species != nullptr ? species->get(plant.species_id).traits.hardness : 0.0);
-        const double resistance = 38.0 + 192.0 * std::clamp(hardness, 0.0, 1.0);
-        const int service = mouth_service(best_id, body->plant_lock, body->plant_carry_g,
-            bio::oral_rate(shape, allocation, resistance, true) * dt);
-        const int grams = std::min(service, static_cast<int>(plant.energy / bio::energy_units(bio::plant_energy)));
-        const auto work = bio::cutting_work(grams, resistance);
-        const auto debit = work * 4;
-        if (grams <= 0 || debit > body->budget.charge_uJ) continue;
-
-        const auto energy = grams * bio::plant_energy;
-        auto& ledger = *registry.ctx().get<CarcassField*>();
-        ledger.forage_g += grams;
-        ledger.forage_uJ += energy;
-        const double harvest = bio::energy_units(energy);
-        const double nitrogen = plant.nitrogen * (harvest / plant.energy);
-        plant.energy -= harvest;
-        plant.nitrogen -= nitrogen;
-        if (auto* digested = registry.try_get<DigestionComponent>(entity)) {
-            digested->nitrogen_by_plant_species[0] += nitrogen;
-        }
-        body->budget.charge_uJ -= debit;
-        body->heat_uJ += debit;
-        const auto absorbed = accept_food(*body, {grams, energy});
-        if (auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
-            const auto bucket = species != nullptr ? resource_bucket_for_species(species->get(plant.species_id))
-                                                   : std::uint8_t{0};
-            ledger->gross_resource_energy[bucket] += harvest;
-            ledger->net_resource_energy[bucket] += bio::energy_units(absorbed);
-            ++ledger->feeding_events;
-        }
-        apply_wound(*body, health, bio::contact_wound(work, resistance, bio::surface_resistance(shape)));
-        project_charge(*body, metabolism);
-        world.energy_economy().record_storage_effect(EnergyFlowKind::HerbivoryConversion,
-            bio::energy_units(absorbed - debit - energy));
-        (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
-            bio::energy_units(absorbed), bio::energy_units(bio::plant_energy),
-            context.tick_count(), ActionSource::Brain);
-        if (health.health <= 0.0) defer_creature_death_settlement(context, entity, DeathCause::PLANT_THORNS);
+        if (flora_enabled && browse_flora(context, entity, body)) continue;
+        body->plant_lock = 0;
+        body->plant_carry_g = 0.0;
     }
 }
 

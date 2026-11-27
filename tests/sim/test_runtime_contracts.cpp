@@ -6,7 +6,7 @@
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/physics.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 #include <cmath>
 #include <memory>
@@ -18,9 +18,7 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/feeding_system.h"
-#include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/environment/soil_volume.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/perception/vision_system.h"
 #include "evolution/sim/temporal_bucketer.h"
@@ -293,62 +291,6 @@ TEST(RuntimeContracts, SoilVolumeParallelRegenerateMatchesSerial) {
             }
         }
     }
-}
-
-TEST(RuntimeContracts, ParallelPlantGrowthCannotOversubscribeSharedSoilCell) {
-    entt::registry registry;
-    SimulationWorld world{registry};
-    auto soil = std::make_unique<SoilVolume>(SoilVolumeConfig{
-        .width = 1, .height = 1, .depth = 1, .voxel_size = 4.0, .baseline_nutrient = 0.0F});
-    soil->at(0, 0, 0).nitrogen = 1.0F;
-    world.set_soil_volume(std::move(soil));
-
-    constexpr std::size_t kPlantCount = 4096;
-    for (std::size_t i = 0; i < kPlantCount; ++i) {
-        const entt::entity entity = registry.create();
-        registry.emplace<TransformComponent>(entity,
-                                             TransformComponent{.position = Vec3{0.0, 0.0, 0.0}});
-        registry.emplace<PlantComponent>(
-            entity,
-            PlantComponent{.energy = 0.0,
-                           .max_energy = 10.0,
-                           .growth_rate = 10.0,
-                           .alive = true});
-    }
-
-    JobSystem jobs(JobSystemConfig{.worker_count = 2});
-    PlantGrowthSystem growth(1.0);
-    SimulationContext context(registry, 1.0, 0.0, 0,
-                              FramePhase::WorldUpdate, nullptr, &world, nullptr, &jobs);
-    growth.tick(context);
-
-    double total_plant_energy = 0.0;
-    for (const auto entity : registry.view<PlantComponent>()) {
-        total_plant_energy += registry.get<PlantComponent>(entity).energy;
-    }
-    constexpr double nitrogen_per_energy = 0.02;
-    EXPECT_NEAR(total_plant_energy * nitrogen_per_energy, 1.0, 1e-6);
-    ASSERT_NE(world.soil_volume(), nullptr);
-    EXPECT_NEAR(world.soil_volume()->at(0, 0, 0).nitrogen, 0.0, 1e-6);
-}
-
-TEST(RuntimeContracts, PlantSpatialIndexFindsNearbyPlant) {
-    RuntimeContractsFixture fixture;
-    fixture.Initialize();
-    auto& registry = fixture.app().registry();
-
-    const entt::entity plant = fixture.spawn_plant(Vec3{10.0, 0.0, 10.0}, 0, 10.0);
-    refresh_derived_state(registry, &fixture.app().world());
-    auto* index = fixture.app().world().plant_spatial_index();
-    ASSERT_NE(index, nullptr);
-
-    std::vector<entt::entity> near;
-    index->for_each_in_radius(registry, Vec3{10.0, 0.0, 10.0}, 2.0,
-                              [&](entt::entity entity, double) { near.push_back(entity); });
-    EXPECT_NE(std::find(near.begin(), near.end(), plant), near.end());
-
-    index->for_each_in_radius(registry, Vec3{100.0, 0.0, 100.0}, 2.0,
-                              [](entt::entity, double) { ADD_FAILURE() << "unexpected distant plant"; });
 }
 
 TEST(RuntimeContracts, BrainInferenceStaggeringKeepsCachedDecisionAndAgesIt) {

@@ -1,6 +1,5 @@
 #include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/sim_api/evolution_sim.h"
-#include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/disease.h"
@@ -8,7 +7,7 @@
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/physics.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 
 #include "evolution/genetics/body_plan.h"
@@ -27,12 +26,8 @@
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/environment_colors.h"
-#include "evolution/sim/environment/plant_structure.h"
-#include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_volume.h"
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_table.h"
-#include "evolution/sim/hot/plant_frame_table.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/scenario.h"
@@ -45,34 +40,6 @@
 namespace evolution::sim_api {
 
 namespace {
-
-/// A legacy plant's archetype dimensions in the V2 render row: half of the foliage area in each
-/// bud stratum, one central stem, no lean or sockets, default leaf optics.
-[[nodiscard]] PlantMorphology legacy_morphology(const PlantRenderInstance& plant,
-                                                const sim::PlantTraitsComponent* own) noexcept {
-    constexpr float kPi = 3.14159265358979F;
-    const float area = std::max(0.0F, plant.foliage_fraction) * kPi * plant.crown_radius * plant.crown_radius;
-    PlantMorphology m{};
-    m.height = plant.height;
-    m.crown_radius = plant.crown_radius;
-    m.browse_floor = area > 0.0F ? 0.22F * plant.height : 0.0F;
-    m.leaf_low_m2 = 0.5F * area;
-    m.leaf_high_m2 = 0.5F * area;
-    m.stem_radius = 0.05F * plant.crown_radius;
-    m.fruit_radius = own != nullptr && own->fruit_energy > 0.0 ? 0.025F : 0.0F;
-    m.fruit_height = 0.83F * plant.height;
-    m.thorn_density = own != nullptr ? static_cast<float>(own->ecology.thorn_damage) : 0.0F;
-    m.toxin_n = own != nullptr ? static_cast<float>(own->ecology.toxicity) : 0.0F;
-    m.leaf_r = 0.08F;
-    m.leaf_g = 0.18F;
-    m.leaf_b = 0.06F;
-    m.leaf_trans_r = 0.12F;
-    m.leaf_trans_g = 0.22F;
-    m.leaf_trans_b = 0.09F;
-    m.root_depth = 0.5F * plant.height;
-    m.fruit_count = m.fruit_radius > 0.0F ? 1.0F : 0.0F;
-    return m;
-}
 
 /// V3 rows use the one anchor shared by the ledger, optics and mouths. Landscape `humus` carries
 /// the V3 litter stock, which also darkens the soil reflectance.
@@ -149,10 +116,6 @@ void fill_flora_v3(const sim::flora_v3::World& flora, const sim::Terrain* terrai
     return std::clamp(value / max_value, 0.0, 1.0);
 }
 
-[[nodiscard]] float fraction_f(double value, double max_value, double fallback = 0.0) noexcept {
-    return static_cast<float>(fraction(value, max_value, fallback));
-}
-
 [[nodiscard]] double distance_sq_xz(const sim::Vec3& a, const sim::Vec3& b) noexcept {
     const double dx = a.x - b.x;
     const double dz = a.z - b.z;
@@ -177,7 +140,6 @@ struct EvolutionSim::Impl {
         app = std::make_unique<sim::SimulationApp>(make_runtime_config(config));
         genome_storage = std::make_unique<genetics::GenomeStorage>();
         const auto resolved = resolve_api_scenario(config);
-        plant_development_enabled = resolved.scenario.primary_production.plant_development_enabled;
         primary_production = resolved.scenario.primary_production;
         soil_water_max = resolved.scenario.water_ecology.plant_water.soil_water_max;
         affinity_curl = resolved.scenario.reproduction.affinity_curl;
@@ -217,12 +179,6 @@ struct EvolutionSim::Impl {
         }
         if (const auto* kinematics = registry.try_get<sim::KinematicsComponent>(entity)) {
             out.velocity = kinematics->linear_velocity;
-        }
-        if (const auto* plant = registry.try_get<sim::PlantComponent>(entity)) {
-            out.kind = EntityKind::Plant;
-            out.energy = plant->energy;
-            out.max_energy = plant->max_energy;
-            out.species_id = plant->species_id;
         }
         if (const auto* metabolism = registry.try_get<sim::MetabolismComponent>(entity)) {
             out.kind = EntityKind::Creature;
@@ -265,41 +221,7 @@ struct EvolutionSim::Impl {
 
         switch (command.type) {
             case SimCommandType::SpawnPlant: {
-                const entt::entity entity = app->world().create_entity();
-                sim::Vec3 position = command.world_position;
-                if (const auto* terrain = app->world().terrain()) {
-                    position.y = terrain->height(position.x, position.z);
-                }
-                registry.emplace<sim::TransformComponent>(entity,
-                                                          sim::TransformComponent{.position = position});
-
-                sim::PlantComponent plant{};
-                plant.species_id = static_cast<std::uint8_t>(command.species_id);
-                if (const auto* species_registry = app->world().plant_species_registry()) {
-                    const auto& species = species_registry->get(plant.species_id);
-                    plant.energy = command.amount > 0.0 ? command.amount : species.max_energy * 0.5;
-                    plant.max_energy = species.max_energy;
-                    plant.growth_rate = species.growth_rate;
-                    plant.radius = species.radius;
-                    plant.seed_interval = species.seed_interval;
-                    plant.energy = std::clamp(plant.energy, 0.0, plant.max_energy);
-                    plant.nitrogen = plant.energy * sim::kDefaultPlantNitrogenPerEnergy;
-                    auto seeds = sim::plant_seed_params(species);
-                    seeds.minimum_development = plant_development_enabled ? 0.65 : 0.0;
-                    registry.emplace<sim::PlantSeedParams>(entity, seeds);
-                    sim::emplace_plant_genetics(registry, entity, species,
-                                                sim::founder_plant_genome(species, 0U),
-                                                sim::PlantEvolutionConfig{});
-                    plant.development = plant_development_enabled
-                        ? std::clamp(plant.energy / plant.max_energy, 0.05, 1.0) : 1.0;
-                } else {
-                    plant.energy = command.amount > 0.0 ? command.amount : plant.energy;
-                }
-                if (const auto* grid = app->world().eco_patch_grid()) {
-                    plant.patch_id = grid->patch_at(position);
-                }
-                registry.emplace<sim::PlantComponent>(entity, plant);
-                return {ResultCode::Ok, "plant spawned"};
+                return {ResultCode::Unsupported, "FloraV3 manages plant lifecycle through the C/N/W/E ledger"};
             }
             case SimCommandType::KillEntity: {
                 const entt::entity entity = require_target();
@@ -321,11 +243,6 @@ struct EvolutionSim::Impl {
                     metabolism->energy =
                         std::clamp(metabolism->energy + signed_amount, 0.0, metabolism->max_energy);
                     return {ResultCode::Ok, "creature energy changed"};
-                }
-                if (auto* plant = registry.try_get<sim::PlantComponent>(entity)) {
-                    plant->energy = std::clamp(plant->energy + signed_amount, 0.0, plant->max_energy);
-                    plant->alive = plant->energy > 0.0;
-                    return {ResultCode::Ok, "plant energy changed"};
                 }
                 return {ResultCode::Rejected, "target has no energy component"};
             }
@@ -356,7 +273,6 @@ struct EvolutionSim::Impl {
         pending_commands.clear();
     }
 
-    bool plant_development_enabled{false};
     sim::PrimaryProductionConfig primary_production{};
     double soil_water_max{0.0};
     bool affinity_curl{true};
@@ -558,88 +474,6 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
     }
 
     const auto* species_index = world.species_index_system();
-    const auto* water = world.water_map();
-    const auto* biome_map = world.biome_map();
-
-    const auto append_plant = [&](entt::entity entity,
-                                  const sim::Vec3& position,
-                                  const sim::PlantComponent& plant) {
-        if (snapshot.plants.size() >= config.max_plants) {
-            return;
-        }
-        if (!plant.alive) {
-            return;
-        }
-        const auto* stable = registry.try_get<sim::EntityStableIdComponent>(entity);
-        if (stable == nullptr || stable->id == 0) {
-            return;
-        }
-        PlantRenderInstance instance{};
-        instance.id = stable->id;
-        instance.position = position;
-        instance.radius = static_cast<float>(plant.radius);
-        instance.energy_fraction = fraction_f(plant.energy, plant.max_energy);
-        instance.species_id = plant.species_id;
-        if (water != nullptr) {
-            instance.zone = sim::classify_water_zone(*water, position.x, position.z);
-        }
-        instance.visual_traits.archetype = static_cast<std::uint8_t>(plant.species_id % 8);
-        instance.visual_traits.scale = std::max(0.15F, instance.radius);
-        instance.visual_traits.water_zone = static_cast<std::uint8_t>(instance.zone);
-        if (plant.species_id == 2 && water != nullptr) {
-            instance.position.y = std::max(instance.position.y, water->water_level());
-        }
-        if (const auto* species = world.plant_species_registry()) {
-            const auto& definition = species->get(plant.species_id);
-            const auto* own = registry.try_get<sim::PlantTraitsComponent>(entity);
-            const auto dimensions =
-                sim::plant_dimensions(plant, definition, own != nullptr ? own->ecology.height : definition.traits.height);
-            instance.height = static_cast<float>(dimensions.height);
-            instance.crown_radius = static_cast<float>(dimensions.crown_radius);
-            instance.foliage_fraction = static_cast<float>(dimensions.foliage);
-            instance.development = static_cast<float>(plant.development);
-            instance.visual_traits.archetype = static_cast<std::uint8_t>(definition.growth_form);
-        }
-        if (const auto* water_state = registry.try_get<sim::PlantWaterComponent>(entity)) {
-            instance.stress = static_cast<float>(water_state->stress);
-        }
-        if (biome_map != nullptr) {
-            instance.visual_traits.biome = static_cast<std::uint8_t>(
-                biome_map->sample(position.x, position.z));
-        }
-        instance.morphology = legacy_morphology(instance, registry.try_get<sim::PlantTraitsComponent>(entity));
-        snapshot.hud.total_plant_energy += plant.energy;
-        snapshot.plants.push_back(instance);
-    };
-
-    if (const auto* plant_table = world.plant_frame_table(); plant_table != nullptr && plant_table->size() > 0) {
-        snapshot.plants.reserve(std::min<std::size_t>(plant_table->size(), config.max_plants));
-        for (std::size_t i = 0; i < plant_table->size() && snapshot.plants.size() < config.max_plants; ++i) {
-            const entt::entity entity = plant_table->entity[i];
-            if (!registry.valid(entity)) {
-                continue;
-            }
-            const auto* plant = registry.try_get<sim::PlantComponent>(entity);
-            if (plant == nullptr) {
-                continue;
-            }
-            append_plant(entity,
-                         sim::Vec3{plant_table->pos_x[i], plant_table->pos_y[i], plant_table->pos_z[i]},
-                         *plant);
-        }
-    } else {
-        auto plant_view =
-            registry.view<sim::EntityStableIdComponent, sim::TransformComponent, sim::PlantComponent>();
-        snapshot.plants.reserve(std::min<std::size_t>(plant_view.size_hint(), config.max_plants));
-        for (const entt::entity entity : plant_view) {
-            if (snapshot.plants.size() >= config.max_plants) {
-                break;
-            }
-            append_plant(entity,
-                         plant_view.get<sim::TransformComponent>(entity).position,
-                         plant_view.get<sim::PlantComponent>(entity));
-        }
-    }
 
     std::size_t flora_live_plants = 0;
     if (const auto* flora = registry.ctx().find<sim::FloraV3View>(); flora != nullptr && flora->world != nullptr) {
@@ -804,8 +638,7 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         }
     }
 
-    snapshot.hud.plant_count = static_cast<std::uint32_t>(
-        snapshot.plants.empty() ? flora_live_plants : snapshot.plants.size());
+    snapshot.hud.plant_count = static_cast<std::uint32_t>(flora_live_plants);
     snapshot.hud.creature_count = static_cast<std::uint32_t>(snapshot.creatures.size());
     snapshot.hud.latest_frame_ms = app.latest_performance().frame_ms;
     snapshot.hud.p50_frame_ms = app.latest_performance().frame_ms;
@@ -937,17 +770,26 @@ std::vector<sim::EntityStableId> EvolutionSim::query_entities(const QueryShape& 
     const auto& registry = impl_->app->registry();
     const double radius_sq = shape.radius * shape.radius;
     std::vector<sim::EntityStableId> result;
-    auto view = registry.view<sim::EntityStableIdComponent, sim::TransformComponent>();
-    for (const entt::entity entity : view) {
-        const bool is_plant = registry.all_of<sim::PlantComponent>(entity);
-        const bool is_creature = registry.all_of<sim::MetabolismComponent>(entity);
-        if ((is_plant && !filter.include_plants) || (is_creature && !filter.include_creatures) ||
-            (!is_plant && !is_creature)) {
-            continue;
+    if (filter.include_creatures) {
+        auto view = registry.view<sim::EntityStableIdComponent, sim::TransformComponent, sim::MetabolismComponent>();
+        for (const entt::entity entity : view) {
+            const auto& transform = view.get<sim::TransformComponent>(entity);
+            if (distance_sq_xz(transform.position, shape.center) <= radius_sq) {
+                result.push_back(view.get<sim::EntityStableIdComponent>(entity).id);
+            }
         }
-        const auto& transform = view.get<sim::TransformComponent>(entity);
-        if (distance_sq_xz(transform.position, shape.center) <= radius_sq) {
-            result.push_back(view.get<sim::EntityStableIdComponent>(entity).id);
+    }
+    if (filter.include_plants) {
+        if (const auto* flora = registry.ctx().find<sim::FloraV3View>(); flora != nullptr && flora->world != nullptr) {
+            const auto& fw = *flora->world;
+            for (std::size_t seat = 0; seat < fw.plants.size(); ++seat) {
+                const auto& plant = fw.plants[seat];
+                if (plant.id == 0) continue;
+                const sim::Vec3 pos{fw.anchor_x(static_cast<int>(seat)), 0.0, fw.anchor_z(static_cast<int>(seat))};
+                if (distance_sq_xz(pos, shape.center) <= radius_sq) {
+                    result.push_back(kFloraV3IdBit | plant.id);
+                }
+            }
         }
     }
     return result;

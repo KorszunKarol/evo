@@ -12,7 +12,6 @@
 #include <entt/entt.hpp>
 
 #include "evolution/sim/components/core.h"
-#include "evolution/sim/components/plant.h"
 #include "evolution/sim/math_types.h"
 
 namespace evolution::sim {
@@ -21,7 +20,6 @@ class StateDigestBuilder;
 
 class SimulationWorld;
 class JobSystem;
-struct PlantFrameTable;
 
 /**
  * @brief Configuration parameters used when generating the terrain heightfield.
@@ -152,84 +150,7 @@ inline constexpr std::array<float, 4> kSoilBiomeBaselineMultipliers{
 class BiomeMap;
 
 /**
- * @brief Lightweight spatial hash tailored for planar queries against plants.
- *
- * @details The hash discretizes the XZ plane using uniform square cells and
- *          stores entity identifiers for quick radius queries.
- */
-class PlantSpatialIndex {
-public:
-    explicit PlantSpatialIndex(double cell_size = 4.0,
-                               int grid_dim_x = 256,
-                               int grid_dim_z = 256) noexcept;
-
-    void clear() noexcept;
-
-    void rebuild(entt::registry& registry);
-
-    // Publish the existing cell order as immutable dense row indices.
-    void copy_grid_to_frame(PlantFrameTable& table) const;
-
-    template <typename Func>
-    void for_each_in_radius(entt::registry& registry,
-                            const Vec3& position,
-                            double radius,
-                            Func&& func) const;
-
-    // Snapshot-friendly query: validates only transform/geometry and leaves
-    // component filtering to the caller's compact record table.
-    template <typename Func>
-    void for_each_entity_in_radius(entt::registry& registry,
-                                   const Vec3& position,
-                                   double radius,
-                                   Func&& func) const;
-
-
-    struct CellKey {
-        int ix{0};
-        int iz{0};
-
-        [[nodiscard]] bool operator==(const CellKey& other) const noexcept {
-            return ix == other.ix && iz == other.iz;
-        }
-    };
-
-private:
-    void insert(entt::entity entity, const Vec3& position);
-    [[nodiscard]] std::size_t flat_index(int ix, int iz) const noexcept;
-
-    double cell_size_{4.0};
-    double inv_cell_size_{0.25};
-    int grid_dim_x_{256};
-    int grid_dim_z_{256};
-    std::vector<std::vector<entt::entity>> grid_;
-    std::vector<Vec3> positions_by_index_;
-    std::vector<std::uint8_t> position_valid_;
-    // Live plants (view order) at the last rebuild; an unchanged list skips the rebuild.
-    std::vector<std::pair<entt::entity, Vec3>> last_live_;
-    std::size_t last_entity_capacity_{0};
-    std::size_t grid_size_{0};
-};
-
-/**
- * @brief Aggregated statistics from the feeding system exported for telemetry.
- */
-struct FeedingStatistics {
-    double energy_transferred_last_tick{0.0}; ///< Total herbivore energy gained during the last update step.
-    double ecology_access_sum_last_tick{0.0};
-    double ecology_competition_sum_last_tick{0.0};
-    double toxin_damage_last_tick{0.0};
-    double thorn_damage_last_tick{0.0};
-    std::uint32_t ecology_feeding_events_last_tick{0};
-    std::array<double, 8> resource_energy_consumed_last_tick{};
-    std::array<double, 8> resource_access_sum_last_tick{};
-    std::array<double, 8> resource_toxin_damage_last_tick{};
-    std::array<double, 8> resource_competition_pressure_sum_last_tick{};
-    std::array<std::uint32_t, 8> resource_feeding_events_last_tick{};
-};
-
-/**
- * @brief Water proximity zone for plant spawning.
+ * @brief Water proximity zone of a position (creature habitat).
  */
 enum class WaterZone : std::uint8_t {
     Aquatic = 0,     ///< Deep water (depth >= threshold).
@@ -237,64 +158,6 @@ enum class WaterZone : std::uint8_t {
     Terrestrial = 2 ///< Dry land.
 };
 
-
-/**
- * @brief Plant species definition with biome, water zone, and ecological resource traits.
- */
-enum class PlantGrowthForm : std::uint8_t { Grass, Reed, Aquatic, Shrub, Moss, Fern };
-
-struct PlantSpecies {
-    std::uint8_t id{0};                    ///< Unique species ID.
-    EcologyResourceBucket resource_bucket{EcologyResourceBucket::Grass};
-    double growth_rate{2.0};               ///< Energy/sec from soil.
-    double max_energy{20.0};                ///< Maximum energy capacity.
-    double radius{0.6};                     ///< Edible/contact radius (m).
-    double seed_interval{20.0};             ///< Seconds between seed attempts.
-    double seed_radius{6.0};                ///< Spawn radius (m).
-    double establish_prob{0.65};            ///< Success probability.
-    std::uint8_t biome_mask{0xFF};         ///< Bitmask of allowed biomes (bits 0-3).
-    std::uint8_t zone_mask{0x04};           ///< Bitmask of allowed zones (bit 0=aquatic, 1=shoreline, 2=terrestrial).
-    double aquatic_depth_min{0.5};          ///< Minimum depth for aquatic zone (m).
-    double shoreline_depth_max{1.2};        ///< Maximum depth for shoreline zone (m).
-    double shoreline_distance_min{0.0};     ///< Minimum shore distance for shoreline zone (m).
-    double shoreline_distance_max{8.0};     ///< Maximum shore distance for shoreline zone (m).
-    PlantSpeciesTraits traits{};
-    PlantGrowthForm growth_form{PlantGrowthForm::Grass};
-    double crown_radius{0.75}; ///< Mature structural footprint, distinct from feeding reach.
-};
-
-/**
- * @brief Registry of plant species definitions.
- *
- * @details Provides species lookup and default species definitions for MVP.
- */
-class PlantSpeciesRegistry {
-public:
-    // Read-only completed-tick verification; excludes observation counters and scratch.
-    void append_state_digest(StateDigestBuilder& digest) const;
-
-    /**
-     * @brief Constructs registry with default MVP species.
-     */
-    PlantSpeciesRegistry();
-
-    /**
-     * @brief Returns species definition by ID.
-     *
-     * @param id std::uint8_t Species ID (0-7).
-     * @return const PlantSpecies& Species definition.
-     * @warning Returns default species if ID is invalid.
-     */
-    [[nodiscard]] const PlantSpecies& get(std::uint8_t id) const noexcept;
-
-    /**
-     * @brief Number of registered species.
-     */
-    [[nodiscard]] std::size_t count() const noexcept { return species_.size(); }
-
-private:
-    std::array<PlantSpecies, kMaxPlantSpecies> species_{};
-};
 
 /**
  * @brief Biome type identifiers.
@@ -489,25 +352,7 @@ private:
 /**
  * @brief Aggregated environment telemetry updated by stats systems/viewer.
  */
-/// Cumulative plant demography (telemetry only, never reset): seeding attempts and why they
-/// failed, how seeds established, and plant deaths by cause. Reported in tick snapshots.
-struct PlantDemography {
-    std::uint64_t seed_attempts{0};
-    std::uint64_t rejected_crowded{0};
-    std::uint64_t rejected_terrain{0};       ///< Slope or biome/water zone.
-    std::uint64_t rejected_capacity{0};      ///< Patch carrying capacity.
-    std::uint64_t rejected_establishment{0}; ///< Establishment roll (incl. habitat match).
-    std::uint64_t rejected_soil{0};
-    std::uint64_t wind_established{0};
-    std::uint64_t gut_seeds_carried{0};
-    std::uint64_t gut_established{0};
-    std::uint64_t gut_failed{0};
-    std::uint64_t deaths_drought{0};
-    std::uint64_t deaths_other{0};
-};
-
 struct EnvironmentStats {
-    PlantDemography demography{};  ///< Not cleared by reset().
     std::array<double, 4> biome_biomass{};
     std::array<std::uint32_t, 8> species_counts{};
     double total_biomass{0.0};
@@ -518,11 +363,6 @@ struct EnvironmentStats {
 };
 
 [[nodiscard]] WaterZone classify_water_zone(const WaterMap& water_map, double x, double z) noexcept;
-[[nodiscard]] bool species_allows_location(const PlantSpecies& species,
-                                           BiomeId biome,
-                                           WaterZone zone,
-                                           double depth,
-                                           double shore_distance) noexcept;
 void update_environment_stats(entt::registry& registry);
 void update_environment_stats(entt::registry& registry, SimulationWorld& world);
 

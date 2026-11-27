@@ -40,7 +40,7 @@ func _record() -> void:
 		push_warning("Native extension has no get_soil_section; recording marks soil unavailable")
 	var world := {"missing_methods": missing, "version": 1, "sim_time": _sim_time(),
 		"terrain": sim.call("get_static_terrain"), "water": sim.call("get_static_water"),
-		"biomes": sim.call("get_static_biomes"), "plants": sim.call("get_plant_render_state", 30000),
+		"biomes": sim.call("get_static_biomes"),
 		"creatures": sim.call("get_creature_motion_state", 12000), "flora": _main.call("_flora_state"),
 		"scent": sim.call("get_scent_overlay"),
 		"hud": sim.call("get_current_render_hud"), "soil": soil, "pose": pose}

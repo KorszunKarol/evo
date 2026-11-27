@@ -14,16 +14,22 @@
 #include "evolution/genetics/body_plan.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/trait_extraction.h"
-#include "evolution/sim/environment/plant_genetics.h"
 
 namespace evolution::genetics {
 
 namespace {
 
+[[nodiscard]] constexpr std::uint64_t mix_seed(std::uint64_t x) noexcept {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27U)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31U);
+}
+
 [[nodiscard]] HostImmunityGenes LegacyImmunity(std::uint64_t id, std::uint64_t rng_seed) noexcept {
-    const auto seed = sim::mix_seed((id != 0 ? id : rng_seed) ^ 0xD89A3C67B1E2054FULL);
+    const auto seed = mix_seed((id != 0 ? id : rng_seed) ^ 0xD89A3C67B1E2054FULL);
     return {{static_cast<std::uint32_t>(seed),
-             static_cast<std::uint32_t>(sim::mix_seed(seed))}, 0.2F};
+             static_cast<std::uint32_t>(mix_seed(seed))}, 0.2F};
 }
 
 [[nodiscard]] float ImmuneInvestment(float value) noexcept {
@@ -34,7 +40,7 @@ namespace {
 struct ImmuneRng {
     std::uint64_t state;
     [[nodiscard]] double unit() noexcept {
-        state = sim::mix_seed(state);
+        state = mix_seed(state);
         return static_cast<double>(state >> 11U) * 0x1.0p-53;
     }
     [[nodiscard]] double normal() noexcept {

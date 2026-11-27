@@ -13,7 +13,6 @@
 #include "evolution/genetics/genome_types.h"
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/math_types.h"
 #include "evolution/sim/scheduler.h"
 
@@ -511,8 +510,6 @@ public:
   void record_memory_grid(std::uint64_t tick, double sim_time,
                           const EcologicalMemoryTelemetry &telemetry,
                           const EcologicalMemoryConfig &config);
-  void emit_patch_event(double sim_time, const PatchImpact &impact);
-  void record_patch_snapshot(const PatchTelemetrySnapshot &snapshot);
 
   void record_event(TelemetryEventType type, std::uint64_t tick,
                     double sim_time, std::uint32_t entity_id,

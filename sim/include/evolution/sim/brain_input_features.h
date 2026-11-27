@@ -4,9 +4,8 @@
 #include <cmath>
 #include <limits>
 #include "evolution/sim/components/core.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/environment/environment.h"
-#include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/perception/vision_system.h"
 
@@ -158,94 +157,6 @@ constexpr double kTurnGain = 4.0;
     value = std::clamp(value, -20.0, 20.0);
     return 1.0 / (1.0 + std::exp(-value));
 }
-
-struct PatchMemorySummary {
-    std::array<double, kPatchMemoryFeatureCount> features{};
-    Vec3 best_dir{0.0, 0.0, 0.0};
-    Vec3 current_dir{0.0, 0.0, 0.0};
-    std::uint32_t best_patch_id{PlantComponent::kNoPatch};
-    double best_score{0.0};
-    double best_distance_norm{1.0};
-};
-
-[[nodiscard]] inline PatchMemorySummary SummarizePatchMemory(const PatchMemoryComponent* memory,
-                                                      const TransformComponent& transform,
-                                                      const HeadingComponent* heading,
-                                                      std::uint64_t tick,
-                                                      double distance_scale) noexcept {
-    PatchMemorySummary out;
-    if (memory == nullptr || heading == nullptr) {
-        return out;
-    }
-
-    const PatchMemorySlot* best = nullptr;
-    const PatchMemorySlot* current = nullptr;
-    double best_score = -std::numeric_limits<double>::infinity();
-    for (const auto& slot : memory->slots) {
-        if (slot.patch_id == PlantComponent::kNoPatch || slot.visit_count == 0) {
-            continue;
-        }
-        const double age_ticks =
-            static_cast<double>(tick > slot.last_visit_tick ? tick - slot.last_visit_tick : 0);
-        const double recency = std::exp(-age_ticks / 2400.0);
-        const double score = slot.last_feed_rate * (0.45 + 0.55 * recency) -
-                             0.70 * slot.last_hazard_damage -
-                             0.25 * slot.last_grazing_level;
-        if (score > best_score) {
-            best_score = score;
-            best = &slot;
-        }
-        if (slot.patch_id == memory->current_patch_id) {
-            current = &slot;
-        }
-    }
-
-    auto write_slot_geometry = [&](const PatchMemorySlot& slot, Vec3& dir_out, double& bearing, double& dist_norm) {
-        const Vec3 delta{slot.last_position.x - transform.position.x,
-                         0.0,
-                         slot.last_position.z - transform.position.z};
-        const double len_sq = delta.x * delta.x + delta.z * delta.z;
-        if (len_sq <= 1e-9) {
-            dir_out = Vec3{0.0, 0.0, 0.0};
-            bearing = 0.0;
-            dist_norm = 0.0;
-            return;
-        }
-        const double len = std::sqrt(len_sq);
-        dir_out = Vec3{delta.x / len, 0.0, delta.z / len};
-        bearing = WorldToHeadingBearing(heading->forward, dir_out);
-        dist_norm = std::clamp(len / std::max(1.0, distance_scale), 0.0, 1.0);
-    };
-
-    if (best != nullptr) {
-        double bearing = 0.0;
-        double dist_norm = 1.0;
-        write_slot_geometry(*best, out.best_dir, bearing, dist_norm);
-        const double age_ticks =
-            static_cast<double>(tick > best->last_visit_tick ? tick - best->last_visit_tick : 0);
-        out.features[0] = bearing;
-        out.features[1] = dist_norm;
-        out.features[2] = std::clamp(best->last_feed_rate / 12.0, 0.0, 1.0);
-        out.features[3] = std::clamp((best->last_hazard_damage + best->last_grazing_level) / 4.0, 0.0, 1.0);
-        out.features[6] = std::clamp(age_ticks / 5000.0, 0.0, 1.0);
-        out.best_patch_id = best->patch_id;
-        out.best_score = best_score;
-        out.best_distance_norm = dist_norm;
-    }
-    if (current != nullptr) {
-        double bearing = 0.0;
-        double dist_norm = 0.0;
-        write_slot_geometry(*current, out.current_dir, bearing, dist_norm);
-        out.features[4] = std::clamp(current->last_feed_rate / 12.0, 0.0, 1.0);
-        out.features[5] = std::clamp((current->last_hazard_damage + current->last_grazing_level) / 4.0, 0.0, 1.0);
-    }
-    const double switch_age =
-        static_cast<double>(tick > memory->last_patch_switch_tick ? tick - memory->last_patch_switch_tick : 0);
-    out.features[7] = std::clamp(switch_age / 2000.0, 0.0, 1.0);
-    return out;
-}
-
-
 
 }  // namespace brain_input_features
 }

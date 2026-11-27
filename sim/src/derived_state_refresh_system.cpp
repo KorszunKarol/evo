@@ -8,7 +8,6 @@
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/hot/creature_frame_table.h"
-#include "evolution/sim/hot/plant_frame_table.h"
 #include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
@@ -27,9 +26,6 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
     auto& world = context.world();
     const double dt = context.fixed_dt();
 
-    if (auto* plant_index = world.plant_spatial_index()) {
-        plant_index->rebuild(registry);
-    }
     if (auto* creature_index = world.creature_spatial_index()) {
         // RawOptics bodies stay visible and touchable at zero charge.
         creature_index->rebuild(registry, /*include_depleted=*/true);
@@ -38,9 +34,6 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
     if (auto* creature_table = world.creature_frame_table()) {
         rebuild_creature_frame_table(registry, *creature_table, vision_interval_ticks_,
                                      brain_interval_ticks_, world.creature_spatial_index());
-    }
-    if (auto* plant_table = world.plant_frame_table()) {
-        rebuild_plant_frame_table(registry, *plant_table, world.plant_spatial_index());
     }
 
     const auto* biome_map = world.biome_map();

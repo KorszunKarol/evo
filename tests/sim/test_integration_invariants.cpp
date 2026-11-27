@@ -1,7 +1,7 @@
 #include <entt/entt.hpp>
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/energy.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 #include <gtest/gtest.h>
 
@@ -41,19 +41,10 @@ TEST_F(IntegrationInvariantsTest, EnergyConserved) {
         }, genome));
     }
     
-    // Create plants with known energy
-    double total_plant_energy = 0.0;
-    for (int i = 0; i < 20; ++i) {
-        double x = (i % 5) * 8.0 - 4.0;
-        double z = (i / 5) * 8.0 - 4.0;
-        (void)fixture.spawn_plant({x, 0.0, z}, 0, 10.0);
-        total_plant_energy += 10.0;
-    }
-    
     auto snap_before = fixture.take_snapshot();
     double initial_total_energy = snap_before.total_biomass;
     
-    // Run simulation (herbivores will eat plants, plants grow via soil)
+    // Run simulation
     fixture.run_steps(50);
     
     // Validate energy never increases
@@ -78,17 +69,10 @@ TEST_F(IntegrationInvariantsTest, PopulationWithinBounds) {
         }, genome);
     }
     
-    for (int i = 0; i < 100; ++i) {
-        double x = (i % 10) * 8.0 - 4.0;
-        double z = (i / 10) * 8.0 - 4.0;
-        (void)fixture.spawn_plant({x, 0.0, z}, 0, 5.0);
-    }
-    
     fixture.run_steps(100);
     
     auto snap = fixture.take_snapshot();
     EXPECT_LE(snap.entity_count, 200) << "Entity count exceeds limit";
-    EXPECT_LE(snap.plant_count, 150) << "Plant count exceeds limit";
     EXPECT_LE(snap.herbivore_count, 50) << "Herbivore count exceeds limit";
 }
 
@@ -131,12 +115,6 @@ TEST_F(IntegrationInvariantsTest, ResourcesNonNegative) {
         }, genome);
     }
     
-    for (int i = 0; i < 30; ++i) {
-        double x = (i % 6) * 10.0 - 5.0;
-        double z = (i / 6) * 10.0 - 5.0;
-        (void)fixture.spawn_plant({x, 0.0, z}, 0, 8.0);
-    }
-    
     fixture.run_steps(20);
     
     auto snap = fixture.take_snapshot();
@@ -144,13 +122,6 @@ TEST_F(IntegrationInvariantsTest, ResourcesNonNegative) {
     // Validate no negative energies (entities might be dying, but not negative)
     auto& registry = fixture.app().registry();
     bool found_negative = false;
-    
-    auto plant_view = registry.view<PlantComponent>();
-    plant_view.each([&](const PlantComponent& plant) {
-        if (plant.energy < 0.0 && plant.alive) {
-            found_negative = true;
-        }
-    });
     
     auto metab_view = registry.view<MetabolismComponent>();
     metab_view.each([&](const MetabolismComponent& metab) {

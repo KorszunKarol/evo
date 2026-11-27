@@ -5,7 +5,7 @@
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/physics.h"
-#include "evolution/sim/components/plant.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
@@ -16,6 +16,7 @@
 #include <spdlog/spdlog.h>
 
 #include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/environment/environment_bootstrap.h"
@@ -48,21 +49,11 @@ SimulationFixture::Snapshot SimulationFixture::take_snapshot() const {
 
     snap.entity_count = registry.storage<entt::entity>().in_use();
 
-    // Count plants
-    auto plant_view = registry.view<PlantComponent>();
-    plant_view.each([&](const PlantComponent& plant) {
-        if (plant.alive) {
-            ++snap.plant_count;
-            if (std::isfinite(plant.energy)) {
-                snap.total_biomass += plant.energy;
-            }
-            ++snap.species_counts[plant.species_id];
-        }
-    });
-
-    if (snap.species_counts.empty()) {
-        snap.species_counts.emplace(static_cast<std::uint8_t>(0), 0);
+    // Count FloraV3 plants when active
+    if (const auto* flora = registry.ctx().find<FloraV3View>(); flora != nullptr && flora->world != nullptr) {
+        snap.plant_count = flora->world->live_plants();
     }
+    snap.species_counts.emplace(static_cast<std::uint8_t>(0), snap.plant_count);
 
     // Count herbivores
     auto herbivore_view = registry.view<MetabolismComponent, HerbivoreTag>();
@@ -76,17 +67,6 @@ SimulationFixture::Snapshot SimulationFixture::take_snapshot() const {
     // Soil mean
     if (auto* soil = const_cast<SimulationApp&>(app_).world().soil_volume()) {
         snap.mean_soil = soil->mean_nitrogen();
-    }
-
-    // Per-biome biomass
-    if (auto* biome_map = const_cast<SimulationApp&>(app_).world().biome_map()) {
-        auto plant_view2 = registry.view<TransformComponent, PlantComponent>();
-        plant_view2.each([&](const TransformComponent& transform, const PlantComponent& plant) {
-            if (plant.alive) {
-                const BiomeId biome = biome_map->sample(transform.position.x, transform.position.z);
-                snap.biome_biomass[biome] += plant.energy;
-            }
-        });
     }
 
     // State hash
@@ -149,33 +129,6 @@ entt::entity SimulationFixture::spawn_herbivore(const Vec3& position,
     return entity;
 }
 
-entt::entity SimulationFixture::spawn_plant(const Vec3& position,
-                                            std::uint8_t species_id,
-                                            double energy) {
-    auto& registry = app_.registry();
-    const entt::entity entity = app_.world().create_entity();
-
-    registry.emplace<TransformComponent>(entity, TransformComponent{.position = position});
-
-    PlantComponent plant{};
-    plant.species_id = species_id;
-    plant.energy = energy;
-    plant.max_energy = 20.0;
-    plant.growth_rate = 2.0;
-    plant.radius = 0.6;
-    plant.alive = true;
-    registry.emplace<PlantComponent>(entity, plant);
-
-    PlantSeedParams params{};
-    params.seed_min_energy = 12.0;
-    params.seed_cost = 4.0;
-    params.seed_radius = 6.0;
-    params.establish_probability = 0.65;
-    registry.emplace<PlantSeedParams>(entity, params);
-
-    return entity;
-}
-
 EnvironmentConfig create_test_env_config(std::uint32_t seed) {
     EnvironmentConfig config{};
 
@@ -233,23 +186,6 @@ std::string hash_entity_state(entt::registry& registry) {
 
     // Hash entity count
     oss << "ENTITY_COUNT:" << registry.storage<entt::entity>().in_use() << ";";
-
-    // Hash plant states
-    auto plant_view = registry.view<TransformComponent, PlantComponent>();
-    std::vector<std::pair<entt::entity, double>> plants;
-    for (auto entity : plant_view) {
-        const auto& plant = plant_view.get<PlantComponent>(entity);
-        if (plant.alive) {
-            const auto& transform = plant_view.get<TransformComponent>(entity);
-            plants.emplace_back(entity, plant.energy + transform.position.x * 0.1 +
-                                            transform.position.z * 0.1);
-        }
-    }
-    std::sort(plants.begin(), plants.end());
-    oss << "PLANT:";
-    for (const auto& [entity, val] : plants) {
-        oss << static_cast<std::uint32_t>(entity) << ":" << val << ";";
-    }
 
     // Hash herbivore states
     auto herbivore_view = registry.view<TransformComponent, MetabolismComponent, GenomeHandleComponent>();

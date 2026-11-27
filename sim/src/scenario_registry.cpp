@@ -50,8 +50,6 @@ namespace {
     scenario.basal_rate_scale = 0.75;
     scenario.plant_growth_scale = 0.08;
     scenario.primary_production.plant_development_enabled = true;
-    scenario.patch_ecology.enable_canopy_competition = true;
-    scenario.patch_ecology.carrying_capacity_per_patch = 320.0;
     scenario.water_ecology.plant_water.lethal_stress_time_s = 240.0;
     scenario.max_age_seconds = 900.0;
     scenario.species_index_interval_s = 12.0;

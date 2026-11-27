@@ -72,13 +72,6 @@ public:
     void run_steps(std::size_t steps);
 
     /**
-     * @brief Spawn a plant entity at position.
-     */
-    [[nodiscard]] entt::entity spawn_plant(const Vec3& position,
-                                           std::uint8_t species_id = 0,
-                                           double energy = 10.0);
-
-    /**
      * @brief Spawn a herbivore entity with genome.
      */
     [[nodiscard]] entt::entity spawn_herbivore(const Vec3& position,

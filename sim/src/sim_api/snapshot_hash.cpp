@@ -99,27 +99,6 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
     }
 }
 
-void mix_plant(std::uint64_t& hash, const PlantRenderInstance& plant) noexcept {
-    mix(hash, plant.id);
-    mix_vec3(hash, plant.position);
-    mix_float(hash, plant.radius);
-    mix_float(hash, plant.energy_fraction);
-    mix(hash, plant.species_id);
-    mix(hash, static_cast<std::uint64_t>(plant.zone));
-    mix(hash, plant.visual_traits.archetype);
-    mix_float(hash, plant.visual_traits.scale);
-    mix(hash, plant.visual_traits.biome);
-    mix(hash, plant.visual_traits.water_zone);
-    mix_float(hash, plant.height);
-    mix_float(hash, plant.crown_radius);
-    mix_float(hash, plant.foliage_fraction);
-    mix_float(hash, plant.development);
-    mix_float(hash, plant.stress);
-    for (const auto& texel : trait_texels(plant.morphology)) {
-        for (const float value : texel) mix(hash, std::bit_cast<std::uint32_t>(value));
-    }
-}
-
 void mix_field(std::uint64_t& hash, const std::vector<float>& values) noexcept {
     mix(hash, values.size());
     for (const float value : values) mix(hash, std::bit_cast<std::uint32_t>(value));
@@ -145,11 +124,6 @@ std::uint64_t hash_render_snapshot(const RenderSnapshot& snapshot,
 
     mix(hash, snapshot.world.tick_count);
     mix_float(hash, snapshot.world.sim_time);
-
-    mix(hash, snapshot.world.plants.size());
-    for (const auto& plant : snapshot.world.plants) {
-        mix_plant(hash, plant);
-    }
 
     // Landscape fields; empty (and absent from the hash) when FloraV3 is off.
     if (snapshot.world.landscape.width != 0) {
