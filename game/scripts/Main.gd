@@ -10,6 +10,7 @@ const LookDirectorScript := preload("res://scripts/look/LookDirector.gd")
 const DIORAMA_PRESET := LookDirectorScript.DIORAMA_ISLAND
 const LivingMeadowClipmapScript := preload("res://scripts/look/LivingMeadowClipmap.gd")
 const HorizonSkirtScript := preload("res://scripts/look/HorizonSkirt.gd")
+const CanopyGiDirectorScript := preload("res://scripts/look/CanopyGiDirector.gd")
 const BrainInspectorPanelScript := preload("res://scripts/BrainInspectorPanel.gd")
 ## Live inspection cadence; the sim thread answers a new selection within a tick.
 const INSPECT_INTERVAL := 1.0 / 6.0
@@ -46,6 +47,7 @@ var flora_tick := -FLORA_REFRESH_TICKS
 var world_renderer: WorldRenderer
 var meadow: LivingMeadowClipmapScript
 var horizon_skirt: HorizonSkirtScript
+var canopy_gi: CanopyGiDirectorScript
 var look: LookDirector
 var stats_label: Label
 var status_label: Label
@@ -63,6 +65,8 @@ func _ready() -> void:
 	world_root.add_child(world_renderer)
 	world_renderer.setup()
 	world_renderer.plant_renderer.flora_tile_packer = sim_controller
+	canopy_gi = CanopyGiDirectorScript.new()
+	canopy_gi.register_materials(world_renderer.collect_gi_materials())
 	look = LookDirectorScript.new()
 	add_child(look)
 	look.setup(DIORAMA_PRESET if OS.get_environment("EVOL_FLORA_LOOK") == "diorama" else null)
@@ -87,6 +91,10 @@ func _process(delta: float) -> void:
 	if look.preset.dof_near_gap > 0.0 or look.preset.dof_far_gap > 0.0:
 		look.set_focus_distance(float(camera.get("distance")))
 	look.update(world_renderer.creature_renderer.get("_interpolation"))
+	if canopy_gi != null:
+		var sun_y := look.sun_direction(look.solar_phase).y
+		if canopy_gi.update_from_sim(sim_controller, sun_y):
+			_sync_canopy_gi_targets()
 	if meadow != null and meadow.visible:
 		meadow.follow(camera.global_position)
 	_update_runtime_controls()
@@ -347,6 +355,15 @@ func _match_flora_look(v3_rows := false) -> void:
 	if meadow != null and meadow.visible != diorama:
 		meadow.visible = diorama
 		_set_legacy_grass_visible(not diorama)
+	_sync_canopy_gi_targets()
+
+func _sync_canopy_gi_targets() -> void:
+	if canopy_gi == null or world_renderer == null:
+		return
+	canopy_gi.register_materials(world_renderer.collect_gi_materials())
+	if meadow != null:
+		canopy_gi.register_material(meadow.get_material())
+		meadow.set_herb_cover(canopy_gi.herb_cover_tex, canopy_gi.world_size)
 
 func _set_legacy_grass_visible(enabled: bool) -> void:
 	# The offscreen ground bake shares GrassField's tree and must remain visible.

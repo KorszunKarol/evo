@@ -33,22 +33,28 @@ func build(terrain: WorldRenderer) -> void:
 
 	var vertices := PackedVector3Array()
 	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for segment in 3:
-		var t := float(segment) / 3.0
-		for side in [-1.0, 1.0]:
-			vertices.append(Vector3(side * 0.02, t, 0.0))
-			uvs.append(Vector2(side, t))
-		if segment < 2:
-			var i := segment * 2
-			indices.append_array(PackedInt32Array([i, i + 1, i + 2, i + 2, i + 1, i + 3]))
-	vertices.append(Vector3.UP)
-	uvs.append(Vector2(0.0, 1.0))
-	indices.append_array(PackedInt32Array([4, 5, 6]))
+	for blade_idx in 3:
+		var base := blade_idx * 7
+		for segment in 3:
+			var t := float(segment) / 3.0
+			for side in [-1.0, 1.0]:
+				vertices.append(Vector3(side * 0.014, t, 0.0))
+				uvs.append(Vector2(side, t))
+				uv2s.append(Vector2(float(blade_idx), 0.0))
+			if segment < 2:
+				var i := base + segment * 2
+				indices.append_array(PackedInt32Array([i, i + 1, i + 2, i + 2, i + 1, i + 3]))
+		vertices.append(Vector3.UP)
+		uvs.append(Vector2(0.0, 1.0))
+		uv2s.append(Vector2(float(blade_idx), 0.0))
+		indices.append_array(PackedInt32Array([base + 4, base + 5, base + 6]))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var ribbon := ArrayMesh.new()
 	ribbon.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -96,6 +102,15 @@ func build(terrain: WorldRenderer) -> void:
 		_tiles.append(tile)
 		add_child(tile)
 	_landscape_textures.resize(LANDSCAPE_FIELDS.size())
+
+func get_material() -> ShaderMaterial:
+	return _material
+
+func set_herb_cover(tex: Texture2D, size: Vector2) -> void:
+	_material.set_shader_parameter("herb_cover_active", tex != null and size.x > 0.0 and size.y > 0.0)
+	if tex != null:
+		_material.set_shader_parameter("herb_cover", tex)
+		_material.set_shader_parameter("herb_cover_size", size)
 
 func apply_landscape(terrain: WorldRenderer) -> void:
 	var ground: Texture2D = terrain.grass.material.get_shader_parameter("ground_albedo")

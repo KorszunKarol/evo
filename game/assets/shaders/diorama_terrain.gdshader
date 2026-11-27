@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode depth_draw_opaque;
 #include "res://assets/shaders/canopy_gi.gdshaderinc"
+#include "res://assets/shaders/diorama_clouds.gdshaderinc"
 // The landscape fields carry the simulation's moisture, shade and trail history.
 uniform sampler2D ground_detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
@@ -52,10 +53,10 @@ const float DIRT_FLOOR = 0.018;
 // (diorama_foliage leans groundcover roots the same way), so the sward and its blades share
 // one lit tone. AMBIENT shading only; bare soil keeps its true normal.
 uniform float turf_sun_lean = 0.3;
-global uniform vec3 sun_direction;
 
 varying vec3 world_point;
 varying vec3 world_normal;
+varying float cloud_vis;
 
 const mat2 TILE_ROTATION = mat2(vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071));
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -83,6 +84,7 @@ vec3 cliff_sample(sampler2D map, vec3 p, vec3 weights, float blend) {
 void vertex() {
 	world_point = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	cloud_vis = mix(0.72, 1.0, cloud_shadow(world_point));
 }
 
 void fragment() {
@@ -205,7 +207,7 @@ void fragment() {
 		lit_normal = normalize(mix(lit_normal, sun_direction, turf_sun_lean * lean));
 	}
 	NORMAL = normalize(mat3(VIEW_MATRIX) * lit_normal);
-	ALBEDO = albedo;
+	ALBEDO = albedo_bake ? albedo : (albedo * cloud_vis);
 	ROUGHNESS = roughness;
 	AO = mix(0.83, 1.0, detail.a);
 	AO_LIGHT_AFFECT = 0.25;

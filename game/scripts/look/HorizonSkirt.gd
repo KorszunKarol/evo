@@ -109,7 +109,7 @@ func build(terrain: WorldRenderer) -> void:
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
-	const SECTIONS := 256
+	const SECTIONS := 512
 	for ring in 3:
 		var radius := 465.0 + 300.0 * float(ring)
 		var start := vertices.size()
@@ -117,13 +117,21 @@ func build(terrain: WorldRenderer) -> void:
 			var angle := TAU * float(i) / float(SECTIONS)
 			var azimuth := Vector2(cos(angle), sin(angle))
 			var phase := angle + 0.74 * float(ring)
-			var profile := 0.48 + 0.30 * sin(phase * 5.0) + 0.21 * sin(phase * 9.0 + 1.8)
-			profile += 0.12 * sin(phase * 17.0 + 1.2) + 0.065 * sin(phase * 31.0 - 0.7)
-			var crest := maxf(0.0, profile - 0.18) * (58.0 + 29.0 * float(ring))
-			var base_radius := radius - 27.0 - 15.0 * sin(phase * 7.0 + 1.2)
-			var shoulder := radius - 17.0 - 7.0 * sin(phase * 13.0)
-			vertices.append(Vector3(azimuth.x * base_radius, -0.2, azimuth.y * base_radius))
-			vertices.append(Vector3(azimuth.x * shoulder, crest * 0.48, azimuth.y * shoulder))
+			# Six-octave ridged multifractal mountain silhouette (alpine peaks, not smooth sine bumps).
+			var r0 := 1.0 - absf(sin(phase * 3.0 + 0.4 * float(ring)))
+			var r1 := 1.0 - absf(sin(phase * 7.0 + 1.8))
+			var r2 := 1.0 - absf(sin(phase * 15.0 - 0.9 + 0.5 * float(ring)))
+			var r3 := 1.0 - absf(sin(phase * 31.0 + 2.3))
+			var r4 := 1.0 - absf(sin(phase * 59.0 - 1.4))
+			var r5 := 1.0 - absf(sin(phase * 97.0 + 0.7))
+			var envelope := clampf(0.45 + 0.55 * sin(phase * 2.0 + 1.1 * float(ring)), 0.12, 1.0)
+			var profile := (r0 * r0 * 0.46 + r1 * r1 * 0.27 + r2 * r2 * 0.15 + r3 * r3 * 0.075 + r4 * 0.03 + r5 * 0.015) * envelope
+			var crest := maxf(0.0, profile - 0.09) * (76.0 + 38.0 * float(ring))
+			var base_radius := radius - 34.0 - 16.0 * sin(phase * 7.0 + 1.2)
+			var shoulder := radius - 18.0 - 8.0 * sin(phase * 13.0)
+			var shoulder_h := crest * (0.42 + 0.14 * r2)
+			vertices.append(Vector3(azimuth.x * base_radius, -0.3, azimuth.y * base_radius))
+			vertices.append(Vector3(azimuth.x * shoulder, shoulder_h, azimuth.y * shoulder))
 			vertices.append(Vector3(azimuth.x * radius, crest, azimuth.y * radius))
 			colors.append(Color(0.04, 0.0, 0.0))
 			colors.append(Color(0.65, 0.0, 0.0))
@@ -163,6 +171,8 @@ func _build_coast(terrain: WorldRenderer, extent: Vector2) -> void:
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
+	const RINGS: Array[float] = [0.0, 0.22, 0.48, 0.76, 1.0]
+	var ring_count := RINGS.size()
 	for i in boundary.size():
 		var index := boundary[i]
 		var edge := source_vertices[index]
@@ -170,27 +180,33 @@ func _build_coast(terrain: WorldRenderer, extent: Vector2) -> void:
 		var from_low := Vector2.ONE - (xz / 7.0).clamp(Vector2.ZERO, Vector2.ONE)
 		var from_high := Vector2.ONE - ((extent - xz) / 7.0).clamp(Vector2.ZERO, Vector2.ONE)
 		var outward := (from_high - from_low).normalized()
-		var taper := 5.5 + 2.5 * sin(xz.dot(Vector2(0.20, 0.17))) + 1.3 * sin(xz.dot(Vector2(0.44, -0.65)))
+		var taper := 4.5 + 2.8 * sin(xz.dot(Vector2(0.18, 0.15))) + 1.6 * sin(xz.dot(Vector2(0.41, -0.58))) + 0.7 * sin(xz.dot(Vector2(0.92, 0.83)))
 		var rise := maxf(0.0, edge.y - terrain.surfaceLevel)
-		var reach := maxf(2.0, taper + 1.85 * rise)
-		for t: float in [0.0, 0.53, 1.0]:
-			var shelf_xz := xz + outward * reach * t
-			var shelf_height: float = lerpf(edge.y, terrain.surfaceLevel - 0.7, t)
+		# Keep high coastal bluffs steeper so triplanar cliff PBR reads naturally instead of a long ramp.
+		var reach := maxf(2.4, taper + 1.05 * rise)
+		for r_idx in ring_count:
+			var t := RINGS[r_idx]
+			var crag := sin(xz.dot(Vector2(0.67, 0.51)) + t * 5.0) * 0.42 * sin(t * PI)
+			var shelf_xz := xz + outward * (reach * t + crag)
+			var s := t * t * (3.0 - 2.0 * t)
+			var shelf_height: float = lerpf(edge.y, terrain.surfaceLevel - 0.85, s)
+			if r_idx > 0 and r_idx < ring_count - 1:
+				shelf_height += 0.28 * sin(xz.dot(Vector2(0.53, -0.47)) + t * 4.2) * sin(t * PI)
 			vertices.append(Vector3(shelf_xz.x, shelf_height, shelf_xz.y) - position)
 			colors.append(source_colors[index])
-		for row in 2:
-			var a := i * 3 + row
-			var b := ((i + 1) % boundary.size()) * 3 + row
+		for row in ring_count - 1:
+			var a := i * ring_count + row
+			var b := ((i + 1) % boundary.size()) * ring_count + row
 			indices.append_array(PackedInt32Array([a, a + 1, b, b, a + 1, b + 1]))
 
 	var normals := PackedVector3Array()
 	var tangents := PackedFloat32Array()
 	for i in boundary.size():
-		var before := ((i + boundary.size() - 1) % boundary.size()) * 3
-		var after := ((i + 1) % boundary.size()) * 3
-		for row in 3:
+		var before := ((i + boundary.size() - 1) % boundary.size()) * ring_count
+		var after := ((i + 1) % boundary.size()) * ring_count
+		for row in ring_count:
 			var along := vertices[after + row] - vertices[before + row]
-			var across := vertices[i * 3 + mini(row + 1, 2)] - vertices[i * 3 + maxi(row - 1, 0)]
+			var across := vertices[i * ring_count + mini(row + 1, ring_count - 1)] - vertices[i * ring_count + maxi(row - 1, 0)]
 			var normal := source_normals[boundary[i]] if row == 0 else along.cross(across).normalized()
 			var tangent := (Vector3.RIGHT - normal * normal.x).normalized()
 			normals.append(normal)
