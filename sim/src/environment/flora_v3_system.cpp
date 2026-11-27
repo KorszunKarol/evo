@@ -104,6 +104,13 @@ void FloraV3System::tick(SimulationContext& context) {
     }
 }
 
+bool return_nitrogen_to_flora_v3(entt::registry& registry, double x, double z, double nitrogen) noexcept {
+    const auto* view = registry.ctx().find<FloraV3View>();
+    if (view == nullptr || view->world == nullptr) return false;
+    view->world->deposit_nitrogen(x, z, nitrogen);
+    return true;
+}
+
 StateDigestCoverage FloraV3System::append_state_digest(StateDigestBuilder& digest) const {
     digest.fields(solar_day_length_s_, minimum_light_fraction_, ledger_failures_);
     world_.append_state_digest(digest);

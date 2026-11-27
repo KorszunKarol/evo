@@ -17,6 +17,7 @@
 #include "evolution/sim/components/physics.h"
 #include "evolution/sim/environment/creature_spatial_index.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/hot/plant_frame_query.h"
 #include "evolution/sim/simulation_context.h"
@@ -179,11 +180,11 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                         auto rgb = ground_albedo(biomes, point);
                         if (flora3 != nullptr) {
                             const auto cell = flora3->cell_at(point.x, point.z);
-                            rgb = flora_v2::soil_color(flora3->cells[cell].litter);
+                            rgb = soil_color(static_cast<double>(flora3->cells[cell].litter));
                             for (double& band : rgb) band *= flora3->irradiance[cell];
                         } else if (flora != nullptr) {
                             const auto cell = flora->cell_at(point.x, point.z);
-                            rgb = flora_v2::soil_color(flora->cells[cell].humus);
+                            rgb = soil_color(static_cast<double>(flora->cells[cell].humus));
                             for (double& band : rgb) band *= flora->irradiance[cell];
                         }
                         return OpticalSurface{i == kTerrainSteps ? std::numeric_limits<double>::infinity() : depth,
@@ -245,6 +246,25 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
             }
             if (refresh) project(target, radius, rgb, other_rgb);
         };
+        // A fallen fruit lies on the ground of its landing cell, held in its source seat's packet
+        // slot (at most one cell away, inside the scan window below). Like a carcass it is a
+        // ground object seen at any eye height. The grid does not resolve where in the cell it
+        // lies, so touch uses the cell square exactly as the mouth does (browse_flora_v3).
+        const auto visit_fallen = [&](const flora_v3::Packet& pack) {
+            if (pack.pulp <= 0 || pack.due == flora_v3::kInGut) return;
+            const int landing = flora_v3::kSlots * pack.destination;
+            const Vec3 target{flora3->anchor_x(landing), position.y, flora3->anchor_z(landing)};
+            const double half = 0.5 * flora3->cell_m;
+            const double gap = std::hypot(std::max(0.0, std::abs(position.x - target.x) - half),
+                                          std::max(0.0, std::abs(position.z - target.z) - half));
+            if (!retina.plant_touch && gap <= contact_reach && optical_contact_visible(terrain, position, target)) {
+                retina.plant_touch = true;
+            }
+            if (!refresh) return;
+            // Pulp lots are grams at 1000 kg/m^3, as World::express sizes fruit on the branch.
+            const double radius = std::cbrt(3.0 * pack.pulp / (4.0 * kPi * 1.0e6));
+            project(target, radius, kFruitReflectance, kFruitReflectance);
+        };
         if (flora3 != nullptr) {
             // A horizontal ray at eye height meets a plant only where a funded stem or a nonempty
             // band (shared +-0.08 m thickness, clipped to shoot height) crosses it, so a low eye
@@ -258,6 +278,7 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                 for (int x = lo % flora3->width; x <= hi % flora3->width; ++x) {
                     for (int slot = 0; slot < flora_v3::kSlots; ++slot) {
                         const int seat = flora_v3::kSlots * (z * flora3->width + x) + slot;
+                        visit_fallen(flora3->packets[seat]);
                         if (flora3->plants[seat].id == 0) continue;
                         const auto& m = flora3->morphology[seat];
                         const Vec3 target{flora3->anchor_x(seat), position.y, flora3->anchor_z(seat)};
@@ -326,7 +347,7 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                         const double fraction = fruit_area / (leaf_area + fruit_area);
                         OpticalRgb mixed{};
                         for (std::size_t band = 0; band < mixed.size(); ++band)
-                            mixed[band] = leaf[band] * (1 - fraction) + flora_v2::kBerry.r[band] * fraction;
+                            mixed[band] = leaf[band] * (1 - fraction) + kFruitReflectance[band] * fraction;
                         visit_plant(target, shape.crown_radius, mixed, leaf);
                     }
                 }

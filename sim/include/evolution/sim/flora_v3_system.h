@@ -43,4 +43,9 @@ struct FloraV3View {
     flora_v3::World* world{nullptr};
 };
 
+/// Returns mineralised animal nitrogen (animal-ledger units) to FloraV3's mineral store at (x, z).
+/// It leaves the animal nitrogen ledger as an export and enters FloraV3's as an import. Returns
+/// false, moving nothing, while FloraV3 is off.
+bool return_nitrogen_to_flora_v3(entt::registry& registry, double x, double z, double nitrogen) noexcept;
+
 }  // namespace evolution::sim

@@ -26,6 +26,7 @@
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/environment/plant_structure.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/soil_volume.h"
@@ -113,7 +114,7 @@ void fill_flora_v2(const sim::flora_v2::World& flora, const sim::Terrain* terrai
         field.soil_moisture[i] = static_cast<float>(std::clamp(static_cast<double>(c.top) / static_cast<double>(c.cap()), 0.0, 1.0));
         field.compaction_trail[i] = static_cast<float>(c.compaction);
         field.canopy_shade[i] = static_cast<float>(1.0 - flora.irradiance[i]);
-        const auto rgb = sim::flora_v2::soil_color(c.humus);
+        const auto rgb = sim::soil_color(static_cast<double>(c.humus));
         for (int b = 0; b < 3; ++b) field.soil_linear_rgb[3 * i + b] = static_cast<float>(rgb[b]);
     }
 }
@@ -152,7 +153,7 @@ void fill_flora_v3(const sim::flora_v3::World& flora, const sim::Terrain* terrai
         field.soil_moisture[i] = static_cast<float>(sim::flora_v3::moisture(c));
         field.compaction_trail[i] = static_cast<float>(c.compaction);
         field.canopy_shade[i] = 1.0F - flora.irradiance[i];
-        const auto rgb = sim::flora_v2::soil_color(c.litter);
+        const auto rgb = sim::soil_color(static_cast<double>(c.litter));
         for (int b = 0; b < 3; ++b) field.soil_linear_rgb[3 * i + b] = static_cast<float>(rgb[b]);
     }
 }

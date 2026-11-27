@@ -5,9 +5,10 @@
 #include <numbers>
 #include <numeric>
 
+#include "evolution/sim/environment/canopy_optics.h"
+#include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/state_digest.h"
-#include "evolution/sim_api/sim_snapshot.h"
 
 namespace evolution::sim::flora_v3 {
 
@@ -182,9 +183,9 @@ PlantMorphologyV3 express(const Plant& p, const Footprint& f, double wetness) no
         m.fruit_radius = static_cast<float>(std::cbrt(3.0 * p.flesh / (4 * std::numbers::pi * 1000000)));
         m.fruit_height = kLevels[f.top_band];
     }
-    m.fruit_r = 0.73F;
-    m.fruit_g = 0.12F;
-    m.fruit_b = 0.035F;
+    m.fruit_r = static_cast<float>(kFruitReflectance[0]);
+    m.fruit_g = static_cast<float>(kFruitReflectance[1]);
+    m.fruit_b = static_cast<float>(kFruitReflectance[2]);
     m.leaf_r = static_cast<float>(0.095 - 0.035 * l);
     m.leaf_g = static_cast<float>(0.23 - 0.10 * l);
     m.leaf_b = static_cast<float>(0.065 - 0.020 * l);
@@ -244,7 +245,9 @@ void World::reset(int width_cells, int depth_cells, double cell_size_m, Id seed_
     settled = {};
     opening = {};
     exported = {};
+    imported = {};
     solar_input = 0;
+    import_carry = 0.0;
 }
 
 void World::seed_founders() {
@@ -261,6 +264,7 @@ void World::seed_founders() {
 void World::open_ledger() {
     opening = inventory();
     exported = {};
+    imported = {};
     solar_input = 0;
 }
 
@@ -491,7 +495,7 @@ void World::publish(JobSystem* jobs) {
     }
 }
 
-std::shared_ptr<const sim_api::CanopyOpticalSnapshot> World::canopy_optics() const {
+std::shared_ptr<const CanopyOptics> World::canopy_optics() const {
     if (!canopy_optics_) {
         const auto tick = round == 0 ? 0 : 1 + static_cast<std::uint64_t>(round - 1) *
                                                  std::max(1U, config.cadence_ticks);
@@ -501,7 +505,7 @@ std::shared_ptr<const sim_api::CanopyOpticalSnapshot> World::canopy_optics() con
 }
 
 void World::project_canopy_optics(std::uint64_t commit_tick, JobSystem* jobs) const {
-    auto packet = std::make_shared<sim_api::CanopyOpticalSnapshot>();
+    auto packet = std::make_shared<CanopyOptics>();
     packet->width = width;
     packet->depth = depth;
     packet->cell_m = cell_m;
@@ -645,6 +649,18 @@ bool World::drop_packet(Id handle, int cell) noexcept {
     return true;
 }
 
+void World::deposit_nitrogen(double x, double z, double nitrogen) noexcept {
+    if (!(nitrogen > 0.0) || !std::isfinite(nitrogen)) return;
+    import_carry += nitrogen / kLotNitrogen;
+    // Grazed nitrogen is a whole number of 1/32 steps and scales exactly; proportional carcass
+    // shares carry ~1e-12 quanta of rounding, which must not hold back a whole quantum.
+    const Q whole = static_cast<Q>(std::floor(import_carry + 1e-6));
+    if (whole <= 0) return;
+    import_carry -= static_cast<double>(whole);
+    cells[cell_at(x, z)].mineral += whole;
+    imported[kN] += whole;
+}
+
 Inventory World::inventory(bool* ok) const {
     Inventory inv{};
     bool good = true;
@@ -674,7 +690,7 @@ Inventory World::inventory(bool* ok) const {
 Inventory World::residual() const {
     const Inventory now = inventory();
     Inventory r{};
-    for (int j = 0; j < 4; ++j) r[j] = now[j] - opening[j] + exported[j];
+    for (int j = 0; j < 4; ++j) r[j] = now[j] - opening[j] + exported[j] - imported[j];
     r[kEnergy] -= solar_input;
     return r;
 }
@@ -708,7 +724,7 @@ void World::append_state_digest(StateDigestBuilder& digest) const {
         digest.fields(g.lma, g.cambium, g.branching, g.basal, g.dissection, g.pulp, g.prickle);
     };
     digest.fields(width, depth, cell_m, round, key, config.cadence_ticks, config.founder_fraction,
-                  config.photons_per_m2, opening, exported, solar_input);
+                  config.photons_per_m2, opening, exported, imported, solar_input, import_carry);
     digest.add(static_cast<std::uint64_t>(cells.size()));
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const Cell& c = cells[i];

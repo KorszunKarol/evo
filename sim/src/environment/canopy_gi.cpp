@@ -6,7 +6,7 @@
 
 #include "evolution/sim/environment/flora_v3.h"
 #include "evolution/sim/job_system.h"
-#include "evolution/sim_api/sim_snapshot.h"
+#include "evolution/sim/environment/canopy_optics.h"
 
 namespace evolution::sim::canopy_gi {
 namespace {
@@ -123,7 +123,7 @@ Column solve_column(const Bands& lai, const Bands& lma_moment, const Rgb& soil_a
     return result;
 }
 
-void solve_grid(const sim_api::CanopyOpticalSnapshot& optics, std::span<const float> soil_linear_rgb,
+void solve_grid(const CanopyOptics& optics, std::span<const float> soil_linear_rgb,
                 double mu, std::span<Texel> ground_down, std::span<Texel> ground_up,
                 std::span<Texel> mid_down, JobSystem* jobs) {
     const int width = (optics.width + 1) / 2;

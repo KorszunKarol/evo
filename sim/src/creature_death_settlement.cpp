@@ -205,8 +205,12 @@ void settle_creature_death(entt::registry& registry,
     }
     double returned_nitrogen = 0.0;
     double exported_nitrogen = 0.0;
+    double flora_nitrogen = 0.0;
     if (!v2_corpse && (digestion != nullptr || seeds.nitrogen > 0.0)) {
-        if (biological && transform != nullptr && world.soil_volume() != nullptr) {
+        if (biological && transform != nullptr &&
+            return_nitrogen_to_flora_v3(registry, transform->position.x, transform->position.z, gut_nitrogen)) {
+            flora_nitrogen = gut_nitrogen;
+        } else if (biological && transform != nullptr && world.soil_volume() != nullptr) {
             returned_nitrogen = world.soil_volume()->add_nitrogen_at(
                 transform->position, gut_nitrogen);
         }
@@ -239,7 +243,7 @@ void settle_creature_death(entt::registry& registry,
                     lineage != nullptr ? lineage->founder_lineage : 0,
                 .generation = lineage != nullptr ? lineage->generation : 0,
                 .amount_milli =
-                    static_cast<std::int32_t>(returned_nitrogen * 1000.0),
+                    static_cast<std::int32_t>((returned_nitrogen + flora_nitrogen) * 1000.0),
                 .energy_milli =
                     static_cast<std::int32_t>(residual_energy * 1000.0),
                 .damage_milli = cause == DeathCause::PREDATION ? 1000 : 0,

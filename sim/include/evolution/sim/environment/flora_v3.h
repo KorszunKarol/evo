@@ -17,13 +17,10 @@
 #include "evolution/sim/environment/plant_morphology.h"
 
 namespace evolution::sim {
+struct CanopyOptics;
 class JobSystem;
 class StateDigestBuilder;
 }  // namespace evolution::sim
-
-namespace evolution::sim_api {
-struct CanopyOpticalSnapshot;
-}
 
 namespace evolution::sim::flora_v3 {
 
@@ -34,6 +31,8 @@ inline constexpr std::array<float, kBands> kLevels{0.05F, 0.20F, 0.55F, 1.2F, 2.
 inline constexpr int kEmbryoLots = 32, kRipeRounds = 5, kMaturityRounds = 14;
 /// Rounds an uneaten fleshy fruit lies intact on the ground (at kLevels[0]) before its pulp rots.
 inline constexpr int kFallenRounds = 4;
+/// Animal-ledger nitrogen in one lot: the mouth books grams / 32, so one N quantum is 1/32.
+inline constexpr double kLotNitrogen = 1.0 / 32.0;
 /// Gut handles carry this tag so a V2 or legacy id can never address a V3 packet.
 inline constexpr Id kHandleTag = Id{1} << 63U;
 using Layers = std::array<int, kBands>;
@@ -156,8 +155,10 @@ struct World {
     std::vector<PlantMorphologyV3> morphology;     ///< Per seat; refreshed on every bite.
     std::vector<Metrics> counts;                   ///< Per cell: written only by its owner.
     Metrics settled{};                             ///< Serial packet settlement.
-    Inventory opening{}, exported{};
+    Inventory opening{}, exported{}, imported{};
     Q solar_input{0};
+    /// Animal nitrogen returned below one whole quantum, in quanta; it joins the next deposit.
+    double import_carry{0.0};
 
     void reset(int width_cells, int depth_cells, double cell_size_m, Id seed_key, const Config& cfg);
     /// Places identical 32-lot founders on land seats, publishes and books the opening balance.
@@ -174,7 +175,7 @@ struct World {
     void settle();
     void publish(JobSystem* jobs);
     /// Opts into the presentation projection. Called on the snapshot publisher thread.
-    [[nodiscard]] std::shared_ptr<const sim_api::CanopyOpticalSnapshot> canopy_optics() const;
+    [[nodiscard]] std::shared_ptr<const CanopyOptics> canopy_optics() const;
 
     [[nodiscard]] BiteQuote quote(const BiteRequest& request) const noexcept;
     /// Re-derives the quote from current state and applies it once. Returns what moved and, for a
@@ -182,6 +183,10 @@ struct World {
     BiteQuote commit(const BiteRequest& request, Id* handle) noexcept;
     /// Idempotent: a stale, duplicated or foreign handle changes nothing and returns false.
     bool drop_packet(Id handle, int cell) noexcept;
+    /// Mineralised animal nitrogen (dung, carcass decay, a body that never became a carcass) in
+    /// animal-ledger units, into the mineral store of the cell under (x, z). Whole quanta are
+    /// booked as `imported`; the remainder waits in `import_carry`, so nothing is refused or lost.
+    void deposit_nitrogen(double x, double z, double nitrogen) noexcept;
     [[nodiscard]] int cell_at(double x, double z) const noexcept;
     [[nodiscard]] double anchor_x(int seat) const noexcept { return ((seat / kSlots) % width + 0.5) * cell_m; }
     [[nodiscard]] double anchor_z(int seat) const noexcept { return ((seat / kSlots) / width + 0.5) * cell_m; }
@@ -189,7 +194,7 @@ struct World {
 
     /// C/N/W/E over every store; `ok` is cleared on a negative or unfunded store.
     [[nodiscard]] Inventory inventory(bool* ok = nullptr) const;
-    /// Inventory equals the opening plus admitted light minus mouth exports.
+    /// Inventory equals the opening plus admitted light and animal imports minus mouth exports.
     [[nodiscard]] bool balanced() const;
     [[nodiscard]] Inventory residual() const;
     [[nodiscard]] std::size_t live_plants() const noexcept;
@@ -198,7 +203,7 @@ struct World {
 
 private:
     void project_canopy_optics(std::uint64_t commit_tick, JobSystem* jobs) const;
-    mutable std::shared_ptr<const sim_api::CanopyOpticalSnapshot> canopy_optics_;
+    mutable std::shared_ptr<const CanopyOptics> canopy_optics_;
 };
 
 }  // namespace evolution::sim::flora_v3

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/environment/canopy_optics.h"
 #include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/plant_morphology.h"
 #include "evolution/sim/math_types.h"
@@ -218,16 +219,8 @@ struct FloraV3PlantRow {
 };
 
 /// Immutable receiver optics from one FloraV3 diagnostic illumination commit.
-struct CanopyOpticalSnapshot {
-    int width{0};
-    int depth{0};
-    double cell_m{1.0};
-    std::uint64_t commit_tick{0};  ///< Completed-tick convention, as in WorldSnapshot.
-    // Cell-major, seven bands per cell, from ground to crown.
-    std::vector<float> band_lai;
-    std::vector<float> band_lma_moment;  ///< Sum of LAI times (LMA - 40) / 200.
-    std::vector<float> herb_area;        ///< Receiver LAI contributed by plants with zero stems.
-};
+/// The FloraV3 canopy projection, shared zero-copy with the simulation that owns it.
+using CanopyOpticalSnapshot = sim::CanopyOptics;
 
 struct OverlayMetric {
     sim::Vec3 position{};

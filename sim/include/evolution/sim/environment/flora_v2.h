@@ -14,6 +14,7 @@
 #include <span>
 #include <vector>
 
+#include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/environment/plant_morphology.h"
 
 namespace evolution::sim {
@@ -125,13 +126,9 @@ struct Material {
 [[nodiscard]] inline Material foliage(const PlantMorphology& m) noexcept {
     return {{m.leaf_r, m.leaf_g, m.leaf_b}, {m.leaf_trans_r, m.leaf_trans_g, m.leaf_trans_b}};
 }
-inline constexpr Material kBerry{{0.73, 0.12, 0.035}, {0.012, 0.012, 0.012}};
+inline constexpr Material kBerry{kFruitReflectance, {0.012, 0.012, 0.012}};
 inline constexpr Material kBark{{0.12, 0.085, 0.045}, {0.0, 0.0, 0.0}};
-/// Linear soil reflectance darkened by humus.
-[[nodiscard]] inline RGB soil_color(Q humus) noexcept {
-    const double w = static_cast<double>(humus) / (20.0 + static_cast<double>(humus));
-    return {0.34 - 0.27 * w, 0.23 - 0.18 * w, 0.13 - 0.095 * w};
-}
+using evolution::sim::soil_color;
 
 /// One cell's sky: eight strips of three bands, the published closure height and cover.
 struct SkyStrip {

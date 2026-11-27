@@ -8,15 +8,19 @@
 
 #include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/soil_volume.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/simulation_context.h"
 
 namespace evolution::sim {
 
 namespace {
 
-double return_mineral_nitrogen(SimulationWorld& world,
+/// Dung nitrogen goes to FloraV3's mineral store while it is on (an export from the animal
+/// ledger), else to the legacy soil volume. Returns what the soil volume accepted.
+double return_mineral_nitrogen(entt::registry& registry, SimulationWorld& world,
                                const Vec3& position,
                                double amount) noexcept {
+    if (return_nitrogen_to_flora_v3(registry, position.x, position.z, amount)) return 0.0;
     if (auto* volume = world.soil_volume()) {
         return volume->add_nitrogen_at(position, amount);
     }
@@ -95,7 +99,7 @@ void DigestionSystem::tick(SimulationContext& context) {
                 const double released = std::min(
                     nitrogen, nitrogen * raw_consumed / substrate_before);
                 const double accepted = return_mineral_nitrogen(
-                    world, transform->position, released);
+                    registry, world, transform->position, released);
                 nitrogen = std::max(0.0, nitrogen - released);
                 returned_nitrogen += accepted;
                 exported_nitrogen += std::max(0.0, released - accepted);

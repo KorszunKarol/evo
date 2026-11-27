@@ -3,11 +3,8 @@
 #include <array>
 #include <span>
 
-namespace evolution::sim_api {
-struct CanopyOpticalSnapshot;
-}
-
 namespace evolution::sim {
+struct CanopyOptics;
 class JobSystem;
 }
 
@@ -32,7 +29,7 @@ struct Column {
 
 /// Solves 2x2 receiver footprints (clipped at odd edges) into caller-sized coarse, row-major texels.
 /// Downwelling RGB excludes unscattered sky. Alpha is sky visibility for down and direct gap for up.
-void solve_grid(const sim_api::CanopyOpticalSnapshot& optics, std::span<const float> soil_linear_rgb,
+void solve_grid(const CanopyOptics& optics, std::span<const float> soil_linear_rgb,
                 double sun_elevation_sin, std::span<Texel> ground_down, std::span<Texel> ground_up,
                 std::span<Texel> mid_down, JobSystem* jobs = nullptr);
 

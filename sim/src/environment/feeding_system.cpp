@@ -521,7 +521,7 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
     }
     const int grams = moved.grams();
     const bio::Count energy = grams * bio::plant_energy;
-    const double nitrogen = static_cast<double>(grams) / 32.0;
+    const double nitrogen = static_cast<double>(grams) * flora::kLotNitrogen;
     auto& digestion = registry.get<DigestionComponent>(entity);
     digestion.nitrogen_by_plant_species[0] += nitrogen;
     auto& economy = context.world().energy_economy();

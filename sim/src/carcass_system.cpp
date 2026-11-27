@@ -14,6 +14,7 @@
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/energy_economy.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/simulation_context.h"
@@ -141,7 +142,9 @@ void CarcassSystem::tick_v2(SimulationContext& context) {
             const double heat = bio::energy_units(mineralized.energy_uJ);
             field_.decayed += heat;
             economy.record_storage_effect(EnergyFlowKind::DeathExport, -heat);
-            const double returned = soil != nullptr ? soil->add_nitrogen_at(corpse.position, nitrogen) : 0.0;
+            // FloraV3 takes the mineralised nitrogen as an import; the animal ledger books an export.
+            const bool flora = return_nitrogen_to_flora_v3(registry, corpse.position.x, corpse.position.z, nitrogen);
+            const double returned = !flora && soil != nullptr ? soil->add_nitrogen_at(corpse.position, nitrogen) : 0.0;
             economy.record_nutrient_return(returned);
             economy.record_nitrogen_export(std::max(0.0, nitrogen - returned));
         }

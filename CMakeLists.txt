@@ -556,6 +556,7 @@ add_executable(sim_tests
     tests/sim/test_flora_v2.cpp
     tests/sim/test_v2_bridge.cpp
     tests/sim/test_flora_v3.cpp
+    tests/sim/test_canonical_stack.cpp
 )
 
 if(EVOLUTION_PRECOMPILE_HEADERS)
