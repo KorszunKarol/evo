@@ -1,0 +1,37 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D weather;
+layout(set=0,binding=1) uniform sampler2D hist;
+layout(set=0,binding=2) uniform sampler2D hist_depth;
+layout(set=0,binding=3,rgba16f) writeonly uniform image2D dst;
+layout(set=0,binding=4,r16f) writeonly uniform image2D dst_depth;
+layout(set=0,binding=5,std140) uniform Params {
+    vec4 right, up, back, eye, old_right, old_up, old_back, old_eye, projection, clock;
+};
+#define advection_m (vec2(8,2)*clock.x)
+const vec3 to_sun=vec3(.6,.8,0), sky_horizon=vec3(.52,.67,.82), solar_rgb=vec3(6,5.8,5.3);
+// SHARED_OPTICS
+// SHARED_MARCH
+void main(){
+    ivec2 xy=ivec2(gl_GlobalInvocationID.xy), size=imageSize(dst);
+    if(any(greaterThanEqual(xy,size))) return;
+    // RenderSceneData supplies a Vulkan-corrected projection (negative Y scale).
+    vec2 ndc=(vec2(xy)+.5)/vec2(size)*2.-1.;
+    vec3 ray=normalize(right.xyz*ndc.x/projection.x+up.xyz*ndc.y/projection.y-back.xyz);
+    float d;
+    vec4 c=march(eye.xyz,ray,clock.z,d);
+    if(clock.y>.5 && c.a>.01) {
+        vec3 rel=eye.xyz+ray*d-vec3(8,0,2)/90.-old_eye.xyz;
+        float z=-dot(rel,old_back.xyz);
+        vec2 uv=.5+.5*vec2(dot(rel,old_right.xyz),dot(rel,old_up.xyz))*projection.zw/max(.001,z);
+        if(z>0. && all(greaterThanEqual(uv,vec2(0))) && all(lessThan(uv,vec2(1)))) {
+            vec4 h=textureLod(hist,uv,0.);
+            float d0=textureLod(hist_depth,uv,0.).r;
+            float aok=1.-smoothstep(.04,.15,abs(c.a-h.a));
+            float dok=1.-smoothstep(.03,.12,abs(length(rel)-d0)/max(50.,d));
+            c=mix(c,clamp(h,max(vec4(0),c-.10),c+.10),.82*aok*dok);
+        }
+    }
+    imageStore(dst,xy,c);
+    imageStore(dst_depth,xy,vec4(d));
+}
