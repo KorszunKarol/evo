@@ -487,7 +487,8 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.scent.fold_change_scent = v != 0; record(applied, r); });
     } else if (n == "EVOL_RAY_MATE_CUE") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.ray_mate_cue = v != 0; record(applied, r); });
-    } else if (n == "EVOL_JUVENILES_ARE_PREY") {
+    }
+    if (n == "EVOL_JUVENILES_ARE_PREY") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.juveniles_are_prey = v != 0; record(applied, r); });
     } else if (n == "EVOL_RESERVE_HORIZON_FOUNDER_MIN_S") {
         parse_double(r, warnings, [&](double v) { scenario.reserve_horizon_founder_min_s = std::clamp(v, 0.0, 3600.0); record(applied, r); });
@@ -687,7 +688,8 @@ void apply_raw_override(SimulationScenario& scenario,
         scenario.water_ecology.enabled = true;
         scenario.water_ecology.plant_water.enabled = bool_flag(r.value);
         record(applied, r);
-    } else if (n == "EVOL_THIRST_RATE") {
+    }
+    if (n == "EVOL_THIRST_RATE") {
         parse_double(r, warnings, [&](double v) { scenario.water_ecology.creature_hydration.basal_thirst_rate = std::max(0.0, v); record(applied, r); });
     } else if (n == "EVOL_DRINK_RATE") {
         parse_double(r, warnings, [&](double v) { scenario.water_ecology.creature_hydration.drink_rate = std::max(0.0, v); record(applied, r); });
@@ -715,7 +717,8 @@ void apply_raw_override(SimulationScenario& scenario,
         });
     } else if (n == "EVOL_PLANT_WATER_UPTAKE") {
         parse_double(r, warnings, [&](double v) { scenario.water_ecology.plant_water.plant_uptake_per_growth = std::max(0.0, v); record(applied, r); });
-    } else if (n == "EVOL_PATCH_ECOLOGY") {
+    }
+    if (n == "EVOL_PATCH_ECOLOGY") {
         scenario.patch_ecology.enabled = bool_flag(r.value);
         record(applied, r);
     } else if (n == "EVOL_PATCH_ECOLOGY_EFFECTS") {
