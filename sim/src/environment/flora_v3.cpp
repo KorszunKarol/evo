@@ -7,6 +7,7 @@
 
 #include "evolution/sim/job_system.h"
 #include "evolution/sim/state_digest.h"
+#include "evolution/sim_api/sim_snapshot.h"
 
 namespace evolution::sim::flora_v3 {
 
@@ -224,6 +225,7 @@ void World::reset(int width_cells, int depth_cells, double cell_size_m, Id seed_
     depth = std::max(1, depth_cells);
     cell_m = cell_size_m > 0.0 ? cell_size_m : 1.0;
     round = 0;
+    canopy_optics_.reset();
     key = seed_key;
     config = cfg;
     const std::size_t n = static_cast<std::size_t>(width) * static_cast<std::size_t>(depth);
@@ -482,6 +484,53 @@ void World::publish(JobSystem* jobs) {
     for_each(jobs, plants.size(), [&](std::size_t s) {
         morphology[s] = express(plants[s], shapes[s], moisture(cells[s / kSlots]));
     });
+    // The scheduler runs FloraV3 at context ticks 0, cadence, 2 * cadence, ...
+    // update() increments round after publishing. Seed founders publish before the first tick.
+    if (canopy_optics_) {
+        project_canopy_optics(1 + static_cast<std::uint64_t>(round) * std::max(1U, config.cadence_ticks), jobs);
+    }
+}
+
+std::shared_ptr<const sim_api::CanopyOpticalSnapshot> World::canopy_optics() const {
+    if (!canopy_optics_) {
+        const auto tick = round == 0 ? 0 : 1 + static_cast<std::uint64_t>(round - 1) *
+                                                 std::max(1U, config.cadence_ticks);
+        project_canopy_optics(tick, nullptr);
+    }
+    return canopy_optics_;
+}
+
+void World::project_canopy_optics(std::uint64_t commit_tick, JobSystem* jobs) const {
+    auto packet = std::make_shared<sim_api::CanopyOpticalSnapshot>();
+    packet->width = width;
+    packet->depth = depth;
+    packet->cell_m = cell_m;
+    packet->commit_tick = commit_tick;
+    packet->band_lai.resize(cells.size() * kBands);
+    packet->band_lma_moment.resize(cells.size() * kBands);
+    packet->herb_area.resize(cells.size());
+    const double area_scale = 1.0 / static_cast<double>(std::max<Q>(1, cell_unit()));
+    for_each(jobs, cells.size(), [&](std::size_t i) {
+        std::array<Q, kBands> area{}, moment{};
+        Q herbs = 0;
+        for (int j = offsets[i]; j < offsets[i + 1]; ++j) {
+            const Edge& edge = edges[j];
+            const Footprint& f = shapes[edge.seat];
+            for (int b = 0; b < kBands; ++b) {
+                const int band = std::min(b, f.top_band);
+                const Q credit = edge.credit[b];
+                area[band] += credit;
+                moment[band] += credit * (f.lma - 40);
+                if (f.stems == 0) herbs += credit;
+            }
+        }
+        for (int b = 0; b < kBands; ++b) {
+            packet->band_lai[i * kBands + b] = static_cast<float>(area[b] * area_scale);
+            packet->band_lma_moment[i * kBands + b] = static_cast<float>(moment[b] * (area_scale / 200.0));
+        }
+        packet->herb_area[i] = static_cast<float>(herbs * area_scale);
+    });
+    canopy_optics_ = std::move(packet);
 }
 
 void World::update(double daylight, JobSystem* jobs) {

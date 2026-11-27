@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "evolution/sim/components/core.h"
@@ -216,6 +217,18 @@ struct FloraV3PlantRow {
     PlantMorphologyV3 morphology{};
 };
 
+/// Immutable receiver optics from one FloraV3 diagnostic illumination commit.
+struct CanopyOpticalSnapshot {
+    int width{0};
+    int depth{0};
+    double cell_m{1.0};
+    std::uint64_t commit_tick{0};  ///< Completed-tick convention, as in WorldSnapshot.
+    // Cell-major, seven bands per cell, from ground to crown.
+    std::vector<float> band_lai;
+    std::vector<float> band_lma_moment;  ///< Sum of LAI times (LMA - 40) / 200.
+    std::vector<float> herb_area;        ///< Receiver LAI contributed by plants with zero stems.
+};
+
 struct OverlayMetric {
     sim::Vec3 position{};
     float value{0.0F};
@@ -250,6 +263,7 @@ struct WorldSnapshot {
     /// EVOL_FLORA_V3 plants (kFloraV3IdBit set); empty when it is off.
     std::vector<FloraV3PlantRow> flora_v3_plants{};
     LandscapeFieldSnapshot landscape{};
+    std::shared_ptr<const CanopyOpticalSnapshot> canopy_optics{};
     std::vector<CreatureRenderInstance> creatures{};
     std::vector<OverlayMetric> overlays{};
     TelemetryHudSnapshot hud{};

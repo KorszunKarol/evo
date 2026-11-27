@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 // FloraV3 (EVOL_FLORA_V3=1): seven conserved inheritable loci, one foliage economy placed in seven
 // physical height bands, LMA leaf economics, funded hydraulic/structural wood, cross-cell shadow
 // CSR, earned maturity-gated embryo/pulp reproduction and an integer C/N/W/E ledger.
@@ -18,6 +20,10 @@ namespace evolution::sim {
 class JobSystem;
 class StateDigestBuilder;
 }  // namespace evolution::sim
+
+namespace evolution::sim_api {
+struct CanopyOpticalSnapshot;
+}
 
 namespace evolution::sim::flora_v3 {
 
@@ -167,6 +173,8 @@ struct World {
     void local(int cell);
     void settle();
     void publish(JobSystem* jobs);
+    /// Opts into the presentation projection. Called on the snapshot publisher thread.
+    [[nodiscard]] std::shared_ptr<const sim_api::CanopyOpticalSnapshot> canopy_optics() const;
 
     [[nodiscard]] BiteQuote quote(const BiteRequest& request) const noexcept;
     /// Re-derives the quote from current state and applies it once. Returns what moved and, for a
@@ -187,6 +195,10 @@ struct World {
     [[nodiscard]] std::size_t live_plants() const noexcept;
     [[nodiscard]] Metrics totals() const noexcept;
     void append_state_digest(StateDigestBuilder& digest) const;
+
+private:
+    void project_canopy_optics(std::uint64_t commit_tick, JobSystem* jobs) const;
+    mutable std::shared_ptr<const sim_api::CanopyOpticalSnapshot> canopy_optics_;
 };
 
 }  // namespace evolution::sim::flora_v3

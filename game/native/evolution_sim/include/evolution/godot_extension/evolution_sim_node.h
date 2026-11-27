@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/ref.hpp>
@@ -14,6 +15,10 @@
 #include "evolution/godot_extension/flora_diorama_packer.h"
 #include "evolution/sim_api/evolution_sim.h"
 #include "evolution/sim_api/product_runtime.h"
+
+namespace evolution::sim {
+class JobSystem;
+}
 
 namespace evolution::godot_extension {
 
@@ -42,6 +47,7 @@ public:
     /// EVOL_FLORA_V3 rows: stable ids, anchor positions, the 44-float PlantMorphologyV3 per row
     /// (eleven RGBA32F texels) and the landscape splat fields.
     [[nodiscard]] godot::Dictionary get_flora_v3_trait_state(int max_instances = 50000) const;
+    [[nodiscard]] godot::Dictionary get_canopy_gi_state(double sun_elevation_sin);
     /// Prepares both RGBAF pages for this sim's diorama renderer and retains the current rows.
     [[nodiscard]] godot::Dictionary prepare_flora_trait_pages(const godot::PackedInt64Array& ids,
                                                               const godot::PackedFloat32Array& positions,
@@ -117,6 +123,13 @@ private:
         int texel_width = 0;
         std::size_t capacity = 0;
     } flora_trait_commit_;
+    struct CanopyGiCommit {
+        std::uint64_t tick = 0;
+        int sun_bin = 0;
+        godot::Dictionary textures;
+    };
+    std::optional<CanopyGiCommit> canopy_gi_commit_{};
+    std::unique_ptr<sim::JobSystem> canopy_gi_jobs_{};
     mutable FloraDioramaPack diorama_pack_{};
     sim_api::SimConfig config_{};
     bool paused_{false};
