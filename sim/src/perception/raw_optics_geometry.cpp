@@ -1,6 +1,7 @@
 #include "raw_optics_geometry.h"
 #include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/flora_v2_system.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/energy.h"
 
@@ -104,6 +105,8 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
     const auto tick = context.tick_count();
     const auto* flora_view = scene.ctx().find<FloraV2View>();
     const auto* flora = flora_view != nullptr ? flora_view->world : nullptr;
+    const auto* flora_v3_view = scene.ctx().find<FloraV3View>();
+    const auto* flora3 = flora_v3_view != nullptr ? flora_v3_view->world : nullptr;
     const auto* carcasses = scene.ctx().find<CarcassField*>();
 
     namespace bio = biomechanics_v2;
@@ -174,7 +177,11 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                     if (i == kTerrainSteps || (terrain != nullptr &&
                         terrain->height(point.x, point.z) >= position.y + vision->eye_height_offset)) {
                         auto rgb = ground_albedo(biomes, point);
-                        if (flora != nullptr) {
+                        if (flora3 != nullptr) {
+                            const auto cell = flora3->cell_at(point.x, point.z);
+                            rgb = flora_v2::soil_color(flora3->cells[cell].litter);
+                            for (double& band : rgb) band *= flora3->irradiance[cell];
+                        } else if (flora != nullptr) {
                             const auto cell = flora->cell_at(point.x, point.z);
                             rgb = flora_v2::soil_color(flora->cells[cell].humus);
                             for (double& band : rgb) band *= flora->irradiance[cell];
@@ -238,7 +245,67 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
             }
             if (refresh) project(target, radius, rgb, other_rgb);
         };
-        if (flora != nullptr) {
+        if (flora3 != nullptr) {
+            // A horizontal ray at eye height meets a plant only where a funded stem or a nonempty
+            // band (shared +-0.08 m thickness, clipped to shoot height) crosses it, so a low eye
+            // sees through a clear understorey beneath a tall crown.
+            constexpr double kBandHalf = 0.08;
+            const double eye = position.y + vision->eye_height_offset;
+            const double extent = (refresh ? range : body_radius) + flora_v3::kMaxRadius + flora3->cell_m;
+            const auto lo = flora3->cell_at(position.x - extent, position.z - extent);
+            const auto hi = flora3->cell_at(position.x + extent, position.z + extent);
+            for (int z = lo / flora3->width; z <= hi / flora3->width; ++z) {
+                for (int x = lo % flora3->width; x <= hi % flora3->width; ++x) {
+                    for (int slot = 0; slot < flora_v3::kSlots; ++slot) {
+                        const int seat = flora_v3::kSlots * (z * flora3->width + x) + slot;
+                        if (flora3->plants[seat].id == 0) continue;
+                        const auto& m = flora3->morphology[seat];
+                        const Vec3 target{flora3->anchor_x(seat), position.y, flora3->anchor_z(seat)};
+                        const double dx = target.x - position.x;
+                        const double dz = target.z - position.z;
+                        const double touch = contact_reach + m.crown_radius;
+                        if (!retina.plant_touch && (m.leaf_area > 0.0F || m.ripe_count > 0.0F) &&
+                            dx * dx + dz * dz <= touch * touch && optical_contact_visible(terrain, position, target)) {
+                            retina.plant_touch = true;
+                        }
+                        if (!refresh) continue;
+                        const double h = eye - (terrain != nullptr ? terrain->height(target.x, target.z) : 0.0);
+                        if (h < 0.0 || h > m.height + kBandHalf) continue;
+                        const std::array<float, flora_v3::kBands> bands{m.leaf_0, m.leaf_1, m.leaf_2, m.leaf_3,
+                                                                        m.leaf_4, m.leaf_5, m.leaf_6};
+                        const OpticalRgb leaf{m.leaf_r, m.leaf_g, m.leaf_b};
+                        const OpticalRgb berry{m.fruit_r, m.fruit_g, m.fruit_b};
+                        bool foliage = false;
+                        for (int b = 0; b < flora_v3::kBands && !foliage; ++b) {
+                            const double level = flora_v3::kLevels[b];
+                            if (bands[b] <= 0.0F || h < level - kBandHalf ||
+                                h > std::max(level, std::min(level + kBandHalf, static_cast<double>(m.height)))) continue;
+                            // Area-weighted leaf and pulp at the actual fruit height.
+                            const double fruit_area = m.ripe_count > 0.0F && m.fruit_height == flora_v3::kLevels[b]
+                                ? kPi * m.fruit_radius * m.fruit_radius : 0.0;
+                            const double fraction = fruit_area / (bands[b] + fruit_area);
+                            OpticalRgb mixed{};
+                            for (std::size_t band = 0; band < mixed.size(); ++band)
+                                mixed[band] = leaf[band] * (1 - fraction) + berry[band] * fraction;
+                            project(target, m.crown_radius, mixed, leaf);
+                            foliage = true;
+                        }
+                        if (!foliage && m.ripe_count > 0.0F && std::abs(h - m.fruit_height) <= kBandHalf) {
+                            project(target, m.fruit_radius, berry, berry);
+                        }
+                        if (m.stem_count > 0.0F && h <= m.height) {
+                            const double radius = m.base_radius + (m.tip_radius - m.base_radius) * h / m.height;
+                            OpticalRgb bark{};
+                            const OpticalRgb wood{m.bark_r, m.bark_g, m.bark_b};
+                            const OpticalRgb moss{m.moss_r, m.moss_g, m.moss_b};
+                            for (std::size_t band = 0; band < bark.size(); ++band)
+                                bark[band] = wood[band] * (1 - m.moss_fraction) + moss[band] * m.moss_fraction;
+                            project(target, m.stem_count * radius, bark, bark);
+                        }
+                    }
+                }
+            }
+        } else if (flora != nullptr) {
             const double extent = refresh ? range + 2.0 : body_radius + 2.0;
             const auto lo = flora->cell_at(position.x - extent, position.z - extent);
             const auto hi = flora->cell_at(position.x + extent, position.z + extent);

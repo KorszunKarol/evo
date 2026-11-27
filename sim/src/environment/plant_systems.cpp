@@ -1,4 +1,5 @@
 #include "evolution/sim/flora_v2_system.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/plant_genetics.h"
 #include "evolution/sim/evolution_tuning.h"
@@ -721,6 +722,25 @@ void PlantSeedingSystem::tick(SimulationContext& context) {
 void SeedDispersalSystem::tick(SimulationContext& context) {
     auto& registry = context.registry();
     auto& world = context.world();
+    if (const auto* flora = registry.ctx().find<FloraV3View>(); flora != nullptr && flora->world != nullptr) {
+        // Native packets only: V3 has no legacy plants, soil species or legacy gut seeds. A stale
+        // handle is acknowledged as nothing to settle and leaves both ledgers unchanged.
+        const std::uint64_t tick = context.tick_count();
+        for (auto [carrier, gut, transform] : registry.view<GutSeedComponent, TransformComponent>().each()) {
+            std::uint8_t kept = 0;
+            for (std::uint8_t i = 0; i < gut.count; ++i) {
+                const GutSeedPacket packet = gut.packets[i];
+                if (packet.release_tick > tick || packet.flora_packet_id == 0) {
+                    gut.packets[kept++] = packet;
+                    continue;
+                }
+                (void)flora->world->drop_packet(packet.flora_packet_id,
+                                                flora->world->cell_at(transform.position.x, transform.position.z));
+            }
+            gut.count = kept;
+        }
+        return;
+    }
     const auto* terrain = world.terrain();
     const auto* species_registry = world.plant_species_registry();
     SoilVolume* volume = world.soil_volume();
@@ -744,7 +764,7 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
     double germinated_energy = 0.0;
     double germinated_nitrogen = 0.0;
     // EVOL_FLORA_V2: gut packets are a ledger stock, so germination is an internal transfer.
-    const bool on_ledger = tuning != nullptr && tuning->flora_v2;
+    const bool on_ledger = tuning != nullptr && (tuning->flora_v2 || tuning->flora_v3);
     double decayed_energy = 0.0;
     double decayed_nitrogen_returned = 0.0;
     double decayed_nitrogen_exported = 0.0;

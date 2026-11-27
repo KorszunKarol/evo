@@ -33,4 +33,24 @@ static_assert(sizeof(TraitTexels) == sizeof(PlantMorphology));
     return std::bit_cast<TraitTexels>(m);
 }
 
+/// FloraV3 render row (analysis/flora_v3_architecture/flora_v3.hpp): 44 binary32 values, eleven
+/// RGBA32F texels per stable row, in metres, m^2, g/m^2 and linear RGB. Locked lane order.
+struct PlantMorphologyV3 {
+    float height, crown_radius, browse_floor, leaf_area;             // texel 0
+    float stem_count, base_radius, tip_radius, stem_spread;          // texel 1
+    float lma, dissection, blade_aspect, basal_fraction;             // texel 2
+    float shade_disk_cells, meristem_height, thorn_density, ripe_count;  // texel 3
+    float fruit_radius, fruit_height, fruit_r, fruit_g;              // texel 4
+    float leaf_r, leaf_g, leaf_b, fruit_b;                           // texel 5
+    float bark_r, bark_g, bark_b, moss_fraction;                     // texel 6
+    float moss_r, moss_g, moss_b, trans_r;                           // texel 7
+    float trans_g, trans_b, root_depth, leaf_0;                      // texel 8
+    float leaf_1, leaf_2, leaf_3, leaf_4;                            // texel 9
+    float leaf_5, leaf_6, anchor_dx, anchor_dz;                      // texel 10
+};
+static_assert(sizeof(PlantMorphologyV3) == 176 && alignof(PlantMorphologyV3) == 4);
+static_assert(std::is_trivial_v<PlantMorphologyV3> && std::is_standard_layout_v<PlantMorphologyV3>);
+static_assert(offsetof(PlantMorphologyV3, leaf_0) == 35 * sizeof(float) &&
+              offsetof(PlantMorphologyV3, anchor_dz) == 43 * sizeof(float));
+
 }  // namespace evolution::sim

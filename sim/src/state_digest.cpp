@@ -112,7 +112,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
                  ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
                  brain_contract, ray_food_sense, scripted_drives, paid_bodies,
-                 biomechanics_v2_enabled, canopy_stealth, flora_v2] = record;
+                 biomechanics_v2_enabled, canopy_stealth, flora_v2, flora_v3] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -153,6 +153,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     if (flora_v2) {
         writer.fields(flora_v2);
     }
+    if (flora_v3) writer.fields(flora_v3);
 }
 
 void append_state_digest(StateDigestBuilder& writer, const BiomechanicsV2& body) {

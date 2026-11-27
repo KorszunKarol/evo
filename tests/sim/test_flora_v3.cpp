@@ -1,0 +1,586 @@
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+#include "evolution/sim/biomechanics_runtime.h"
+#include "evolution/sim/carcass_system.h"
+#include "evolution/sim/components/core.h"
+#include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/optics.h"
+#include "evolution/sim/components/perception.h"
+#include "evolution/sim/components/plant.h"
+#include "evolution/sim/derived_state_refresh_system.h"
+#include "evolution/sim/environment/feeding_system.h"
+#include "evolution/sim/environment/flora_v2.h"
+#include "evolution/sim/environment/plant_systems.h"
+#include "evolution/sim/evolution_tuning.h"
+#include "evolution/sim/flora_v3_system.h"
+#include "evolution/sim/job_system.h"
+#include "evolution/sim/perception/vision_system.h"
+#include "evolution/sim/scenario.h"
+#include "evolution/sim/scenario_resolution.h"
+#include "evolution/sim/simulation_app.h"
+#include "evolution/sim/state_digest.h"
+#include "evolution/sim_api/evolution_sim.h"
+#include "test_fixtures.h"
+
+namespace evolution::sim {
+namespace flora_v3_fixture {
+
+namespace bio = biomechanics_v2;
+namespace flora = flora_v3;
+
+StateDigest digest_of(const flora::World& w) {
+    StateDigestBuilder digest;
+    w.append_state_digest(digest);
+    return digest.finish();
+}
+
+/// A funded woody plant with all foliage in one band.
+flora::Plant tree(flora::Id id, int wood, int leaves, int band = 5) {
+    flora::Plant p{};
+    p.id = id;
+    p.lineage = id;
+    p.wood = wood;
+    p.roots = 1200;
+    p.leaf[band] = leaves;
+    p.reserve = 20;
+    return p;
+}
+
+flora::World land(int width, int depth) {
+    flora::World w;
+    w.reset(width, depth, 1.0, 1729, {});
+    for (auto& c : w.cells) c.rain = 900;
+    return w;
+}
+
+TEST(FloraV3, MorphologyPodIsElevenLockedTexels) {
+    static_assert(sizeof(PlantMorphologyV3) == 176);
+    static_assert(offsetof(PlantMorphologyV3, leaf_0) == 35 * sizeof(float));
+    flora::Plant p = tree(1, 20000, 1300);
+    p.flesh = 8;
+    p.embryo = flora::kEmbryoLots;
+    const auto f = flora::shape(p, 1.0);
+    const auto m = flora::express(p, f, 0.4);
+    const auto lanes = std::bit_cast<std::array<float, 44>>(m);
+    EXPECT_EQ(lanes[0], m.height);
+    EXPECT_EQ(lanes[15], 1.0F);  // ripe_count
+    EXPECT_EQ(lanes[40], m.leaf_5);
+    EXPECT_EQ(m.ripe_count, 1.0F);
+    EXPECT_GT(m.fruit_radius, 0.0F);
+    EXPECT_GT(m.base_radius, m.tip_radius);
+    EXPECT_EQ(m.browse_floor, flora::kLevels[std::min(5, f.top_band)]);
+    EXPECT_NEAR(m.leaf_area, 1300.0 / f.lma, 1e-5);
+    float bands = 0.0F;
+    for (int b = 0; b < flora::kBands; ++b) bands += lanes[35 + b];
+    EXPECT_NEAR(bands, m.leaf_area, 1e-5);
+}
+
+TEST(FloraV3, ZeroWoodCannotGrowTallOrFruitForFree) {
+    flora::Plant p{};
+    p.id = 1;
+    p.g.lma = 255;
+    for (const int leaves : {1, 100, 100000}) {
+        p.leaf[0] = leaves;
+        const auto f = flora::shape(p, 1.0);
+        EXPECT_LT(f.height, 0.481);
+        EXPECT_EQ(f.stems, 0);
+        EXPECT_EQ(f.disk, 0);
+        const auto m = flora::express(p, f, 1.0);
+        EXPECT_EQ(m.ripe_count, 0.0F);
+        EXPECT_EQ(m.base_radius, 0.0F);
+        EXPECT_EQ(m.stem_count, 0.0F);
+    }
+}
+
+TEST(FloraV3, CornerCrownsConserveAreaAndPhotons) {
+    auto w = land(12, 12);
+    for (const int s : {0, 1, 26}) w.plants[s] = tree(s + 1, 20000, 1300);
+    w.illuminate(2200, true, nullptr);
+    flora::Q all = 0;
+    for (const int g : w.ground_light) all += g;
+    for (const auto& credits : w.photons) {
+        for (const int c : credits) all += c;
+    }
+    EXPECT_EQ(all, 2200 * 144);
+    for (const int s : {0, 1, 26}) {
+        flora::Layers spatial{};
+        for (const auto& e : w.edges) {
+            if (e.seat != s) continue;
+            const auto& f = w.shapes[s];
+            for (int b = 0; b < flora::kBands; ++b) spatial[b] += f.area[b] / f.count + (e.ordinal < f.area[b] % f.count);
+        }
+        EXPECT_EQ(spatial, w.shapes[s].area);
+        EXPECT_GT(w.shapes[s].disk, 0);
+    }
+}
+
+// The 60 s acceptance microcosm: 24 x 24 m of land, 120 half-second commits, opening inventory
+// pre-funded, independent 1- and 4-worker runs compared after every commit.
+TEST(FloraV3, MicrocosmClosesEveryRoundAndMatchesAcrossWorkers) {
+    std::vector<StateDigest> traces[2];
+    for (const int k : {0, 1}) {
+        JobSystemConfig config{};
+        config.worker_count = k == 0 ? 0 : 4;
+        JobSystem jobs(config);
+        auto w = land(24, 24);
+        w.seed_founders();
+        // Single and clustered funded trees at a land edge and a corner, two equal competitors.
+        for (const int s : {0, 2, 48, 46 * 24 + 1, 2 * (24 * 12 + 12), 2 * (24 * 12 + 12) + 1}) {
+            w.plants[s] = tree(100000 + s, 20000, 1300);
+        }
+        w.plants[2 * (24 * 6 + 6)] = flora::Plant{};
+        w.plants[2 * (24 * 6 + 6)].id = 200000;
+        w.plants[2 * (24 * 6 + 6)].leaf[0] = 100000;  // zero-wood super-leaf mutant
+        w.plants[2 * (24 * 6 + 6)].roots = 50;
+        w.publish(&jobs);
+        w.open_ledger();
+        for (int round = 0; round < 120; ++round) {
+            w.update(0.6 + 0.4 * std::cos(round * 0.26), &jobs);
+            ASSERT_TRUE(w.balanced()) << "round " << round;
+            for (std::size_t s = 0; s < w.plants.size(); ++s) {
+                if (w.plants[s].id != 0 && w.plants[s].wood == 0) ASSERT_LT(w.shapes[s].height, 0.481);
+            }
+            traces[k].push_back(digest_of(w));
+        }
+        EXPECT_GT(w.totals().births, 0);
+        EXPECT_GT(w.totals().deaths, 0);
+    }
+    EXPECT_EQ(traces[0], traces[1]);
+}
+
+TEST(FloraV3, LastLeafRetiresAndDarkBandSelfPrunes) {
+    // One remaining dark-independent high-LMA leaf: base turnover alone retires it within 103 rounds.
+    auto w = land(1, 1);
+    w.plants[0].id = 1;
+    w.plants[0].g.lma = 255;
+    w.plants[0].leaf[3] = 1;
+    w.open_ledger();
+    int rounds = 0;
+    w.illuminate(0, true, nullptr);
+    while (w.plants[0].id != 0 && w.plants[0].leaf[3] != 0 && rounds < 200) {
+        w.local(0);
+        ++rounds;
+    }
+    EXPECT_EQ(rounds, 103);
+    EXPECT_EQ(w.plants[0].leaf[3], 0);
+    EXPECT_TRUE(w.balanced());
+
+    // A lit crown above its own dark lower band: the shaded band loses paid lots faster.
+    auto lit = land(1, 1);
+    lit.plants[0] = tree(1, 20000, 1300);
+    lit.plants[0].leaf[0] = 600;
+    lit.open_ledger();
+    lit.illuminate(2200, true, nullptr);
+    ASSERT_LT(lit.photons[0][0], lit.plants[0].leaf[0] / 3);
+    ASSERT_GE(lit.photons[0][5], lit.plants[0].leaf[5] / 3);
+    const int low = lit.plants[0].leaf[0];
+    const int high = lit.plants[0].leaf[5];
+    lit.local(0);
+    EXPECT_GT(static_cast<double>(low - lit.plants[0].leaf[0]) / low,
+              static_cast<double>(high - lit.plants[0].leaf[5]) / high);
+}
+
+TEST(FloraV3, OralResistanceBrowseFloorAndSplitBites) {
+    flora::Plant soft{};
+    soft.id = 1;
+    soft.leaf = {40, 40, 0, 0, 0, 0, 0};
+    flora::Plant tough = soft;
+    tough.g.lma = 255;
+    flora::Plant thorny = soft;
+    thorny.thorn = 40;
+    EXPECT_DOUBLE_EQ(flora::leaf_resistance(soft), 38.0);
+    EXPECT_GT(flora::leaf_resistance(tough), flora::leaf_resistance(soft));
+    EXPECT_GT(flora::leaf_resistance(thorny), flora::leaf_resistance(soft));
+    bio::BodyBudgetV2 budget{1850, 0, 0, bio::reference_genome()};
+    const auto shape = bio::express(budget);
+    EXPECT_LT(bio::oral_rate(shape, budget.allocation, flora::leaf_resistance(tough), true),
+              bio::oral_rate(shape, budget.allocation, flora::leaf_resistance(soft), true));
+
+    // Same aggregate tissue and attached prickles for one bite of 20 and four of 5.
+    auto w = land(2, 1);
+    for (const int s : {0, 2}) {
+        w.plants[s] = thorny;
+        w.plants[s].id = s + 1;
+        w.plants[s].thorn = 13;
+    }
+    w.illuminate(2200, true, nullptr);
+    w.local(0);
+    w.local(1);
+    w.open_ledger();
+    const auto whole = w.commit({.seat = 0, .plant_id = 1, .reach = 1.0, .service = 20}, nullptr);
+    flora::BiteQuote split{};
+    while (split.leaf < whole.leaf) {
+        const flora::BiteRequest request{.seat = 2, .plant_id = 3, .reach = 1.0, .service = 5};
+        const auto preview = w.quote(request);
+        const auto moved = w.commit(request, nullptr);
+        EXPECT_EQ(preview.leaf, moved.leaf);
+        EXPECT_EQ(preview.thorn, moved.thorn);
+        split.leaf += moved.leaf;
+        split.thorn += moved.thorn;
+    }
+    // Prefix apportionment: the attached prickles depend only on the eaten leaf total.
+    ASSERT_EQ(split.leaf, whole.leaf);
+    EXPECT_EQ(split.thorn, whole.thorn);
+    EXPECT_EQ(whole.thorn, 13 * whole.leaf / 80);
+    EXPECT_EQ(w.plants[0].leaf, w.plants[2].leaf);
+    EXPECT_EQ(w.plants[0].thorn, w.plants[2].thorn);
+    EXPECT_TRUE(w.balanced());
+
+    // Stale and out-of-height requests move nothing.
+    EXPECT_EQ(w.commit({.seat = 0, .plant_id = 99, .reach = 1.0, .service = 20}, nullptr).service(), 0);
+    auto high = land(1, 1);
+    high.plants[0] = tree(7, 20000, 1300);
+    high.publish(nullptr);
+    high.open_ledger();
+    EXPECT_GT(high.morphology[0].browse_floor, 1.0F);
+    EXPECT_EQ(high.commit({.seat = 0, .plant_id = 7, .reach = 1.0, .service = 50}, nullptr).service(), 0);
+    EXPECT_TRUE(high.balanced());
+
+    // The published floor rises only when the lowest occupied band is exhausted.
+    auto herb = land(1, 1);
+    herb.plants[0].id = 9;
+    herb.plants[0].leaf = {5, 50, 0, 0, 0, 0, 0};
+    herb.publish(nullptr);
+    herb.open_ledger();
+    const float floor = herb.morphology[0].browse_floor;
+    herb.commit({.seat = 0, .plant_id = 9, .reach = 0.1, .service = 3}, nullptr);
+    EXPECT_EQ(herb.morphology[0].browse_floor, floor);
+    herb.commit({.seat = 0, .plant_id = 9, .reach = 0.1, .service = 3}, nullptr);
+    EXPECT_GT(herb.morphology[0].browse_floor, floor);
+    EXPECT_EQ(herb.totals().browse_raises, 1);
+    EXPECT_TRUE(herb.balanced());
+}
+
+TEST(FloraV3, FruitIsEarnedMaturityGatedAndCustodyIsExact) {
+    for (const int age : {0, 20}) {
+        for (const int pulp : {0, 215}) {
+            auto w = land(4, 4);
+            auto& p = w.plants[0];
+            p.id = 1;
+            p.age = age;
+            p.g.pulp = static_cast<std::uint8_t>(pulp);
+            p.roots = 100;
+            p.leaf[0] = 150;
+            p.reserve = 180;
+            w.illuminate(0, true, nullptr);
+            w.open_ledger();
+            w.local(0);
+            EXPECT_TRUE(w.balanced());
+            EXPECT_EQ(p.flesh, age != 0 && pulp != 0 ? 8 : 0) << age << ' ' << pulp;
+            EXPECT_EQ(p.embryo + w.packets[0].lots, age != 0 ? flora::kEmbryoLots : 0);
+            w.publish(nullptr);
+            EXPECT_EQ(w.morphology[0].ripe_count, age != 0 && pulp != 0 ? 1.0F : 0.0F);
+        }
+    }
+
+    // A ripe fruit above a leafless branch: a full gut leaves it intact; a free slot takes pulp
+    // and the one funded embryo together.
+    auto w = land(3, 3);
+    auto& p = w.plants[8];
+    p.id = 5;
+    p.wood = 30;
+    p.roots = 40;
+    p.flesh = 8;
+    p.embryo = flora::kEmbryoLots;
+    w.publish(nullptr);
+    w.open_ledger();
+    const flora::BiteRequest full{.seat = 8, .plant_id = 5, .reach = 2.0, .service = 60, .gut_slot_free = false};
+    EXPECT_EQ(w.quote(full).service(), 0);
+    flora::Id handle = 0;
+    auto free = full;
+    free.gut_slot_free = true;
+    const auto moved = w.commit(free, &handle);
+    EXPECT_EQ(moved.pulp, 8);
+    EXPECT_EQ(moved.embryo, flora::kEmbryoLots);
+    EXPECT_EQ(moved.leaf, 0);
+    EXPECT_NE(handle & flora::kHandleTag, 0U);
+    EXPECT_EQ(p.flesh + p.embryo, 0);
+    EXPECT_EQ(w.exported, flora::lot_atoms(8));
+    EXPECT_TRUE(w.balanced());
+    // Stale, foreign and replayed handles change nothing.
+    EXPECT_FALSE(w.drop_packet(handle & ~flora::kHandleTag, 0));
+    EXPECT_FALSE(w.drop_packet(handle + 2, 0));
+    EXPECT_TRUE(w.drop_packet(handle, 0));
+    EXPECT_FALSE(w.drop_packet(handle, 1));
+    w.round += 1;
+    w.settle();
+    w.settle();
+    EXPECT_EQ(w.totals().births, 1);
+    EXPECT_EQ(w.totals().carried_births, 1);
+    EXPECT_EQ(w.plants[0].id, handle & ~flora::kHandleTag);
+    EXPECT_TRUE(w.balanced());
+
+    // Three packets into one two-seat vacancy: two seedlings, one embryo to litter.
+    auto bank = land(4, 1);
+    for (int s = 0; s < 3; ++s) bank.packets[s] = {flora::Id(51 + s), 1, {}, 0, flora::kEmbryoLots, 1, 0, false, true};
+    bank.open_ledger();
+    bank.settle();
+    bank.settle();
+    EXPECT_EQ(bank.totals().births, 2);
+    EXPECT_EQ(bank.cells[0].litter, flora::kEmbryoLots);
+    EXPECT_TRUE(bank.balanced());
+    // A reachable ripe fruit engages the contact: no leaf is cut until the service covers it whole.
+    auto mixed = land(1, 1);
+    auto& bush = mixed.plants[0];
+    bush.id = 2;
+    bush.roots = 40;
+    bush.leaf[0] = 20;
+    bush.flesh = 8;
+    bush.embryo = flora::kEmbryoLots;
+    mixed.publish(nullptr);
+    mixed.open_ledger();
+    const flora::BiteRequest partial{.seat = 0, .plant_id = 2, .reach = 0.3, .service = 10, .gut_slot_free = true};
+    EXPECT_EQ(mixed.quote(partial).service(), 0);
+    auto ample = partial;
+    ample.service = 45;
+    const auto fruit = mixed.quote(ample);
+    EXPECT_EQ(fruit.pulp + fruit.embryo, 40);
+    EXPECT_EQ(fruit.leaf, 0);
+    auto gut_full = partial;
+    gut_full.gut_slot_free = false;
+    EXPECT_EQ(mixed.quote(gut_full).leaf, 10);
+}
+
+struct MouthFixture {
+    test::SimulationFixture fixture;
+    flora::World grid;
+    CarcassField ledger;
+    entt::entity actor{entt::null};
+
+    MouthFixture() {
+        auto& registry = fixture.app().registry();
+        auto tuning = std::make_unique<EvolutionTuning>();
+        tuning->biomechanics_v2_enabled = true;
+        tuning->flora_v3 = true;
+        fixture.app().world().set_evolution_tuning(std::move(tuning));
+        const auto genome = fixture.storage().create_random(19, {.biomechanics_v2 = true});
+        actor = fixture.spawn_herbivore({1.5, 0.0, 1.5}, genome);
+        auto& body = registry.get<BiomechanicsV2>(actor);
+        body.budget.grams = 1850;
+        body.budget.allocation = bio::reference_genome();
+        body.budget.charge_uJ = bio::capacity(body.budget.grams, body.budget.allocation) / 2;
+        refresh_biomechanics(registry, actor, body, 1.0);
+        registry.get<DietComponent>(actor).type = DietType::Herbivore;
+        registry.get<FeedingIntent>(actor).request_eat = true;
+        grid = land(3, 3);
+        registry.ctx().insert_or_assign(FloraV3View{&grid});
+        ledger.initialize_v2(registry);
+        registry.ctx().insert_or_assign(&ledger);
+    }
+    void feed(int ticks) {
+        auto& registry = fixture.app().registry();
+        DerivedStateRefreshSystem refresh;
+        FeedingSystem feeding;
+        SimulationContext context(registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, nullptr,
+                                  &fixture.app().world());
+        refresh.tick(context);
+        for (int tick = 0; tick < ticks; ++tick) feeding.tick(context);
+    }
+    /// Re-books the opening for a scripted change, keeping the exports already on the body ledger.
+    void reopen() {
+        const auto exported = grid.exported;
+        grid.open_ledger();
+        grid.exported = exported;
+        for (int j = 0; j < 4; ++j) grid.opening[j] += exported[j];
+    }
+    void expect_closed() {
+        auto& registry = fixture.app().registry();
+        EXPECT_TRUE(grid.balanced());
+        EXPECT_EQ(ledger.forage_g, grid.exported[flora::kC] / 4);
+        EXPECT_EQ(ledger.forage_uJ, grid.exported[flora::kEnergy] * (bio::plant_energy / 4));
+        EXPECT_EQ(ledger.balance(registry).grams, 0);
+        EXPECT_EQ(ledger.balance(registry).energy_uJ, 0);
+    }
+};
+
+TEST(FloraV3, MouthBrowsesThroughBodyLedgerAndCarriesFundedEmbryo) {
+    MouthFixture m;
+    auto& registry = m.fixture.app().registry();
+    auto& body = registry.get<BiomechanicsV2>(m.actor);
+    // A soft low herb under the mouth.
+    auto& herb = m.grid.plants[8];
+    herb.id = 3;
+    herb.roots = 20;
+    herb.leaf[0] = 30;
+    m.grid.publish(nullptr);
+    m.grid.open_ledger();
+    const auto heat = body.heat_uJ;
+    m.feed(240);
+    EXPECT_LT(flora::leaf_lots(herb), 30);
+    EXPECT_GT(body.heat_uJ, heat);
+    m.expect_closed();
+
+    // No charge: no transfer.
+    const auto before = m.grid.exported;
+    const auto charge = body.budget.charge_uJ;
+    body.budget.charge_uJ = 0;
+    m.feed(120);
+    EXPECT_EQ(m.grid.exported, before);
+    body.budget.charge_uJ = charge;
+
+    // A ripe fruit above a leafless branch goes into the gut as a handle to the funded packet.
+    herb = flora::Plant{};
+    herb.id = 4;
+    herb.roots = 20;
+    herb.flesh = 8;
+    herb.embryo = flora::kEmbryoLots;
+    m.grid.publish(nullptr);
+    m.reopen();
+    m.feed(1200);
+    auto& gut = registry.get<GutSeedComponent>(m.actor);
+    ASSERT_EQ(gut.count, 1);
+    EXPECT_NE(gut.packets[0].flora_packet_id & flora::kHandleTag, 0U);
+    EXPECT_EQ(herb.flesh + herb.embryo, 0);
+    EXPECT_EQ(m.grid.packets[8].lots, flora::kEmbryoLots);
+    m.expect_closed();
+
+    // Expiry deposits the packet at the carrier exactly once.
+    SeedDispersalSystem dispersal{PlantWaterEcologyConfig{}};
+    SimulationContext later(registry, 1.0 / 60.0, 0.0, gut.packets[0].release_tick, FramePhase::ResolveWorld,
+                            nullptr, &m.fixture.app().world());
+    const auto handle = gut.packets[0].flora_packet_id;
+    dispersal.tick(later);
+    EXPECT_EQ(gut.count, 0);
+    EXPECT_EQ(m.grid.packets[8].due, m.grid.round + 1);
+    EXPECT_FALSE(m.grid.drop_packet(handle, 0));
+    m.expect_closed();
+}
+
+TEST(FloraV3, LowEyeSeesThroughClearUnderstoreyTallEyeSeesCrown) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    auto tuning = std::make_unique<EvolutionTuning>();
+    tuning->brain_contract = BrainContractVersion::RawOpticsV1;
+    tuning->flora_v3 = true;
+    tuning->biomechanics_v2_enabled = true;
+    world.set_evolution_tuning(std::move(tuning));
+    auto grid = land(8, 3);
+    registry.ctx().insert_or_assign(FloraV3View{&grid});
+    // A tall single-stem tree at (2.5, 1.5) with all foliage in the 5 m band.
+    grid.plants[2 * (8 + 2)] = tree(1, 20000, 1300);
+    grid.publish(nullptr);
+    const auto& crown = grid.morphology[2 * (8 + 2)];
+    ASSERT_GT(crown.crown_radius, 1.5F);
+    ASSERT_EQ(crown.browse_floor, 5.0F);
+
+    const auto eye = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(eye, TransformComponent{Vec3{0.5, 0.0, 2.5}});
+    registry.emplace<HeadingComponent>(eye, HeadingComponent{.forward = Vec3{1.0, 0.0, 0.0}});
+    registry.emplace<VisionComponent>(eye, VisionComponent{.fov_degrees = 1, .num_rays = 1, .max_range = 6.0});
+    registry.emplace<MetabolismComponent>(eye);
+    auto& retina = registry.emplace<RawOpticsComponent>(eye);
+    auto& body = registry.emplace<BiomechanicsV2>(eye);
+    body.budget = {1850, 32, 0, bio::reference_genome()};
+    body.shape = bio::express(body.budget);
+    VisionSystem vision;
+    SimulationContext context(registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &world);
+    const auto look = [&](double y, double z) {
+        transform.position = Vec3{0.5, y, z};
+        retina.previous_ray_count = 0;
+        body.budget.charge_uJ = 32;
+        vision.tick(context);
+        EXPECT_EQ(retina.previous_ray_count, 1);
+        return retina.retina[0];
+    };
+    // Eye 0.3 m above ground, 1 m beside the trunk line, beneath the crown: the ray ends on ground.
+    const auto low = look(0.0, 2.5);
+    const int end = grid.cell_at(0.5 + 6.0, 2.5);
+    auto ground = flora_v2::soil_color(grid.cells[end].litter);
+    for (double& band : ground) band *= grid.irradiance[end];
+    EXPECT_NEAR(low[0], ground[0], 1e-6);
+    EXPECT_GT(std::abs(low[0] - crown.leaf_r), 0.1);
+    // Eye at the 5 m band: the crown material.
+    const auto high = look(5.0 - 0.3, 2.5);
+    EXPECT_NEAR(high[0], crown.leaf_r, 1e-6);
+    EXPECT_NEAR(high[1], crown.leaf_g, 1e-6);
+    EXPECT_NEAR(high[2], crown.leaf_b, 1e-6);
+    // The same low eye on the trunk line meets the funded stem.
+    const auto trunk = look(0.0, 1.5);
+    EXPECT_NEAR(trunk[0], crown.bark_r, 1e-6);
+    EXPECT_NEAR(trunk[1], crown.bark_g, 1e-6);
+}
+
+TEST(FloraV3, ProductViewerReplayFloraV3AllPillars) {
+    ScenarioRequest request{.scenario_name = "product_viewer"};
+    for (const auto* flag : {"EVOL_FLORA_V3", "EVOL_BIOMECHANICS_V2", "EVOL_RAW_OPTICS", "EVOL_GAME_TRAILS"})
+        request.raw_overrides.push_back({flag, "1", "test"});
+    const auto scenario = resolve_scenario(request).scenario;
+    std::vector<NamedStateDigest> baseline;
+    for (const std::uint32_t workers : {1U, 4U}) {
+        SimulationConfig config{};
+        config.jobs.worker_count = workers;
+        SimulationApp app(config);
+        genetics::GenomeStorage genomes;
+        setup_scenario(app, genomes, scenario);
+        auto& registry = app.registry();
+        EXPECT_TRUE(registry.view<PlantComponent>().empty()) << "no hidden legacy plants";
+        app.run_for_steps(1800);
+        const auto* flora = registry.ctx().get<FloraV3View>().world;
+        ASSERT_NE(flora, nullptr);
+        EXPECT_EQ(flora->residual(), flora::Inventory{});
+        EXPECT_TRUE(flora->balanced());
+        const auto* carcasses = registry.ctx().get<CarcassField*>();
+        EXPECT_EQ(carcasses->balance(registry).grams, 0);
+        EXPECT_EQ(carcasses->balance(registry).energy_uJ, 0);
+        EXPECT_EQ(carcasses->forage_g, flora->exported[flora::kC] / 4);
+        EXPECT_GT(carcasses->forage_g, 0);
+        EXPECT_GT(flora->totals().births, 0);
+        auto digest = digest_registry_state(registry);
+        for (const auto& part : {digest_live_ai_state(registry, app.ai_state()), digest_environment_state(app.world()),
+                                 digest_world_control_state(app.world()), app.scheduler().state_digests()})
+            digest.insert(digest.end(), part.begin(), part.end());
+        if (workers == 1) baseline = std::move(digest);
+        else EXPECT_EQ(digest, baseline);
+    }
+}
+
+TEST(FloraV3, SnapshotRowsMatchLedgerAndObserversChangeNothing) {
+    std::vector<std::uint32_t> finals[2];
+    for (const bool observe : {false, true}) {
+        sim_api::SimConfig config{};
+        config.scenario_name = "product_viewer";
+        config.serial_jobs = true;
+        config.telemetry_enabled = false;
+        config.raw_overrides.push_back({"EVOL_FLORA_V3", "1", "test"});
+        sim_api::EvolutionSim sim(config);
+        for (int step = 0; step < 4; ++step) {
+            sim.tick_n(31);
+            if (!observe) continue;
+            const auto snapshot = sim.build_world_snapshot();
+            ASSERT_FALSE(snapshot.flora_v3_plants.empty());
+            EXPECT_TRUE(snapshot.plants.empty());
+            EXPECT_EQ(snapshot.landscape.width, 160);
+            for (const auto& row : snapshot.flora_v3_plants) {
+                ASSERT_NE(row.id & sim_api::kFloraV3IdBit, 0U);
+                const auto& m = row.morphology;
+                const float bands = m.leaf_0 + m.leaf_1 + m.leaf_2 + m.leaf_3 + m.leaf_4 + m.leaf_5 + m.leaf_6;
+                ASSERT_NEAR(bands, m.leaf_area, 1e-3F * std::max(1.0F, m.leaf_area));
+                if (m.ripe_count == 0.0F) ASSERT_EQ(m.fruit_radius, 0.0F);
+            }
+        }
+        // Final committed rows and bodies, bit for bit.
+        const auto snapshot = sim.build_world_snapshot();
+        auto& out = finals[observe ? 1 : 0];
+        for (const auto& row : snapshot.flora_v3_plants) {
+            out.push_back(static_cast<std::uint32_t>(row.id));
+            for (const auto lane : std::bit_cast<std::array<std::uint32_t, 44>>(row.morphology)) out.push_back(lane);
+        }
+        for (const auto& creature : snapshot.creatures) {
+            out.push_back(static_cast<std::uint32_t>(creature.id));
+            out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(creature.position.x)));
+            out.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(creature.position.z)));
+        }
+    }
+    EXPECT_FALSE(finals[0].empty());
+    EXPECT_EQ(finals[0], finals[1]);
+}
+
+}  // namespace flora_v3_fixture
+}  // namespace evolution::sim

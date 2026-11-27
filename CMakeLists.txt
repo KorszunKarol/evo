@@ -263,6 +263,8 @@ add_library(sim_ecology
     sim/src/game_trail_system.cpp
     sim/src/environment/flora_v2.cpp
     sim/src/environment/flora_v2_system.cpp
+    sim/src/environment/flora_v3.cpp
+    sim/src/environment/flora_v3_system.cpp
     sim/src/energy_accounting_system.cpp
     sim/src/digestion_system.cpp
     sim/src/creature_death_settlement.cpp
@@ -551,6 +553,7 @@ add_executable(sim_tests
     tests/sim/test_game_trails.cpp
     tests/sim/test_flora_v2.cpp
     tests/sim/test_v2_bridge.cpp
+    tests/sim/test_flora_v3.cpp
 )
 
 if(EVOLUTION_PRECOMPILE_HEADERS)

@@ -1,5 +1,6 @@
 #include "evolution/sim_api/snapshot_hash.h"
 
+#include <array>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -164,6 +165,17 @@ std::uint64_t hash_render_snapshot(const RenderSnapshot& snapshot,
         mix_field(hash, field.compaction_trail);
         mix_field(hash, field.canopy_shade);
         mix_field(hash, field.soil_linear_rgb);
+    }
+
+    // Flora V3 rows: absent from the hash when flora V3 is off.
+    if (!snapshot.world.flora_v3_plants.empty()) {
+        mix(hash, snapshot.world.flora_v3_plants.size());
+        for (const auto& plant : snapshot.world.flora_v3_plants) {
+            mix(hash, plant.id);
+            mix_vec3(hash, plant.position);
+            const auto texels = std::bit_cast<std::array<std::uint32_t, 44>>(plant.morphology);
+            for (const std::uint32_t value : texels) mix(hash, value);
+        }
     }
 
     mix(hash, snapshot.world.creatures.size());

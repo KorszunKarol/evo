@@ -1,5 +1,6 @@
 #include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/flora_v2_system.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
@@ -28,7 +29,8 @@ namespace evolution::sim {
 
 namespace {
 
-/// Empties a dead carrier's gut seed packets for settlement on the Flora V2 ledger.
+/// Empties a dead carrier's gut seed packets. Native V2/V3 packets are deposited at the body; the
+/// owner ignores a stale or replayed handle.
 struct GutSeedRemains {
     double energy{0.0};
     double nitrogen{0.0};
@@ -38,12 +40,14 @@ struct GutSeedRemains {
     GutSeedRemains remains{};
     const auto* tuning = world.evolution_tuning();
     auto* gut = registry.try_get<GutSeedComponent>(entity);
-    if (tuning == nullptr || !tuning->flora_v2 || gut == nullptr) return remains;
+    if (tuning == nullptr || !(tuning->flora_v2 || tuning->flora_v3) || gut == nullptr) return remains;
     for (std::uint8_t i = 0; i < gut->count; ++i) {
-        if (gut->packets[i].flora_packet_id != 0) {
-            if (const auto* flora = registry.ctx().find<FloraV2View>(); flora != nullptr && flora->world != nullptr) {
-                const auto& pos = registry.get<TransformComponent>(entity).position;
-                flora->world->drop_packet(gut->packets[i].flora_packet_id, flora->world->cell_at(pos.x, pos.z));
+        if (const auto id = gut->packets[i].flora_packet_id; id != 0) {
+            const auto& pos = registry.get<TransformComponent>(entity).position;
+            if (const auto* v3 = registry.ctx().find<FloraV3View>(); v3 != nullptr && v3->world != nullptr) {
+                (void)v3->world->drop_packet(id, v3->world->cell_at(pos.x, pos.z));
+            } else if (const auto* v2 = registry.ctx().find<FloraV2View>(); v2 != nullptr && v2->world != nullptr) {
+                v2->world->drop_packet(id, v2->world->cell_at(pos.x, pos.z));
             }
             continue;
         }
