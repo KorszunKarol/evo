@@ -3,6 +3,7 @@ extends Node3D
 
 const MAX_VISIBLE_PLANTS := 30000
 const MAX_VISIBLE_CREATURES := 12000
+const DIORAMA_POND_SHADER := preload("res://assets/shaders/diorama_pond.gdshader")
 const PlantRendererScript := preload("res://scripts/PlantRenderer.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
 const WorldDressingRendererScript := preload("res://scripts/WorldDressingRenderer.gd")
@@ -21,8 +22,8 @@ var water_instance: MeshInstance3D
 
 var _terrain_signature := ""
 var _water_signature := ""
-var _terrain_material: Material
-var _water_material: Material
+var _terrain_material: ShaderMaterial
+var _water_material: ShaderMaterial
 var viewCamera: Camera3D
 var terrainHeights: PackedFloat32Array
 var terrainWidth: int
@@ -60,6 +61,8 @@ func setup() -> void:
 	water_instance = MeshInstance3D.new()
 	water_instance.name = "WaterSurface"
 	water_instance.material_override = _water_material
+	if _water_material.shader == DIORAMA_POND_SHADER:
+		water_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water_instance)
 
 	plant_renderer = PlantRendererScript.new()
@@ -176,19 +179,55 @@ func sample_height(x: float, z: float) -> float:
 	var iz := mini(int(gz), terrainHeight - 2)
 	return lerpf(lerpf(terrainHeights[iz * terrainWidth + ix], terrainHeights[iz * terrainWidth + ix + 1], gx - ix), lerpf(terrainHeights[(iz + 1) * terrainWidth + ix], terrainHeights[(iz + 1) * terrainWidth + ix + 1], gx - ix), gz - iz)
 
+static func diorama_terrain_material() -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/shaders/diorama_terrain.gdshader")
+	material.set_shader_parameter("ground_detail", preload("res://assets/look/diorama/ground_detail.png"))
+	material.set_shader_parameter("macro_noise", preload("res://assets/look/macro_noise.png"))
+	var texture_paths: Dictionary[String, String] = {}
+	for layer in ["meadow", "humus", "mud", "shore", "cliff"]:
+		for channel in ["diffuse", "nor_gl", "rough"]:
+			var name := "%s_%s" % [layer, channel]
+			var path := "res://assets/vendor/pbr/textures/%s.jpg" % name
+			if not ResourceLoader.exists(path, "Texture2D"):
+				return material
+			texture_paths[name] = path
+	for name in texture_paths:
+		var texture := load(texture_paths[name]) as Texture2D
+		if DisplayServer.get_name() != "headless":
+			# Optional JPEG imports use no mipmaps by default. The projected layers need
+			# them at grazing angles, including the lower-frequency meadow sample.
+			var image := texture.get_image()
+			if image != null and not image.has_mipmaps() and not image.is_compressed():
+				if image.generate_mipmaps(name.ends_with("_nor_gl")) == OK:
+					texture = ImageTexture.create_from_image(image)
+		material.set_shader_parameter(name, texture)
+	material.set_shader_parameter("pbr_active", true)
+	return material
+
+static func water_material(diorama: bool) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	if diorama:
+		material.shader = DIORAMA_POND_SHADER
+	else:
+		material.shader = preload("res://assets/shaders/look_water.gdshader")
+		material.set_shader_parameter("macro_noise", preload("res://assets/look/macro_noise.png"))
+	material.set_shader_parameter("water_normal", preload("res://assets/look/water_normal.png"))
+	return material
+
 func _create_materials() -> void:
-	var macro := load("res://assets/look/macro_noise.png")
-	_terrain_material = ShaderMaterial.new()
-	_terrain_material.shader = preload("res://assets/shaders/look_terrain.gdshader")
-	_terrain_material.set_shader_parameter("kit_albedo", load("res://assets/look/kit/kit_albedo.png"))
-	_terrain_material.set_shader_parameter("kit_normal", load("res://assets/look/kit/kit_normal.png"))
-	_terrain_material.set_shader_parameter("macro_noise", macro)
-	_terrain_material.set_shader_parameter("brush", load("res://assets/look/brush.png"))
-	_terrain_material.set_shader_parameter("ground_detail", load("res://assets/look/ground_detail.png"))
-	_water_material = ShaderMaterial.new()
-	_water_material.shader = preload("res://assets/shaders/look_water.gdshader")
-	_water_material.set_shader_parameter("water_normal", load("res://assets/look/water_normal.png"))
-	_water_material.set_shader_parameter("macro_noise", macro)
+	var diorama := OS.get_environment("EVOL_FLORA_LOOK") == "diorama"
+	if diorama:
+		_terrain_material = diorama_terrain_material()
+	else:
+		_terrain_material = ShaderMaterial.new()
+		_terrain_material.shader = preload("res://assets/shaders/look_terrain.gdshader")
+		_terrain_material.set_shader_parameter("kit_albedo", load("res://assets/look/kit/kit_albedo.png"))
+		_terrain_material.set_shader_parameter("kit_normal", load("res://assets/look/kit/kit_normal.png"))
+		_terrain_material.set_shader_parameter("macro_noise", load("res://assets/look/macro_noise.png"))
+		_terrain_material.set_shader_parameter("brush", load("res://assets/look/brush.png"))
+		_terrain_material.set_shader_parameter("ground_detail", load("res://assets/look/ground_detail.png"))
+	_water_material = water_material(diorama and RenderingServer.get_current_rendering_method() == "forward_plus")
 
 func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 	var width := int(terrain.get("width", 0))

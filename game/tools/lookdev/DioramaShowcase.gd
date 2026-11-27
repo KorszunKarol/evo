@@ -13,14 +13,14 @@ extends Node3D
 ## rows drive the same renderers.
 ##
 ##   godot --path game res://tools/lookdev/DioramaShowcase.tscn -- [--time=golden|day]
-##         [--view=glade|creatures|thicket] [--capture=/abs/path.png] [--frames=N] [--live] [--live-ticks=N]
+##         [--view=glade|creatures|pond|thicket] [--capture=/abs/path.png] [--frames=N] [--live] [--live-ticks=N]
 ##         [--quality=low|high|ultra] (default: LookQuality's tier for this GPU)
 
 const PRESET := preload("res://assets/look/diorama_glade.tres")
-const TERRAIN_SHADER := preload("res://assets/shaders/diorama_terrain.gdshader")
-const POND_SHADER := preload("res://assets/shaders/diorama_pond.gdshader")
+const AmbientDressingScript := preload("res://scripts/look/AmbientDressing.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
 const SIZE := 140
+const SYNTHETIC_CELL := 0.25
 const WATER_LEVEL := 0.0
 const POND_CENTRE := Vector2(57.0, 111.0)
 const POND_RADII := Vector2(11.0, 7.0)
@@ -28,6 +28,7 @@ const TRAIL := [Vector2(86, 142), Vector2(83, 122), Vector2(76, 104), Vector2(71
 const VIEWS := {
 	"glade": [Vector3(69.0, 2.6, 134.0), Vector3(72.0, 2.6, 90.0)],
 	"creatures": [Vector3(70.0, 1.9, 110.0), Vector3(77.0, 1.0, 99.5)],
+	"pond": [Vector3(62.5, 2.8, 119.3), Vector3(57.0, -0.15, 109.0)],
 	# Eye level at the woodland edge, inside the young woody understory.
 	"thicket": [Vector3(90.0, 1.7, 122.0), Vector3(99.0, 1.4, 108.0)],
 }
@@ -38,7 +39,7 @@ var look := LookDirector.new()
 var flora := FloraDioramaRenderer.new()
 var creatures: CreatureRenderer = CreatureRendererScript.new()
 var camera := Camera3D.new()
-var terrain_material := ShaderMaterial.new()
+var terrain_material := WorldRenderer.diorama_terrain_material()
 var sim: Node
 var rng := RandomNumberGenerator.new()
 var tree_crowns: Array[Vector3] = []
@@ -70,7 +71,7 @@ func _ready() -> void:
 	var tier: LookQuality = load("res://assets/look/quality_%s.tres" % _args.quality) if _args.has("quality") else LookQuality.from_environment()
 	var quality := tier.duplicate() as LookQuality
 	quality.volumetric_fog = true
-	quality.depth_of_field = true
+	quality.depth_of_field = _args.get("view") != "pond"
 	quality.ssao = true
 	add_child(look)
 	look.setup(preset, quality)
@@ -126,7 +127,7 @@ func ground(x: float, z: float) -> float:
 	var h := 0.55 + 0.35 * sin(0.045 * x + 1.0) * sin(0.038 * z) + 0.18 * sin(0.13 * x + 0.4 * z * 0.3) * cos(0.11 * z)
 	h += 0.04 * maxf(0.0, absf(x - 70.0) - 25.0) + 0.03 * maxf(0.0, 60.0 - z)
 	var d := _pond_distance(x, z)
-	h -= 2.3 * pow(clampf(1.0 - d * d, 0.0, 1.0), 0.8)
+	h -= 2.55 * pow(maxf(1.0 - d * d, 0.0), 1.18)
 	h -= 0.1 * _trail_value(x, z)
 	return h
 
@@ -240,9 +241,17 @@ func _build_synthetic() -> void:
 		texels.append_array(rows.slice(int(seat.w), int(seat.w) + V3_FLOATS))
 	flora.apply_state({"ids": ids, "positions": positions, "texels": texels, "texel_width": FloraTraitPages.V3_TEXELS,
 		"schema_version": 3, "tick_count": 0, "landscape_cell_size": 1.0})
-	_build_terrain(_synthetic_heights(), SIZE + 1, SIZE + 1, 1.0)
+	var grid := int(SIZE / SYNTHETIC_CELL) + 1
+	_build_terrain(_synthetic_heights(grid), grid, grid, SYNTHETIC_CELL)
 	_apply_synthetic_landscape()
-	_build_pond(func(x: float, z: float) -> float: return ground(x, z), Rect2(POND_CENTRE - POND_RADII * 1.2, POND_RADII * 2.4))
+	_build_pond(ground, Rect2(POND_CENTRE - POND_RADII * 1.2, POND_RADII * 2.4), WATER_LEVEL)
+	var dressing := AmbientDressingScript.new()
+	add_child(dressing)
+	var fallen_logs: Array[Vector2] = [
+		Vector2(92.8, 117.8), Vector2(100.6, 111.2), Vector2(49.2, 117.7),
+		Vector2(44.3, 90.0), Vector2(85.5, 55.0),
+	]
+	dressing.build(Rect2(32.0, 46.0, 80.0, 84.0), WATER_LEVEL, ground, _shade_at, fallen_logs)
 	_build_hills()
 	_place_creatures()
 	print("[DIORAMA_SHOWCASE] synthetic schema=3 plants=%d forms=%s bearing=%d" % [ids.size(), _form_counts(), _bearing_count()])
@@ -383,11 +392,11 @@ func _shade_at(x: float, z: float) -> float:
 		shade += 0.55 * exp(-pow(d / maxf(crown.z, 1.0), 2.0))
 	return clampf(shade, 0.0, 1.0)
 
-func _synthetic_heights() -> PackedFloat32Array:
+func _synthetic_heights(grid: int) -> PackedFloat32Array:
 	var heights := PackedFloat32Array()
-	for z in SIZE + 1:
-		for x in SIZE + 1:
-			heights.append(ground(x, z))
+	for z in grid:
+		for x in grid:
+			heights.append(ground(x * SYNTHETIC_CELL, z * SYNTHETIC_CELL))
 	return heights
 
 func _apply_synthetic_landscape() -> void:
@@ -441,25 +450,22 @@ func _build_terrain(heights: PackedFloat32Array, width: int, depth: int, cell: f
 	var instance := MeshInstance3D.new()
 	instance.name = "Terrain"
 	instance.mesh = st.commit()
-	terrain_material.shader = TERRAIN_SHADER
-	terrain_material.set_shader_parameter("ground_detail", load("res://assets/look/diorama/ground_detail.png"))
-	terrain_material.set_shader_parameter("macro_noise", load("res://assets/look/macro_noise.png"))
 	terrain_material.set_shader_parameter("water_level", WATER_LEVEL)
 	instance.material_override = terrain_material
 	add_child(instance)
 
 ## Water mesh over `rect` with COLOR.a = depth / 3 m (the live water contract).
-func _build_pond(height_at: Callable, rect: Rect2) -> void:
+func _build_pond(height_at: Callable, rect: Rect2, level: float) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var steps := Vector2i(ceili(rect.size.x / 0.5), ceili(rect.size.y / 0.5))
 	for j in steps.y + 1:
 		for i in steps.x + 1:
 			var p := rect.position + rect.size * Vector2(float(i) / steps.x, float(j) / steps.y)
-			var depth := clampf((WATER_LEVEL - float(height_at.call(p.x, p.y))) / 3.0, 0.0, 1.0)
+			var depth := clampf((level - float(height_at.call(p.x, p.y))) / 3.0, 0.0, 1.0)
 			st.set_color(Color(1, 1, 1, depth))
 			st.set_normal(Vector3.UP)
-			st.add_vertex(Vector3(p.x, WATER_LEVEL, p.y))
+			st.add_vertex(Vector3(p.x, level, p.y))
 	var row := steps.x + 1
 	for j in steps.y:
 		for i in steps.x:
@@ -469,10 +475,7 @@ func _build_pond(height_at: Callable, rect: Rect2) -> void:
 	var pond := MeshInstance3D.new()
 	pond.name = "Pond"
 	pond.mesh = st.commit()
-	var material := ShaderMaterial.new()
-	material.shader = POND_SHADER
-	material.set_shader_parameter("water_normal", load("res://assets/look/water_normal.png"))
-	pond.material_override = material
+	pond.material_override = WorldRenderer.water_material(true)
 	pond.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(pond)
 
@@ -576,7 +579,7 @@ func _build_live() -> void:
 		var i := clampi(roundi(x / cell), 0, width - 1)
 		var j := clampi(roundi(z / cell), 0, depth - 1)
 		return heights[j * width + i]
-	_build_pond(height_at, Rect2(0.0, 0.0, width * cell, depth * cell))
+	_build_pond(height_at, Rect2(0.0, 0.0, (width - 1) * cell, (depth - 1) * cell), level)
 	# PlantMorphologyV3 rows when the extension publishes them, else the FloraV2 rows.
 	var state: Dictionary = {}
 	if sim.has_method("get_flora_v3_trait_state"):
