@@ -475,4 +475,10 @@ func _build_live() -> void:
 	camera.position = centre + Vector3(0.0, 9.0, 34.0)
 	camera.look_at(centre + Vector3(0.0, 2.0, 0.0))
 	look.set_focus_distance(camera.position.distance_to(centre))
-	print("[DIORAMA_SHOWCASE] live plants=%d forms=%s creatures=%d" % [flora.pages.row_count, _form_counts(), creatures.tracks.size()])
+	var heights_m := PackedFloat32Array()
+	for row in flora.pages.row_count:
+		heights_m.append(flora.pages.current_rows[row * FloraTraitPages.ROW_FLOATS])
+	heights_m.sort()
+	var tail := heights_m.size() - 1
+	print("[DIORAMA_SHOWCASE] live plants=%d forms=%s creatures=%d height p50=%.2f p95=%.2f max=%.2f m" % [flora.pages.row_count, _form_counts(), creatures.tracks.size(),
+		heights_m[tail / 2] if tail >= 0 else 0.0, heights_m[tail * 95 / 100] if tail >= 0 else 0.0, heights_m[tail] if tail >= 0 else 0.0])
