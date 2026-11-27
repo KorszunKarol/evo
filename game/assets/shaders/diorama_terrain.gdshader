@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode depth_draw_opaque;
+#include "res://assets/shaders/canopy_gi.gdshaderinc"
 // The landscape fields carry the simulation's moisture, shade and trail history.
 uniform sampler2D ground_detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
@@ -208,6 +209,9 @@ void fragment() {
 	ROUGHNESS = roughness;
 	AO = mix(0.83, 1.0, detail.a);
 	AO_LIGHT_AFFECT = 0.25;
+	CanopyGiSample gi = sample_canopy_gi(world_point.xz, lit_normal, 0.0);
+	AO *= mix(0.55, 1.0, gi.sky_vis);
+	EMISSION = gi.bounce * albedo;
 	if (albedo_bake) {
 		EMISSION = albedo;
 		ALBEDO = vec3(0.0);

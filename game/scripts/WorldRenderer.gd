@@ -7,6 +7,7 @@ const DIORAMA_POND_SHADER := preload("res://assets/shaders/diorama_pond.gdshader
 const PlantRendererScript := preload("res://scripts/PlantRenderer.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
 const WorldDressingRendererScript := preload("res://scripts/WorldDressingRenderer.gd")
+const AmbientDressingScript := preload("res://scripts/look/AmbientDressing.gd")
 const ScentOverlayScript := preload("res://scripts/ScentOverlay.gd")
 ## Splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine); see look_terrain.gdshader.
 const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color(0, 1, 0, 1), Color(0, 0, 1, 1)]
@@ -74,13 +75,69 @@ func setup() -> void:
 	creature_renderer.max_visible = MAX_VISIBLE_CREATURES
 	creature_renderer.setup()
 	add_child(creature_renderer)
-	dressing_renderer = WorldDressingRendererScript.new()
-	dressing_renderer.name = "ShorelineDressing"
+	if OS.get_environment("EVOL_FLORA_LOOK") == "diorama":
+		dressing_renderer = AmbientDressingScript.new()
+		dressing_renderer.name = "DioramaAmbientDressing"
+	else:
+		dressing_renderer = WorldDressingRendererScript.new()
+		dressing_renderer.name = "ShorelineDressing"
 	add_child(dressing_renderer)
 	scent_overlay = ScentOverlayScript.new()
 	scent_overlay.name = "ScentOverlay"
 	add_child(scent_overlay)
 	scent_overlay.setup(_terrain_material, sample_height)
+
+
+## Collects all active ShaderMaterials that include canopy_gi.gdshaderinc.
+func collect_gi_materials() -> Array[ShaderMaterial]:
+	var mats: Array[ShaderMaterial] = []
+	if _terrain_material != null:
+		mats.append(_terrain_material)
+	if plant_renderer != null and plant_renderer.flora_v2 is FloraDioramaRenderer:
+		for mat in plant_renderer.flora_v2.materials:
+			if mat is ShaderMaterial:
+				mats.append(mat)
+	if creature_renderer != null:
+		for bucket in creature_renderer.buckets:
+			if bucket.material is ShaderMaterial:
+				mats.append(bucket.material)
+	return mats
+
+
+func _build_diorama_dressing() -> void:
+	if terrainWidth < 2 or terrainHeight < 2:
+		return
+	var span_x := float(terrainWidth - 1) * terrainCell
+	var span_z := float(terrainHeight - 1) * terrainCell
+	var margin := minf(2.0, minf(span_x, span_z) * 0.1)
+	var bounds := Rect2(Vector2(margin, margin), Vector2(maxf(1.0, span_x - margin * 2.0), maxf(1.0, span_z - margin * 2.0)))
+	var shade_at := func(x: float, z: float) -> float:
+		if biomeWidth <= 0 or biomeHeight <= 0 or biomeIds.size() != biomeWidth * biomeHeight:
+			return 0.0
+		var bx := clampi(int(x / biomeCell), 0, biomeWidth - 1)
+		var bz := clampi(int(z / biomeCell), 0, biomeHeight - 1)
+		return 0.45 if biomeIds[bz * biomeWidth + bx] == 1 else 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261128
+	var logs: Array[Vector2] = []
+	for _i in 400:
+		var pt := bounds.position + bounds.size * Vector2(rng.randf(), rng.randf())
+		var h := sample_height(pt.x, pt.y)
+		if h <= surfaceLevel + 0.35:
+			continue
+		if float(shade_at.call(pt.x, pt.y)) < 0.25 and logs.size() >= 2:
+			continue
+		var too_close := false
+		for prev in logs:
+			if prev.distance_to(pt) < 16.0:
+				too_close = true
+				break
+		if too_close:
+			continue
+		logs.append(pt)
+		if logs.size() >= 8:
+			break
+	dressing_renderer.call("build", bounds, surfaceLevel, sample_height, shade_at, logs)
 
 
 func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D) -> bool:
@@ -101,7 +158,10 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 		grass.build(terrain, water, {"ids": biomeIds, "width": biomeWidth, "height": biomeHeight, "cell_size": biomeCell}, LookQuality.from_environment())
 		grass.bake_ground(terrain_instance, camera)
 	if dressing_renderer != null:
-		dressing_renderer.call("build", terrain, water)
+		if dressing_renderer.get_script() == AmbientDressingScript:
+			_build_diorama_dressing()
+		else:
+			dressing_renderer.call("build", terrain, water)
 	return terrain_instance.mesh != null
 
 func apply_dynamic_buffers(

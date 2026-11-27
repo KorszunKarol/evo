@@ -1,6 +1,7 @@
 shader_type spatial;
 #define LOOK_FUR
 #include "res://assets/shaders/look_light.gdshaderinc"
+#include "res://assets/shaders/canopy_gi.gdshaderinc"
 // Instance layout unchanged: phase radians, stride 0..1, density D, B*.999+2*diet.
 // COLOR = inherited CPU pigment plus separate energy dulling; ARRAY_COLOR is white.
 // CUSTOM0 = bone0, bone1, weight0, plate contribution; weight1=1-weight0.
@@ -34,6 +35,9 @@ varying float density;
 varying float shell_weight;
 varying flat vec4 raw_optics;
 varying flat float shell_amount;
+varying vec3 gi_world_pos;
+varying vec3 gi_world_nrm;
+varying float gi_height;
 
 vec3 rotate_z(vec3 p, float angle) {
 	float c=cos(angle), s=sin(angle);
@@ -159,6 +163,9 @@ void vertex() {
 	bone_pose(CUSTOM0.y,v,n,axes,INSTANCE_CUSTOM.x,INSTANCE_CUSTOM.y,p1,n1);
 	VERTEX=mix(p1,p0,CUSTOM0.z);
 	NORMAL=normalize(mix(n1,n0,CUSTOM0.z));
+	gi_world_pos=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
+	gi_world_nrm=normalize(MODEL_NORMAL_MATRIX*NORMAL);
+	gi_height=max(VERTEX.y*axes.y,0.0);
 }
 
 // Fixed object-space value field: identical geometry has identical markings.
@@ -284,6 +291,12 @@ void fragment() {
 	float sky=dot(look_shadow_tint,vec3(0.2126,0.7152,0.0722));
 	vec3 fill=pigment*sky*coat_fill*(1.0-shell);
 	EMISSION=eye ? vec3(0.0) : look_rim_color*rim*mix(vec3(1.0),hue,rim_coat_tint)+fill;
+	if (!eye) {
+		CanopyGiSample gi=sample_canopy_gi(gi_world_pos.xz,normalize(gi_world_nrm),gi_height);
+		AO=mix(0.68,1.0,gi.sky_vis);
+		AO_LIGHT_AFFECT=0.25;
+		EMISSION+=gi.bounce*ALBEDO*0.85;
+	}
 	if (raw_optics.w>0.5 && !eye) {
 		// The rendered material equals the optical genome; no painterly light or rim is added,
 		// so pre-tonemap radiance stays comparable with the CPU eye. u spans the baked AABB.

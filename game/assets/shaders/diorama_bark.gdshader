@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode depth_draw_opaque;
 #include "res://assets/shaders/look_wind.gdshaderinc"
 #include "res://assets/shaders/diorama_flora.gdshaderinc"
+#include "res://assets/shaders/canopy_gi.gdshaderinc"
 // Diorama wood and fruit (kit surface 0). Wood rings are re-thickened to the row's stem
 // radius; fruit spheres to its fruit radius. Thorny stems darken toward red-brown.
 // Schema 2: one fruit cluster per fruit lot up to the kit's slots, in the kit's own place and
@@ -40,6 +41,9 @@ varying flat float thorn_tint;
 varying float along;
 varying vec2 bark_uv;
 varying vec3 local_normal;
+varying vec3 gi_world_pos;
+varying vec3 gi_world_nrm;
+varying float gi_height;
 
 void vertex() {
 	DioramaPlant f = diorama_plant(INSTANCE_CUSTOM);
@@ -82,6 +86,9 @@ void vertex() {
 	VERTEX = diorama_bend(p, f, MODEL_MATRIX, fract(dot(MODEL_MATRIX[3].xz, vec2(0.71, 0.47))));
 	NORMAL = n;
 	local_normal = n;
+	gi_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	gi_world_nrm = normalize(MODEL_NORMAL_MATRIX * n);
+	gi_height = max(VERTEX.y, 0.0);
 	// Square bark texels: v in circumferences of the base trunk, two repeats around.
 	bark_uv = vec2(UV.x * 2.0, UV.y * 0.25 * f.height / (PI * stem));
 	if (f.v3) {
@@ -124,4 +131,7 @@ void fragment() {
 		AO = mix(0.55, 1.0, smoothstep(0.0, 0.08, along)) * crevice_ao;
 		AO_LIGHT_AFFECT = 0.45;
 	}
+	CanopyGiSample gi = sample_canopy_gi(gi_world_pos.xz, normalize(gi_world_nrm), gi_height);
+	AO *= mix(0.55, 1.0, gi.sky_vis);
+	EMISSION = gi.bounce * ALBEDO;
 }

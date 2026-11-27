@@ -8,7 +8,7 @@ const LOG := "dead_tree_trunk"
 
 func build(bounds: Rect2, water_level: float, height_at: Callable, shade_at: Callable,
 		fallen_logs: Array[Vector2]) -> void:
-	if not DirAccess.dir_exists_absolute(PROP_ROOT):
+	if get_child_count() > 0 or not DirAccess.dir_exists_absolute(PROP_ROOT):
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261127

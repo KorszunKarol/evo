@@ -6,6 +6,7 @@ render_mode cull_disabled, depth_draw_opaque, alpha_to_coverage;
 #endif
 #include "res://assets/shaders/look_wind.gdshaderinc"
 #include "res://assets/shaders/diorama_flora.gdshaderinc"
+#include "res://assets/shaders/canopy_gi.gdshaderinc"
 // Diorama leaf cards (kit surface 1): broadleaf sprays, conifer boughs, fern fronds, grass and
 // reed blades from the painted atlas. Leaf area decides cards: a stratum shows the cards whose
 // rank is below committed area / the kit's full area at this plant's scale, so opaque area
@@ -41,6 +42,9 @@ varying flat vec2 dither_range;
 varying flat float coverage;
 varying float occlusion;
 varying float turf;
+varying vec3 gi_world_pos;
+varying vec3 gi_world_nrm;
+varying float gi_height;
 
 void vertex() {
 	DioramaPlant f = diorama_plant(INSTANCE_CUSTOM);
@@ -78,6 +82,9 @@ void vertex() {
 	leaf_tint = diorama_leaf_tint(f.leaf_rgb, f.v3) * (0.94 + 0.12 * phase);
 	leaf_back = diorama_earthy(f.leaf_trans) * backlight_warmth * translucency;
 	dither_range = diorama_fade_range(INSTANCE_CUSTOM.zw, lod.y);
+	gi_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	gi_world_nrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	gi_height = max(VERTEX.y, 0.0);
 }
 
 void fragment() {
@@ -108,4 +115,7 @@ void fragment() {
 	BACKLIGHT = leaf_back * (1.0 - turf);
 	AO = occlusion;
 	AO_LIGHT_AFFECT = 0.35;
+	CanopyGiSample gi = sample_canopy_gi(gi_world_pos.xz, normalize(gi_world_nrm), gi_height);
+	AO *= mix(0.62, 1.0, gi.sky_vis);
+	EMISSION = gi.bounce * ALBEDO * 0.9;
 }
