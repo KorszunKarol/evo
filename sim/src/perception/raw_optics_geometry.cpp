@@ -299,10 +299,10 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                 }, true);
         }
         if (body != nullptr && carcasses != nullptr && *carcasses != nullptr) {
-            if (const auto* corpse = (*carcasses)->nearest_within(position, refresh ? std::min(range, 4.0) : contact_reach)) {
+            if (const auto* corpse = (*carcasses)->nearest_within(position, refresh ? std::min(range, 4.0) : contact_reach + 0.5)) {
                 const double radius = 0.06 * std::cbrt(corpse->pool.grams * .001);
                 const double distance = std::hypot(position.x - corpse->position.x, position.z - corpse->position.z);
-                if (distance <= contact_reach) retina.animal_touch = true;
+                if (distance <= contact_reach + radius) retina.animal_touch = true;
                 if (refresh) project(corpse->position, radius, {0.35, 0.09, 0.06}, {0.35, 0.09, 0.06});
             }
         }

@@ -162,16 +162,25 @@ void CarcassSystem::tick_v2(SimulationContext& context) {
             body->mouth_carry_g = 0.0;
             continue;
         }
+        const auto corpse_reach = [&](const Carcass& corpse) noexcept {
+            return intent.reach + 0.06 * std::cbrt(corpse.pool.grams * 0.001);
+        };
         Carcass* target = nullptr;
         if (body->mouth_lock != 0) {
             auto it = std::lower_bound(field_.carcasses.begin(), field_.carcasses.end(), body->mouth_lock,
                 [](const Carcass& corpse, std::uint64_t id) { return corpse.id < id; });
             if (it != field_.carcasses.end() && it->id == body->mouth_lock && it->pool.grams > 0 &&
-                std::hypot(position.x - it->position.x, position.z - it->position.z) <= intent.reach) {
+                std::hypot(position.x - it->position.x, position.z - it->position.z) <= corpse_reach(*it)) {
                 target = &*it;
             }
         }
-        if (target == nullptr) target = const_cast<Carcass*>(field_.nearest_within(position, intent.reach));
+        if (target == nullptr) {
+            if (const Carcass* near = field_.nearest_within(position, intent.reach + 0.5);
+                near != nullptr &&
+                std::hypot(position.x - near->position.x, position.z - near->position.z) <= corpse_reach(*near)) {
+                target = const_cast<Carcass*>(near);
+            }
+        }
         if (target == nullptr) {
             body->mouth_lock = 0;
             body->mouth_carry_g = 0.0;
