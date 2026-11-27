@@ -111,6 +111,9 @@ TEST(PlantGenetics, SeedProvisionTradesNumberForSize) {
 // germinate as new plants, and energy and nitrogen ledgers must stay closed every tick.
 TEST(PlantEvolutionWorld, FruitSeedsTravelThroughGutsAndGerminateWithClosedLedgers) {
     auto scenario = resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"}).scenario;
+    scenario.flora_v3_enabled = false;  // V1 plant genetics, eaten by V1 bodies.
+    scenario.biomechanics_v2_enabled = false;
+    scenario.brain_contract = BrainContractVersion::SemanticV0;
     scenario.telemetry.enabled = false;
     scenario.telemetry.profile = TelemetryProfile::Off;
     scenario.plant_evolution.gut_transit_s = 2.0;

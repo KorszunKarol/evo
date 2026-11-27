@@ -558,7 +558,6 @@ func _build_live() -> void:
 	add_child(sim)
 	sim.call("set_scenario_name", "product_viewer")
 	sim.call("set_telemetry_profile", "off")
-	sim.call("set_scenario_overrides", PackedStringArray(["EVOL_FLORA_V3=1", "EVOL_RAW_OPTICS=1", "EVOL_BIOMECHANICS_V2=1", "EVOL_GAME_TRAILS=1"]))
 	sim.call("reset_sim", 1, true)
 	flora.tile_packer = sim
 	for tick in int(_args.get("live-ticks", "600")):

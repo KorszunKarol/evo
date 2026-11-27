@@ -130,7 +130,9 @@ TEST_F(PlantCommunityTest, RecoveryResetsStressTimerAndDisabledMortalityPreserve
 }
 
 TEST(PlantCommunity, ProductBootstrapUsesGridIdentityAndExplicitGrowthForms) {
-    const auto resolved = resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"});
+    ScenarioRequest request{.scenario_name = "product_viewer"};
+    request.raw_overrides.push_back({"EVOL_FLORA_V3", "0", "test"});
+    const auto resolved = resolve_scenario(request);
     SimulationApp app;
     evolution::genetics::GenomeStorage genomes;
     setup_scenario(app, genomes, resolved.scenario);

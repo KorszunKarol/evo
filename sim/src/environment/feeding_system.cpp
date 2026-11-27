@@ -519,6 +519,10 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
         gut->packets[gut->count++] = GutSeedPacket{.release_tick = context.tick_count() + 600, .flora_packet_id = handle};
     }
     const int grams = moved.grams();
+    if (auto* observation = registry.try_get<ActionObservationComponent>(entity); observation != nullptr && grams > 0) {
+        observation->last_feed_tick = context.tick_count();
+        observation->last_feed_target = request.plant_id;
+    }
     const bio::Count energy = grams * bio::plant_energy;
     const double nitrogen = static_cast<double>(grams) * flora::kLotNitrogen;
     auto& digestion = registry.get<DigestionComponent>(entity);
@@ -620,6 +624,10 @@ void feed_biomechanics(SimulationContext& context) {
                     project_charge(*body, metabolism);
                     world.energy_economy().record_storage_effect(EnergyFlowKind::PredationConversion,
                                                                   -bio::energy_units(debit));
+                    if (auto* observation = registry.try_get<ActionObservationComponent>(entity)) {
+                        observation->last_attack_tick = context.tick_count();
+                        observation->last_attack_target = target_id;
+                    }
                     auto& victim_health = registry.get<HealthComponent>(victim);
                     apply_wound(target, victim_health, bio::contact_wound(work, shape.line_load, resistance));
                     if (victim_health.health <= 0.0) {

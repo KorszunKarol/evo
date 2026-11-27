@@ -1,5 +1,6 @@
 #include "evolution/sim_api/evolution_sim.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/locomotion.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim_api/product_runtime.h"
@@ -86,10 +87,10 @@ TEST(SimApi, InitialEntitiesHaveStableIdsBeforeFirstTick) {
         .include_biomes = false,
     });
 
-    ASSERT_FALSE(snapshot.plants.empty());
+    ASSERT_FALSE(snapshot.flora_v3_plants.empty());
     ASSERT_FALSE(snapshot.creatures.empty());
     std::unordered_set<sim::EntityStableId> ids;
-    for (const auto& plant : snapshot.plants) {
+    for (const auto& plant : snapshot.flora_v3_plants) {
         EXPECT_NE(plant.id, 0U);
         EXPECT_TRUE(ids.insert(plant.id).second);
     }
@@ -127,11 +128,17 @@ TEST(SimApi, VisualTraitsMatchHeritableGenomeFields) {
         EXPECT_FLOAT_EQ(traits.density, (genome->cached()->trait_latent()->Get(2) + 1.0F) * 0.5F);
         EXPECT_FLOAT_EQ(traits.brain_complexity, genome->cached()->trait_latent()->Get(6));
         const auto plan = genetics::PlanGenes(*body);
-        const auto developed = genetics::DevelopBody(plan, body->mass_density());
-        EXPECT_EQ(traits.segment_count, developed.segment_count);
-        EXPECT_EQ(traits.leg_pairs, developed.leg_pairs);
-        EXPECT_FLOAT_EQ(traits.body_length, static_cast<float>(developed.length));
-        EXPECT_FLOAT_EQ(traits.body_height, static_cast<float>(developed.height));
+        EXPECT_EQ(traits.segment_count, plan.segment_count);
+        // Summary dimensions are the BiomechanicsV2 expressed body (MorphologyComponent).
+        const sim::MorphologyComponent* morphology = nullptr;
+        for (const auto [entity, stable, shape] :
+             reference.registry().view<const sim::EntityStableIdComponent, const sim::MorphologyComponent>().each()) {
+            if (stable.id == creature.id) morphology = &shape;
+        }
+        ASSERT_NE(morphology, nullptr);
+        EXPECT_EQ(traits.leg_pairs, morphology->leg_pairs);
+        EXPECT_FLOAT_EQ(traits.body_length, static_cast<float>(morphology->length));
+        EXPECT_FLOAT_EQ(traits.body_height, static_cast<float>(morphology->height));
         EXPECT_FLOAT_EQ(traits.armour, plan.armour);
         for (std::size_t i = 0; i < plan.segment_count; ++i) {
             EXPECT_FLOAT_EQ(traits.segments[i].leg_length, plan.segments[i].leg_length);
@@ -194,9 +201,9 @@ TEST(SimApi, BuildsProductSnapshotWithStableIds) {
     EXPECT_EQ(snapshot.tick_count, 1u);
     EXPECT_GT(snapshot.terrain.width, 0);
     EXPECT_GT(snapshot.terrain.height, 0);
-    EXPECT_FALSE(snapshot.plants.empty());
-    EXPECT_FALSE(snapshot.creatures.empty());
-    EXPECT_NE(snapshot.plants.front().id, 0u);
+    ASSERT_FALSE(snapshot.flora_v3_plants.empty());
+    ASSERT_FALSE(snapshot.creatures.empty());
+    EXPECT_NE(snapshot.flora_v3_plants.front().id, 0u);
     EXPECT_NE(snapshot.creatures.front().id, 0u);
 
     const auto inspection = sim.inspect_entity(snapshot.creatures.front().id);
@@ -210,7 +217,6 @@ TEST(SimApi, ScentOverlayIsFilledAndReadingItChangesNothing) {
     config.scenario_name = "profile";
     config.serial_jobs = true;
     config.telemetry_enabled = false;
-    config.raw_overrides = {{"EVOL_SCENT", "1", "test"}, {"EVOL_CARCASSES", "1", "test"}};
     EvolutionSim observed(config);
     EvolutionSim unobserved(config);
     const SnapshotConfig overlay{.include_terrain = false, .include_water = false, .include_biomes = false,
@@ -238,7 +244,7 @@ TEST(SimApi, ScentOverlayIsFilledAndReadingItChangesNothing) {
         EXPECT_EQ(a.creatures[i].energy_fraction, b.creatures[i].energy_fraction);
     }
     // Scent off: the overlay stays empty.
-    config.raw_overrides.clear();
+    config.raw_overrides = {{"EVOL_SCENT", "0", "test"}};
     EvolutionSim plain(config);
     plain.tick_n(10);
     EXPECT_TRUE(plain.build_world_snapshot(overlay).scent.plant_trail.empty());
@@ -327,6 +333,7 @@ TEST(SimApi, QueuesCommandsAtTickBoundary) {
     SimConfig config{};
     config.scenario_name = "profile";
     config.serial_jobs = true;
+    config.raw_overrides = {{"EVOL_FLORA_V3", "0", "test"}};
 
     EvolutionSim sim(config);
     const WorldSnapshot before = sim.build_world_snapshot(SnapshotConfig{

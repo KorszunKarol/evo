@@ -72,7 +72,16 @@ struct PrimaryProductionConfig {
  */
 struct SimulationScenario {
     DiseaseConfig disease{};
-    ScentConfig scent{};                    ///< Scent v1 (off by default).
+    /// Canonical scent: trails and air odour, two signal timescales, intermittent wind and
+    /// fold-change sensing.
+    ScentConfig scent = [] {
+        ScentConfig config{};
+        config.enabled = true;
+        config.two_scale_signals = true;
+        config.intermittent_wind = true;
+        config.fold_change_scent = true;
+        return config;
+    }();
     CarcassConfig carcasses{};              ///< EVOL_CARCASSES (off by default).
     bool paid_bodies{false};                ///< EVOL_PAID_BODIES: tissue is built from the reserve.
     EnvironmentConfig environment{};        ///< Terrain/soil/plants configuration.
@@ -108,13 +117,13 @@ struct SimulationScenario {
     /// carry no gene and parents keep the legacy reserve.
     bool ray_prey_sense{false};    ///< Predator target and prey threat from own rays, not the engine.
     bool canopy_stealth{false};    ///< Predator or prey under canopy cover c is seen only within R(1-c).
-    bool biomechanics_v2_enabled{false};
-    bool game_trails{false};       ///< Walked ground compacts into trails: cheaper gait, thinner low cover.
-    bool flora_v3_enabled{false};  ///< FloraV3 seven-locus canopy ledger; replaces legacy plants.
+    bool biomechanics_v2_enabled{true}; ///< Conserved gram/microjoule bodies; carcasses come with them.
+    bool game_trails{true};        ///< Walked ground compacts into trails: cheaper gait, thinner low cover.
+    bool flora_v3_enabled{true};   ///< FloraV3 seven-locus canopy ledger; replaces legacy plants.
     bool juveniles_are_prey{false}; ///< When true, juveniles can be hunted.
     bool ray_mate_cue{false};       ///< Ready-mate cue only from mates the animal's rays end on.
     double repair_rate_per_min{0.0}; ///< Health regained per minute at body-building energy cost.
-    BrainContractVersion brain_contract{BrainContractVersion::SemanticV0};
+    BrainContractVersion brain_contract{BrainContractVersion::RawOpticsV1};
     bool ray_food_sense{false};      ///< Plant traits only from plants in view or reach; no biomass compass.
     bool scripted_drives{true};      ///< Hand-written steering drives after the network, and the graze brace.
     bool courtship_action{false};    ///< Pairing needs both brains' courtship output (option 5) on.

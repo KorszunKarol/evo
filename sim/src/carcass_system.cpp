@@ -7,6 +7,7 @@
 #include <entt/entt.hpp>
 #include <spdlog/spdlog.h>
 
+#include "evolution/sim/action_observation.h"
 #include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/environment/soil_volume.h"
@@ -200,6 +201,10 @@ void CarcassSystem::tick_v2(SimulationContext& context) {
         const double nitrogen = target->nitrogen * grams / target->pool.grams;
         target->nitrogen -= nitrogen;
         registry.get<DigestionComponent>(entity).nitrogen_by_plant_species[0] += nitrogen;
+        if (auto* observation = registry.try_get<ActionObservationComponent>(entity)) {
+            observation->last_feed_tick = tick;
+            observation->last_feed_target = target->id;
+        }
         const auto transfer = bio::take(target->pool, grams);
         const auto absorbed = accept_food(*body, transfer);
         target->energy = bio::energy_units(target->pool.energy_uJ);

@@ -461,12 +461,12 @@ TEST(GameTrails, FlattenedLowCoverExposesATargetOnTheTrailOnly) {
     EXPECT_FALSE(trial(true, false));  // negative control: the rays miss the target
 }
 
-TEST(GameTrails, SwitchIsOffByDefaultObservesOnlyUntilTrailsOpenAndIsWorkerIndependent) {
-    EXPECT_FALSE(resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"}).scenario.game_trails);
+TEST(GameTrails, SwitchIsOnByDefaultAndIsWorkerIndependent) {
+    EXPECT_TRUE(resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"}).scenario.game_trails);
     // Opening a cell within 2 s takes about 28 reference-body metres walked inside that 1 m cell,
-    // and an open cell needs over a minute idle to close. With no cell open at the end, the
-    // writer and its readers must not have moved any ECS state: on and off agree. With trails on,
-    // 1 and 8 workers agree everywhere.
+    // and an open cell needs over a minute idle to close, so no cell is open after 2 s. FloraV3
+    // reads the continuous compaction (it seals ground), so on and off differ in plant state and
+    // in the system digests. With trails on, 1 and 8 workers agree everywhere.
     const tf::ProductRun off = tf::run_product(false, 1, 120);
     const tf::ProductRun on_serial = tf::run_product(true, 1, 120);
     const tf::ProductRun on_parallel = tf::run_product(true, 8, 120);
@@ -475,7 +475,6 @@ TEST(GameTrails, SwitchIsOffByDefaultObservesOnlyUntilTrailsOpenAndIsWorkerIndep
     EXPECT_GT(on_serial.loaded_cells, 0U);
     ASSERT_EQ(on_serial.open_cells, 0U);
     EXPECT_EQ(on_serial.loaded_cells, on_parallel.loaded_cells);
-    EXPECT_EQ(off.ecs, on_serial.ecs);
     EXPECT_EQ(on_serial.ecs, on_parallel.ecs);
     EXPECT_EQ(on_serial.systems, on_parallel.systems);
     EXPECT_NE(off.systems, on_serial.systems);
