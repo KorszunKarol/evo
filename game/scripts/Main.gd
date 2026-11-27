@@ -7,10 +7,9 @@ const MAX_VISIBLE_CREATURES := 12000
 var screenshot_delay := 3.0
 const WorldRendererScript := preload("res://scripts/WorldRenderer.gd")
 const LookDirectorScript := preload("res://scripts/look/LookDirector.gd")
-## Look of the Earthy Naturalist Diorama flora (EVOL_FLORA_LOOK=diorama, or PlantMorphologyV3
-## rows): AgX, haze and sunbeams with no cloud sea or cumulus ring. Every other flora keeps
-## LookDirector's default preset.
-const DIORAMA_PRESET := preload("res://assets/look/diorama_island.tres")
+const DIORAMA_PRESET := LookDirectorScript.DIORAMA_ISLAND
+const LivingMeadowClipmapScript := preload("res://scripts/look/LivingMeadowClipmap.gd")
+const HorizonSkirtScript := preload("res://scripts/look/HorizonSkirt.gd")
 const BrainInspectorPanelScript := preload("res://scripts/BrainInspectorPanel.gd")
 ## Live inspection cadence; the sim thread answers a new selection within a tick.
 const INSPECT_INTERVAL := 1.0 / 6.0
@@ -44,7 +43,9 @@ var selected_id: int = 0
 var inspect_timer := 0.0
 var flora_tick := -FLORA_REFRESH_TICKS
 
-var world_renderer: Node3D
+var world_renderer: WorldRenderer
+var meadow: LivingMeadowClipmapScript
+var horizon_skirt: HorizonSkirtScript
 var look: LookDirector
 var stats_label: Label
 var status_label: Label
@@ -68,6 +69,7 @@ func _ready() -> void:
 	_create_hud()
 	sim_controller.call("reset_product_sim")
 	_build_static_world_once()
+	_match_flora_look()
 	# LOOK-DEV TOOL ONLY: tools/look/live_capture.py drives the real viewer.
 	var capture_plan := OS.get_environment("EVOL_VIEWER_CAPTURE")
 	if not capture_plan.is_empty():
@@ -85,6 +87,8 @@ func _process(delta: float) -> void:
 	if look.preset.dof_near_gap > 0.0 or look.preset.dof_far_gap > 0.0:
 		look.set_focus_distance(float(camera.get("distance")))
 	look.update(world_renderer.creature_renderer.get("_interpolation"))
+	if meadow != null and meadow.visible:
+		meadow.follow(camera.global_position)
 	_update_runtime_controls()
 	_maybe_schedule_screenshot()
 
@@ -153,8 +157,11 @@ func _consume_latest_snapshot() -> void:
 	var tick := int(plant_state.get("tick_count", 0))
 	if tick < flora_tick or tick - flora_tick >= FLORA_REFRESH_TICKS:
 		flora_tick = tick
-		world_renderer.apply_flora_state(_flora_state())
-		_match_flora_look()
+		var flora := _flora_state()
+		world_renderer.apply_flora_state(flora)
+		_match_flora_look(int(flora.get("schema_version", 0)) == 3)
+		if meadow != null and meadow.visible:
+			meadow.apply_landscape(world_renderer)
 	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
 	if world_renderer.island_section != null:
 		var soil: Dictionary = sim_controller.call("get_soil_section")
@@ -316,13 +323,36 @@ func _panel_style(fill: Color, border: Color) -> StyleBoxFlat:
 
 ## The Diorama preset while Diorama kits draw the plants; the default preset otherwise, unless
 ## EVOL_FLORA_LOOK=diorama asked for the Diorama look from the start.
-func _match_flora_look() -> void:
-	var diorama: bool = world_renderer.plant_renderer.uses_diorama() or OS.get_environment("EVOL_FLORA_LOOK") == "diorama"
+func _match_flora_look(v3_rows := false) -> void:
+	var diorama: bool = v3_rows or world_renderer.plant_renderer.uses_diorama() or OS.get_environment("EVOL_FLORA_LOOK") == "diorama"
 	var wanted: LookPreset = DIORAMA_PRESET if diorama else LookDirectorScript.DEFAULT_PRESET
 	if look.preset != wanted:
 		print("[LOOK] preset=%s (diorama flora %s)" % [wanted.display_name, diorama])
 		look.reapply(wanted)
 		look.set_world_floor(float(world_renderer.get("skirtTop")))
+
+	if not static_ready or DisplayServer.get_name() == "headless":
+		return
+	if diorama and horizon_skirt == null:
+		horizon_skirt = HorizonSkirtScript.new()
+		world_renderer.add_child(horizon_skirt)
+		horizon_skirt.build(world_renderer)
+	if horizon_skirt != null and horizon_skirt.visible != diorama:
+		horizon_skirt.visible = diorama
+	if diorama and meadow == null and look.quality.grass_tile_blades > 0:
+		meadow = LivingMeadowClipmapScript.new()
+		world_renderer.add_child(meadow)
+		meadow.build(world_renderer)
+		_set_legacy_grass_visible(false)
+	if meadow != null and meadow.visible != diorama:
+		meadow.visible = diorama
+		_set_legacy_grass_visible(not diorama)
+
+func _set_legacy_grass_visible(enabled: bool) -> void:
+	# The offscreen ground bake shares GrassField's tree and must remain visible.
+	for child in world_renderer.grass.get_children():
+		if child is MeshInstance3D and child.layers == 1:
+			child.visible = enabled
 
 ## PlantMorphologyV3 rows (schema 3, 11 texels) when the extension publishes them, otherwise
 ## the FloraV2 rows (schema 2, 6 texels).

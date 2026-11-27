@@ -8,6 +8,8 @@ extends Node3D
 ## simulation freezes light, clouds, water and sway together.
 
 const SKY_SHADER := preload("res://assets/shaders/look_sky.gdshader")
+const DIORAMA_ISLAND := preload("res://assets/look/diorama_island.tres")
+const DIORAMA_GLADE := preload("res://assets/look/diorama_glade.tres")
 const DEFAULT_PRESET := preload("res://assets/look/specimen_isle.tres")
 const CLOUD_TEXTURE := preload("res://assets/look/clouds.png")
 const STAR_TEXTURE := preload("res://assets/look/stars.png")
@@ -32,6 +34,9 @@ var world_environment := WorldEnvironment.new()
 var camera_attributes := CameraAttributesPractical.new()
 var sky := Sky.new()
 var sky_material := ShaderMaterial.new()
+var _diorama_sky := ShaderMaterial.new()
+var _volumetric_clouds := false
+static var _cloud_globals_registered := false
 var cloud_sea := MeshInstance3D.new()
 var cloud_sea_material := ShaderMaterial.new()
 var cumulus := CumulusField.new()
@@ -111,8 +116,52 @@ func set_mask_pass(on: bool) -> void:
 		_sky_pushed_phase = -1.0
 		_evaluate()
 
+func _register_cloud_globals() -> void:
+	if _cloud_globals_registered:
+		return
+	var weather := FastNoiseLite.new()
+	weather.seed = 4481
+	weather.fractal_type = FastNoiseLite.FRACTAL_NONE
+	var layers: Array[PackedByteArray] = []
+	for frequency in [8.0, 16.0]:
+		weather.frequency = frequency / 256.0
+		weather.noise_type = FastNoiseLite.TYPE_PERLIN
+		var gradients := weather.get_seamless_image(256, 256, false, false, 0.2).get_data()
+		weather.noise_type = FastNoiseLite.TYPE_CELLULAR
+		weather.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+		var cells := weather.get_seamless_image(256, 256, true, false, 0.2).get_data()
+		var mixed := PackedByteArray()
+		mixed.resize(256 * 256)
+		for i in mixed.size():
+			mixed[i] = roundi(0.55 * gradients[i] + 0.45 * cells[i])
+		layers.append(mixed)
+
+	var atlas := PackedByteArray()
+	atlas.resize(256 * 256 * 2)
+	for i in 256 * 256:
+		var broad := float(layers[0][i]) / 255.0
+		var detail := float(layers[1][i]) / 255.0
+		atlas[2 * i] = roundi(255.0 * smoothstep(0.34, 0.72, lerpf(broad, detail, 0.22)))
+		atlas[2 * i + 1] = roundi(255.0 * smoothstep(0.44, 0.80, lerpf(broad, detail, 0.39)))
+	var texture := ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_RG8, atlas))
+	RenderingServer.global_shader_parameter_add(&"cloud_weather_tex", RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, texture)
+	RenderingServer.global_shader_parameter_add(&"cloud_advection", RenderingServer.GLOBAL_VAR_TYPE_VEC2, Vector2.ZERO)
+	RenderingServer.global_shader_parameter_add(&"diorama_clouds_enabled", RenderingServer.GLOBAL_VAR_TYPE_BOOL, false)
+	_cloud_globals_registered = true
+
 ## Preset-driven environment state that is not re-evaluated per frame.
 func _apply_preset() -> void:
+	var diorama := preset == DIORAMA_ISLAND or preset == DIORAMA_GLADE
+	if diorama and DisplayServer.get_name() != "headless":
+		_register_cloud_globals()
+	_volumetric_clouds = diorama and DisplayServer.get_name() != "headless" \
+		and RenderingServer.get_current_rendering_method() == "forward_plus"
+	if _volumetric_clouds and _diorama_sky.shader == null:
+		_diorama_sky.shader = load("res://assets/shaders/diorama_cloud_sky.gdshader")
+		_diorama_sky.set_shader_parameter("star_tex", STAR_TEXTURE)
+	sky.sky_material = _diorama_sky if _volumetric_clouds else sky_material
+	if _cloud_globals_registered:
+		RenderingServer.global_shader_parameter_set(&"diorama_clouds_enabled", _volumetric_clouds)
 	environment.tonemap_mode = preset.tonemapper
 	environment.tonemap_exposure = preset.exposure
 	environment.tonemap_white = preset.tonemap_white
@@ -348,25 +397,30 @@ func _evaluate() -> void:
 	RenderingServer.global_shader_parameter_set(&"look_cloud_lit", Vector3(cloud_lit.r, cloud_lit.g, cloud_lit.b))
 	RenderingServer.global_shader_parameter_set(&"look_cloud_shade", Vector3(cloud_shade.r, cloud_shade.g, cloud_shade.b))
 	RenderingServer.global_shader_parameter_set(&"look_sun_color", Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b) * sun_share)
+	if _volumetric_clouds:
+		# Constant velocity in world metres per simulation second. Modulo matches atlas repeat.
+		var drift := presentation_time * Vector2(9.0, 4.0)
+		RenderingServer.global_shader_parameter_set(&"cloud_advection", drift.posmod(8192.0))
 	if absf(presentation_time - _sky_pushed_time) < SKY_PUSH_INTERVAL and solar_phase == _sky_pushed_phase:
 		return
 	_sky_pushed_time = presentation_time
 	_sky_pushed_phase = solar_phase
-	var sun_color := sun.light_color
-	sky_material.set_shader_parameter("zenith_color", zenith)
-	sky_material.set_shader_parameter("horizon_color", horizon)
-	sky_material.set_shader_parameter("cloud_lit_color", _script(preset.cloud_lit_colors, height))
-	sky_material.set_shader_parameter("cloud_shade_color", _script(preset.cloud_shade_colors, height))
-	sky_material.set_shader_parameter("sun_color", sun_color)
-	sky_material.set_shader_parameter("moon_color", preset.moon_color)
-	sky_material.set_shader_parameter("sun_dir", sun_dir)
-	sky_material.set_shader_parameter("moon_dir", moon_dir)
-	sky_material.set_shader_parameter("night", night)
-	sky_material.set_shader_parameter("sun_disc_cos", preset.sun_disc_cos)
-	sky_material.set_shader_parameter("sun_glow", preset.sun_glow)
-	sky_material.set_shader_parameter("high_cloud_opacity", preset.high_cloud_opacity)
-	sky_material.set_shader_parameter("star_intensity", preset.star_intensity)
-	sky_material.set_shader_parameter("world_time", presentation_time)
+	var active_sky := _diorama_sky if _volumetric_clouds else sky_material
+	active_sky.set_shader_parameter("zenith_color", zenith)
+	active_sky.set_shader_parameter("horizon_color", horizon)
+	active_sky.set_shader_parameter("cloud_shade_color", cloud_shade)
+	active_sky.set_shader_parameter("sun_color", sun.light_color)
+	active_sky.set_shader_parameter("moon_color", preset.moon_color)
+	active_sky.set_shader_parameter("moon_dir", moon_dir)
+	active_sky.set_shader_parameter("night", night)
+	active_sky.set_shader_parameter("sun_disc_cos", preset.sun_disc_cos)
+	active_sky.set_shader_parameter("sun_glow", preset.sun_glow)
+	active_sky.set_shader_parameter("star_intensity", preset.star_intensity)
+	if not _volumetric_clouds:
+		sky_material.set_shader_parameter("cloud_lit_color", cloud_lit)
+		sky_material.set_shader_parameter("sun_dir", sun_dir)
+		sky_material.set_shader_parameter("high_cloud_opacity", preset.high_cloud_opacity)
+		sky_material.set_shader_parameter("world_time", presentation_time)
 
 func _aim(light: DirectionalLight3D, toward_light: Vector3) -> void:
 	var up := Vector3.UP if absf(toward_light.y) < 0.98 else Vector3.FORWARD
