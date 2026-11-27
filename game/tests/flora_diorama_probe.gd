@@ -28,6 +28,7 @@ func run() -> void:
 	_forms()
 	_forms_v3()
 	_pages_v3()
+	_native_trait_pages()
 	_renderer()
 	_renderer_v3()
 	_plant_renderer_v3()
@@ -411,6 +412,88 @@ func _native_packer() -> void:
 	check(plants.flora_v2 is FloraDioramaRenderer and plants.flora_v2.tile_packer == packer and plants.uses_diorama(), "PlantRenderer hands its packer to the V3 diorama renderer")
 	plants.free()
 	print("[DIORAMA_PACKER] contract=PASS reuse=PASS host=PASS")
+
+func _native_trait_pages() -> void:
+	if not ClassDB.class_has_method("EvolutionSimNode", "prepare_flora_trait_pages"):
+		print("[DIORAMA_NATIVE_PAGES] skipped (page packer unavailable)")
+		return
+	var sim: Node = ClassDB.instantiate("EvolutionSimNode")
+	var fallback := Pages.new()
+	var v3 := PackedFloat32Array()
+	var ids := PackedInt64Array()
+	var positions := PackedFloat32Array()
+	for i in 257:
+		ids.append((1 << 62) | (i + 1))
+		positions.append_array(PackedFloat32Array([2.0 * i, 0.0, 1.0]))
+		v3.append_array(v3row(0.1 + i * 0.001, 0, 60.0, 0.05, 17.0))
+	var initial := {"ids": ids, "positions": positions, "texels": v3, "texel_width": 11, "tick_count": 30}
+	var growth := initial.duplicate()
+	var grown := v3.duplicate()
+	for i in ids.size():
+		grown[44 * i] += 0.01
+	growth.texels = grown
+	growth.tick_count = 60
+	# Remove the first seat and add a newborn before the first survivor. Replace another
+	# plant in its seat, and append a newborn after the last old seat.
+	var churn_ids := ids.slice(1)
+	var churn_positions := positions.slice(3)
+	var churn_rows := grown.slice(44)
+	churn_positions[0] = 1.0
+	churn_ids[0] = (1 << 62) | 258
+	churn_ids[2] = (1 << 62) | 259
+	churn_ids[3] = (1 << 62) | 260
+	churn_ids.append((1 << 62) | 261)
+	churn_positions.append_array(PackedFloat32Array([514.0, 0.0, 1.0]))
+	churn_rows.append_array(v3row(0.9, 0, 60.0, 0.05, 17.0))
+	for i in churn_ids.size():
+		churn_rows[44 * i] += 0.02
+	var churn := {"ids": churn_ids, "positions": churn_positions, "texels": churn_rows, "texel_width": 11, "tick_count": 90}
+	var smaller := {"ids": churn_ids.slice(1, 5), "positions": churn_positions.slice(3, 15),
+		"texels": churn_rows.slice(44, 220), "texel_width": 11, "tick_count": 120}
+	var v2 := smaller.duplicate()
+	v2.texel_width = 6
+	v2.texels = PackedFloat32Array()
+	for i in 4:
+		v2.texels.append_array(row(0.4 + i, 0.1, 0.3))
+	var invalid := v2.duplicate()
+	invalid.texels = v2.texels.slice(1)
+	_check_native_page_bytes(sim, fallback, initial, "first commit")
+	_check_native_page_bytes(sim, fallback, growth, "trait changes")
+	_check_native_page_bytes(sim, fallback, growth, "unchanged state")
+	_check_native_page_bytes(sim, fallback, churn, "membership churn and seat takeover")
+	_check_native_page_bytes(sim, fallback, smaller, "unused rows after shrink")
+	_check_native_page_bytes(sim, fallback, v2, "schema switch")
+	_check_native_page_bytes(sim, fallback, invalid, "malformed rows")
+	_check_native_page_bytes(sim, fallback, v2, "repopulate after clear")
+
+	var native := Pages.new()
+	check(native.commit(initial, sim) == Pages.Change.MEMBERSHIP and native.curr_texture.get_size() == Vector2(2816, 2),
+		"FloraTraitPages uploads both native pages at their padded size")
+	check(native.commit(growth, sim) == Pages.Change.TRAITS and native.advance(75) and is_equal_approx(native.blend, 0.5),
+		"native trait commits share presentation timing with the fallback")
+	native.clear()
+	check(native.commit(growth, sim) == Pages.Change.MEMBERSHIP, "clearing the renderer restarts native pages")
+	sim.call("reset_sim", 1, true)
+	fallback.clear()
+	_check_native_page_bytes(sim, fallback, growth, "simulation reset with identical ids and traits")
+	sim.free()
+
+func _check_native_page_bytes(sim: Node, fallback: Pages, state: Dictionary, label: String) -> void:
+	var packed: Dictionary = sim.call("prepare_flora_trait_pages", state.ids, state.positions, state.texels, state.texel_width, false)
+	var change := fallback.commit(state)
+	if fallback.row_count == 0:
+		check(packed.is_empty(), "%s clears native pages" % label)
+		return
+	check(packed.get("change", -1) == change, "%s matches fallback change" % label)
+	if change == Pages.Change.NONE:
+		check(not packed.has("curr_bytes"), "%s skips page packing" % label)
+		return
+	var capacity := int(fallback.curr_texture.get_height()) * Pages.ROW_SLOTS
+	var prev := Pages.page(fallback.previous_rows, capacity, fallback.texel_width).get_data()
+	var curr := Pages.page(fallback.current_rows, capacity, fallback.texel_width).get_data()
+	check(packed.get("capacity", 0) == capacity, "%s matches padded capacity" % label)
+	check(packed.get("prev_bytes") == prev, "%s previous RGBAF bytes match" % label)
+	check(packed.get("curr_bytes") == curr, "%s current RGBAF bytes match" % label)
 
 ## Young woody plants: the bramble kit stays a compact bush (drawn crown <= height at the
 ## widest spread) and woody forms fade out at the camera; groundcover never does.

@@ -329,7 +329,8 @@ func _match_flora_look() -> void:
 func _flora_state() -> Dictionary:
 	if sim_controller.has_method("get_flora_v3_trait_state"):
 		var v3: Dictionary = sim_controller.call("get_flora_v3_trait_state", MAX_FLORA_V2_ROWS)
-		if not PackedInt64Array(v3.get("ids", PackedInt64Array())).is_empty():
+		var ids: PackedInt64Array = v3.get("ids", PackedInt64Array())
+		if not ids.is_empty():
 			return v3
 	return sim_controller.call("get_flora_trait_state", MAX_FLORA_V2_ROWS)
 

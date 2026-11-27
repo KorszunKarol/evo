@@ -42,12 +42,18 @@ public:
     /// EVOL_FLORA_V3 rows: stable ids, anchor positions, the 44-float PlantMorphologyV3 per row
     /// (eleven RGBA32F texels) and the landscape splat fields.
     [[nodiscard]] godot::Dictionary get_flora_v3_trait_state(int max_instances = 50000) const;
+    /// Prepares both RGBAF pages for this sim's diorama renderer and retains the current rows.
+    [[nodiscard]] godot::Dictionary prepare_flora_trait_pages(const godot::PackedInt64Array& ids,
+                                                              const godot::PackedFloat32Array& positions,
+                                                              const godot::PackedFloat32Array& texels,
+                                                              int texel_width, bool restart);
     /// Native FloraDioramaRenderer classify() + _place_instances(): "choices" (per row), and per
     /// ascending (form, tile x, tile z) key in "keys" its MultiMesh "buffers" and "aabbs".
     [[nodiscard]] godot::Dictionary pack_flora_diorama_tiles(const godot::PackedFloat32Array& positions,
                                                              const godot::PackedFloat32Array& rows, int texel_width,
                                                              double cell_metres, double tile_metres,
-                                                             int row_slots) const;
+                                                             int row_slots,
+                                                             const godot::PackedInt32Array& previous_choices = {}) const;
     /// Per-creature motion state keyed by stable ID, for frame-rate interpolation
     /// and procedural animation in the viewer. Returns its append-only row stride.
     [[nodiscard]] godot::Dictionary get_creature_motion_state(int max_instances = 50000) const;
@@ -104,6 +110,13 @@ private:
     sim_api::RenderFrameView current_frame_{};
     godot::PackedFloat32Array plant_multimesh_buffer_{};
     godot::PackedInt64Array plant_ids_{};
+    struct FloraTraitCommit {
+        godot::PackedInt64Array ids;
+        godot::PackedFloat32Array positions;
+        godot::PackedFloat32Array texels;
+        int texel_width = 0;
+        std::size_t capacity = 0;
+    } flora_trait_commit_;
     mutable FloraDioramaPack diorama_pack_{};
     sim_api::SimConfig config_{};
     bool paused_{false};
