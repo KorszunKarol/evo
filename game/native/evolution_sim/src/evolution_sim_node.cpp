@@ -1,6 +1,7 @@
 #include "evolution/godot_extension/evolution_sim_node.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -464,20 +465,25 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
 godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot& world,
                                                    std::uint64_t sequence, int max_instances) {
     // Appended dimensions preserve the field offsets consumed by the GDScript renderer.
-    static constexpr int kCreatureMotionStride = 33;
+    // Offsets 0..32: legacy motion, V2 metres, RawOptics coat; 33..79: expressed PlanGenes.
+    static constexpr int kCreatureMotionStride = 80;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
+    godot::PackedInt64Array genome_ids;
     godot::PackedFloat32Array state;
     out["stride"] = kCreatureMotionStride;
     const int count = std::min<int>(std::max(0, max_instances),
                                     static_cast<int>(world.creatures.size()));
     ids.resize(count);
+    genome_ids.resize(count);
     state.resize(count * kCreatureMotionStride);
     auto id_writer = ids.ptrw();
+    auto genome_writer = genome_ids.ptrw();
     auto writer = state.ptrw();
     for (int i = 0; i < count; ++i) {
         const auto& creature = world.creatures[static_cast<std::size_t>(i)];
         id_writer[i] = static_cast<std::int64_t>(creature.id);
+        genome_writer[i] = std::bit_cast<std::int64_t>(static_cast<std::uint64_t>(creature.genome_id));
         float* row = writer + i * kCreatureMotionStride;
         row[0] = static_cast<float>(creature.position.x);
         row[1] = static_cast<float>(creature.position.y) - creature.ground_clearance;
@@ -513,11 +519,39 @@ godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot&
         row[30] = creature.visual_traits.linear_coat_rgb[1];
         row[31] = creature.visual_traits.linear_coat_rgb[2];
         row[32] = creature.visual_traits.stripe_contrast;
+        // Expressed PlanGenes (33..39 scalar plan fields, 40..79 eight 5-float segment blocks).
+        const int seg_count = std::clamp<int>(creature.visual_traits.segment_count, 0, 8);
+        row[33] = static_cast<float>(seg_count);
+        row[34] = static_cast<float>(std::clamp<int>(creature.visual_traits.leg_pairs, 0, 8));
+        row[35] = creature.visual_traits.hip_height;
+        row[36] = creature.visual_traits.neck_length;
+        row[37] = creature.visual_traits.tail_length;
+        row[38] = creature.visual_traits.armour;
+        row[39] = creature.visual_traits.mouth;
+        const int available = std::min(seg_count, static_cast<int>(creature.visual_traits.segments.size()));
+        for (int s = 0; s < 8; ++s) {
+            float* block = row + 40 + 5 * s;
+            if (s < available) {
+                const auto& seg = creature.visual_traits.segments[static_cast<std::size_t>(s)];
+                block[0] = seg.length;
+                block[1] = seg.girth;
+                block[2] = seg.leg_length;
+                block[3] = seg.leg_thickness;
+                block[4] = seg.legs ? 1.0F : 0.0F;
+            } else {
+                block[0] = 0.0F;
+                block[1] = 0.0F;
+                block[2] = 0.0F;
+                block[3] = 0.0F;
+                block[4] = 0.0F;
+            }
+        }
     }
     out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
     out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
     out["sim_time"] = world.sim_time;
     out["ids"] = ids;
+    out["genome_ids"] = genome_ids;
     out["state"] = state;
     return out;
 }

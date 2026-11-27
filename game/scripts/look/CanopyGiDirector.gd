@@ -27,6 +27,13 @@ func register_materials(mats: Array) -> void:
 		if m is ShaderMaterial:
 			register_material(m)
 
+func unregister_material(mat: ShaderMaterial) -> void:
+	if mat == null:
+		return
+	var idx := _materials.find(mat)
+	if idx >= 0:
+		_materials.remove_at(idx)
+
 func clear_materials() -> void:
 	_materials.clear()
 

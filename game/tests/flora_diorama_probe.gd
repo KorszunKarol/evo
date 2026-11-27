@@ -534,6 +534,7 @@ func _shaders() -> void:
 		"res://assets/shaders/diorama_cloud_sky.gdshader": "star_tex",
 		"res://assets/shaders/living_meadow.gdshader": "height_map",
 		"res://assets/shaders/creature_coat.gdshader": "instance_traits",
+		"res://assets/shaders/creature_plan.gdshader": "bone_pivots",
 	}
 	for path: String in expected:
 		var names: Array[String] = []

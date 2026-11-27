@@ -64,6 +64,7 @@ func _ready() -> void:
 	world_renderer.setup()
 	world_renderer.plant_renderer.flora.tile_packer = sim_controller
 	canopy_gi = CanopyGiDirectorScript.new()
+	world_renderer.creature_renderer.canopy_gi = canopy_gi
 	canopy_gi.register_materials(world_renderer.collect_gi_materials())
 	look = LookDirectorScript.new()
 	add_child(look)
@@ -88,7 +89,7 @@ func _process(delta: float) -> void:
 	if selected_id > 0 and camera.call("is_following"):
 		var track: Variant = world_renderer.creature_renderer.tracks.get(selected_id)
 		if track != null:
-			camera.call("set_follow_position", track.pos + Vector3(0.0, 0.4, 0.0))
+			camera.call("set_follow_position", track.pos + Vector3(0.0, maxf(0.22, track.dims.y * 0.55), 0.0))
 		else:
 			camera.call("set_follow_active", false)
 			camera_mode_label.text = "ORBIT"
@@ -381,8 +382,23 @@ func _on_step_pressed() -> void:
 
 func _pick_entity(screen_position: Vector2) -> void:
 	var origin := camera.project_ray_origin(screen_position)
-	var direction := camera.project_ray_normal(screen_position)
+	var direction := camera.project_ray_normal(screen_position).normalized()
 	var picked_id := int(sim_controller.call("pick_nearest", origin, direction, 1000.0))
+	if picked_id <= 0:
+		# ProductRuntime disables synchronous pick_nearest; pick directly against interpolated tracks.
+		var best_t := 1000.0
+		for id: int in world_renderer.creature_renderer.tracks:
+			var track: Variant = world_renderer.creature_renderer.tracks[id]
+			var center: Vector3 = track.pos + Vector3(0.0, maxf(0.18, track.dims.y * 0.5), 0.0)
+			var radius: float = maxf(0.32, maxf(track.dims.x, track.dims.y) * 0.72)
+			var oc: Vector3 = center - origin
+			var proj: float = oc.dot(direction)
+			if proj <= 0.0 or proj >= best_t:
+				continue
+			var dist_sq: float = oc.length_squared() - proj * proj
+			if dist_sq <= radius * radius:
+				best_t = proj
+				picked_id = id
 	if picked_id <= 0:
 		return
 	selected_id = picked_id
@@ -456,7 +472,9 @@ func _record_frame_time(delta: float) -> void:
 			Engine.get_frames_per_second()
 		])
 		if developer_overlay:
-			developer_label.text = "F3 PERFORMANCE\nFPS     %6.1f\nFRAME   %6.2f ms\nSNAPSHOT %6.3f ms p95\nRENDER  GPU" % [fps, average_ms, _p95(consume_samples)]
+			var plan_count: int = world_renderer.creature_renderer._plan_buckets.size()
+			var plan_kb: float = float(world_renderer.creature_renderer._resident_plan_bytes) / 1024.0
+			developer_label.text = "F3 PERFORMANCE\nFPS     %6.1f\nFRAME   %6.2f ms\nSNAPSHOT %6.3f ms p95\nPLANS   %d (%.0f KB)" % [fps, average_ms, _p95(consume_samples), plan_count, plan_kb]
 		perf_timer = 0.0
 		perf_frames = 0
 		perf_frame_ms_sum = 0.0

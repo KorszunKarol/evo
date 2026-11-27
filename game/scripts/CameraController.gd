@@ -5,7 +5,7 @@ extends Camera3D
 @export var look_speed: float = 0.0045
 @export var pan_drag_speed: float = 0.0016
 @export var zoom_factor: float = 0.13
-@export var min_distance: float = 1.5
+@export var min_distance: float = 0.65
 @export var max_distance: float = 180.0
 @export var damping: float = 14.0
 

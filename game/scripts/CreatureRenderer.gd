@@ -1,16 +1,24 @@
 class_name CreatureRenderer
 extends Node3D
-## Snapshot-only presentation. Stable IDs associate poses; they never select appearance.
+## Snapshot-only presentation. Stable IDs associate poses; genome plans select analytical meshes.
 
 const Morphology := preload("res://scripts/CreatureMorphology.gd")
 const BodyMesh := preload("res://scripts/CreatureBodyMesh.gd")
+const PLAN_SHADER := preload("res://assets/shaders/creature_plan.gdshader")
+const LEGACY_SHADER := preload("res://assets/shaders/creature_coat.gdshader")
+const PLAN_BAKER_CLASS := &"CreaturePlanMeshBaker"
 const BUFFER_STRIDE := 20
-## Per-instance trait texels (RGBA32F), indexed by INSTANCE_ID in creature_coat.gdshader:
-## texel 0 = BiomechanicsV2 metres (shell, limb radius, mouth, eye), texel 1 = RawOpticsV1 genes.
+const PLAN_STRIDE_MIN := 80
+## Legacy per-instance trait texels (2 RGBA32F texels, 256-slot row width).
 const TRAIT_TEXELS := 2
 const TRAIT_ROW_INSTANCES := 256
-## Object-space thigh radius and mouth half-width the SDF baker uses per archetype
-## (creature_sdf_baker.cpp); the shader scales them to the BiomechanicsV2 metres.
+## Expressed-plan per-instance trait texels (3 RGBA32F texels: body_v2, optics, envelope).
+## Small row width avoids wasting memory on singleton genome buckets.
+const PLAN_TRAIT_TEXELS := 3
+const PLAN_TRAIT_ROW_INSTANCES := 16
+const PLAN_CACHE_MAX_BYTES := 32 * 1024 * 1024
+const PLAN_CACHE_MAX_ENTRIES := 512
+## Object-space thigh radius and mouth half-width the legacy SDF baker uses per archetype.
 const LEG_RADIUS := [0.048, 0.048, 0.040, 0.075, 0.048, 0.048]
 const MOUTH_HALF_WIDTH := [0.068, 0.068, 0.045, 0.068, 0.068, 0.068]
 const Tuning := preload("res://scripts/VisualTuning.gd")
@@ -27,10 +35,13 @@ class Track:
 	var phase := 0.0
 	var amount: float = 0.0
 	var dims := Vector3.ONE
+	var growth := 1.0
 	var visual: Dictionary
 	var coat := Color.WHITE
 	var body_v2 := Vector4.ZERO
 	var optics := Vector4.ZERO
+	var envelope_scale := Vector4(1.0, 1.0, 1.0, 0.0)
+	var bucket_index := 0
 	var seen_seq := -1
 
 class Bucket:
@@ -42,12 +53,25 @@ class Bucket:
 	var uploaded := PackedFloat32Array()
 	var traits_texture: ImageTexture
 	var material: ShaderMaterial
+	var is_plan := false
+	var active_plan := false
+	var plan_key := ""
+	var buffer_bytes := 0
+	var last_used_seq := -1
+	var trait_texels := TRAIT_TEXELS
+	var trait_row_instances := TRAIT_ROW_INSTANCES
+	var developed_dims := Vector3.ONE
 
 var max_visible := 12000
+var canopy_gi: Object = null
 var tracks: Dictionary[int, Track] = {}
 var slots: Dictionary[int, Vector2i] = {}
 var _retired := PackedInt64Array()
 var buckets: Array[Bucket] = []
+var _plan_buckets: Dictionary[String, int] = {}
+var _free_plan_slots: Array[int] = []
+var _resident_plan_bytes := 0
+var _plan_baker: Object = null
 var _active: Array[Track] = []
 var _snapshot_seq := -1
 var _sim_time := -1.0
@@ -59,6 +83,8 @@ var _interpolation := 1.0
 func setup() -> void:
 	_retired.resize(max_visible)
 	name = "CreatureInstances"
+	if ClassDB.class_exists(PLAN_BAKER_CLASS):
+		_plan_baker = ClassDB.instantiate(PLAN_BAKER_CLASS)
 	for archetype in 6:
 		var bucket := Bucket.new()
 		bucket.instance.name = Morphology.NAMES[archetype]
@@ -69,7 +95,7 @@ func setup() -> void:
 		mm.mesh = BodyMesh.new().build(archetype)
 		bucket.instance.multimesh = mm
 		var material := ShaderMaterial.new()
-		material.shader = preload("res://assets/shaders/creature_coat.gdshader")
+		material.shader = LEGACY_SHADER
 		material.set_shader_parameter("gait_type", Morphology.GAITS[archetype])
 		material.set_shader_parameter("leg_reach", BodyMesh.REACH[archetype])
 		material.set_shader_parameter("duty_factor", 0.75 if archetype == 1 else (0.50 if archetype == 3 else 0.60))
@@ -89,32 +115,142 @@ func setup() -> void:
 func _reserve(bucket: Bucket, count: int) -> void:
 	if count <= bucket.capacity:
 		return
-	bucket.capacity = maxi(Tuning.INITIAL_BATCH_CAPACITY, bucket.capacity)
+	var min_cap := 4 if bucket.is_plan else Tuning.INITIAL_BATCH_CAPACITY
+	bucket.capacity = maxi(min_cap, bucket.capacity)
 	while bucket.capacity < count:
 		bucket.capacity *= 2
 	bucket.buffer.resize(bucket.capacity * BUFFER_STRIDE)
 	bucket.instance.multimesh.instance_count = bucket.capacity
 	bucket.instance.multimesh.visible_instance_count = 0
-	bucket.traits.resize(_trait_rows(bucket.capacity) * TRAIT_ROW_INSTANCES * TRAIT_TEXELS * 4)
+	var rows := _trait_rows(bucket.capacity, bucket.trait_row_instances)
+	bucket.traits.resize(rows * bucket.trait_row_instances * bucket.trait_texels * 4)
 	bucket.traits.fill(0.0)
 	bucket.uploaded = PackedFloat32Array()
 	bucket.traits_texture = null
 
-static func _trait_rows(capacity: int) -> int:
-	return maxi(1, ceili(float(capacity) / TRAIT_ROW_INSTANCES))
+static func _trait_rows(capacity: int, row_instances: int) -> int:
+	return maxi(1, ceili(float(capacity) / float(maxi(1, row_instances))))
 
 ## Uploads only when the slot contents changed; a stationary population re-reads identical bits.
 func _upload_traits(bucket: Bucket) -> void:
-	if bucket.traits == bucket.uploaded:
+	if bucket.traits.is_empty() or bucket.traits == bucket.uploaded:
 		return
-	var rows := _trait_rows(bucket.capacity)
-	var image := Image.create_from_data(TRAIT_ROW_INSTANCES * TRAIT_TEXELS, rows, false, Image.FORMAT_RGBAF, bucket.traits.to_byte_array())
+	var rows := _trait_rows(bucket.capacity, bucket.trait_row_instances)
+	var image := Image.create_from_data(bucket.trait_row_instances * bucket.trait_texels, rows, false, Image.FORMAT_RGBAF, bucket.traits.to_byte_array())
 	if bucket.traits_texture == null:
 		bucket.traits_texture = ImageTexture.create_from_image(image)
-		bucket.material.set_shader_parameter("instance_traits", bucket.traits_texture)
+		if bucket.material != null:
+			bucket.material.set_shader_parameter("instance_traits", bucket.traits_texture)
 	else:
 		bucket.traits_texture.update(image)
 	bucket.uploaded = bucket.traits.duplicate()
+
+static func _plan_content_hash(rows: PackedFloat32Array, base: int) -> int:
+	var h: int = 1469598103934665603
+	for k in range(33, PLAN_STRIDE_MIN):
+		h = (h ^ int(roundf(rows[base + k] * 10000.0))) * 1099511628211
+	return h
+
+func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, genome_id: int, v2_mode: bool, seq: int) -> int:
+	if _plan_baker == null:
+		return -1
+	var key := ("g:%d:%d" % [genome_id, 1 if v2_mode else 0]) if genome_id != 0 else ("p:%d:%d" % [_plan_content_hash(rows, base), 1 if v2_mode else 0])
+	var existing: int = _plan_buckets.get(key, -1)
+	if existing >= 0:
+		buckets[existing].last_used_seq = seq
+		return existing
+	var baked: Dictionary = _plan_baker.call("bake_plan", rows, base, v2_mode)
+	if not bool(baked.get("ok", false)):
+		return -1
+	var mesh: ArrayMesh = baked["mesh"]
+	var idx := -1
+	var bucket: Bucket
+	if not _free_plan_slots.is_empty():
+		idx = _free_plan_slots.pop_back()
+		bucket = buckets[idx]
+	else:
+		idx = buckets.size()
+		bucket = Bucket.new()
+		bucket.is_plan = true
+		bucket.trait_texels = PLAN_TRAIT_TEXELS
+		bucket.trait_row_instances = PLAN_TRAIT_ROW_INSTANCES
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		bucket.instance.multimesh = mm
+		bucket.instance.name = "PlanBucket_%d" % idx
+		buckets.append(bucket)
+		add_child(bucket.instance)
+
+	bucket.active_plan = true
+	bucket.plan_key = key
+	bucket.buffer_bytes = int(baked.get("buffer_bytes", 0))
+	bucket.last_used_seq = seq
+	bucket.developed_dims = baked.get("developed_dims", Vector3.ONE)
+	bucket.instance.multimesh.mesh = mesh
+	bucket.instance.visible = true
+
+	var material := ShaderMaterial.new()
+	material.shader = PLAN_SHADER
+	material.set_shader_parameter("leg_count", int(mesh.get_meta("leg_count", 0)))
+	material.set_shader_parameter("leg_pairs", int(mesh.get_meta("leg_pairs", 0)))
+	material.set_shader_parameter("bone_pivots", mesh.get_meta("bone_pivots"))
+	material.set_shader_parameter("feet", mesh.get_meta("feet"))
+	material.set_shader_parameter("developed_dims", bucket.developed_dims)
+	material.set_shader_parameter("rest_x_bounds", mesh.get_meta("rest_x_bounds", Vector2(-0.3, 0.3)))
+	material.set_shader_parameter("armour_gene", float(mesh.get_meta("armour_gene", 0.0)))
+	material.set_shader_parameter("trait_row_instances", bucket.trait_row_instances)
+	if bucket.traits_texture != null:
+		material.set_shader_parameter("instance_traits", bucket.traits_texture)
+	if bucket.material != null and canopy_gi != null and canopy_gi.has_method("unregister_material"):
+		canopy_gi.call("unregister_material", bucket.material)
+	bucket.material = material
+	bucket.instance.material_override = material
+	if canopy_gi != null and canopy_gi.has_method("register_material"):
+		canopy_gi.call("register_material", material)
+
+	_plan_buckets[key] = idx
+	_resident_plan_bytes += bucket.buffer_bytes
+	return idx
+
+func _evict_plan_bucket(idx: int) -> void:
+	var bucket := buckets[idx]
+	if not bucket.active_plan:
+		return
+	_plan_buckets.erase(bucket.plan_key)
+	_resident_plan_bytes = maxi(0, _resident_plan_bytes - bucket.buffer_bytes)
+	if bucket.material != null and canopy_gi != null and canopy_gi.has_method("unregister_material"):
+		canopy_gi.call("unregister_material", bucket.material)
+	bucket.material = null
+	bucket.instance.material_override = null
+	bucket.instance.multimesh.visible_instance_count = 0
+	bucket.instance.multimesh.mesh = null
+	bucket.instance.visible = false
+	bucket.active_plan = false
+	bucket.plan_key = ""
+	bucket.buffer_bytes = 0
+	bucket.count = 0
+	_free_plan_slots.append(idx)
+
+func _clear_plan_buckets() -> void:
+	for idx in range(6, buckets.size()):
+		if buckets[idx].active_plan:
+			_evict_plan_bucket(idx)
+
+func _enforce_plan_cache_budget() -> void:
+	if _resident_plan_bytes <= PLAN_CACHE_MAX_BYTES and _plan_buckets.size() <= PLAN_CACHE_MAX_ENTRIES:
+		return
+	var inactive: Array[int] = []
+	for idx in range(6, buckets.size()):
+		var b := buckets[idx]
+		if b.active_plan and b.count == 0:
+			inactive.append(idx)
+	inactive.sort_custom(func(a: int, b: int) -> bool: return buckets[a].last_used_seq < buckets[b].last_used_seq)
+	for idx in inactive:
+		if _resident_plan_bytes <= PLAN_CACHE_MAX_BYTES and _plan_buckets.size() <= PLAN_CACHE_MAX_ENTRIES:
+			break
+		_evict_plan_bucket(idx)
 
 func apply_motion_state(state: Dictionary) -> void:
 	var seq := int(state.get("snapshot_seq", -1))
@@ -124,6 +260,7 @@ func apply_motion_state(state: Dictionary) -> void:
 	var reset := seq < _snapshot_seq or sim_time < _sim_time
 	if reset:
 		tracks.clear()
+		_clear_plan_buckets()
 	var now := Time.get_ticks_usec() / 1000000.0
 	if _arrival > 0.0:
 		_display_interval = clampf(now - _arrival, Tuning.MIN_DISPLAY_INTERVAL_SECONDS, Tuning.MAX_DISPLAY_INTERVAL_SECONDS)
@@ -135,11 +272,17 @@ func apply_motion_state(state: Dictionary) -> void:
 	var ids: PackedInt64Array = state["ids"]
 	var rows: PackedFloat32Array = state["state"]
 	var stride := int(state["stride"])
+	var has_genome_ids := state.has("genome_ids")
+	var genome_ids: PackedInt64Array = state["genome_ids"] if has_genome_ids else PackedInt64Array()
+	var use_plans := stride >= PLAN_STRIDE_MIN and _plan_baker != null and (not has_genome_ids or genome_ids.size() == ids.size())
+	var count := mini(ids.size(), max_visible)
+	if stride <= 0 or rows.size() < count * stride:
+		count = 0
 	_active.clear()
 	slots.clear()
 	for bucket in buckets:
 		bucket.count = 0
-	for i in mini(ids.size(), max_visible):
+	for i in count:
 		var base := i * stride
 		var feet := Vector3(rows[base], rows[base + 1], rows[base + 2])
 		var yaw := atan2(rows[base + 4], rows[base + 3])
@@ -151,7 +294,7 @@ func apply_motion_state(state: Dictionary) -> void:
 			track.yaw = yaw
 			tracks[ids[i]] = track
 		track.dims = Vector3(rows[base + 12], rows[base + 13], rows[base + 14])
-		# A discontinuity is a teleport, never a many-metre stride.
+		track.growth = clampf(rows[base + 7], 0.35, 3.0)
 		var teleport: bool = track.pos.distance_to(feet) > maxf(Tuning.TELEPORT_MIN_METRES, track.dims.x * Tuning.TELEPORT_BODY_LENGTHS)
 		if teleport:
 			track.pos = feet
@@ -166,10 +309,30 @@ func apply_motion_state(state: Dictionary) -> void:
 		track.body_v2 = Morphology.body_v2_for(rows, base, stride)
 		track.optics = Morphology.optics_for(rows, base, stride)
 		track.seen_seq = seq
+
+		var bucket_idx: int = track.visual.archetype
+		var v2_mode: bool = track.body_v2.y > 0.0
+		if use_plans:
+			var gid := genome_ids[i] if has_genome_ids else 0
+			var plan_idx := _acquire_plan_bucket(rows, base, gid, v2_mode, seq)
+			if plan_idx >= 0:
+				bucket_idx = plan_idx
+				var dev := buckets[plan_idx].developed_dims
+				if v2_mode:
+					track.envelope_scale = Vector4(
+						clampf(track.dims.x / maxf(dev.x, 1e-4), 0.25, 4.0),
+						clampf(track.dims.y / maxf(dev.y, 1e-4), 0.25, 4.0),
+						clampf(track.dims.z / maxf(dev.z, 1e-4), 0.25, 4.0),
+						1.0
+					)
+				else:
+					track.envelope_scale = Vector4(track.growth, track.growth, track.growth, 0.0)
+		track.bucket_index = bucket_idx
 		_active.append(track)
-		var bucket: Bucket = buckets[track.visual.archetype]
-		slots[ids[i]] = Vector2i(track.visual.archetype, bucket.count)
+		var bucket: Bucket = buckets[bucket_idx]
+		slots[ids[i]] = Vector2i(bucket_idx, bucket.count)
 		bucket.count += 1
+
 	var retired_count: int = 0
 	for id: int in tracks:
 		if tracks[id].seen_seq != seq:
@@ -177,20 +340,30 @@ func apply_motion_state(state: Dictionary) -> void:
 			retired_count += 1
 	for index in retired_count:
 		tracks.erase(_retired[index])
+
+	_enforce_plan_cache_budget()
+
 	for bucket in buckets:
-		_reserve(bucket, bucket.count)
+		if bucket.count > 0:
+			_reserve(bucket, bucket.count)
 		bucket.count = 0
-	# Slot order matches advance(): _active order within each archetype bucket.
+	# Slot order matches advance(): _active order within each bucket.
 	for track in _active:
-		var bucket := buckets[track.visual.archetype]
-		var t := bucket.count * TRAIT_TEXELS * 4
+		var bucket := buckets[track.bucket_index]
+		var t := bucket.count * bucket.trait_texels * 4
 		bucket.traits[t] = track.body_v2.x; bucket.traits[t + 1] = track.body_v2.y
 		bucket.traits[t + 2] = track.body_v2.z; bucket.traits[t + 3] = track.body_v2.w
 		bucket.traits[t + 4] = track.optics.x; bucket.traits[t + 5] = track.optics.y
 		bucket.traits[t + 6] = track.optics.z; bucket.traits[t + 7] = track.optics.w
+		if bucket.is_plan:
+			bucket.traits[t + 8] = track.envelope_scale.x
+			bucket.traits[t + 9] = track.envelope_scale.y
+			bucket.traits[t + 10] = track.envelope_scale.z
+			bucket.traits[t + 11] = track.envelope_scale.w
 		bucket.count += 1
 	for bucket in buckets:
-		_upload_traits(bucket)
+		if bucket.count > 0:
+			_upload_traits(bucket)
 	# Upload initialized slots before any membership becomes visible.
 	advance(0.0)
 
@@ -206,16 +379,17 @@ func advance(delta: float, paused: bool = false) -> void:
 		track.pos = next_pos
 		track.yaw = lerp_angle(track.prev_yaw, track.target_yaw, _interpolation)
 		track.speed = track.snapshot_speed if sim_delta > 0.0 else 0.0
-		track.phase = fposmod(track.phase + distance / (Tuning.STRIDE_BODY_LENGTHS * track.dims.x) * TAU, TAU)
+		track.phase = fposmod(track.phase + distance / (Tuning.STRIDE_BODY_LENGTHS * maxf(track.dims.x, 0.05)) * TAU, TAU)
 		if not paused or sim_delta > 0.0:
-			track.amount = clampf(track.speed / track.dims.x, 0.0, 1.0)
-		var bucket := buckets[track.visual.archetype]
+			track.amount = clampf(track.speed / maxf(track.dims.x, 0.05), 0.0, 1.0)
+		var bucket := buckets[track.bucket_index]
 		_write_instance(bucket, track, track.amount)
 		bucket.count += 1
 	for bucket in buckets:
 		if bucket.count > 0:
 			bucket.instance.multimesh.buffer = bucket.buffer
-		bucket.instance.multimesh.visible_instance_count = bucket.count
+		if bucket.instance.multimesh != null:
+			bucket.instance.multimesh.visible_instance_count = bucket.count
 
 func track_position(id: int) -> Vector3:
 	var track: Track = tracks.get(id)
@@ -231,9 +405,18 @@ func track_forward(id: int) -> Vector3:
 
 func _write_instance(bucket: Bucket, track: Track, amount: float) -> void:
 	var f := Vector3(cos(track.yaw), 0, sin(track.yaw))
-	var x := f * track.dims.x
-	var y := Vector3.UP * track.dims.y
-	var z := Vector3(-f.z, 0, f.x) * track.dims.z
+	var x: Vector3
+	var y: Vector3
+	var z: Vector3
+	if bucket.is_plan:
+		# Unscaled yaw + translation basis; metre-space geometry & envelope scaling live in the vertex shader.
+		x = f
+		y = Vector3.UP
+		z = Vector3(-f.z, 0, f.x)
+	else:
+		x = f * track.dims.x
+		y = Vector3.UP * track.dims.y
+		z = Vector3(-f.z, 0, f.x) * track.dims.z
 	var b := bucket.count * BUFFER_STRIDE
 	bucket.buffer[b] = x.x; bucket.buffer[b + 1] = y.x; bucket.buffer[b + 2] = z.x; bucket.buffer[b + 3] = track.pos.x
 	bucket.buffer[b + 4] = x.y; bucket.buffer[b + 5] = y.y; bucket.buffer[b + 6] = z.y; bucket.buffer[b + 7] = track.pos.y

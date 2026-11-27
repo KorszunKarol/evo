@@ -72,5 +72,150 @@ func _initialize() -> void:
 		check(weight_errors==0,"skin weights %d"%a)
 		check(skin_components.size()==1,"continuous skin %d components=%d"%[a,skin_components.size()])
 		print("[SDF_MESH] archetype=%d triangles=%d vertices=%d bake_ms=%.3f open_edges=%d degenerate=%d bounds_errors=%d weight_errors=%d skin_components=%d"%[a,result.triangles,result.vertices,result.bake_ms,open_edges,degenerate,bounds_errors,weight_errors,skin_components.size()])
+	_check_expressed_plan_meshes()
 	print("[SDF_RESULT] failures=",failures)
 	quit(1 if failures else 0)
+
+func _make_plan_row(seg_count: int, flags: Array, neck: float, tail: float, armour: float, v2_limb: float = 0.0) -> PackedFloat32Array:
+	var row := PackedFloat32Array()
+	row.resize(80)
+	row.fill(0.0)
+	row[24] = v2_limb
+	var pairs := 0
+	for f in flags:
+		if int(f) != 0:
+			pairs += 1
+	row[33] = float(seg_count)
+	row[34] = float(pairs)
+	row[36] = neck
+	row[37] = tail
+	row[38] = armour
+	row[39] = 0.6
+	var leg_sum := 0.0
+	for i in seg_count:
+		var b := 40 + 5 * i
+		row[b] = 0.18 + 0.03 * float(i % 3)
+		row[b + 1] = 0.21 + 0.02 * float(i % 2)
+		row[b + 2] = 0.34 + 0.02 * float(i % 3)
+		row[b + 3] = 0.042
+		row[b + 4] = float(flags[i])
+		if int(flags[i]) != 0:
+			leg_sum += row[b + 2]
+	row[35] = 0.9 * (leg_sum / float(pairs)) if pairs > 0 else 0.0
+	return row
+
+func _check_expressed_plan_meshes() -> void:
+	check(ClassDB.class_exists(&"CreaturePlanMeshBaker"), "CreaturePlanMeshBaker registered")
+	if not ClassDB.class_exists(&"CreaturePlanMeshBaker"):
+		return
+	var baker: Object = ClassDB.instantiate(&"CreaturePlanMeshBaker")
+	var cases := [
+		["legless_1seg", 1, [0], 0.0, 0.0, 0.0, 0.0, 278, 536],
+		["ref_3seg_4leg", 3, [1, 0, 1], 0.14, 0.22, 0.5, 0.0, 660, 1264],
+		["max_8seg_16leg", 8, [1, 1, 1, 1, 1, 1, 1, 1], 0.14, 0.22, 0.5, 0.0, 1494, 2864],
+		["v2_zero_armour_allocates_plates", 3, [1, 0, 1], 0.14, 0.22, 0.0, 0.021, 660, 1264],
+	]
+	for spec in cases:
+		var label: String = spec[0]
+		var row := _make_plan_row(spec[1], spec[2], spec[3], spec[4], spec[5], spec[6])
+		var v2_mode: bool = float(spec[6]) > 0.0
+		var res: Dictionary = baker.call("bake_plan", row, 0, v2_mode)
+		check(bool(res.get("ok", false)), "plan bake ok: %s" % label)
+		if not bool(res.get("ok", false)):
+			continue
+		var mesh: ArrayMesh = res["mesh"]
+		var arrays: Array = mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var nrms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var pivots: PackedVector3Array = mesh.get_meta("bone_pivots")
+		var feet: PackedVector3Array = mesh.get_meta("feet")
+		check(verts.size() == int(spec[7]), "%s vertices=%d expected %d" % [label, verts.size(), int(spec[7])])
+		check(idxs.size() / 3 == int(spec[8]), "%s tris=%d expected %d" % [label, idxs.size() / 3, int(spec[8])])
+		check(pivots.size() == 35 and feet.size() == 16, "%s rig array sizes" % label)
+		var min_y := INF
+		var bad_v := 0
+		for i in verts.size():
+			if not verts[i].is_finite() or not nrms[i].is_finite():
+				bad_v += 1
+			min_y = minf(min_y, verts[i].y)
+		check(bad_v == 0, "%s finite vertices/normals" % label)
+		check(absf(min_y) < 0.025, "%s feet near y=0 (min_y=%.4f)" % [label, min_y])
+		# Check closed manifold edges (every edge incident to exactly 2 triangles).
+		var edges := {}
+		var deg := 0
+		for i in range(0, idxs.size(), 3):
+			var a := idxs[i]; var b := idxs[i + 1]; var c := idxs[i + 2]
+			if (verts[b] - verts[a]).cross(verts[c] - verts[a]).length_squared() < 1e-18:
+				deg += 1
+			for e in [[a, b], [b, c], [c, a]]:
+				var key := Vector2i(mini(e[0], e[1]), maxi(e[0], e[1]))
+				edges[key] = int(edges.get(key, 0)) + 1
+		var nonmanifold := 0
+		for cnt in edges.values():
+			if int(cnt) != 2:
+				nonmanifold += 1
+		check(deg == 0 and nonmanifold == 0, "%s manifold/nondegenerate (deg=%d nonmanifold=%d)" % [label, deg, nonmanifold])
+		print("[PLAN_MESH] %s verts=%d tris=%d bytes=%d bake_ms=%.3f min_y=%.4f" % [label, verts.size(), idxs.size() / 3, int(res.buffer_bytes), float(res.bake_ms), min_y])
+	# Invalid mismatch between leg_pairs and active flags must reject cleanly (fallback to compatibility).
+	var bad_row := _make_plan_row(3, [1, 0, 1], 0.14, 0.22, 0.5, 0.0)
+	bad_row[34] = 3.0
+	var bad_res: Dictionary = baker.call("bake_plan", bad_row, 0, false)
+	check(not bool(bad_res.get("ok", false)), "mismatched leg_pairs rejected")
+
+	# Live round-trip against EvolutionSimNode.get_visual_truth_snapshot() and CreatureRenderer plan buckets.
+	var sim := EvolutionSimNode.new()
+	root.add_child(sim)
+	sim.reset_sim(0, true)
+	sim.set_scenario_name("product_viewer")
+	sim.set_telemetry_profile("off")
+	var motion: Dictionary = sim.get_creature_motion_state()
+	var truth: Dictionary = sim.get_visual_truth_snapshot()
+	var ids: PackedInt64Array = motion.ids
+	var gids: PackedInt64Array = motion.genome_ids
+	var rows: PackedFloat32Array = motion.state
+	check(int(motion.stride) == 80, "live stride == 80")
+	check(gids.size() == ids.size() and ids.size() == truth.creatures.size() and ids.size() > 0, "live motion & truth counts match")
+	var matched_plans := 0
+	for i in mini(ids.size(), 12):
+		var c: Dictionary = truth.creatures[i]
+		var base := i * 80
+		check(ids[i] == int(c.id), "round-trip stable id %d" % i)
+		check(gids[i] == int(c.genome_id), "round-trip genome_id %d" % i)
+		check(int(roundf(rows[base + 33])) == int(c.segment_count), "round-trip segment_count %d" % i)
+		check(int(roundf(rows[base + 34])) == int(c.leg_pairs), "round-trip leg_pairs %d" % i)
+		check(absf(rows[base + 35] - float(c.hip_height)) < 1e-5, "round-trip hip_height %d" % i)
+		check(absf(rows[base + 36] - float(c.neck_length)) < 1e-5, "round-trip neck_length %d" % i)
+		check(absf(rows[base + 37] - float(c.tail_length)) < 1e-5, "round-trip tail_length %d" % i)
+		check(absf(rows[base + 38] - float(c.armour)) < 1e-5, "round-trip armour %d" % i)
+		check(absf(rows[base + 39] - float(c.mouth)) < 1e-5, "round-trip mouth %d" % i)
+		var segs: Array = c.segments
+		for s in 8:
+			var sb := base + 40 + 5 * s
+			if s < int(c.segment_count) and s < segs.size():
+				var seg: Dictionary = segs[s]
+				check(absf(rows[sb] - float(seg.length)) < 1e-5, "round-trip seg length %d.%d" % [i, s])
+				check(absf(rows[sb + 1] - float(seg.girth)) < 1e-5, "round-trip seg girth %d.%d" % [i, s])
+				check(int(roundf(rows[sb + 4])) == (1 if bool(seg.legs) else 0), "round-trip seg legs %d.%d" % [i, s])
+			else:
+				check(rows[sb] == 0.0 and rows[sb + 1] == 0.0 and rows[sb + 2] == 0.0 and rows[sb + 3] == 0.0 and rows[sb + 4] == 0.0, "zero-padded unused seg %d.%d" % [i, s])
+		matched_plans += 1
+	var renderer: Node3D = load("res://scripts/CreatureRenderer.gd").new()
+	var gi: Object = load("res://scripts/look/CanopyGiDirector.gd").new()
+	renderer.canopy_gi = gi
+	renderer.setup()
+	root.add_child(renderer)
+	renderer.apply_motion_state(motion)
+	var plan_bucket_count: int = renderer._plan_buckets.size()
+	var plan_visible := 0
+	for b_idx in range(6, renderer.buckets.size()):
+		plan_visible += renderer.buckets[b_idx].instance.multimesh.visible_instance_count
+	check(plan_bucket_count > 0 and plan_visible == ids.size(), "live creatures routed to plan buckets (%d buckets, %d/%d visible)" % [plan_bucket_count, plan_visible, ids.size()])
+	check(gi._materials.size() == plan_bucket_count, "CanopyGiDirector registered all plan materials (%d/%d)" % [gi._materials.size(), plan_bucket_count])
+	# Verify world reset clears plan buckets and unregisters CanopyGI materials.
+	var empty_reset := {"snapshot_seq": 0, "sim_time": 0.0, "stride": 80, "ids": PackedInt64Array(), "genome_ids": PackedInt64Array(), "state": PackedFloat32Array()}
+	renderer.apply_motion_state(empty_reset)
+	check(renderer._plan_buckets.size() == 0 and gi._materials.size() == 0 and renderer._resident_plan_bytes == 0, "reset clears plan cache and unregisters GI materials")
+	print("[PLAN_ROUNDTRIP] matched=%d live_plan_buckets=%d live_visible=%d/%d reset_cleanup=PASS" % [matched_plans, plan_bucket_count, plan_visible, ids.size()])
+	renderer.free()
+	sim.free()

@@ -4,6 +4,7 @@
 #include <godot_cpp/godot.hpp>
 
 #include "evolution/godot_extension/evolution_sim_node.h"
+#include "evolution/godot_extension/creature_plan_mesh.h"
 #include "evolution/godot_extension/creature_sdf_baker.h"
 
 using godot::ClassDB;
@@ -16,6 +17,7 @@ void initialize_evolution_sim_module(ModuleInitializationLevel level) {
     }
 
     ClassDB::register_class<evolution::godot_extension::EvolutionSimNode>();
+    ClassDB::register_class<evolution::godot_extension::CreaturePlanMeshBaker>();
     ClassDB::register_class<evolution::godot_extension::CreatureSdfBaker>();
 }
 
