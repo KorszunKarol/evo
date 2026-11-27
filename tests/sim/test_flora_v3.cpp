@@ -326,7 +326,7 @@ TEST(FloraV3, MicrocosmClosesEveryRoundAndMatchesAcrossWorkers) {
             w.update(0.6 + 0.4 * std::cos(round * 0.26), &jobs);
             ASSERT_TRUE(w.balanced()) << "round " << round;
             for (std::size_t s = 0; s < w.plants.size(); ++s) {
-                if (w.plants[s].id != 0 && w.plants[s].wood == 0) ASSERT_LT(w.shapes[s].height, 0.481);
+                if (w.plants[s].id != 0 && w.plants[s].wood == 0) { ASSERT_LT(w.shapes[s].height, 0.481); }
             }
             traces[k].push_back(digest_of(w));
         }
@@ -969,7 +969,7 @@ TEST(FloraV3, SnapshotRowsMatchLedgerAndObserversChangeNothing) {
                 const auto& m = row.morphology;
                 const float bands = m.leaf_0 + m.leaf_1 + m.leaf_2 + m.leaf_3 + m.leaf_4 + m.leaf_5 + m.leaf_6;
                 ASSERT_NEAR(bands, m.leaf_area, 1e-3F * std::max(1.0F, m.leaf_area));
-                if (m.ripe_count == 0.0F) ASSERT_EQ(m.fruit_radius, 0.0F);
+                if (m.ripe_count == 0.0F) { ASSERT_EQ(m.fruit_radius, 0.0F); }
             }
         }
         // Final committed rows and bodies, bit for bit.

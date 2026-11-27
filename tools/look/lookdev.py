@@ -131,7 +131,8 @@ class Server:
         removed = sorted(set(old) - set(hashes))
         if self.tier == 'forward':
             (STAGE / 'game').mkdir(parents=True, exist_ok=True)
-            initial = not state.get('staged')
+            stage_missing = not (STAGE / 'game/project.godot').exists() or not (STAGE / 'game/scenes/Main.tscn').exists()
+            initial = not state.get('staged') or stage_missing
             command = ['rsync', '-a', '--exclude=.godot', '--exclude=*.so', '--exclude=*.ilk', '--exclude=*.pdb']
             if initial:
                 subprocess.run([*command, str(ROOT / 'game') + '/', str(STAGE / 'game') + '/'], check=True)

@@ -33,13 +33,6 @@ double planar_distance_sq(const Vec3& a, const Vec3& b) {
     return dx * dx + dz * dz;
 }
 
-void refresh_derived_state(entt::registry& registry, SimulationWorld* world = nullptr) {
-    DerivedStateRefreshSystem refresh;
-    SimulationContext context(
-        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, world);
-    refresh.tick(context);
-}
-
 }  // namespace
 
 TEST(ScenarioBootstrapFeeding, HerbivoresSpawnWithReachablePlants) {

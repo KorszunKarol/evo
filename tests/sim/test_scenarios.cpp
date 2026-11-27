@@ -54,25 +54,6 @@ protected:
     ScenarioFixture fixture;
 };
 
-namespace {
-void set_cached_brain_eat_decision(SimulationApp& app, entt::entity entity) {
-    auto& brain = app.registry().get<BrainComponent>(entity);
-    brain.update_interval = 1000.0;
-    brain.accumulator = 0.0;
-    auto& decision = app.ai_state().decisions.get_or_create(entity);
-    decision.eat = true;
-    decision.eat_source = ActionSource::Brain;
-    decision.valid = true;
-    decision.fresh_this_tick = true;
-    decision.last_update_tick = app.tick_count();
-    decision.age_s = 0.0;
-    decision.meta.valid = true;
-    decision.meta.fresh_this_tick = true;
-    decision.meta.last_update_tick = app.tick_count();
-    decision.meta.age_s = 0.0;
-}
-}  // namespace
-
 TEST(ScenarioPresetTests, MemoryMicrocosmIsCompactAndContrasted) {
     const auto off = make_memory_microcosm_ablation_scenario();
     const auto on = make_memory_microcosm_showcase_scenario();

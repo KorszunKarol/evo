@@ -34,39 +34,6 @@ public:
     void Initialize() { SetUp(); }
 };
 
-namespace {
-
-void refresh_derived_state(entt::registry& registry, SimulationWorld* world = nullptr) {
-    DerivedStateRefreshSystem refresh;
-    SimulationContext context(
-        registry, 1.0 / 60.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, world);
-    refresh.tick(context);
-}
-
-evolution::genetics::GenomeId create_reachable_food_eat_genome(evolution::genetics::GenomeStorage& storage) {
-    evolution::genome::GenomeT genome{};
-    genome.version = 1;
-    genome.generation = 0;
-    genome.rng_seed = 0xF00D5EEDU;
-    genome.body = std::make_unique<evolution::genome::BodyT>();
-    genome.body->shape = evolution::genome::ShapeType::CapsuleY;
-    genome.body->size = std::make_unique<evolution::genome::Vec3FT>();
-    genome.body->size->x = static_cast<float>(0.45 * evolution::genetics::kBodyLengthScale);
-    genome.body->size->y = static_cast<float>(0.60 * evolution::genetics::kBodyLengthScale);
-    genome.body->mass_density = 500.0f;
-    genome.body->color = std::make_unique<evolution::genome::Vec3FT>();
-    genome.body->color->x = 0.35f;
-    genome.body->color->y = 0.65f;
-    genome.body->color->z = 0.25f;
-
-    evolution::genetics::Pcg32 rng(genome.rng_seed);
-    genome.affinity = std::make_unique<evolution::genome::AffinityBrainT>(
-        evolution::genetics::CreateFounderAffinityBrain(rng, false));
-    return storage.insert(std::move(genome));
-}
-
-}  // namespace
-
 TEST(RuntimeContracts, DecisionBufferRejectsStaleGenerationAndResetsReusedSlot) {
     entt::registry registry;
     DecisionBuffer decisions;

@@ -29,33 +29,6 @@ void mark_reproductively_mature(entt::registry& registry, entt::entity entity) {
     registry.get_or_emplace<LifecycleComponent>(entity).reproduction_allowed = true;
 }
 
-[[nodiscard]] std::unordered_set<std::uint32_t> genome_entity_ids(entt::registry& registry) {
-    std::unordered_set<std::uint32_t> ids;
-    for (const entt::entity entity : registry.view<GenomeHandleComponent>()) {
-        ids.insert(static_cast<std::uint32_t>(entt::to_integral(entity)));
-    }
-    return ids;
-}
-
-void append_new_genome_ids(entt::registry& registry,
-                           const std::unordered_set<std::uint32_t>& previous_entities,
-                           std::vector<GenomeId>& genome_ids) {
-    auto view = registry.view<GenomeHandleComponent>();
-    for (const entt::entity entity : view) {
-        const auto entity_id = static_cast<std::uint32_t>(entt::to_integral(entity));
-        if (!previous_entities.contains(entity_id)) {
-            genome_ids.push_back(view.get<GenomeHandleComponent>(entity).id);
-        }
-    }
-}
-
-[[nodiscard]] ReproConfig sequence_test_config() {
-    ReproConfig config{};
-    config.mutation_rate_scale = 100.0;
-    config.mutation_sigma_scale = 2.0;
-    return config;
-}
-
 [[nodiscard]] GenomeId create_reproduction_readiness_brain(GenomeStorage& storage) {
     evolution::genome::GenomeT genome{};
     genome.version = 1;

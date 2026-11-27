@@ -54,14 +54,6 @@ entt::entity make_creature(entt::registry &registry, const Vec3 &pos,
   return e;
 }
 
-void refresh_derived_state(entt::registry &registry,
-                           SimulationWorld *world = nullptr) {
-  DerivedStateRefreshSystem refresh;
-  SimulationContext context(registry, 1.0 / 60.0, 0.0, 0,
-                            FramePhase::RefreshDerivedState, nullptr, world);
-  refresh.tick(context);
-}
-
 } // namespace
 
 TEST(CreatureFrameTable, IncludesSpatialNeighborsWithoutGenomes) {

@@ -223,18 +223,6 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
 
         retina.plant_touch = false;
         retina.animal_touch = false;
-        const auto visit_plant = [&](const Vec3& target, double radius,
-                                     const OpticalRgb& rgb = kLeaf,
-                                     const OpticalRgb& other_rgb = kLeaf) {
-            const double dx = target.x - position.x;
-            const double dz = target.z - position.z;
-            const double touch = contact_reach + radius;
-            if (!retina.plant_touch && dx * dx + dz * dz <= touch * touch &&
-                optical_contact_visible(terrain, position, target)) {
-                retina.plant_touch = true;
-            }
-            if (refresh) project(target, radius, rgb, other_rgb);
-        };
         // A fallen fruit lies on the ground of its landing cell, held in its source seat's packet
         // slot (at most one cell away, inside the scan window below). Like a carcass it is a
         // ground object seen at any eye height. The grid does not resolve where in the cell it

@@ -27,7 +27,6 @@ Id draw(Id seed, int round, Id id, int stream) noexcept {
     return mix(seed ^ mix((Id(static_cast<unsigned>(round)) << 32) + unsigned(stream) + 0x9e3779b97f4a7c15ULL) ^
                mix(id + 1));
 }
-double unit(Id x) noexcept { return static_cast<double>(x >> 11) * 0x1p-53; }
 int sum(const Layers& a) noexcept { return std::accumulate(a.begin(), a.end(), 0); }
 int water_cost(int lma) noexcept { return 7 - (lma - 40) / 40; }  // includes the bound quantum
 double wood_share(const Genome& g) noexcept { return std::max(0, int(g.cambium) - 80) * 0.68 / 175; }
