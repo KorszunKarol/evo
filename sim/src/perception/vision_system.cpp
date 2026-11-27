@@ -3,8 +3,10 @@
 #include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/perception/vision_system.h"
 #include "evolution/sim/components/core.h"
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/plant.h"
 #include "evolution/sim/components/reproduction.h"
@@ -24,6 +26,8 @@
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/ecology.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/environment/flora_v3.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/environment/plant_spatial_query.h"
 #include "evolution/sim/environment/patch_ecology.h"
 #include "evolution/sim/hot/creature_frame_query.h"
@@ -145,6 +149,7 @@ struct VisionWorkItem {
   std::optional<ContactSenseComponent> contact{};
   std::optional<ThreatComponent> threat{};
   double feeding_reach{1.5};
+  double vertical_reach{1.0};
   std::optional<PursuitComponent> pursuit{};
   std::optional<TransformComponent> pursuit_transform{};
   std::optional<double> pursuit_engage_distance{};  ///< set whenever the observer can pursue
@@ -161,6 +166,7 @@ struct VisionWorkResult {
 [[nodiscard]] VisionWorkResult compute_vision_item(
     entt::registry &registry, const VisionWorkItem &item,
     const PlantSpatialIndex *plant_index, const PlantFrameTable *plant_table,
+    const flora_v3::World *flora3,
     const CreatureSpatialIndex *creature_index, const Terrain *terrain,
     const WaterMap *water_map, const PlantSpeciesRegistry *species_registry,
     const EcologicalMemoryField *ecological_memory,
@@ -368,7 +374,7 @@ struct VisionWorkResult {
     }
   }
 
-  if (plant_index != nullptr) {
+  if (plant_index != nullptr || flora3 != nullptr) {
     const auto *ecology = item.ecology ? &*item.ecology : nullptr;
     // compute_access_score depends only on (observer, species): one evaluation per species.
     std::array<double, 256> access_by_species;
@@ -545,7 +551,96 @@ struct VisionWorkResult {
                 });
           }
         };
-    if (plant_table != nullptr && !plant_table->spatial_offsets.empty()) {
+    if (flora3 != nullptr && flora3->width > 0 && flora3->depth > 0) {
+      const double cell_m = std::max(0.1, flora3->cell_m);
+      const double query_limit = max_range + static_cast<double>(flora_v3::kMaxRadius);
+      const double query_limit_sq = query_limit * query_limit;
+      const int radius_cells = static_cast<int>(std::ceil(query_limit / cell_m));
+      const int cx = static_cast<int>(std::floor(transform.position.x / cell_m));
+      const int cz = static_cast<int>(std::floor(transform.position.z / cell_m));
+      const int x0 = std::max(0, cx - radius_cells);
+      const int x1 = std::min(flora3->width - 1, cx + radius_cells);
+      const int z0 = std::max(0, cz - radius_cells);
+      const int z1 = std::min(flora3->depth - 1, cz + radius_cells);
+      const double v_reach = item.vertical_reach;
+      for (int z = z0; z <= z1; ++z) {
+        const double cell_dz = (static_cast<double>(z) + 0.5) * cell_m - transform.position.z;
+        const double cell_dz_sq = cell_dz * cell_dz;
+        if (cell_dz_sq > (query_limit + cell_m) * (query_limit + cell_m)) continue;
+        for (int x = x0; x <= x1; ++x) {
+          const double cell_dx = (static_cast<double>(x) + 0.5) * cell_m - transform.position.x;
+          if (cell_dx * cell_dx + cell_dz_sq > (query_limit + cell_m) * (query_limit + cell_m)) continue;
+          const int cell_idx = z * flora3->width + x;
+          for (int slot = 0; slot < flora_v3::kSlots; ++slot) {
+            const int seat = flora_v3::kSlots * cell_idx + slot;
+            const auto &plant = flora3->plants[seat];
+            if (plant.id != 0) {
+              const double px = flora3->anchor_x(seat);
+              const double pz = flora3->anchor_z(seat);
+              const double dx = px - transform.position.x;
+              const double dz = pz - transform.position.z;
+              const double dist_sq = dx * dx + dz * dz;
+              if (dist_sq <= query_limit_sq) {
+                const auto &shape = flora3->morphology[seat];
+                const bool leaves = shape.leaf_area > 0.0F && static_cast<double>(shape.browse_floor) <= v_reach;
+                const bool fruit = shape.ripe_count > 0.0F && static_cast<double>(shape.fruit_height) <= v_reach;
+                if (leaves || fruit) {
+                  const double radius = std::max(0.15, static_cast<double>(shape.crown_radius));
+                  const double reach_limit = max_range + radius;
+                  if (dist_sq <= reach_limit * reach_limit) {
+                    const int leaf_count = flora_v3::leaf_lots(plant);
+                    const int edible = fruit ? std::max(1, plant.flesh) : std::max(1, leaf_count);
+                    const double energy_frac = std::clamp(static_cast<double>(edible) / 32.0, 0.20, 1.0);
+                    PlantSpeciesTraits v3_traits{};
+                    if (fruit) {
+                      v3_traits.energy_density = 1.40;
+                      v3_traits.digestibility = 0.94;
+                      v3_traits.hardness = 0.04;
+                      v3_traits.thorn_damage = 0.0;
+                      v3_traits.toxicity = 0.0;
+                    } else {
+                      const double x_lma = static_cast<double>(plant.g.lma) / 255.0;
+                      const double d_thorn = std::clamp(
+                          static_cast<double>(plant.thorn) / std::max(1.0, static_cast<double>(leaf_count)),
+                          0.0, 1.0);
+                      v3_traits.energy_density = 1.05 - 0.25 * x_lma;
+                      v3_traits.digestibility = 0.88 - 0.35 * x_lma;
+                      v3_traits.hardness = 0.08 + 0.72 * x_lma;
+                      v3_traits.thorn_damage = 0.65 * d_thorn;
+                      v3_traits.toxicity = 0.0;
+                    }
+                    process_plant(PlantQueryState{radius, energy_frac * 100.0, 100.0, 0, true,
+                                                 fruit ? static_cast<double>(plant.flesh) : 0.0},
+                                  &v3_traits, Vec3{px, transform.position.y, pz}, dist_sq);
+                  }
+                }
+              }
+            }
+            const auto &pack = flora3->packets[seat];
+            if (pack.pulp > 0 && pack.due != flora_v3::kInGut && v_reach >= flora_v3::kLevels[0]) {
+              const int landing = pack.destination * flora_v3::kSlots;
+              const double px = flora3->anchor_x(landing);
+              const double pz = flora3->anchor_z(landing);
+              const double dx = px - transform.position.x;
+              const double dz = pz - transform.position.z;
+              const double dist_sq = dx * dx + dz * dz;
+              if (dist_sq <= (max_range + 0.5) * (max_range + 0.5)) {
+                const double energy_frac = std::clamp(static_cast<double>(pack.pulp) / 16.0, 0.35, 1.0);
+                PlantSpeciesTraits fallen_traits{};
+                fallen_traits.energy_density = 1.40;
+                fallen_traits.digestibility = 0.94;
+                fallen_traits.hardness = 0.04;
+                fallen_traits.thorn_damage = 0.0;
+                fallen_traits.toxicity = 0.0;
+                process_plant(PlantQueryState{0.35, energy_frac * 100.0, 100.0, 0, true,
+                                             static_cast<double>(pack.pulp)},
+                              &fallen_traits, Vec3{px, transform.position.y, pz}, dist_sq);
+              }
+            }
+          }
+        }
+      }
+    } else if (plant_table != nullptr && !plant_table->spatial_offsets.empty()) {
       for_each_frame_plant_in_radius(*plant_table, transform.position, max_range,
           [&](std::size_t row, double distance_sq) {
             process_plant(plant_table->query_state[row],
@@ -998,6 +1093,8 @@ void VisionSystem::tick(SimulationContext &context) {
   const auto &world = context.world();
   const auto *plant_index = world.plant_spatial_index();
   const auto *plant_table = world.plant_frame_table();
+  const auto *flora3_view = registry.ctx().find<FloraV3View>();
+  const flora_v3::World *flora3 = flora3_view != nullptr ? flora3_view->world : nullptr;
   const auto *creature_index = world.creature_spatial_index();
   const auto *creature_table = world.creature_frame_table();
   const auto *terrain = world.terrain();
@@ -1062,6 +1159,11 @@ void VisionSystem::tick(SimulationContext &context) {
     if (const auto *value = registry.try_get<FeedingIntent>(entity)) {
       item.feeding_reach = std::max(0.0, value->reach);
     }
+    if (const auto *body = registry.try_get<BiomechanicsV2>(entity)) {
+      item.vertical_reach = 1.6 * biomechanics_v2::visual(body->budget, body->shape).length_m;
+    } else if (const auto *morph = registry.try_get<MorphologyComponent>(entity)) {
+      item.vertical_reach = std::max(0.1, morph->height);
+    }
     if (const auto *pursuit = registry.try_get<PursuitComponent>(entity)) {
       item.pursuit_engage_distance = pursuit->engage_distance;
     }
@@ -1106,7 +1208,7 @@ void VisionSystem::tick(SimulationContext &context) {
   std::vector<VisionWorkResult> results(items.size());
   auto compute = [&](std::size_t i) {
     results[i] = compute_vision_item(
-        registry, items[i], plant_index, plant_table, creature_index, terrain, water_map,
+        registry, items[i], plant_index, plant_table, flora3, creature_index, terrain, water_map,
         species_registry, ecological_memory, patch_grid,
         creature_table,
         frame_rows.contains(items[i].entity) ? frame_rows.at(items[i].entity) : std::numeric_limits<std::size_t>::max(),

@@ -685,11 +685,22 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         }
     }
 
+    std::size_t flora_live_plants = 0;
     if (const auto* flora = registry.ctx().find<sim::FloraV2View>(); flora != nullptr && flora->world != nullptr) {
         fill_flora_v2(*flora->world, world.terrain(), config.include_landscape, config.max_plants, snapshot);
+        flora_live_plants = flora->world->live_plants();
     }
     if (const auto* flora = registry.ctx().find<sim::FloraV3View>(); flora != nullptr && flora->world != nullptr) {
         fill_flora_v3(*flora->world, world.terrain(), config.include_landscape, config.max_plants, snapshot);
+        flora_live_plants = flora->world->live_plants();
+        std::int64_t total_lots = 0;
+        for (const auto& plant : flora->world->plants) {
+            if (plant.id != 0) {
+                total_lots += sim::flora_v3::living(plant);
+            }
+        }
+        snapshot.hud.total_plant_energy +=
+            sim::biomechanics_v2::energy_units(total_lots * sim::biomechanics_v2::plant_energy);
     }
 
     const auto append_creature = [&](entt::entity entity,
@@ -841,7 +852,8 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
         }
     }
 
-    snapshot.hud.plant_count = static_cast<std::uint32_t>(snapshot.plants.size());
+    snapshot.hud.plant_count = static_cast<std::uint32_t>(
+        snapshot.plants.empty() ? flora_live_plants : snapshot.plants.size());
     snapshot.hud.creature_count = static_cast<std::uint32_t>(snapshot.creatures.size());
     snapshot.hud.latest_frame_ms = app.latest_performance().frame_ms;
     snapshot.hud.p50_frame_ms = app.latest_performance().frame_ms;

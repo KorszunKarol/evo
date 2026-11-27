@@ -1,4 +1,6 @@
 #include "telemetry_internal.h"
+#include "evolution/sim/flora_v2_system.h"
+#include "evolution/sim/flora_v3_system.h"
 
 namespace evolution::sim {
 
@@ -48,6 +50,15 @@ struct EnergyStats {
   for (auto entity : view) {
     if (view.get<PlantComponent>(entity).alive) {
       ++count;
+    }
+  }
+  if (count == 0) {
+    if (const auto *flora3 = registry.ctx().find<FloraV3View>();
+        flora3 != nullptr && flora3->world != nullptr) {
+      count = flora3->world->live_plants();
+    } else if (const auto *flora2 = registry.ctx().find<FloraV2View>();
+               flora2 != nullptr && flora2->world != nullptr) {
+      count = flora2->world->live_plants();
     }
   }
   return count;
