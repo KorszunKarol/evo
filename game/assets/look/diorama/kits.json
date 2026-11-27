@@ -1,0 +1,129 @@
+{
+ "generator": "tools/look/blender/diorama_flora_kit.py",
+ "seed": 20261126,
+ "atlas_cells": {
+  "broadleaf_a": 0,
+  "broadleaf_b": 1,
+  "bramble": 2,
+  "conifer_a": 3,
+  "conifer_b": 4,
+  "fern": 5,
+  "grass": 6,
+  "reed": 7
+ },
+ "coverage": {
+  "broadleaf_a": 0.2206,
+  "broadleaf_b": 0.2575,
+  "bramble": 0.2265,
+  "conifer_a": 0.1793,
+  "conifer_b": 0.1779,
+  "fern": 0.1234,
+  "grass": 0.2147,
+  "reed": 0.1883,
+  "reed_stalk": 0.4386
+ },
+ "kits": {
+  "broadleaf_tree": {
+   "file": "broadleaf_tree.glb",
+   "crown_radius": 0.32395,
+   "trunk_radius": 0.02302,
+   "leaf_area": [
+    0.01412,
+    1.5545
+   ],
+   "crown_mid": 0.70526,
+   "cards": [
+    8,
+    288
+   ],
+   "fruits": 0,
+   "vertices": 2735,
+   "triangles": 2480
+  },
+  "conifer_tree": {
+   "file": "conifer_tree.glb",
+   "crown_radius": 0.33749,
+   "trunk_radius": 0.0217,
+   "leaf_area": [
+    0.55033,
+    0.55266
+   ],
+   "crown_mid": 0.67631,
+   "cards": [
+    36,
+    103
+   ],
+   "fruits": 0,
+   "vertices": 2320,
+   "triangles": 2396
+  },
+  "fern": {
+   "file": "fern.glb",
+   "crown_radius": 1.0389,
+   "trunk_radius": 0.0,
+   "leaf_area": [
+    0.69923,
+    0.31898
+   ],
+   "crown_mid": 0.48336,
+   "cards": [
+    9,
+    5
+   ],
+   "fruits": 0,
+   "vertices": 196,
+   "triangles": 168
+  },
+  "grass_clump": {
+   "file": "grass_clump.glb",
+   "crown_radius": 0.42582,
+   "trunk_radius": 0.0,
+   "leaf_area": [
+    0.5061,
+    0.52632
+   ],
+   "crown_mid": 0.45682,
+   "cards": [
+    6,
+    5
+   ],
+   "fruits": 0,
+   "vertices": 66,
+   "triangles": 44
+  },
+  "reeds": {
+   "file": "reeds.glb",
+   "crown_radius": 0.37337,
+   "trunk_radius": 0.0,
+   "leaf_area": [
+    0.18246,
+    0.28833
+   ],
+   "crown_mid": 0.46305,
+   "cards": [
+    4,
+    11
+   ],
+   "fruits": 5,
+   "vertices": 280,
+   "triangles": 380
+  },
+  "bramble": {
+   "file": "bramble.glb",
+   "crown_radius": 1.33197,
+   "trunk_radius": 0.01588,
+   "leaf_area": [
+    1.2745,
+    1.35055
+   ],
+   "crown_mid": 0.64549,
+   "cards": [
+    78,
+    84
+   ],
+   "fruits": 42,
+   "vertices": 2370,
+   "triangles": 2790
+  }
+ }
+}

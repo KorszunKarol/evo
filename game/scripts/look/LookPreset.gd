@@ -110,3 +110,28 @@ extends Resource
 @export var shadow_normal_bias := 1.4
 @export var shadow_bias := 0.035
 @export var sun_angular_size_deg := 0.7
+
+@export_group("Diorama")
+## Island framing: the cloud sea and cumulus ring under the island. Off for a grounded
+## woodland that ends in hills and haze.
+@export var island_sky := true
+## Forward+ volumetric fog: sunbeams through canopy gaps (LookQuality.volumetric_fog gates it).
+## Density 0 keeps it off.
+@export var volumetric_fog_density := 0.0
+@export var volumetric_fog_albedo := Color(1.0, 1.0, 1.0)
+## Forward scattering: > 0 brightens shafts looking toward the sun.
+@export var volumetric_fog_anisotropy := 0.6
+@export var volumetric_fog_length := 80.0
+@export var volumetric_fog_ambient_inject := 0.0
+## Sun contribution to volumetric fog (DirectionalLight3D.light_volumetric_fog_energy).
+@export var sun_fog_energy := 1.0
+## Forward+ screen-space reflections: still ponds mirror the trees.
+@export var ssr := false
+@export var ssao_radius := 1.2
+@export var ssao_power := 1.5
+## Miniature (tilt-shift) depth of field around the focus distance set by set_focus_distance():
+## blur begins this many metres in front of / behind it. 0 disables that side
+## (LookQuality.depth_of_field gates both).
+@export var dof_near_gap := 0.0
+@export var dof_far_gap := 0.0
+@export var dof_amount := 0.08

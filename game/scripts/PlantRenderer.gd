@@ -39,7 +39,9 @@ var keys: Array[Vector2i] = []
 var slots: Dictionary[int, Vector2i] = {}
 var _snapshot_seq: int = -1
 ## EVOL_FLORA_V2 plants. While it has rows the species batches are hidden and not rebuilt.
-var flora_v2: FloraV2Renderer = FloraV2RendererScript.new()
+## EVOL_FLORA_LOOK=diorama draws them as Diorama botanical kits instead of parametric cutouts
+## (same API: setup, apply_state, set_presentation_tick, is_active, clear).
+var flora_v2: Node3D = FloraDioramaRenderer.new() if OS.get_environment("EVOL_FLORA_LOOK") == "diorama" else FloraV2RendererScript.new()
 
 func setup() -> void:
 	name = "LivingVegetation"
@@ -73,7 +75,7 @@ func _reserve(batch: Batch, count: int) -> void:
 
 ## get_flora_trait_state() rows; an empty result returns to the species batches.
 func apply_flora_state(state: Dictionary) -> void:
-	var active := flora_v2.apply_state(state)
+	var active: bool = flora_v2.apply_state(state)
 	for batch in batches:
 		batch.instance.visible = not active
 	if active:
