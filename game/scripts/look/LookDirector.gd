@@ -28,6 +28,8 @@ var sun := DirectionalLight3D.new()
 var moon := DirectionalLight3D.new()
 var environment := Environment.new()
 var world_environment := WorldEnvironment.new()
+## Depth of field only (exposure stays the Environment's); assigned when the preset asks for it.
+var camera_attributes := CameraAttributesPractical.new()
 var sky := Sky.new()
 var sky_material := ShaderMaterial.new()
 var cloud_sea := MeshInstance3D.new()
@@ -127,6 +129,16 @@ func _apply_preset() -> void:
 	environment.fog_aerial_perspective = preset.fog_aerial_perspective
 	environment.fog_height_density = preset.fog_height_density
 	environment.fog_light_energy = 1.0
+	environment.volumetric_fog_density = preset.volumetric_fog_density
+	environment.volumetric_fog_albedo = preset.volumetric_fog_albedo
+	environment.volumetric_fog_anisotropy = preset.volumetric_fog_anisotropy
+	environment.volumetric_fog_length = preset.volumetric_fog_length
+	environment.volumetric_fog_ambient_inject = preset.volumetric_fog_ambient_inject
+	environment.volumetric_fog_sky_affect = 0.0
+	sun.light_volumetric_fog_energy = preset.sun_fog_energy
+	moon.light_volumetric_fog_energy = preset.sun_fog_energy * 0.5
+	cloud_sea.visible = preset.island_sky
+	cumulus.visible = preset.island_sky
 
 ## LOOK-DEV / tooling seam: re-apply a (possibly reloaded) preset and quality tier
 ## in place without rebuilding nodes. Used by the look-dev server after hot reloads.
@@ -168,10 +180,28 @@ func _apply_quality() -> void:
 			viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	environment.ssao_enabled = quality.ssao
 	environment.ssao_intensity = preset.ssao_intensity
-	environment.ssao_radius = 1.2
+	environment.ssao_radius = preset.ssao_radius
+	environment.ssao_power = preset.ssao_power
+	environment.ssr_enabled = preset.ssr
+	environment.ssr_max_steps = 48
+	environment.ssr_fade_out = 1.2
+	environment.volumetric_fog_enabled = quality.volumetric_fog and preset.volumetric_fog_density > 0.0
+	var dof := quality.depth_of_field and (preset.dof_near_gap > 0.0 or preset.dof_far_gap > 0.0)
+	world_environment.camera_attributes = camera_attributes if dof else null
+	camera_attributes.dof_blur_near_enabled = dof and preset.dof_near_gap > 0.0
+	camera_attributes.dof_blur_far_enabled = dof and preset.dof_far_gap > 0.0
+	camera_attributes.dof_blur_amount = preset.dof_amount
 	environment.ssil_enabled = quality.ssil
 	environment.sdfgi_enabled = quality.sdfgi
 	environment.glow_enabled = quality.glow
+
+## Miniature depth of field: keep `distance` (camera to subject, m) sharp and let the
+## foreground and background soften by the preset's gaps.
+func set_focus_distance(distance: float) -> void:
+	camera_attributes.dof_blur_near_distance = maxf(0.1, distance - preset.dof_near_gap)
+	camera_attributes.dof_blur_near_transition = maxf(0.1, 0.5 * preset.dof_near_gap)
+	camera_attributes.dof_blur_far_distance = distance + preset.dof_far_gap
+	camera_attributes.dof_blur_far_transition = maxf(1.0, preset.dof_far_gap)
 
 ## The island's lowest point; the cloud sea and height fog sit below it.
 func set_world_floor(y: float) -> void:

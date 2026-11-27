@@ -1,6 +1,6 @@
 // The one light model for every lit Painted World material (documentation/graphics/art_bible.md).
 // Include after render_mode; it defines light(). For thin leaves and blades,
-// #define LOOK_FOLIAGE before including.
+// #define LOOK_FOLIAGE before including; for fur and hide, #define LOOK_FUR.
 //
 // Painted value structure: a form turns from light to shade across a short
 // terminator band, then the lit side flattens into one big light value, the way a
@@ -28,6 +28,14 @@ void light() {
 #else
 	float ramp = look_ramp(ndl, -0.05, 0.42);
 	DIFFUSE_LIGHT += lit * shadow * ramp;
+#endif
+#ifdef LOOK_FUR
+	// Fur and hide: a soft velvet sheen where the coat turns away from the viewer, in the coat's
+	// own colour (DIFFUSE_LIGHT is multiplied by albedo). Matte surfaces only, so shells and
+	// eyes keep their highlight; it reads as sculpted fur, not plastic.
+	float fur = smoothstep(0.7, 0.9, ROUGHNESS);
+	float grazing = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	DIFFUSE_LIGHT += lit * shadow * fur * grazing * clamp(ndl * 0.6 + 0.4, 0.0, 1.0) * 0.4;
 #endif
 	// Soft painted highlight; only wet or waxy surfaces (low roughness) show it.
 	vec3 h = normalize(VIEW + LIGHT);

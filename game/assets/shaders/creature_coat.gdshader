@@ -1,4 +1,5 @@
 shader_type spatial;
+#define LOOK_FUR
 #include "res://assets/shaders/look_light.gdshaderinc"
 // Instance layout unchanged: phase radians, stride 0..1, density D, B*.999+2*diet.
 // COLOR = inherited CPU pigment plus separate energy dulling; ARRAY_COLOR is white.
@@ -249,9 +250,10 @@ void fragment() {
 		pigment = mix(pigment, mark_colour * countershade, marks * mix(0.75, 0.95, hsv.y));
 	}
 	ALBEDO=eye ? vec3(0.012,0.016,0.013) : pigment;
-	// Matte painted hide; only shells and eyes keep a sheen (soft skin read as plastic).
-	ROUGHNESS=eye ? 0.22 : mix(mix(0.85,0.95,mottle),mix(0.45,0.60,mottle),shell);
-	SPECULAR=eye ? 0.5 : mix(0.12,0.3,shell);
+	// Matte organic hide with a fur sheen (LOOK_FUR); shells are matte keratin, not lacquer.
+	// Only eyes stay wet and glossy.
+	ROUGHNESS=eye ? 0.22 : mix(mix(0.85,0.95,mottle),mix(0.62,0.74,mottle),shell);
+	SPECULAR=eye ? 0.5 : mix(0.12,0.22,shell);
 	BACKLIGHT=eye ? vec3(0.0) : pigment*0.12*(1.0-shell);
 	SSS_STRENGTH=eye ? 0.0 : 0.06*(1.0-shell);
 	// Sky-coloured rim separates bodies from ground; colour-neutral and identical
