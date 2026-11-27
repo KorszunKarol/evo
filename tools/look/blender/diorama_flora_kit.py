@@ -430,6 +430,7 @@ class Kit:
         self.faces: list[tuple] = []
         self.cards: list[dict] = []
         self.fruits: list[list[int]] = []
+        self.fruit_cluster: list[int] = []
         self.trunk_radius = 0.0
 
     def vert(self, p, n, uv, part: int, along: float, radius: float = 0.0, pivot_y: float = 0.0) -> int:
@@ -492,8 +493,10 @@ class Kit:
                            "area": 0.0, "cell": None})
 
     def sphere(self, centre: np.ndarray, radius: float, along: float, stretch: float = 1.0,
-               sides: int = 6, bands: int = 4) -> None:
-        """Fruit: a low UV sphere (stretch > 1 elongates it along y, for cattail heads)."""
+               sides: int = 6, bands: int = 4, cluster: int | None = None) -> None:
+        """Fruit: a low UV sphere (stretch > 1 elongates it along y, for cattail heads). Berries
+        sharing a cluster appear and disappear together (one fruit organ); by default each
+        sphere is its own cluster."""
         first = len(self.p)
         ring_idx = []
         for b in range(bands + 1):
@@ -518,6 +521,10 @@ class Kit:
                     self.tri(top[s], bottom[s], bottom[s + 1], self.p[top[s]] - centre)
                     self.tri(top[s], bottom[s + 1], top[s + 1], self.p[top[s]] - centre)
         self.fruits.append(list(range(first, len(self.p))))
+        self.fruit_cluster.append(len(self.fruit_cluster) if cluster is None else cluster)
+
+    def clusters(self) -> int:
+        return len(set(self.fruit_cluster))
 
     def rank(self, rng: random.Random) -> None:
         """Thinning order inside each stratum: the lowest cards (plus noise) go first."""
@@ -528,11 +535,13 @@ class Kit:
                 for v in c["verts"]:
                     self.extra[v][0] = (i + 0.5) / len(cards)
                     self.extra[v][1] = float(stratum)
-        order = list(range(len(self.fruits)))
+        order = sorted(set(self.fruit_cluster))
         rng.shuffle(order)
-        for i, f in enumerate(order):
-            for v in self.fruits[f]:
-                self.extra[v][0] = (i + 0.5) / len(self.fruits)
+        for i, cluster in enumerate(order):
+            for f, own in enumerate(self.fruit_cluster):
+                if own == cluster:
+                    for v in self.fruits[f]:
+                        self.extra[v][0] = (i + 0.5) / len(order)
 
 
 def spherize(card_normal: np.ndarray, point: np.ndarray, crown_centre: np.ndarray, crown_radii: np.ndarray,
@@ -546,8 +555,9 @@ def spherize(card_normal: np.ndarray, point: np.ndarray, crown_centre: np.ndarra
 
 def leaf_card(kit: Kit, rng: random.Random, base: np.ndarray, direction: np.ndarray, length: float, width: float,
               cell: str, stratum: int, crown_centre: np.ndarray, crown_radii: np.ndarray, cluster: np.ndarray,
-              droop: float = 0.0, crown_weight: float = 0.6, u_range=(0.0, 1.0)) -> None:
-    """Card from base along direction, rolled randomly about it; droop bends the tip half down."""
+              droop: float = 0.0, crown_weight: float = 0.6, u_range=(0.0, 1.0), rows: int = 2) -> None:
+    """Card from base along direction, rolled randomly about it; droop bends the tip half down.
+    rows=1 is a flat two-triangle card (no droop bend) for cheap cluster cards."""
     direction = unit(direction)
     ref = v3(0, 1, 0) if abs(direction[1]) < 0.95 else v3(1, 0, 0)
     side = unit(np.cross(direction, ref))
@@ -557,14 +567,18 @@ def leaf_card(kit: Kit, rng: random.Random, base: np.ndarray, direction: np.ndar
     half = side * width * 0.5
     mid = base + direction * length * 0.5
     tip = mid + unit(direction + v3(0, -droop, 0)) * length * 0.5
-    points = [base - half, base + half, mid - half, mid + half, tip - half, tip + half]
     u0, u1 = u_range
-    uvs = [cell_uv(cell, u0, 1), cell_uv(cell, u1, 1), cell_uv(cell, u0, 0.5), cell_uv(cell, u1, 0.5),
-           cell_uv(cell, u0, 0), cell_uv(cell, u1, 0)]
+    if rows == 1:
+        points = [base - half, base + half, tip - half, tip + half]
+        uvs = [cell_uv(cell, u0, 1), cell_uv(cell, u1, 1), cell_uv(cell, u0, 0), cell_uv(cell, u1, 0)]
+    else:
+        points = [base - half, base + half, mid - half, mid + half, tip - half, tip + half]
+        uvs = [cell_uv(cell, u0, 1), cell_uv(cell, u1, 1), cell_uv(cell, u0, 0.5), cell_uv(cell, u1, 0.5),
+               cell_uv(cell, u0, 0), cell_uv(cell, u1, 0)]
     flat = unit(np.cross(points[1] - points[0], points[2] - points[0]))
     normals = [spherize(flat, p, crown_centre, crown_radii, cluster, crown_weight) for p in points]
     centre_y = float(np.mean([p[1] for p in points]))
-    kit.card(points, uvs, normals, stratum, centre_y, centre_y + rng.uniform(-0.12, 0.12), rows=2)
+    kit.card(points, uvs, normals, stratum, centre_y, centre_y + rng.uniform(-0.12, 0.12), rows=rows)
     kit.cards[-1]["area"] = length * width * (u1 - u0)
     kit.cards[-1]["cell"] = cell
 
@@ -632,6 +646,18 @@ def broadleaf_tree(rng: random.Random) -> Kit:
         d = unit(out + v3(0, rng.uniform(0.2, 0.7), 0))
         leaf_card(kit, rng, base, d, rng.uniform(0.09, 0.12), 0.1, "broadleaf_a", 0, v3(0, y, 0), v3(0.2, 0.2, 0.2), base,
                   droop=0.2, crown_weight=0.3)
+    # Fruit clusters hanging under the outer upper crown; shown only for rows with ripe fruit,
+    # and the shader moves them to the row's fruit height.
+    fruit_rng = random.Random(SEED * 31 + 101)
+    for c in range(6):
+        yaw = c * math.tau / 6 + fruit_rng.uniform(-0.3, 0.3)
+        h = fruit_rng.uniform(0.6, 0.78)
+        out = v3(math.cos(yaw), 0, math.sin(yaw))
+        reach = 0.88 * crown_radii[0] * math.sqrt(max(0.0, 1 - ((h - crown_centre[1]) / crown_radii[1]) ** 2))
+        hub = v3(0, h, 0) + out * reach
+        for b in range(4):
+            offset = v3(fruit_rng.uniform(-0.02, 0.02), -0.012 * b, fruit_rng.uniform(-0.02, 0.02))
+            kit.sphere(hub + offset, 0.011, (hub + offset)[1], sides=4, bands=2, cluster=c)
     return kit
 
 
@@ -702,17 +728,19 @@ def fern(rng: random.Random) -> Kit:
 
 
 def grass_clump(rng: random.Random) -> Kit:
+    """A loose meadow patch rather than a tight tussock: blades root across a wide disk and the
+    low stratum splays outward, so neighbouring patches knit into a continuous sward."""
     kit = Kit("grass_clump")
-    for i in range(11):
-        stratum = 0 if i < 6 else 1
+    for i in range(16):
+        stratum = 0 if i < 9 else 1
         yaw = i * 2.39996 + rng.uniform(-0.3, 0.3)
         out = v3(math.cos(yaw), 0, math.sin(yaw))
-        lean = rng.uniform(0.15, 0.4) if stratum == 0 else rng.uniform(0.0, 0.2)
+        lean = rng.uniform(0.3, 0.65) if stratum == 0 else rng.uniform(0.05, 0.3)
         d = unit(v3(0, 1, 0) + out * lean)
-        height = rng.uniform(0.75, 1.0) if stratum == 1 else rng.uniform(0.6, 0.85)
-        base = out * rng.uniform(0.0, 0.06)
-        leaf_card(kit, rng, base, d, height, 0.55, "grass", stratum, v3(0, 0.2, 0), v3(0.4, 0.6, 0.4), v3(0, 0.6, 0),
-                  droop=lean * 0.6, crown_weight=0.35)
+        height = rng.uniform(0.75, 1.0) if stratum == 1 else rng.uniform(0.5, 0.8)
+        base = out * (0.4 * math.sqrt((i + 0.5) / 16) + rng.uniform(-0.04, 0.04))
+        leaf_card(kit, rng, base, d, height, 0.6, "grass", stratum, v3(0, 0.15, 0), v3(0.7, 0.6, 0.7), v3(0, 0.6, 0),
+                  droop=lean * 0.7, crown_weight=0.35)
     return kit
 
 
@@ -741,36 +769,50 @@ def reeds(rng: random.Random) -> Kit:
 
 
 def bramble(rng: random.Random) -> Kit:
+    """Low-cost understory shrub (~350 tris): five arching woody canes carrying crossed pairs of
+    large leaf-spray cards (each card is a painted cluster of nine leaves), a low skirt of
+    cards, and four berry clusters near the cane tips that only fruiting rows show."""
     kit = Kit("bramble")
-    crown_centre, crown_radii = v3(0, 0.5, 0), v3(0.55, 0.5, 0.55)
+    crown_centre, crown_radii = v3(0, 0.5, 0), v3(0.6, 0.5, 0.6)
     kit.trunk_radius = 0.012
-    canes = 9
+    canes = 5
+    segments = 4
     for c in range(canes):
         yaw = c * 2.39996 + rng.uniform(-0.2, 0.2)
         out = v3(math.cos(yaw), 0, math.sin(yaw))
+        side = v3(-out[2], 0, out[0])
         start = out * rng.uniform(0.0, 0.05)
         rise = rng.uniform(1.2, 1.45)
-        length = rng.uniform(0.95, 1.3)
+        length = rng.uniform(1.0, 1.3)
         path = [start]
-        segments = 7
         for s in range(segments):
             t = (s + 1) / segments
             angle = rise - 1.9 * t ** 1.4
             path.append(path[-1] + (out * math.cos(angle) + v3(0, 1, 0) * math.sin(angle)) * length / segments)
-        kit.tube(path, [0.012 * (1 - 0.7 * s / segments) for s in range(segments + 1)], 5, [max(0.0, p[1]) for p in path])
-        for s in (2, 3, 4, 5, 6, 7):
+        kit.tube(path, [0.012 * (1 - 0.7 * s / segments) for s in range(segments + 1)], 4, [max(0.0, p[1]) for p in path])
+        for s in (1, 2, 3, 4):
             spot = path[s]
             along = unit(path[s] - path[s - 1])
-            for _ in range(3):
-                d = unit(out * 0.6 + along * 0.3 + v3(rng.uniform(-0.6, 0.6), rng.uniform(0.0, 0.8), rng.uniform(-0.6, 0.6)))
-                size = rng.uniform(0.17, 0.23)
-                leaf_card(kit, rng, spot - d * 0.04, d, size, size, "bramble", 0 if spot[1] < 0.42 else 1,
-                          crown_centre, crown_radii, spot, droop=0.25)
-        if c < 7:
-            tip = path[5] + out * 0.03
-            for b in range(6):
-                offset = v3(rng.uniform(-0.035, 0.035), rng.uniform(-0.05, 0.0), rng.uniform(-0.035, 0.035))
-                kit.sphere(tip + offset, 0.014, (tip + offset)[1], sides=6, bands=4)
+            d = unit(out * 0.7 + along * 0.3 + v3(rng.uniform(-0.3, 0.3), rng.uniform(0.2, 0.6), rng.uniform(-0.3, 0.3)))
+            size = rng.uniform(0.36, 0.46)
+            stratum = 0 if spot[1] < 0.42 else 1
+            # Crossed pair: the second card turns a quarter about the spray axis.
+            for turn in (0.0, 1.0):
+                card_dir = unit(d + side * (0.35 if turn else -0.35))
+                leaf_card(kit, rng, spot - card_dir * 0.08, card_dir, size, size * 0.95, "bramble", stratum,
+                          crown_centre, crown_radii, spot, rows=1)
+        if c < 4:
+            tip = path[3] + out * 0.04 + v3(0, -0.03, 0)
+            for b in range(3):
+                offset = v3(rng.uniform(-0.03, 0.03), rng.uniform(-0.04, 0.0), rng.uniform(-0.03, 0.03))
+                kit.sphere(tip + offset, 0.016, (tip + offset)[1], sides=4, bands=2, cluster=c)
+    # Low skirt: sprays splayed over the ground so the shrub sits in its own litter.
+    for k in range(6):
+        yaw = k * math.tau / 6 + rng.uniform(-0.3, 0.3)
+        out = v3(math.cos(yaw), 0, math.sin(yaw))
+        d = unit(out + v3(0, rng.uniform(0.15, 0.35), 0))
+        leaf_card(kit, rng, out * 0.05, d, rng.uniform(0.4, 0.5), 0.42, "bramble", 0, crown_centre, crown_radii,
+                  out * 0.3 + v3(0, 0.1, 0), rows=1)
     return kit
 
 
@@ -807,7 +849,9 @@ def metrics(kit: Kit, coverage: dict[str, float]) -> dict:
         "leaf_area": [round(a, 5) for a in area],
         "crown_mid": round(high[len(high) // 2] if high else 0.5, 5),
         "cards": [sum(1 for c in kit.cards if c["stratum"] == s) for s in (0, 1)],
-        "fruits": len(kit.fruits),
+        "fruits": kit.clusters(),
+        "berries": len(kit.fruits),
+        "fruit_mid": round(float(np.median([kit.extra[f[0]][3] for f in kit.fruits])) if kit.fruits else 0.0, 5),
         "vertices": len(kit.p),
         "triangles": len(kit.faces),
     }
@@ -867,7 +911,7 @@ def main() -> None:
                 "coverage": {k: round(v, 4) for k, v in coverage.items()}, "kits": kits}
     (out / "kits.json").write_text(json.dumps(manifest, indent=1) + "\n")
     for name, m in kits.items():
-        print(f"[DIORAMA_KIT] {name}: {m['triangles']} tris {m['vertices']} verts cards={m['cards']} fruits={m['fruits']}"
+        print(f"[DIORAMA_KIT] {name}: {m['triangles']} tris {m['vertices']} verts cards={m['cards']} fruits={m['fruits']}x{m['berries']}"
               f" crown_r={m['crown_radius']} leaf_area={m['leaf_area']}")
 
 

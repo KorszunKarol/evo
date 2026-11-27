@@ -178,21 +178,27 @@ vec3 rgb_to_hsv(vec3 c) {
 	float d = q.x - min(q.w, q.y);
 	return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
 }
+vec3 hsv_to_rgb(vec3 c) {
+	vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+	return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
 
 // Painted coat markings, decided by the inherited pigment (COLOR, genome-driven)
 // rather than assigned: hue picks the family (stripes / spots / dorsal saddle),
 // saturation the scale. Kin share pigment, so kin share markings; lineages drift
 // apart as pigment mutates. Body-space coordinates keep marks on the body as it
-// walks. Returns 0 (base coat) .. 1 (mark).
+// walks. Returns 0 (base coat) .. 1 (mark). The family offset puts the earth-tone hues that
+// pigment_for gathers near 30 degrees in the stripe family.
 float coat_marks(vec3 hsv, vec3 q, vec3 n) {
-	float family = fract(hsv.x * 3.0 + 0.17) * 3.0;
+	float family = fract(hsv.x * 3.0 + 0.02) * 3.0;
 	float scale = mix(5.0, 13.0, hsv.y);
 	float wobble = value_noise(q.yz * 3.0 + q.x) - 0.5;
 	float marks;
 	if (family < 1.0) {
-		// Transverse stripes along the body axis, wavy like painted bands.
+		// Narrow transverse stripes along the body axis, wavy like painted bands, fading
+		// toward the belly.
 		float band = sin(q.x * scale * 2.2 + wobble * 3.5);
-		marks = smoothstep(0.35, 0.65, band) * smoothstep(-0.6, 0.2, n.y);
+		marks = smoothstep(0.5, 0.78, band) * smoothstep(-0.4, 0.3, n.y);
 	} else if (family < 2.0) {
 		// Rosette spots: thresholded noise, denser on the back.
 		float spot = value_noise(q.xz * scale + q.y * 2.0) * 0.6 + value_noise(q.xy * scale * 1.7) * 0.4;
@@ -234,12 +240,15 @@ void fragment() {
 	float shell=shell_amount;
 	float keratin=mix(1.0,0.68,clamp(shell_weight,0.0,1.0));
 	// Pigment is specified in display RGB; lighting operates in linear RGB.
-	// Exposure of the coat albedo: pigment_for/energy_coat produce values in about
-	// [0.13, 0.6], which lit at ground level reads as a black blob. Remap value
-	// monotonically into [0.30, 0.88] keeping hue and saturation, so genome colour
-	// order and energy dulling survive while bodies separate from the meadow.
-	float coat_value=max(max(COLOR.r,COLOR.g),max(COLOR.b,0.001));
-	vec3 coat=COLOR.rgb*((0.30+0.58*clamp((coat_value-0.13)/0.47,0.0,1.0))/coat_value);
+	// Earthy pigment response of the coat albedo: pigment_for/energy_coat produce values in
+	// about [0.13, 0.6] and saturation up to 0.45, which lit under AgX reads either as a black
+	// blob or as washed-out grey. Remap value monotonically into [0.14, 0.80] and saturation
+	// by 1.8 (capped at 0.85) keeping hue, so genome colour order and energy dulling survive:
+	// russet and umber hides, dark predators, and bodies that separate from the meadow.
+	vec3 coat_hsv=rgb_to_hsv(max(COLOR.rgb,vec3(0.0)));
+	coat_hsv.y=min(coat_hsv.y*1.8,0.85);
+	coat_hsv.z=0.14+0.66*clamp((coat_hsv.z-0.13)/0.47,0.0,1.0);
+	vec3 coat=hsv_to_rgb(coat_hsv);
 	vec3 linear_coat=mix(coat/12.92,pow((coat+vec3(0.055))/1.055,vec3(2.4)),step(vec3(0.04045),coat));
 	vec3 pigment=linear_coat*countershade*mix(0.87,1.06,mottle)*extremity*keratin;
 	if (region_id < 0.5) {
@@ -247,13 +256,14 @@ void fragment() {
 		float marks = coat_marks(hsv, object_point * 6.0, normalize(object_normal));
 		// Marks are a deeper, warmer shade of the coat (a painter's darker mix, not black).
 		vec3 mark_colour = linear_coat * vec3(0.30, 0.26, 0.24);
-		pigment = mix(pigment, mark_colour * countershade, marks * mix(0.75, 0.95, hsv.y));
+		pigment = mix(pigment, mark_colour * countershade, marks * mix(0.6, 0.85, hsv.y));
 	}
 	ALBEDO=eye ? vec3(0.012,0.016,0.013) : pigment;
 	// Matte organic hide with a fur sheen (LOOK_FUR); shells are matte keratin, not lacquer.
 	// Only eyes stay wet and glossy.
 	ROUGHNESS=eye ? 0.22 : mix(mix(0.85,0.95,mottle),mix(0.62,0.74,mottle),shell);
-	SPECULAR=eye ? 0.5 : mix(0.12,0.22,shell);
+	// Low specular: a rough hide backlit by a bright sky must not wash out to grey.
+	SPECULAR=eye ? 0.5 : mix(0.06,0.14,shell);
 	BACKLIGHT=eye ? vec3(0.0) : pigment*0.12*(1.0-shell);
 	SSS_STRENGTH=eye ? 0.0 : 0.06*(1.0-shell);
 	// Sky-coloured rim separates bodies from ground; colour-neutral and identical

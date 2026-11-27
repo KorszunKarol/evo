@@ -1,13 +1,17 @@
 class_name FloraTraitPages
 extends RefCounted
-## Dual-snapshot PlantMorphology pages for FloraDioramaRenderer: the previous and current
-## committed rows as RGBA32F textures (six texels per row, 256 rows per line) and the blend
-## between them by snapshot time. Same layout and carry-over rules as FloraV2Renderer, which
-## this replaces; delete the copy there when the V2 cutout renderer is retired.
+## Dual-snapshot plant morphology pages for FloraDioramaRenderer: the previous and current
+## committed rows as RGBA32F textures (texel_width texels per row, 256 rows per line) and the
+## blend between them by snapshot time. Two row schemas, chosen by the state's texel_width:
+##   6 texels  schema_version 2, the locked FloraV2 PlantMorphology (24 floats)
+##   11 texels schema_version 3, PlantMorphologyV3 (44 floats,
+##             analysis/flora_v3_architecture/flora_v3.hpp)
+## Same carry-over rules as FloraV2Renderer, which this replaces; delete the copy there when the
+## V2 cutout renderer is retired.
 
 const ROW_SLOTS := 256
-const ROW_FLOATS := 24
-const ROW_TEXELS := 6
+const V2_TEXELS := 6
+const V3_TEXELS := 11
 ## Flora commits every 30 ticks (FloraV2System cadence); used until two commits were seen.
 const DEFAULT_COMMIT_TICKS := 30
 
@@ -20,21 +24,36 @@ var current_rows := PackedFloat32Array()
 var prev_texture: ImageTexture
 var curr_texture: ImageTexture
 var row_count := 0
+## Texels per row of the committed pages (V2_TEXELS or V3_TEXELS); row_floats = 4 x texels.
+var texel_width := V2_TEXELS
+var row_floats := 4 * V2_TEXELS
 var blend := 1.0
 var _capacity := 0
 var _commit_tick := -1
 var _commit_interval := DEFAULT_COMMIT_TICKS
 
-## Commits get_flora_trait_state(). Returns a Change; invalid or empty rows clear the pages
-## and return MEMBERSHIP when something was drawn before.
+static func is_v3(state: Dictionary) -> bool:
+	return int(state.get("texel_width", V2_TEXELS)) == V3_TEXELS
+
+## Commits get_flora_trait_state() (6 texels) or get_flora_v3_trait_state() (11 texels).
+## Returns a Change; invalid or empty rows clear the pages and return MEMBERSHIP when
+## something was drawn before. A schema switch restarts both pages from the new rows.
 func commit(state: Dictionary) -> Change:
 	var next_ids: PackedInt64Array = state.get("ids", PackedInt64Array())
 	var texels: PackedFloat32Array = state.get("texels", PackedFloat32Array())
 	var next_positions: PackedFloat32Array = state.get("positions", PackedFloat32Array())
-	if next_ids.is_empty() or texels.size() != next_ids.size() * ROW_FLOATS or next_positions.size() != next_ids.size() * 3:
+	var width := int(state.get("texel_width", V2_TEXELS))
+	if width not in [V2_TEXELS, V3_TEXELS] or next_ids.is_empty() or texels.size() != next_ids.size() * 4 * width or next_positions.size() != next_ids.size() * 3:
 		var had_rows := row_count > 0
 		clear()
 		return Change.MEMBERSHIP if had_rows else Change.NONE
+	if width != texel_width:
+		clear()
+		texel_width = width
+		row_floats = 4 * width
+		_capacity = 0
+		prev_texture = null
+		curr_texture = null
 	var membership := next_ids != ids
 	if not membership and texels == current_rows:
 		return Change.NONE
@@ -49,8 +68,8 @@ func commit(state: Dictionary) -> Change:
 			_capacity *= 2
 		prev_texture = null
 		curr_texture = null
-	prev_texture = _upload(prev_texture, page(previous_rows, _capacity))
-	curr_texture = _upload(curr_texture, page(current_rows, _capacity))
+	prev_texture = _upload(prev_texture, page(previous_rows, _capacity, texel_width))
+	curr_texture = _upload(curr_texture, page(current_rows, _capacity, texel_width))
 	var tick := int(state.get("tick_count", 0))
 	if _commit_tick >= 0 and tick > _commit_tick:
 		_commit_interval = tick - _commit_tick
@@ -80,11 +99,11 @@ func clear() -> void:
 	_commit_interval = DEFAULT_COMMIT_TICKS
 	blend = 1.0
 
-## Row r occupies texels 6 (r % 256) .. +5 of line r / 256.
-static func page(rows: PackedFloat32Array, capacity: int) -> Image:
+## Row r occupies texels width * (r % 256) .. + width - 1 of line r / 256.
+static func page(rows: PackedFloat32Array, capacity: int, width := V2_TEXELS) -> Image:
 	var padded := rows.duplicate()
-	padded.resize(capacity * ROW_FLOATS)
-	return Image.create_from_data(ROW_SLOTS * ROW_TEXELS, capacity / ROW_SLOTS, false, Image.FORMAT_RGBAF, padded.to_byte_array())
+	padded.resize(capacity * 4 * width)
+	return Image.create_from_data(ROW_SLOTS * width, capacity / ROW_SLOTS, false, Image.FORMAT_RGBAF, padded.to_byte_array())
 
 static func _upload(texture: ImageTexture, image: Image) -> ImageTexture:
 	if texture == null or texture.get_size() != Vector2(image.get_size()):
@@ -107,7 +126,7 @@ func _carry_previous(next_ids: PackedInt64Array, texels: PackedFloat32Array, nex
 			while row < count and old < old_count and next_ids[row] == ids[old]:
 				row += 1
 				old += 1
-			out.append_array(current_rows.slice(start * ROW_FLOATS, old * ROW_FLOATS))
+			out.append_array(current_rows.slice(start * row_floats, old * row_floats))
 			continue
 		var old_z := positions[3 * old + 2] if old < old_count else INF
 		var old_x := positions[3 * old] if old < old_count else INF
@@ -118,6 +137,6 @@ func _carry_previous(next_ids: PackedInt64Array, texels: PackedFloat32Array, nex
 			continue
 		if old_z == z and old_x == x:
 			old += 1
-		out.append_array(texels.slice(row * ROW_FLOATS, (row + 1) * ROW_FLOATS))
+		out.append_array(texels.slice(row * row_floats, (row + 1) * row_floats))
 		row += 1
 	return out
