@@ -227,6 +227,11 @@ vec3 raw_optics_coat(vec4 genes, float u) {
 }
 
 global uniform vec3 look_rim_color;
+global uniform vec3 look_shadow_tint;
+// Share of the rim taken from the coat's hue (0 = neutral sky rim).
+uniform float rim_coat_tint = 0.75;
+// Coat-coloured light scattered within the fur, relative to the sky fill (look_shadow_tint).
+uniform float coat_fill = 0.12;
 // LookBench readability mask (look-dev only): flat white under an unlit world.
 global uniform float look_mask_pass;
 void fragment() {
@@ -265,11 +270,20 @@ void fragment() {
 	// Low specular: a rough hide backlit by a bright sky must not wash out to grey.
 	SPECULAR=eye ? 0.5 : mix(0.06,0.14,shell);
 	BACKLIGHT=eye ? vec3(0.0) : pigment*0.12*(1.0-shell);
+#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
 	SSS_STRENGTH=eye ? 0.0 : 0.06*(1.0-shell);
-	// Sky-coloured rim separates bodies from ground; colour-neutral and identical
-	// for every creature, so it carries no simulation state.
-	float rim=pow(1.0-clamp(dot(NORMAL,VIEW),0.0,1.0),3.0);
-	EMISSION=eye ? vec3(0.0) : look_rim_color*rim;
+#endif
+	// Sky-lit rim separates bodies from ground, held to the silhouette and tinted by the coat's
+	// own hue: a neutral sky rim is as bright as a backlit body's shaded flank and bleached
+	// grazers to cream. Fur scatters light inside the coat, so the shaded side keeps a little of
+	// the coat's colour under the cool sky fill instead of going grey-brown. Both are viewer
+	// finishes driven by the inherited pigment and the shared sky colours only.
+	float facing=clamp(dot(NORMAL,VIEW),0.0,1.0);
+	float rim=pow(1.0-facing,4.0);
+	vec3 hue=linear_coat/max(max(linear_coat.r,linear_coat.g),max(linear_coat.b,1e-3));
+	float sky=dot(look_shadow_tint,vec3(0.2126,0.7152,0.0722));
+	vec3 fill=pigment*sky*coat_fill*(1.0-shell);
+	EMISSION=eye ? vec3(0.0) : look_rim_color*rim*mix(vec3(1.0),hue,rim_coat_tint)+fill;
 	if (raw_optics.w>0.5 && !eye) {
 		// The rendered material equals the optical genome; no painterly light or rim is added,
 		// so pre-tonemap radiance stays comparable with the CPU eye. u spans the baked AABB.
@@ -277,7 +291,9 @@ void fragment() {
 		ROUGHNESS=1.0;
 		SPECULAR=0.0;
 		BACKLIGHT=vec3(0.0);
+#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
 		SSS_STRENGTH=0.0;
+#endif
 		EMISSION=vec3(0.0);
 	}
 	if (look_mask_pass>0.5) { ALBEDO=vec3(0.0); SPECULAR=0.0; ROUGHNESS=1.0; EMISSION=vec3(1.0); }

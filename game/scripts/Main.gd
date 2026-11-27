@@ -7,6 +7,10 @@ const MAX_VISIBLE_CREATURES := 12000
 var screenshot_delay := 3.0
 const WorldRendererScript := preload("res://scripts/WorldRenderer.gd")
 const LookDirectorScript := preload("res://scripts/look/LookDirector.gd")
+## Look of the Earthy Naturalist Diorama flora (EVOL_FLORA_LOOK=diorama, or PlantMorphologyV3
+## rows): AgX, haze and sunbeams with no cloud sea or cumulus ring. Every other flora keeps
+## LookDirector's default preset.
+const DIORAMA_PRESET := preload("res://assets/look/diorama_island.tres")
 const BrainInspectorPanelScript := preload("res://scripts/BrainInspectorPanel.gd")
 ## Live inspection cadence; the sim thread answers a new selection within a tick.
 const INSPECT_INTERVAL := 1.0 / 6.0
@@ -57,9 +61,10 @@ func _ready() -> void:
 	world_renderer.name = "WorldRenderer"
 	world_root.add_child(world_renderer)
 	world_renderer.setup()
+	world_renderer.plant_renderer.flora_tile_packer = sim_controller
 	look = LookDirectorScript.new()
 	add_child(look)
-	look.setup()
+	look.setup(DIORAMA_PRESET if OS.get_environment("EVOL_FLORA_LOOK") == "diorama" else null)
 	_create_hud()
 	sim_controller.call("reset_product_sim")
 	_build_static_world_once()
@@ -77,6 +82,8 @@ func _process(delta: float) -> void:
 	_consume_latest_snapshot()
 	_tick_inspection(delta)
 	world_renderer.creature_renderer.advance(delta, bool(sim_controller.get("paused")))
+	if look.preset.dof_near_gap > 0.0 or look.preset.dof_far_gap > 0.0:
+		look.set_focus_distance(float(camera.get("distance")))
 	look.update(world_renderer.creature_renderer.get("_interpolation"))
 	_update_runtime_controls()
 	_maybe_schedule_screenshot()
@@ -147,6 +154,7 @@ func _consume_latest_snapshot() -> void:
 	if tick < flora_tick or tick - flora_tick >= FLORA_REFRESH_TICKS:
 		flora_tick = tick
 		world_renderer.apply_flora_state(_flora_state())
+		_match_flora_look()
 	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
 	if world_renderer.island_section != null:
 		var soil: Dictionary = sim_controller.call("get_soil_section")
@@ -305,6 +313,16 @@ func _panel_style(fill: Color, border: Color) -> StyleBoxFlat:
 	style.content_margin_top = 10.0
 	style.content_margin_bottom = 10.0
 	return style
+
+## The Diorama preset while Diorama kits draw the plants; the default preset otherwise, unless
+## EVOL_FLORA_LOOK=diorama asked for the Diorama look from the start.
+func _match_flora_look() -> void:
+	var diorama: bool = world_renderer.plant_renderer.uses_diorama() or OS.get_environment("EVOL_FLORA_LOOK") == "diorama"
+	var wanted: LookPreset = DIORAMA_PRESET if diorama else LookDirectorScript.DEFAULT_PRESET
+	if look.preset != wanted:
+		print("[LOOK] preset=%s (diorama flora %s)" % [wanted.display_name, diorama])
+		look.reapply(wanted)
+		look.set_world_floor(float(world_renderer.get("skirtTop")))
 
 ## PlantMorphologyV3 rows (schema 3, 11 texels) when the extension publishes them, otherwise
 ## the FloraV2 rows (schema 2, 6 texels).

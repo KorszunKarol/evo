@@ -36,6 +36,29 @@ extends Resource
 @export var volumetric_fog := false
 @export var contact_shadows := true
 
+@export_group("Forward+ quality")
+## RenderingServer.EnvironmentSSAOQuality / EnvironmentSSILQuality: 0 very low .. 4 ultra.
+@export var ssao_quality := 2
+@export var ssao_half_size := true
+@export var ssil_quality := 2
+@export var ssil_half_size := true
+## RenderingServer.EnvironmentSSRRoughnessQuality: 0 disabled .. 3 high (rough water and wet sand).
+@export var ssr_roughness_quality := 1
+## Volumetric fog froxel grid: screen-space cells across, and depth slices.
+@export var volumetric_fog_size := 64
+@export var volumetric_fog_depth := 64
+## Blur the froxel grid (smooth shafts instead of stepped slices).
+@export var volumetric_fog_filter := false
+## Temporal reprojection of the fog volume (0 disables): steadier, less noisy sunbeams.
+@export var volumetric_fog_temporal := 0.9
+## RenderingServer.SubSurfaceScatteringQuality: 0 disabled .. 3 high (creature hides, leaves).
+@export var sss_quality := 1
+## RenderingServer.DOFBlurQuality: 0 very low .. 3 high; jitter trades banding for noise that
+## TAA resolves; circular bokeh reads as a miniature lens.
+@export var dof_quality := 1
+@export var dof_jitter := false
+@export var dof_bokeh := RenderingServer.DOF_BOKEH_HEXAGON
+
 @export_group("Post")
 @export var glow := true
 @export var depth_of_field := true
@@ -54,10 +77,18 @@ extends Resource
 ## Creature trail accumulation map resolution.
 @export var trail_resolution := 512
 
+## The tier picked when EVOL_VIEWER_QUALITY is unset: ultra on a discrete GPU running
+## Forward+, high otherwise (integrated GPUs, Compatibility, headless and software renderers).
+static func default_tier_name() -> String:
+	if RenderingServer.get_current_rendering_method() == "forward_plus" and DisplayServer.get_name() != "headless" \
+			and RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_DISCRETE_GPU:
+		return "ultra"
+	return "high"
+
 static func from_environment() -> LookQuality:
 	var name := OS.get_environment("EVOL_VIEWER_QUALITY").strip_edges().to_lower()
 	if name.is_empty():
-		name = "high"
+		name = default_tier_name()
 	var path := "res://assets/look/quality_%s.tres" % name
 	if not ResourceLoader.exists(path):
 		push_warning("Unknown EVOL_VIEWER_QUALITY '%s'; using high" % name)

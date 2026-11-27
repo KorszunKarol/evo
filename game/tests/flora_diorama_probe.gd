@@ -31,6 +31,10 @@ func run() -> void:
 	_renderer()
 	_renderer_v3()
 	_plant_renderer_v3()
+	_fallback_packer()
+	_native_packer()
+	_woody_reach()
+	_creature_fallback()
 	_shaders()
 	if DisplayServer.get_name() != "headless":
 		await _pixels()
@@ -282,6 +286,159 @@ func _plant_renderer_v3() -> void:
 	check(plants.flora_v2 is FloraDioramaRenderer and plants.flora_v2.is_active(), "PlantRenderer draws V3 rows with the diorama renderer (was cutout: %s)" % cutout)
 	plants.free()
 	print("[DIORAMA_HOST_V3] PlantRenderer switch=PASS")
+
+## Random rows of both schemas spanning every growth-form band.
+func _random_rows(rng: RandomNumberGenerator, count: int, v3: bool) -> PackedFloat32Array:
+	var rows := PackedFloat32Array()
+	for i in count:
+		if v3:
+			var bands := PackedFloat32Array([0, rng.randf(), rng.randf(), 0, 0, 0, 0])
+			var r := v3row(rng.randf_range(0.05, 9.0), rng.randi_range(0, 4), rng.randf_range(40.0, 260.0), rng.randf(), rng.randf_range(1.0, 30.0), rng.randf_range(0.05, 3.0), bands)
+			r[42] = rng.randf_range(-0.2, 0.2)
+			r[43] = rng.randf_range(-0.2, 0.2)
+			rows.append_array(r)
+		else:
+			rows.append_array(row(rng.randf_range(0.05, 9.0), rng.randf_range(0.0, 0.2) if rng.randf() < 0.8 else 0.0, rng.randf_range(0.0, 4.0), rng.randf_range(0.05, 3.0)))
+	return rows
+
+## The allocation-free GDScript fallback equals the per-row reference: classify() against
+## form_weights(), and each instance against the documented 16-float layout and tile key.
+func _fallback_packer() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var same := true
+	var instances_ok := true
+	var timings := []
+	for v3 in [false, true]:
+		var texels := Pages.V3_TEXELS if v3 else Pages.V2_TEXELS
+		var count := 600
+		var rows := _random_rows(rng, count, v3)
+		var choices := FloraDioramaRenderer.classify(rows, count, texels)
+		for r in count:
+			var w := FloraDioramaRenderer.form_weights(rows, r * 4 * texels, texels)
+			var first := 0
+			for f in range(1, w.size()):
+				if w[f] > w[first]:
+					first = f
+			var second := 0 if first != 0 else 1
+			for f in w.size():
+				if f != first and w[f] > w[second]:
+					second = f
+			var share := 16
+			if w[second] >= FloraDioramaRenderer.BLEND_MIN:
+				share = clampi(roundi(16.0 * w[first] / (w[first] + w[second])), 8, 16)
+			same = same and choices[r] == (first | (second << 4) | (share << 8))
+		var flora := FloraDioramaRenderer.new()
+		flora.setup()
+		root.add_child(flora)
+		var ids := PackedInt64Array()
+		var positions := PackedFloat32Array()
+		for r in count:
+			ids.append((1 << 62) | (r + 1))
+			positions.append_array(PackedFloat32Array([float(r % 40) * 1.7, 0.3, float(r / 40) * 4.1]))
+		var start := Time.get_ticks_usec()
+		flora.apply_state({"ids": ids, "positions": positions, "texels": rows, "texel_width": texels, "tick_count": 30, "landscape_cell_size": 1.25})
+		timings.append("%s %.2f ms" % ["v3" if v3 else "v2", (Time.get_ticks_usec() - start) / 1000.0])
+		same = same and flora.choices == choices
+		var builds: Dictionary[Vector3i, FloraDioramaRenderer.TileBuild] = {}
+		for r in count:
+			var seat := flora.seat_of(r)
+			var turn := FloraDioramaRenderer.seat_hash(positions[3 * r], positions[3 * r + 2]).x
+			flora._emit(builds, choices[r] & 15, seat, turn, r, 0.0, 1.0, 1.0, 1.0)
+			var key := Vector3i(choices[r] & 15, floori(seat.x / FloraDioramaRenderer.TILE_METRES), floori(seat.z / FloraDioramaRenderer.TILE_METRES))
+			var build: FloraDioramaRenderer.TileBuild = builds[key]
+			var b := build.buffer.slice((build.count - 1) * 16, build.count * 16)
+			var c := cos(turn * TAU)
+			var s := sin(turn * TAU)
+			var expected := PackedFloat32Array([c, 0.0, s, seat.x, 0.0, 1.0, 0.0, seat.y, -s, 0.0, c, seat.z, float(r % 256), float(r / 256), 0.0, 1.0])
+			instances_ok = instances_ok and b == expected
+		var drawn := 0
+		for key in flora.tiles:
+			drawn += flora.tiles[key].multimesh.instance_count
+		var expected_drawn := 0
+		for choice in choices:
+			expected_drawn += 1 if (choice >> 8) == 16 else 2
+		instances_ok = instances_ok and drawn == expected_drawn
+		flora.free()
+	check(same, "classify() equals the form_weights() reference for both schemas")
+	check(instances_ok, "fallback instances follow the 16-float layout and tile keys")
+	print("[DIORAMA_FALLBACK] classify=PASS layout=PASS apply_state 600 rows: %s" % ", ".join(timings))
+
+## Stands in for EvolutionSimNode.pack_flora_diorama_tiles().
+class MockPacker:
+	extends RefCounted
+	var calls: Array = []
+	var choices := PackedInt32Array()
+	var buffer := PackedFloat32Array()
+	func pack_flora_diorama_tiles(positions: PackedFloat32Array, rows: PackedFloat32Array, texel_width: int, cell_metres: float, tile_metres: float, row_slots: int) -> Dictionary:
+		calls.append([positions.size(), rows.size(), texel_width, cell_metres, tile_metres, row_slots])
+		return {"choices": choices, "keys": [Vector3i(Form.BRAMBLE, 0, 0)], "buffers": [buffer], "aabbs": [AABB(Vector3(-1, -2, -1), Vector3(34, 9, 34))]}
+
+## The native packer contract: called with the committed pages, its choices and tiles are used
+## as given, a commit with unchanged choices and membership does not re-upload, and PlantRenderer
+## keeps the packer across the V2 -> Diorama swap.
+func _native_packer() -> void:
+	var packer := MockPacker.new()
+	packer.choices = PackedInt32Array([Form.BRAMBLE | (16 << 8), Form.BRAMBLE | (16 << 8)])
+	packer.buffer = PackedFloat32Array([1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 3, 0, 0, 0, 1, 1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 6, 1, 0, 0, 1])
+	var flora := FloraDioramaRenderer.new()
+	flora.setup()
+	root.add_child(flora)
+	flora.tile_packer = packer
+	var rows := v3row(0.4, 0, 60.0, 0.05, 17.0)
+	rows.append_array(v3row(0.4, 0, 60.0, 0.05, 17.0))
+	var state := {"ids": PackedInt64Array([1, 2]), "positions": PackedFloat32Array([2, 0, 3, 5, 0, 6]), "texels": rows, "texel_width": 11, "tick_count": 30, "landscape_cell_size": 1.25}
+	check(flora.has_native_packer() and flora.apply_state(state), "a native packer activates the renderer")
+	var call: Array = packer.calls[0] if not packer.calls.is_empty() else []
+	check(call == [6, 88, 11, 1.25, FloraDioramaRenderer.TILE_METRES, Pages.ROW_SLOTS], "packer receives positions, rows, texel width, cell, tile and row slots (%s)" % [call])
+	var tile: MultiMeshInstance3D = flora.tiles.get(Vector3i(Form.BRAMBLE, 0, 0))
+	check(flora.choices == packer.choices and tile != null and tile.visible and tile.multimesh.instance_count == 2 and tile.custom_aabb == AABB(Vector3(-1, -2, -1), Vector3(34, 9, 34)),
+		"packer choices, buffers and boxes are used as given (grass rows drawn as brambles)")
+	var grown := rows.duplicate()
+	grown[0] = 0.5
+	var next := state.duplicate()
+	next.texels = grown
+	next.tick_count = 60
+	packer.buffer = PackedFloat32Array()
+	flora.apply_state(next)
+	check(packer.calls.size() == 2 and tile.multimesh.instance_count == 2, "unchanged choices and membership keep the uploaded tiles")
+	flora.free()
+	var plants: Node3D = load("res://scripts/PlantRenderer.gd").new()
+	root.add_child(plants)
+	plants.setup()
+	plants.flora_tile_packer = packer
+	plants.apply_flora_state(state)
+	check(plants.flora_v2 is FloraDioramaRenderer and plants.flora_v2.tile_packer == packer and plants.uses_diorama(), "PlantRenderer hands its packer to the V3 diorama renderer")
+	plants.free()
+	print("[DIORAMA_PACKER] contract=PASS reuse=PASS host=PASS")
+
+## Young woody plants: the bramble kit stays a compact bush (drawn crown <= height at the
+## widest spread) and woody forms fade out at the camera; groundcover never does.
+func _woody_reach() -> void:
+	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FloraDioramaRenderer.KIT_DIR + "kits.json"))
+	var bramble := float(manifest.kits.bramble.crown_radius)
+	check(bramble < 1.0, "bramble kit is narrower than tall (crown %.3f)" % bramble)
+	check(FloraDioramaRenderer.MAX_SPREAD[Form.BRAMBLE] * bramble <= 1.0, "widest bramble crown <= its height (%.2f)" % [FloraDioramaRenderer.MAX_SPREAD[Form.BRAMBLE] * bramble])
+	var fades := true
+	for form in Form.size():
+		var fade: Vector2 = FloraDioramaRenderer.NEAR_FADE[form]
+		fades = fades and (fade == Vector2.ZERO if form <= Form.REED else fade.x > 0.0 and fade.y > fade.x)
+	var flora := FloraDioramaRenderer.new()
+	flora.setup()
+	for material in flora.materials:
+		fades = fades and material.get_shader_parameter("kit_near_fade") is Vector2
+	flora.free()
+	check(fades, "woody forms fade at the camera, groundcover does not")
+	print("[DIORAMA_WOODY] bramble crown=%.3f max drawn crown/height=%.2f near fade=PASS" % [bramble, FloraDioramaRenderer.MAX_SPREAD[Form.BRAMBLE] * bramble])
+
+## Without the native baker and its cache, a creature body still has the rig CreatureRenderer reads.
+func _creature_fallback() -> void:
+	var mesh := CreatureBodyMesh.placeholder()
+	var bones: PackedVector3Array = mesh.get_meta("bone_pivots", PackedVector3Array())
+	var feet: PackedVector3Array = mesh.get_meta("feet", PackedVector3Array())
+	check(mesh.get_surface_count() == 1 and bones.size() == 19 and feet.size() == 8 and mesh.get_meta("head_pivot") is Vector3, "placeholder creature body carries the rig metadata")
+	check(not FileAccess.get_file_as_string("res://scripts/CreatureBodyMesh.gd").contains("CreatureSdfBaker.new"), "CreatureBodyMesh compiles without the native baker class")
+	print("[CREATURE_FALLBACK] placeholder=PASS baker by name=PASS")
 
 func _renderer() -> void:
 	var flora := FloraDioramaRenderer.new()

@@ -96,7 +96,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (diorama_dither_out(FRAGCOORD.xy, dither_range)) {
+	if (diorama_dither_out(FRAGCOORD.xy, dither_range) || diorama_near_out(FRAGCOORD.xy, -VERTEX.z)) {
 		discard;
 	}
 	if (part > 1.5) {

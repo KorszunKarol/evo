@@ -13,7 +13,8 @@ extends Node3D
 ## rows drive the same renderers.
 ##
 ##   godot --path game res://tools/lookdev/DioramaShowcase.tscn -- [--time=golden|day]
-##         [--view=glade|creatures] [--capture=/abs/path.png] [--frames=N] [--live] [--live-ticks=N]
+##         [--view=glade|creatures|thicket] [--capture=/abs/path.png] [--frames=N] [--live] [--live-ticks=N]
+##         [--quality=low|high|ultra] (default: LookQuality's tier for this GPU)
 
 const PRESET := preload("res://assets/look/diorama_glade.tres")
 const TERRAIN_SHADER := preload("res://assets/shaders/diorama_terrain.gdshader")
@@ -27,6 +28,8 @@ const TRAIL := [Vector2(86, 142), Vector2(83, 122), Vector2(76, 104), Vector2(71
 const VIEWS := {
 	"glade": [Vector3(69.0, 2.6, 134.0), Vector3(72.0, 2.6, 90.0)],
 	"creatures": [Vector3(70.0, 1.9, 110.0), Vector3(77.0, 1.0, 99.5)],
+	# Eye level at the woodland edge, inside the young woody understory.
+	"thicket": [Vector3(90.0, 1.7, 122.0), Vector3(99.0, 1.4, 108.0)],
 }
 ## Sun height (sine of elevation) for the two looks; golden is a low backlight through trees.
 const SUN_HEIGHT := {"golden": 0.2, "day": 0.62}
@@ -64,7 +67,8 @@ func _ready() -> void:
 	var preset: LookPreset = PRESET.duplicate()
 	var time_of_day: String = _args.get("time", "golden")
 	_phase = _aim_sun(preset, float(SUN_HEIGHT.get(time_of_day, 0.2)))
-	var quality := LookQuality.from_environment().duplicate() as LookQuality
+	var tier: LookQuality = load("res://assets/look/quality_%s.tres" % _args.quality) if _args.has("quality") else LookQuality.from_environment()
+	var quality := tier.duplicate() as LookQuality
 	quality.volumetric_fog = true
 	quality.depth_of_field = true
 	quality.ssao = true
@@ -112,7 +116,8 @@ func _capture(path: String, frames: int) -> void:
 		await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
 	image.save_png(path)
-	print("[DIORAMA_CAPTURE] %s %dx%d renderer=%s frames=%d" % [path, image.get_width(), image.get_height(), RenderingServer.get_current_rendering_method(), frames])
+	print("[DIORAMA_CAPTURE] %s %dx%d renderer=%s quality=%s adapter=%s frames=%d" % [path, image.get_width(), image.get_height(),
+		RenderingServer.get_current_rendering_method(), look.quality.tier_name, RenderingServer.get_video_adapter_name(), frames])
 	get_tree().quit()
 
 # ---- Synthetic glade --------------------------------------------------------------------------
@@ -213,6 +218,16 @@ func _build_synthetic() -> void:
 		var spot: Vector2 = brambles[i]
 		seats.append(Vector4(spot.x, ground(spot.x, spot.y), spot.y, rows.size()))
 		rows.append_array(_shrub_row(rng.randf_range(1.1, 1.5), 1 if i in [0, 5] else 0))
+	# Young woody understory at the east edge, sized like live PlantMorphologyV3 saplings
+	# (multi-stem, 1.7-2.6 m, crown 0.35-0.8 x height; live run seed 1, tick 1800).
+	for i in 60:
+		var x := rng.randf_range(93.0, 106.0)
+		var z := rng.randf_range(96.0, 126.0)
+		if _trail_value(x, z) > 0.05:
+			continue
+		var height := rng.randf_range(1.7, 2.6)
+		seats.append(Vector4(x, ground(x, z), z, rows.size()))
+		rows.append_array(_sapling_row(height, height * rng.randf_range(0.35, 0.8), rng.randi_range(2, 4)))
 	# Native rows arrive in (z, x) seat order; keep the same contract.
 	seats.sort_custom(func(a: Vector4, b: Vector4) -> bool: return a.z < b.z or (a.z == b.z and a.x < b.x))
 	var ids := PackedInt64Array()
@@ -341,6 +356,11 @@ func _shrub_row(height: float, ripe: int) -> PackedFloat32Array:
 	var bands := _bands(height, full * rng.randf_range(0.85, 1.0), 0.0)
 	# 40 pulp lots: r = cbrt(3 x 40 / (4 pi 1e6)) m (morphology.hpp).
 	return _v3_row(height, crown, 3, 0.012, rng.randf_range(110.0, 140.0), 0.1, 0.0, bands, 0.5, 0.05, ripe, 0.0212, 0.6)
+
+func _sapling_row(height: float, crown: float, stems: int) -> PackedFloat32Array:
+	var full := _full_leaf(FloraDioramaRenderer.Form.BRAMBLE, height, crown)
+	var bands := _bands(height, full * rng.randf_range(0.7, 0.95), 0.1)
+	return _v3_row(height, crown, stems, 0.009, rng.randf_range(80.0, 110.0), 0.1, 0.0, bands, 0.5, 0.1)
 
 func _bearing_count() -> int:
 	var count := 0
@@ -540,6 +560,7 @@ func _build_live() -> void:
 	var flora_flag := "EVOL_FLORA_V3=1" if use_v3 else "EVOL_FLORA_V2=1"
 	sim.call("set_scenario_overrides", PackedStringArray([flora_flag, "EVOL_RAW_OPTICS=1", "EVOL_BIOMECHANICS_V2=1", "EVOL_GAME_TRAILS=1"]))
 	sim.call("reset_sim", 1, true)
+	flora.tile_packer = sim
 	for tick in int(_args.get("live-ticks", "600")):
 		sim.call("tick_once")
 	var terrain: Dictionary = sim.call("get_static_terrain")

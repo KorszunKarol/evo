@@ -159,8 +159,10 @@ func reapply(look: LookPreset = null, tier: LookQuality = null) -> void:
 	_sky_pushed_phase = -1.0
 	_evaluate()
 
-## Viewer-only render cost switches. Forward+-only ones are ignored by Compatibility.
+## Viewer-only render cost switches. Forward+-only effects stay off under Compatibility (it
+## would only log that it cannot draw them).
 func _apply_quality() -> void:
+	var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
 	RenderingServer.directional_shadow_atlas_set_size(quality.shadow_atlas_size, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(quality.soft_shadow_quality)
 	var viewport := get_viewport()
@@ -170,32 +172,52 @@ func _apply_quality() -> void:
 		# FSR 2 is Forward+ only and does its own temporal AA; Compatibility keeps
 		# native resolution with the plain AA settings.
 		var fsr := quality.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2
-		if fsr and RenderingServer.get_current_rendering_method() != "forward_plus":
+		if fsr and not forward_plus:
 			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			viewport.scaling_3d_scale = 1.0
 		else:
 			viewport.scaling_3d_mode = quality.scaling_3d_mode
 			viewport.scaling_3d_scale = quality.scaling_3d_scale
-		viewport.use_taa = quality.use_taa and not fsr
+		viewport.use_taa = quality.use_taa and not fsr and forward_plus
 		if fsr:
 			viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	environment.ssao_enabled = quality.ssao
+	environment.ssao_enabled = quality.ssao and forward_plus
 	environment.ssao_intensity = preset.ssao_intensity
 	environment.ssao_radius = preset.ssao_radius
 	environment.ssao_power = preset.ssao_power
-	environment.ssr_enabled = preset.ssr
+	environment.ssr_enabled = preset.ssr and forward_plus
 	environment.ssr_max_steps = preset.ssr_max_steps
 	environment.ssr_depth_tolerance = preset.ssr_depth_tolerance
 	environment.ssr_fade_out = 1.2
-	environment.volumetric_fog_enabled = quality.volumetric_fog and preset.volumetric_fog_density > 0.0
-	var dof := quality.depth_of_field and (preset.dof_near_gap > 0.0 or preset.dof_far_gap > 0.0)
+	environment.volumetric_fog_enabled = quality.volumetric_fog and preset.volumetric_fog_density > 0.0 and forward_plus
+	var dof := quality.depth_of_field and (preset.dof_near_gap > 0.0 or preset.dof_far_gap > 0.0) and RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	world_environment.camera_attributes = camera_attributes if dof else null
 	camera_attributes.dof_blur_near_enabled = dof and preset.dof_near_gap > 0.0
 	camera_attributes.dof_blur_far_enabled = dof and preset.dof_far_gap > 0.0
 	camera_attributes.dof_blur_amount = preset.dof_amount
-	environment.ssil_enabled = quality.ssil
-	environment.sdfgi_enabled = quality.sdfgi
+	environment.ssil_enabled = quality.ssil and forward_plus
+	environment.ssil_radius = preset.ssil_radius
+	environment.ssil_intensity = preset.ssil_intensity
+	environment.ssil_sharpness = preset.ssil_sharpness
+	environment.ssil_normal_rejection = preset.ssil_normal_rejection
+	environment.volumetric_fog_detail_spread = preset.volumetric_fog_detail_spread
+	environment.volumetric_fog_temporal_reprojection_enabled = quality.volumetric_fog_temporal > 0.0
+	environment.volumetric_fog_temporal_reprojection_amount = clampf(quality.volumetric_fog_temporal, 0.5, 0.99)
+	environment.sdfgi_enabled = quality.sdfgi and forward_plus
 	environment.glow_enabled = quality.glow
+	if forward_plus:
+		_apply_forward_plus_quality()
+
+## Renderer-global Forward+ quality knobs (Compatibility has none of these effects).
+func _apply_forward_plus_quality() -> void:
+	RenderingServer.environment_set_ssao_quality(quality.ssao_quality, quality.ssao_half_size, 0.5, 2, 50.0, 300.0)
+	RenderingServer.environment_set_ssil_quality(quality.ssil_quality, quality.ssil_half_size, 0.5, 4, 50.0, 300.0)
+	RenderingServer.environment_set_ssr_roughness_quality(quality.ssr_roughness_quality)
+	RenderingServer.environment_set_volumetric_fog_volume_size(quality.volumetric_fog_size, quality.volumetric_fog_depth)
+	RenderingServer.environment_set_volumetric_fog_filter_active(quality.volumetric_fog_filter)
+	RenderingServer.sub_surface_scattering_set_quality(quality.sss_quality)
+	RenderingServer.camera_attributes_set_dof_blur_quality(quality.dof_quality, quality.dof_jitter)
+	RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(quality.dof_bokeh)
 
 ## Miniature depth of field: keep `distance` (camera to subject, m) sharp and let the
 ## foreground and background soften by the preset's gaps.

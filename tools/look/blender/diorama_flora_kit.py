@@ -769,33 +769,36 @@ def reeds(rng: random.Random) -> Kit:
 
 
 def bramble(rng: random.Random) -> Kit:
-    """Low-cost understory shrub (~350 tris): five arching woody canes carrying crossed pairs of
-    large leaf-spray cards (each card is a painted cluster of nine leaves), a low skirt of
-    cards, and four berry clusters near the cane tips that only fruiting rows show."""
+    """Low-cost understory shrub (~400 tris): six woody canes that rise steeply and only arch
+    over near their tips, carrying crossed pairs of leaf-spray cards (each card is a painted
+    cluster of nine leaves) that close into a rounded leafy dome, a low skirt of cards, and four
+    berry clusters near the cane tips that only fruiting rows show. About 0.8 times as wide as
+    tall: a young woody plant reads as a compact bush at its own crown radius instead of long
+    horizontal canes (the renderer stretches the kit to the row's crown radius)."""
     kit = Kit("bramble")
-    crown_centre, crown_radii = v3(0, 0.5, 0), v3(0.6, 0.5, 0.6)
+    crown_centre, crown_radii = v3(0, 0.5, 0), v3(0.5, 0.45, 0.5)
     kit.trunk_radius = 0.012
-    canes = 5
+    canes = 6
     segments = 4
     for c in range(canes):
         yaw = c * 2.39996 + rng.uniform(-0.2, 0.2)
         out = v3(math.cos(yaw), 0, math.sin(yaw))
         side = v3(-out[2], 0, out[0])
         start = out * rng.uniform(0.0, 0.05)
-        rise = rng.uniform(1.2, 1.45)
-        length = rng.uniform(1.0, 1.3)
+        rise = rng.uniform(1.40, 1.52)
+        length = rng.uniform(0.85, 1.1)
         path = [start]
         for s in range(segments):
             t = (s + 1) / segments
-            angle = rise - 1.9 * t ** 1.4
+            angle = rise - 1.1 * t ** 1.7
             path.append(path[-1] + (out * math.cos(angle) + v3(0, 1, 0) * math.sin(angle)) * length / segments)
         kit.tube(path, [0.012 * (1 - 0.7 * s / segments) for s in range(segments + 1)], 4, [max(0.0, p[1]) for p in path])
         for s in (1, 2, 3, 4):
             spot = path[s]
             along = unit(path[s] - path[s - 1])
-            d = unit(out * 0.7 + along * 0.3 + v3(rng.uniform(-0.3, 0.3), rng.uniform(0.2, 0.6), rng.uniform(-0.3, 0.3)))
-            size = rng.uniform(0.36, 0.46)
-            stratum = 0 if spot[1] < 0.42 else 1
+            d = unit(out * 0.55 + along * 0.3 + v3(rng.uniform(-0.3, 0.3), rng.uniform(0.35, 0.7), rng.uniform(-0.3, 0.3)))
+            size = rng.uniform(0.3, 0.4)
+            stratum = 0 if spot[1] < 0.38 else 1
             # Crossed pair: the second card turns a quarter about the spray axis.
             for turn in (0.0, 1.0):
                 card_dir = unit(d + side * (0.35 if turn else -0.35))
@@ -810,9 +813,9 @@ def bramble(rng: random.Random) -> Kit:
     for k in range(6):
         yaw = k * math.tau / 6 + rng.uniform(-0.3, 0.3)
         out = v3(math.cos(yaw), 0, math.sin(yaw))
-        d = unit(out + v3(0, rng.uniform(0.15, 0.35), 0))
-        leaf_card(kit, rng, out * 0.05, d, rng.uniform(0.4, 0.5), 0.42, "bramble", 0, crown_centre, crown_radii,
-                  out * 0.3 + v3(0, 0.1, 0), rows=1)
+        d = unit(out + v3(0, rng.uniform(0.25, 0.45), 0))
+        leaf_card(kit, rng, out * 0.05, d, rng.uniform(0.32, 0.4), 0.36, "bramble", 0, crown_centre, crown_radii,
+                  out * 0.25 + v3(0, 0.1, 0), rows=1)
     return kit
 
 

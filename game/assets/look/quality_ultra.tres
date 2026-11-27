@@ -5,7 +5,8 @@
 [resource]
 script = ExtResource("1_q")
 tier_name = "ultra"
-soft_shadow_quality = 3
+shadow_atlas_size = 8192
+soft_shadow_quality = 4
 shadow_max_distance = 100.0
 ssil = true
 volumetric_fog = true
@@ -14,3 +15,16 @@ grass_distance = 55.0
 ripple_resolution = 512
 trail_resolution = 1024
 use_taa = true
+ssao_quality = 3
+ssao_half_size = false
+ssil_quality = 3
+ssil_half_size = false
+ssr_roughness_quality = 2
+volumetric_fog_size = 128
+volumetric_fog_depth = 128
+volumetric_fog_filter = true
+volumetric_fog_temporal = 0.92
+sss_quality = 3
+dof_quality = 3
+dof_jitter = true
+dof_bokeh = 2
