@@ -653,11 +653,18 @@ void World::deposit_nitrogen(double x, double z, double nitrogen) noexcept {
     import_carry += nitrogen / kLotNitrogen;
     // Grazed nitrogen is a whole number of 1/32 steps and scales exactly; proportional carcass
     // shares carry ~1e-12 quanta of rounding, which must not hold back a whole quantum.
+    // Each remineralised plant lot returns its full material stoichiometry (4 C, 1 N, 1 W) to
+    // the local cell's air_c, mineral and vapour stores while chemical energy remains open.
     const Q whole = static_cast<Q>(std::floor(import_carry + 1e-6));
     if (whole <= 0) return;
     import_carry -= static_cast<double>(whole);
-    cells[cell_at(x, z)].mineral += whole;
+    Cell& cell = cells[cell_at(x, z)];
+    cell.air_c += 4 * whole;
+    cell.mineral += whole;
+    cell.vapour += whole;
+    imported[kC] += 4 * whole;
     imported[kN] += whole;
+    imported[kWater] += whole;
 }
 
 Inventory World::inventory(bool* ok) const {

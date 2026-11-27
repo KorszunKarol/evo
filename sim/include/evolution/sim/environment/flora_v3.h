@@ -183,9 +183,10 @@ struct World {
     BiteQuote commit(const BiteRequest& request, Id* handle) noexcept;
     /// Idempotent: a stale, duplicated or foreign handle changes nothing and returns false.
     bool drop_packet(Id handle, int cell) noexcept;
-    /// Mineralised animal nitrogen (dung, carcass decay, a body that never became a carcass) in
-    /// animal-ledger units, into the mineral store of the cell under (x, z). Whole quanta are
-    /// booked as `imported`; the remainder waits in `import_carry`, so nothing is refused or lost.
+    /// Mineralised animal tissue (dung, carcass decay, a body that never became a carcass) keyed
+    /// by animal-ledger nitrogen units, returning the full grazed lot stoichiometry (4 C -> air_c,
+    /// 1 N -> mineral, 1 W -> vapour) into the cell under (x, z). Whole quanta are booked as
+    /// `imported`; the remainder waits in `import_carry`, so nothing is refused or lost.
     void deposit_nitrogen(double x, double z, double nitrogen) noexcept;
     [[nodiscard]] int cell_at(double x, double z) const noexcept;
     [[nodiscard]] double anchor_x(int seat) const noexcept { return ((seat / kSlots) % width + 0.5) * cell_m; }

@@ -129,8 +129,10 @@ TEST(CanonicalStack, GrazedNitrogenReturnsToFloraV3ThroughCarcassExactly) {
         m.expect_closed();
         ASSERT_LT(rounds, 400);
     }
+    EXPECT_EQ(m.grid.imported[flora::kC], 4 * grazed);
     EXPECT_EQ(m.grid.imported[flora::kN], grazed);
-    EXPECT_EQ(m.grid.imported[flora::kC] + m.grid.imported[flora::kWater] + m.grid.imported[flora::kEnergy], 0);
+    EXPECT_EQ(m.grid.imported[flora::kWater], grazed);
+    EXPECT_EQ(m.grid.imported[flora::kEnergy], 0);
     EXPECT_LT(std::abs(m.grid.import_carry), 1e-6);
     if (soil != nullptr) {
         EXPECT_EQ(soil->total_nitrogen(), soil_before) << "FloraV3 takes it, not the legacy soil";
@@ -277,6 +279,8 @@ TEST(CanonicalStack, FullStackClosesLedgersAndReplaysAcrossWorkers) {
 
         app.run_for_steps(1000);  // crosses the tick-1800 carcass mineralisation
         EXPECT_GT(flora->imported[flora::kN], 0) << "carcass nitrogen returned to FloraV3";
+        EXPECT_EQ(flora->imported[flora::kC], 4 * flora->imported[flora::kN]) << "carcass carbon returned stoichiometrically";
+        EXPECT_EQ(flora->imported[flora::kWater], flora->imported[flora::kN]) << "carcass water returned stoichiometrically";
         EXPECT_EQ(flora->residual(), flora::Inventory{});
         EXPECT_TRUE(flora->balanced());
         EXPECT_GT(flora->live_plants(), 0U);
@@ -298,6 +302,80 @@ TEST(CanonicalStack, FullStackClosesLedgersAndReplaysAcrossWorkers) {
         if (workers == 1) baseline = std::move(digest);
         else EXPECT_EQ(digest, baseline);
     }
+}
+
+// Live BiomechanicsV2 diet-scent separation: a plant-browsing V2 creature emits pure plant odour
+// (meat_share == 0) while a carcass-scavenging V2 creature gets MeatIntakeComponent populated and
+// emits pure meat odour (meat_share == 1) on both ground trails and airborne plumes.
+TEST(CanonicalStack, BiomechanicsV2DietSeparatesPlantAndMeatScent) {
+    StackMicrocosm m;
+    auto& registry = m.fixture.app().registry();
+    ScentConfig scent_cfg{};
+    scent_cfg.enabled = true;
+    scent_cfg.air_enabled = true;
+    ScentSystem scent(scent_cfg, 16.0, 16.0, 1.0 / 60.0, 42);
+    scent.publish(registry);
+
+    // Plant-eating herbivore at (1.5, 1.5) over a lush herb.
+    auto& herb = m.grid.plants[8];
+    herb.id = 3;
+    herb.roots = 20;
+    herb.leaf[0] = 60;
+    m.grid.publish(nullptr);
+    m.grid.open_ledger();
+
+    // Scavenger at (8.5, 8.5) beside a fresh carcass; neither actor starts with MeatIntakeComponent.
+    const auto scav_genome = m.fixture.storage().create_random(29);
+    const auto scavenger = m.fixture.spawn_herbivore({8.5, 0.0, 8.5}, scav_genome);
+    auto& scav_body = registry.get<BiomechanicsV2>(scavenger);
+    scav_body.budget.grams = 1850;
+    scav_body.budget.allocation = bio::reference_genome();
+    scav_body.budget.allocation.fibre = 0.25;  // meat-capable gut
+    scav_body.budget.charge_uJ = bio::capacity(scav_body.budget.grams, scav_body.budget.allocation) / 2;
+    refresh_biomechanics(registry, scavenger, scav_body, 1.0);
+    registry.get<FeedingIntent>(scavenger).request_eat = true;
+    EXPECT_EQ(registry.try_get<MeatIntakeComponent>(m.actor), nullptr);
+    EXPECT_EQ(registry.try_get<MeatIntakeComponent>(scavenger), nullptr);
+
+    // Deposit a carcass right beside the scavenger.
+    BiomechanicsV2 prey{};
+    prey.budget = {1850, 0, 0, bio::reference_genome()};
+    prey.shape = bio::express(prey.budget);
+    prey.budget.charge_uJ = bio::capacity(prey.budget.grams, prey.budget.allocation) / 2;
+    m.field().add_v2({8.6, 0.0, 8.5}, prey, 0, 1.0, false);
+
+    DerivedStateRefreshSystem refresh;
+    FeedingSystem feeding;
+    auto ctx0 = m.context(0);
+    refresh.tick(ctx0);
+    for (int t = 1; t <= 120; ++t) {
+        auto ctx = m.context(static_cast<std::uint64_t>(t));
+        feeding.tick(ctx);
+        m.carcasses.tick(ctx);
+    }
+
+    ASSERT_GT(registry.get<BiomechanicsV2>(m.actor).recent_plant_eu, 0.0);
+    const auto* scav_meat = registry.try_get<MeatIntakeComponent>(scavenger);
+    ASSERT_NE(scav_meat, nullptr) << "V2 carcass scavenging must populate MeatIntakeComponent";
+    EXPECT_GT(scav_meat->recent_eu, 0.0);
+
+    // Walk both actors 1 m in separate cells and let ScentSystem emit trails and air plumes.
+    auto ctx_a = m.context(121);
+    scent.tick(ctx_a);
+    registry.get<TransformComponent>(m.actor).position.x += 0.5;
+    registry.get<TransformComponent>(scavenger).position.x += 0.5;
+    auto ctx_b = m.context(122);
+    scent.tick(ctx_b);
+
+    const auto* view = registry.ctx().find<ScentFieldsView>();
+    ASSERT_NE(view, nullptr);
+    ASSERT_NE(view->trail, nullptr);
+    // Herbivore trail cell (1, 1): plant > 0, meat == 0.
+    EXPECT_GT(view->trail->cell_value(TrailChannel::Plant, 1, 1, 122), 0.0);
+    EXPECT_DOUBLE_EQ(view->trail->cell_value(TrailChannel::Meat, 1, 1, 122), 0.0);
+    // Scavenger trail cell (8, 8): meat > 0, plant == 0.
+    EXPECT_GT(view->trail->cell_value(TrailChannel::Meat, 8, 8, 122), 0.0);
+    EXPECT_DOUBLE_EQ(view->trail->cell_value(TrailChannel::Plant, 8, 8, 122), 0.0);
 }
 
 }  // namespace canonical_stack

@@ -184,9 +184,13 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
         project_charge(*body, metabolism);
         gain = bio::energy_units(absorbed);
         const double ingested_eu = bio::energy_units(energy);
-        const double decay = body->plant_intake_tick < context.tick_count()
+        const auto* scent = registry.ctx().find<ScentFieldsView>();
+        const double memory_s = (scent != nullptr && scent->config != nullptr && scent->config->meat_memory_s > 0.0)
+            ? scent->config->meat_memory_s
+            : 60.0;
+        const double decay = (body->plant_intake_tick < context.tick_count() && body->recent_plant_eu > 0.0)
             ? std::exp(-static_cast<double>(context.tick_count() - body->plant_intake_tick) *
-                       context.fixed_dt() / 120.0)
+                       context.fixed_dt() / memory_s)
             : 1.0;
         body->recent_plant_eu = body->recent_plant_eu * decay + ingested_eu;
         body->plant_intake_tick = context.tick_count();

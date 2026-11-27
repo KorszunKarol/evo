@@ -203,12 +203,17 @@ void CarcassSystem::tick(SimulationContext& context) {
         project_charge(*body, metabolism);
         const double eaten_eu = bio::energy_units(transfer.energy_uJ);
         field_.eaten += eaten_eu;
-        if (auto* meat = registry.try_get<MeatIntakeComponent>(entity)) {
-            const double decay = meat->tick_written < tick
-                ? std::exp(-static_cast<double>(tick - meat->tick_written) * context.fixed_dt() / 120.0)
+        {
+            auto& meat = registry.get_or_emplace<MeatIntakeComponent>(entity);
+            const auto* scent = registry.ctx().find<ScentFieldsView>();
+            const double memory_s = (scent != nullptr && scent->config != nullptr && scent->config->meat_memory_s > 0.0)
+                ? scent->config->meat_memory_s
+                : 60.0;
+            const double decay = (meat.tick_written < tick && meat.recent_eu > 0.0)
+                ? std::exp(-static_cast<double>(tick - meat.tick_written) * context.fixed_dt() / memory_s)
                 : 1.0;
-            meat->recent_eu = meat->recent_eu * decay + eaten_eu;
-            meat->tick_written = tick;
+            meat.recent_eu = meat.recent_eu * decay + eaten_eu;
+            meat.tick_written = tick;
         }
         if (auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
             ledger->prey_energy_gained += eaten_eu;
