@@ -293,9 +293,9 @@ void fragment() {
 	EMISSION=eye ? vec3(0.0) : look_rim_color*rim*mix(vec3(1.0),hue,rim_coat_tint)+fill;
 	if (!eye) {
 		CanopyGiSample gi=sample_canopy_gi(gi_world_pos.xz,normalize(gi_world_nrm),gi_height);
-		AO=mix(0.68,1.0,gi.sky_vis);
-		AO_LIGHT_AFFECT=0.25;
-		EMISSION+=gi.bounce*ALBEDO*0.85;
+		AO=mix(0.86,1.0,gi.sky_vis);
+		AO_LIGHT_AFFECT=0.22;
+		EMISSION+=gi.bounce*max(ALBEDO,vec3(0.06))*0.9;
 	}
 	if (raw_optics.w>0.5 && !eye) {
 		// The rendered material equals the optical genome; no painterly light or rim is added,

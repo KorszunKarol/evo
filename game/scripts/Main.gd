@@ -60,6 +60,7 @@ var brain_panel: BrainInspectorPanelScript
 
 func _ready() -> void:
 	_configure_perf_probe()
+	LookDirectorScript.ensure_cloud_globals()
 	world_renderer = WorldRendererScript.new()
 	world_renderer.name = "WorldRenderer"
 	world_root.add_child(world_renderer)

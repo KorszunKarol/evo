@@ -37,7 +37,7 @@ float ribbon_coverage(float r2, float ecology, float rank) {
 	p -= 0.55 * smoothstep(144.0, 576.0, r2);
 	p -= 0.32 * smoothstep(576.0, 1600.0, r2);
 	p -= 0.13 * smoothstep(1600.0, 3136.0, r2);
-	return clamp(80.0 * ecology * max(p, 0.0) - rank, 0.0, 1.0);
+	return clamp(64.0 * ecology * max(p, 0.0) - rank, 0.0, 1.0);
 }
 
 float triangle_height(vec2 f, vec4 h) {
@@ -159,9 +159,9 @@ void fragment() {
 	ROUGHNESS = 0.88;
 	SPECULAR = 0.14;
 	CanopyGiSample gi = sample_canopy_gi(gi_world_pos.xz, world_nrm, gi_height);
-	AO = mix(0.58, 1.0, smoothstep(0.0, 0.45, blade_t)) * mix(0.62, 1.0, gi.sky_vis);
-	AO_LIGHT_AFFECT = 0.30;
-	EMISSION = gi.bounce * ALBEDO * 0.9;
+	AO = mix(0.68, 1.0, smoothstep(0.0, 0.45, blade_t)) * mix(0.84, 1.0, gi.sky_vis);
+	AO_LIGHT_AFFECT = 0.25;
+	EMISSION = gi.bounce * max(ALBEDO, vec3(0.06));
 	if (look_mask_pass > 0.5) {
 		ALBEDO = vec3(0.0);
 		EMISSION = vec3(0.0);

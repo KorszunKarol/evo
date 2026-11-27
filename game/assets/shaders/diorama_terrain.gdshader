@@ -212,8 +212,8 @@ void fragment() {
 	AO = mix(0.83, 1.0, detail.a);
 	AO_LIGHT_AFFECT = 0.25;
 	CanopyGiSample gi = sample_canopy_gi(world_point.xz, lit_normal, 0.0);
-	AO *= mix(0.55, 1.0, gi.sky_vis);
-	EMISSION = gi.bounce * albedo;
+	AO *= mix(0.84, 1.0, gi.sky_vis);
+	EMISSION = gi.bounce * max(albedo, vec3(0.06));
 	if (albedo_bake) {
 		EMISSION = albedo;
 		ALBEDO = vec3(0.0);

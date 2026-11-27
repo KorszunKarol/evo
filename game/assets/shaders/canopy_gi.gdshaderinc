@@ -2,10 +2,11 @@
 // Populated by CanopyGiDirector.gd from EvolutionSimNode.get_canopy_gi_state().
 // Inert when canopy_gi_active is false so probes and non-V3 modes stay unchanged.
 
+global uniform float daylight;
 uniform bool canopy_gi_active = false;
 uniform vec2 canopy_gi_size = vec2(160.0);
 uniform float canopy_gi_mid_height = 1.95;
-uniform float canopy_gi_strength = 2.4;
+uniform float canopy_gi_strength = 6.2;
 uniform sampler2D canopy_gi_ground_down : filter_linear, repeat_disable;
 uniform sampler2D canopy_gi_ground_up : filter_linear, repeat_disable;
 uniform sampler2D canopy_gi_mid_down : filter_linear, repeat_disable;
@@ -35,8 +36,11 @@ CanopyGiSample sample_canopy_gi(vec2 world_xz, vec3 world_normal, float height_a
 	vec3 up_irrad = gu.rgb * (1.0 - smoothstep(0.0, 6.0, h));
 	float sky_vis = mix(mix(gd.a, md.a, mid_t), 1.0, 1.0 - top_fade);
 	float up_factor = clamp(0.5 + 0.5 * world_normal.y, 0.0, 1.0);
-	// Hemisphere-weighted scattered canopy bounce (downwelling green glow + upwelling floor fill).
-	out_gi.bounce = min(mix(up_irrad, down_irrad, up_factor) * (canopy_gi_strength / PI), vec3(0.45));
+	// Two-stream scattered chlorophyll bounce + soft forest sky-fill lift under deep shade.
+	float under_canopy = 1.0 - clamp(sky_vis, 0.0, 1.0);
+	vec3 scattered = mix(up_irrad, down_irrad, up_factor) * (canopy_gi_strength / PI);
+	vec3 forest_fill = vec3(0.042, 0.072, 0.036) * under_canopy * mix(0.25, 1.0, clamp(daylight, 0.0, 1.0));
+	out_gi.bounce = min(scattered + forest_fill, vec3(0.55));
 	out_gi.sky_vis = clamp(sky_vis, 0.0, 1.0);
 	out_gi.sun_trans = clamp(gu.a, 0.0, 1.0);
 	return out_gi;

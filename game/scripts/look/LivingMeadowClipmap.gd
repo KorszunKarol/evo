@@ -4,7 +4,7 @@ const TILE_METRES := 8.0
 const TILE_RADIUS := 7
 const RING_SIZE := 2 * TILE_RADIUS + 1
 const SITES_PER_TILE := 49
-const RANKS := 80
+const RANKS := 64
 const LANDSCAPE_FIELDS := ["soil_moisture", "compaction_trail", "canopy_shade", "humus"]
 
 var _material := ShaderMaterial.new()
@@ -35,7 +35,7 @@ func build(terrain: WorldRenderer) -> void:
 	var uvs := PackedVector2Array()
 	var uv2s := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for blade_idx in 3:
+	for blade_idx in 2:
 		var base := blade_idx * 7
 		for segment in 3:
 			var t := float(segment) / 3.0

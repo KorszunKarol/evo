@@ -116,8 +116,8 @@ func set_mask_pass(on: bool) -> void:
 		_sky_pushed_phase = -1.0
 		_evaluate()
 
-func _register_cloud_globals() -> void:
-	if _cloud_globals_registered:
+static func ensure_cloud_globals() -> void:
+	if _cloud_globals_registered or DisplayServer.get_name() == "headless":
 		return
 	var weather := FastNoiseLite.new()
 	weather.seed = 4481
@@ -148,6 +148,9 @@ func _register_cloud_globals() -> void:
 	RenderingServer.global_shader_parameter_add(&"cloud_advection", RenderingServer.GLOBAL_VAR_TYPE_VEC2, Vector2.ZERO)
 	RenderingServer.global_shader_parameter_add(&"diorama_clouds_enabled", RenderingServer.GLOBAL_VAR_TYPE_BOOL, false)
 	_cloud_globals_registered = true
+
+func _register_cloud_globals() -> void:
+	ensure_cloud_globals()
 
 ## Preset-driven environment state that is not re-evaluated per frame.
 func _apply_preset() -> void:

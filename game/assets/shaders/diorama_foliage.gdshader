@@ -116,6 +116,6 @@ void fragment() {
 	AO = occlusion;
 	AO_LIGHT_AFFECT = 0.35;
 	CanopyGiSample gi = sample_canopy_gi(gi_world_pos.xz, normalize(gi_world_nrm), gi_height);
-	AO *= mix(0.62, 1.0, gi.sky_vis);
-	EMISSION = gi.bounce * ALBEDO * 0.9;
+	AO *= mix(0.84, 1.0, gi.sky_vis);
+	EMISSION = gi.bounce * max(ALBEDO, vec3(0.055));
 }
