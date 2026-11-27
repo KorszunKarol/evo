@@ -90,6 +90,11 @@ func setup() -> void:
 	var normal: Texture2D = load(KIT_DIR + "foliage_normal.png")
 	var bark: Texture2D = load(KIT_DIR + "bark_albedo.png")
 	var bark_normal: Texture2D = load(KIT_DIR + "bark_normal.png")
+	const PBR_TEX := "res://assets/vendor/pbr/textures/"
+	var has_oak_pbr := ResourceLoader.exists(PBR_TEX + "oak_bark_diffuse.jpg") and ResourceLoader.exists(PBR_TEX + "oak_bark_nor_gl.jpg")
+	var has_pine_pbr := ResourceLoader.exists(PBR_TEX + "pine_bark_diffuse.jpg") and ResourceLoader.exists(PBR_TEX + "pine_bark_nor_gl.jpg")
+	var oak_pbr := [load(PBR_TEX + "oak_bark_diffuse.jpg"), load(PBR_TEX + "oak_bark_nor_gl.jpg"), load(PBR_TEX + "oak_bark_rough.jpg"), load(PBR_TEX + "oak_bark_displacement.jpg")] if has_oak_pbr else []
+	var pine_pbr := [load(PBR_TEX + "pine_bark_diffuse.jpg"), load(PBR_TEX + "pine_bark_nor_gl.jpg"), load(PBR_TEX + "pine_bark_rough.jpg"), load(PBR_TEX + "pine_bark_displacement.jpg")] if has_pine_pbr else []
 	for form in KIT_NAMES.size():
 		var metrics: Dictionary = manifest.kits[KIT_NAMES[form]]
 		var mesh := _kit_mesh(KIT_DIR + metrics.file)
@@ -111,8 +116,17 @@ func setup() -> void:
 				material.set_shader_parameter("foliage_albedo", albedo)
 				material.set_shader_parameter("foliage_normal", normal)
 			else:
-				material.set_shader_parameter("bark_albedo", bark)
-				material.set_shader_parameter("bark_normal", bark_normal)
+				var pbr_set: Array = pine_pbr if (form == Form.CONIFER and has_pine_pbr) else (oak_pbr if (form in [Form.BROADLEAF, Form.BRAMBLE] and has_oak_pbr) else [])
+				if pbr_set.size() == 4 and pbr_set[0] != null and pbr_set[1] != null:
+					material.set_shader_parameter("bark_albedo", pbr_set[0])
+					material.set_shader_parameter("bark_normal", pbr_set[1])
+					material.set_shader_parameter("bark_roughness", pbr_set[2])
+					material.set_shader_parameter("bark_height", pbr_set[3])
+					material.set_shader_parameter("use_pbr_bark", true)
+				else:
+					material.set_shader_parameter("bark_albedo", bark)
+					material.set_shader_parameter("bark_normal", bark_normal)
+					material.set_shader_parameter("use_pbr_bark", false)
 				material.set_shader_parameter("kit_fruit_slots", float(maxi(1, int(metrics.fruits))))
 				material.set_shader_parameter("kit_fruit_mid", float(metrics.get("fruit_mid", 0.0)))
 				if FRUIT_COLOURS.has(form):

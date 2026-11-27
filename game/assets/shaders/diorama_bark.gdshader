@@ -12,6 +12,9 @@ render_mode depth_draw_opaque;
 
 uniform sampler2D bark_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D bark_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D bark_roughness : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D bark_height : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool use_pbr_bark = false;
 uniform vec3 moss_color : source_color = vec3(0.30, 0.36, 0.15);
 uniform vec3 fruit_color : source_color = vec3(0.17, 0.06, 0.09);
 uniform float fruit_roughness = 0.5;
@@ -105,17 +108,20 @@ void fragment() {
 		SPECULAR = 0.35;
 	} else {
 		vec4 bark = texture(bark_albedo, bark_uv);
+		float bark_mask = use_pbr_bark ? (1.0 - texture(bark_height, bark_uv).r) : bark.a;
+		float bark_rgh = use_pbr_bark ? clamp(texture(bark_roughness, bark_uv).r, 0.55, 0.98) : 0.88;
 		vec3 colour = bark.rgb * bark_tint * mix(vec3(1.0), vec3(0.78, 0.6, 0.55), thorn_tint * 0.6);
-		// Moss: a band from the root that widens on old stems, favouring up-facing bark.
+		// Moss: a band from the root that widens on old stems, favouring up-facing bark and real fissures.
 		float reach = moss_amount * (1.0 - smoothstep(0.0, 0.18 + 0.3 * moss_amount, along)) + 0.25 * moss_amount * max(local_normal.y, 0.0);
-		float moss = smoothstep(1.0 - reach - 0.08, 1.0 - reach + 0.08, bark.a);
-		ALBEDO = mix(colour, moss_tone * (0.7 + 0.6 * bark.a), moss);
+		float moss = smoothstep(1.0 - reach - 0.08, 1.0 - reach + 0.08, bark_mask);
+		ALBEDO = mix(colour, moss_tone * (0.7 + 0.6 * bark_mask), moss);
 		NORMAL_MAP = texture(bark_normal, bark_uv).rgb;
-		NORMAL_MAP_DEPTH = mix(1.2, 0.4, moss);
-		ROUGHNESS = mix(0.88, 0.97, moss);
+		NORMAL_MAP_DEPTH = mix(use_pbr_bark ? 1.45 : 1.2, 0.45, moss);
+		ROUGHNESS = mix(bark_rgh, 0.97, moss);
 		SPECULAR = 0.3;
-		// Root and crotch occlusion: bark darkens into the ground.
-		AO = mix(0.55, 1.0, smoothstep(0.0, 0.08, along));
-		AO_LIGHT_AFFECT = 0.4;
+		// Root and crotch occlusion: bark darkens into the ground and inside deep bark crevices.
+		float crevice_ao = use_pbr_bark ? mix(0.68, 1.0, texture(bark_height, bark_uv).r) : 1.0;
+		AO = mix(0.55, 1.0, smoothstep(0.0, 0.08, along)) * crevice_ao;
+		AO_LIGHT_AFFECT = 0.45;
 	}
 }
