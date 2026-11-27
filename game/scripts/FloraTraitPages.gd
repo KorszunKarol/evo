@@ -6,8 +6,6 @@ extends RefCounted
 ##   6 texels  schema_version 2, the locked FloraV2 PlantMorphology (24 floats)
 ##   11 texels schema_version 3, PlantMorphologyV3 (44 floats,
 ##             analysis/flora_v3_architecture/flora_v3.hpp)
-## Same carry-over rules as FloraV2Renderer, which this replaces; delete the copy there when the
-## V2 cutout renderer is retired.
 
 const ROW_SLOTS := 256
 const V2_TEXELS := 6

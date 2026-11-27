@@ -66,6 +66,12 @@ func get_static_biomes() -> Dictionary:
 func get_plant_render_state(_max: int) -> Dictionary:
 	return world["plants"]
 
+func get_flora_trait_state(_max: int) -> Dictionary:
+	return world.get("flora", {})
+
+func get_scent_overlay() -> Dictionary:
+	return world.get("scent", {})
+
 func get_creature_motion_state(_max: int) -> Dictionary:
 	return world["creatures"]
 

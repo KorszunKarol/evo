@@ -1,28 +1,21 @@
 class_name WorldRenderer
 extends Node3D
 
-const MAX_VISIBLE_PLANTS := 30000
 const MAX_VISIBLE_CREATURES := 12000
 const DIORAMA_POND_SHADER := preload("res://assets/shaders/diorama_pond.gdshader")
 const PlantRendererScript := preload("res://scripts/PlantRenderer.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
-const WorldDressingRendererScript := preload("res://scripts/WorldDressingRenderer.gd")
 const AmbientDressingScript := preload("res://scripts/look/AmbientDressing.gd")
 const ScentOverlayScript := preload("res://scripts/ScentOverlay.gd")
-## Splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine); see look_terrain.gdshader.
+## Terrain splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine).
 const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color(0, 1, 0, 1), Color(0, 0, 1, 1)]
-## EVOL_FLORA_V2 landscape fields -> look_terrain.gdshader `landscape_<field>` samplers.
+## EVOL_FLORA_V2 landscape fields -> diorama_terrain.gdshader `landscape_<field>` samplers.
 ## Uploaded as half floats (linear filtering is guaranteed for 16-bit float formats).
 const LANDSCAPE_SCALARS: Array[String] = ["humus", "soil_moisture", "compaction_trail", "canopy_shade"]
 
-## The Diorama look (terrain, pond water, ambient dressing, botanical kits, preset) is the product
-## default. EVOL_FLORA_LOOK=legacy selects the previous look until it is retired.
-static func diorama_look() -> bool:
-	return OS.get_environment("EVOL_FLORA_LOOK") != "legacy"
-
-var plant_renderer: Node3D
+var plant_renderer: PlantRendererScript
 var creature_renderer: CreatureRendererScript
-var dressing_renderer: Node3D
+var dressing_renderer: AmbientDressingScript
 var terrain_instance: MeshInstance3D
 var water_instance: MeshInstance3D
 
@@ -41,10 +34,9 @@ var biomeIds: PackedInt32Array
 var biomeWidth: int
 var biomeHeight: int
 var biomeCell: float = 1.0
-## Lowest point of the island (keel tip); LookDirector pools height fog below it.
+## Lowest point of the island (keel tip), used to anchor height fog.
 var skirtTop: float = 0.0
 var island_section: IslandSection
-var grass: GrassField
 var scent_overlay: ScentOverlay
 var landscape_active: bool = false
 var _landscape_values: Dictionary[String, PackedFloat32Array] = {}
@@ -57,7 +49,8 @@ func set_biomes(biomes: Dictionary) -> void:
 	biomeCell = maxf(0.001, float(biomes.get("cell_size", 1.0)))
 
 func setup() -> void:
-	_create_materials()
+	_terrain_material = diorama_terrain_material()
+	_water_material = water_material()
 
 	terrain_instance = MeshInstance3D.new()
 	terrain_instance.name = "TerrainMesh"
@@ -67,12 +60,10 @@ func setup() -> void:
 	water_instance = MeshInstance3D.new()
 	water_instance.name = "WaterSurface"
 	water_instance.material_override = _water_material
-	if _water_material.shader == DIORAMA_POND_SHADER:
-		water_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water_instance)
 
 	plant_renderer = PlantRendererScript.new()
-	plant_renderer.max_visible = MAX_VISIBLE_PLANTS
 	plant_renderer.setup()
 	add_child(plant_renderer)
 
@@ -80,12 +71,8 @@ func setup() -> void:
 	creature_renderer.max_visible = MAX_VISIBLE_CREATURES
 	creature_renderer.setup()
 	add_child(creature_renderer)
-	if diorama_look():
-		dressing_renderer = AmbientDressingScript.new()
-		dressing_renderer.name = "DioramaAmbientDressing"
-	else:
-		dressing_renderer = WorldDressingRendererScript.new()
-		dressing_renderer.name = "ShorelineDressing"
+	dressing_renderer = AmbientDressingScript.new()
+	dressing_renderer.name = "DioramaAmbientDressing"
 	add_child(dressing_renderer)
 	scent_overlay = ScentOverlayScript.new()
 	scent_overlay.name = "ScentOverlay"
@@ -98,8 +85,8 @@ func collect_gi_materials() -> Array[ShaderMaterial]:
 	var mats: Array[ShaderMaterial] = []
 	if _terrain_material != null:
 		mats.append(_terrain_material)
-	if plant_renderer != null and plant_renderer.flora_v2 is FloraDioramaRenderer:
-		for mat in plant_renderer.flora_v2.materials:
+	if plant_renderer != null:
+		for mat in plant_renderer.flora.materials:
 			if mat is ShaderMaterial:
 				mats.append(mat)
 	if creature_renderer != null:
@@ -142,7 +129,7 @@ func _build_diorama_dressing() -> void:
 		logs.append(pt)
 		if logs.size() >= 8:
 			break
-	dressing_renderer.call("build", bounds, surfaceLevel, sample_height, shade_at, logs)
+	dressing_renderer.build(bounds, surfaceLevel, sample_height, shade_at, logs)
 
 
 func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D) -> bool:
@@ -158,22 +145,14 @@ func apply_static_maps(terrain: Dictionary, water: Dictionary, camera: Camera3D)
 		add_child(island_section)
 		island_section.build(terrain, water)
 		skirtTop = island_section.island_bottom
-		grass = GrassField.new()
-		add_child(grass)
-		grass.build(terrain, water, {"ids": biomeIds, "width": biomeWidth, "height": biomeHeight, "cell_size": biomeCell}, LookQuality.from_environment())
-		grass.bake_ground(terrain_instance, camera)
-	if dressing_renderer != null:
-		if dressing_renderer.get_script() == AmbientDressingScript:
-			_build_diorama_dressing()
-		else:
-			dressing_renderer.call("build", terrain, water)
+		_build_diorama_dressing()
 	return terrain_instance.mesh != null
 
 func apply_dynamic_buffers(
 	plant_state: Dictionary,
 	creature_state: Dictionary
 ) -> void:
-	plant_renderer.apply_state(plant_state)
+	plant_renderer.flora.set_presentation_tick(int(plant_state.get("tick_count", 0)))
 	if island_section != null:
 		island_section.apply_plants(plant_state, get_process_delta_time())
 	creature_renderer.apply_motion_state(creature_state)
@@ -199,7 +178,7 @@ func apply_dynamic_buffers(
 
 ## get_flora_trait_state(): V2 plants plus the living landscape fields.
 func apply_flora_state(state: Dictionary) -> void:
-	plant_renderer.apply_flora_state(state)
+	plant_renderer.flora.apply_state(state)
 	apply_landscape(state)
 
 ## Fields change only on flora commits; each one re-uploads only when its values changed.
@@ -270,29 +249,11 @@ static func diorama_terrain_material() -> ShaderMaterial:
 	material.set_shader_parameter("pbr_active", true)
 	return material
 
-static func water_material(diorama: bool) -> ShaderMaterial:
+static func water_material() -> ShaderMaterial:
 	var material := ShaderMaterial.new()
-	if diorama:
-		material.shader = DIORAMA_POND_SHADER
-	else:
-		material.shader = preload("res://assets/shaders/look_water.gdshader")
-		material.set_shader_parameter("macro_noise", preload("res://assets/look/macro_noise.png"))
+	material.shader = DIORAMA_POND_SHADER
 	material.set_shader_parameter("water_normal", preload("res://assets/look/water_normal.png"))
 	return material
-
-func _create_materials() -> void:
-	var diorama := diorama_look()
-	if diorama:
-		_terrain_material = diorama_terrain_material()
-	else:
-		_terrain_material = ShaderMaterial.new()
-		_terrain_material.shader = preload("res://assets/shaders/look_terrain.gdshader")
-		_terrain_material.set_shader_parameter("kit_albedo", load("res://assets/look/kit/kit_albedo.png"))
-		_terrain_material.set_shader_parameter("kit_normal", load("res://assets/look/kit/kit_normal.png"))
-		_terrain_material.set_shader_parameter("macro_noise", load("res://assets/look/macro_noise.png"))
-		_terrain_material.set_shader_parameter("brush", load("res://assets/look/brush.png"))
-		_terrain_material.set_shader_parameter("ground_detail", load("res://assets/look/ground_detail.png"))
-	_water_material = water_material(diorama and RenderingServer.get_current_rendering_method() == "forward_plus")
 
 func _rebuild_terrain(terrain: Dictionary, camera: Camera3D) -> void:
 	var width := int(terrain.get("width", 0))
@@ -454,7 +415,7 @@ func _frame_camera(camera: Camera3D, width: int, height: int, cell_size: float) 
 	# inside the fog band and made the viewer appear empty blue.
 	camera.fov = 52.0
 	camera.near = 0.05
-	# Far enough to reach the cloud sea's horizon fade (reversed-Z keeps depth precision).
+	# Far enough to reach the Diorama horizon fade (reversed-Z keeps depth precision).
 	camera.far = maxf(3000.0, span * 40.0)
 	camera.global_position = center + Vector3(0.0, maxf(18.0, span * 0.42), maxf(24.0, span * 0.58))
 	camera.look_at(center, Vector3.UP)

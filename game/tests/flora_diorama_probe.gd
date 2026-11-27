@@ -277,17 +277,18 @@ func _renderer_v3() -> void:
 	flora.free()
 	print("[DIORAMA_RENDERER_V3] instances=PASS anchors=PASS")
 
-## The product host: V3 rows switch a cutout FloraV2Renderer over to the diorama renderer.
 func _plant_renderer_v3() -> void:
-	var plants: Node3D = load("res://scripts/PlantRenderer.gd").new()
+	var plants := PlantRenderer.new()
 	root.add_child(plants)
 	plants.setup()
-	var cutout := not (plants.flora_v2 is FloraDioramaRenderer)
-	plants.apply_flora_state({"ids": PackedInt64Array([1]), "positions": PackedFloat32Array([0.0, 0.0, 0.0]),
+	var flora := plants.flora
+	check(plants.get_child_count() == 1 and plants.get_child(0) == flora, "Diorama is the sole plant renderer")
+	flora.apply_state({"ids": PackedInt64Array([1]), "positions": PackedFloat32Array([0.0, 0.0, 0.0]),
 		"texels": v3row(0.4, 0, 60.0, 0.05, 17.0), "texel_width": 11, "tick_count": 30, "landscape_cell_size": 1.0})
-	check(plants.flora_v2 is FloraDioramaRenderer and plants.flora_v2.is_active(), "PlantRenderer draws V3 rows with the diorama renderer (was cutout: %s)" % cutout)
+	check(flora.is_active() and plants.flora == flora, "PlantRenderer draws V3 rows with its existing Diorama renderer")
+	flora.apply_state({})
+	check(not flora.is_active() and plants.get_child_count() == 1, "empty flora does not activate another renderer")
 	plants.free()
-	print("[DIORAMA_HOST_V3] PlantRenderer switch=PASS")
 
 ## Random rows of both schemas spanning every growth-form band.
 func _random_rows(rng: RandomNumberGenerator, count: int, v3: bool) -> PackedFloat32Array:
@@ -377,8 +378,7 @@ class MockPacker:
 		return {"choices": choices, "keys": [Vector3i(Form.BRAMBLE, 0, 0)], "buffers": [buffer], "aabbs": [AABB(Vector3(-1, -2, -1), Vector3(34, 9, 34))]}
 
 ## The native packer contract: called with the committed pages, its choices and tiles are used
-## as given, a commit with unchanged choices and membership does not re-upload, and PlantRenderer
-## keeps the packer across the V2 -> Diorama swap.
+## as given and a commit with unchanged choices and membership does not re-upload.
 func _native_packer() -> void:
 	var packer := MockPacker.new()
 	packer.choices = PackedInt32Array([Form.BRAMBLE | (16 << 8), Form.BRAMBLE | (16 << 8)])
@@ -405,14 +405,7 @@ func _native_packer() -> void:
 	flora.apply_state(next)
 	check(packer.calls.size() == 2 and tile.multimesh.instance_count == 2, "unchanged choices and membership keep the uploaded tiles")
 	flora.free()
-	var plants: Node3D = load("res://scripts/PlantRenderer.gd").new()
-	root.add_child(plants)
-	plants.setup()
-	plants.flora_tile_packer = packer
-	plants.apply_flora_state(state)
-	check(plants.flora_v2 is FloraDioramaRenderer and plants.flora_v2.tile_packer == packer and plants.uses_diorama(), "PlantRenderer hands its packer to the V3 diorama renderer")
-	plants.free()
-	print("[DIORAMA_PACKER] contract=PASS reuse=PASS host=PASS")
+	print("[DIORAMA_PACKER] contract=PASS reuse=PASS")
 
 func _native_trait_pages() -> void:
 	if not ClassDB.class_has_method("EvolutionSimNode", "prepare_flora_trait_pages"):
@@ -583,6 +576,8 @@ func _shaders() -> void:
 		"res://assets/shaders/diorama_foliage.gdshader": "turf_color",
 		"res://assets/shaders/diorama_terrain.gdshader": "landscape_compaction_trail",
 		"res://assets/shaders/diorama_pond.gdshader": "deep_color",
+		"res://assets/shaders/diorama_cloud_sky.gdshader": "star_tex",
+		"res://assets/shaders/living_meadow.gdshader": "height_map",
 		"res://assets/shaders/creature_coat.gdshader": "instance_traits",
 	}
 	for path: String in expected:
@@ -595,28 +590,23 @@ func _shaders() -> void:
 		for uniform: Dictionary in (load(path) as Shader).get_shader_uniform_list():
 			names.append(uniform.name)
 		check("flora_texels" in names and "kit_far_fade" in names, "%s decodes both schemas and has distance LOD" % path)
-	print("[DIORAMA_SHADERS] bark foliage terrain pond coat=PASS")
+	print("[DIORAMA_SHADERS] bark foliage terrain pond sky meadow coat=PASS")
 
-## The product world is the Diorama look with no environment variable: diorama terrain, pond
-## water (Forward+ only; Compatibility keeps the flat water shader), ambient dressing and kit plants.
+## The product world is unconditionally the Diorama look: diorama terrain, pond
+## water, ambient dressing and kit plants.
 func _world_default_look() -> void:
-	if not OS.get_environment("EVOL_FLORA_LOOK").is_empty():
-		print("[DIORAMA_DEFAULT] skipped (EVOL_FLORA_LOOK=%s)" % OS.get_environment("EVOL_FLORA_LOOK"))
-		return
 	var world: Node3D = load("res://scripts/WorldRenderer.gd").new()
 	root.add_child(world)
 	world.setup()
-	check(world.diorama_look(), "no EVOL_FLORA_LOOK means the Diorama look")
 	check(world.terrain_instance.material_override.shader.resource_path == "res://assets/shaders/diorama_terrain.gdshader",
 		"default terrain uses diorama_terrain (got %s)" % world.terrain_instance.material_override.shader.resource_path)
-	var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
 	var water_path: String = world.water_instance.material_override.shader.resource_path
-	check((water_path == "res://assets/shaders/diorama_pond.gdshader") == forward_plus,
-		"default water is diorama_pond under Forward+ (method %s, got %s)" % [RenderingServer.get_current_rendering_method(), water_path])
+	check(water_path == "res://assets/shaders/diorama_pond.gdshader",
+		"default water is diorama_pond (got %s)" % water_path)
 	check(world.dressing_renderer.name == "DioramaAmbientDressing", "default dressing is AmbientDressing (got %s)" % world.dressing_renderer.name)
-	check(world.plant_renderer.flora_v2 is FloraDioramaRenderer, "default plants are Diorama kits")
+	check(world.plant_renderer.flora is FloraDioramaRenderer, "default plants are Diorama kits")
 	world.free()
-	print("[DIORAMA_DEFAULT] terrain=PASS water=%s dressing=PASS plants=PASS" % ("pond" if forward_plus else "flat"))
+	print("[DIORAMA_DEFAULT] terrain=PASS water=pond dressing=PASS plants=PASS")
 
 # ---- Pixels (real renderer only) --------------------------------------------------------------
 

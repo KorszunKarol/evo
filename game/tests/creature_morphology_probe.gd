@@ -3,11 +3,13 @@ extends SceneTree
 const Morphology := preload("res://scripts/CreatureMorphology.gd")
 const Renderer := preload("res://scripts/CreatureRenderer.gd")
 var failures := 0
+var checks := 0
 
 func _initialize() -> void:
 	call_deferred("run")
 
 func check(ok: bool, message: String) -> void:
+	checks += 1
 	if not ok:
 		failures += 1
 		push_error(message)
@@ -89,7 +91,7 @@ func run() -> void:
 	renderer.queue_free()
 	await process_frame
 	if "--visual-only" in OS.get_cmdline_user_args():
-		print("[MORPHOLOGY_RESULT] failures=", failures)
+		print("[MORPHOLOGY_RESULT] checks=%d failures=%d" % [checks, failures])
 		quit(1 if failures > 0 else 0)
 		return
 	var sim := EvolutionSimNode.new()
@@ -134,5 +136,5 @@ func run() -> void:
 		print("[CENSUS] %d | %s | %s | %d/%d" % [target, counts, expected[sample], matched, ids.size()])
 	sim.queue_free()
 	await process_frame
-	print("[MORPHOLOGY_RESULT] failures=", failures)
+	print("[MORPHOLOGY_RESULT] checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)

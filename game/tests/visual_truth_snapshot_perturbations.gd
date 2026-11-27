@@ -1,7 +1,6 @@
 extends SceneTree
 
 const Creatures := preload("res://scripts/CreatureRenderer.gd")
-const Plants := preload("res://scripts/PlantRenderer.gd")
 const Measurements := preload("res://tests/visual_truth_measurements.gd")
 const Tuning := preload("res://scripts/VisualTuning.gd")
 var failures: Array[String] = []
@@ -14,18 +13,14 @@ func _initialize() -> void:
 func run() -> void:
 	var sim := EvolutionSimNode.new()
 	var creatures := Creatures.new()
-	var plants := Plants.new()
 	root.add_child(sim)
 	root.add_child(creatures)
-	root.add_child(plants)
 	creatures.setup()
-	plants.setup()
 	sim.reset_sim(0, true)
 	sim.set_scenario_name("product_viewer")
 	sim.set_telemetry_profile("off")
 	var raw: Dictionary = sim.get_visual_truth_snapshot()
 	var creature: Dictionary = raw.creatures[0]
-	var plant: Dictionary = raw.plants[0]
 	var specifications: Array[Dictionary] = []
 	var creature_allowed: Dictionary = {
 		"position_x": ["position", "custom_r", "custom_g"], "position_y": ["position"], "position_z": ["position", "custom_r", "custom_g"],
@@ -50,53 +45,40 @@ func run() -> void:
 			value = 1.0 - float(creature.diet)
 		if field == "body_family":
 			value = fmod(float(creature.body_family) + 1.0, 3.0)
-		specifications.append({"plant": false, "id": creature.id, "field": field, "value": value, "baseline": float(creature[field]) if creature.has(field) else value - 0.1, "allowed": creature_allowed[field]})
-	var plant_allowed: Dictionary = {"position_x": ["position"], "position_y": ["position"], "position_z": ["position"], "radius": [], "energy_fraction": [], "height": ["scale"], "crown_radius": ["scale"], "foliage_fraction": ["custom_r"], "development": [], "stress": ["custom_g"], "species_id": ["mesh"]}
-	for field: String in plant_allowed:
-		var value: float = float(plant[field]) + 0.1
-		if field == "species_id":
-			value = fmod(float(plant.species_id) + 1.0, 8.0)
-		specifications.append({"plant": true, "id": plant.id, "field": field, "value": value, "baseline": float(plant[field]), "allowed": plant_allowed[field]})
+		specifications.append({"field": field, "value": value, "baseline": float(creature[field]) if creature.has(field) else value - 0.1, "allowed": creature_allowed[field]})
 	var measure := Measurements.new()
 	for specification in specifications:
-		var baseline: Dictionary = sim.probe_visual_truth_field(specification.id, specification.plant, specification.field, specification.baseline)
-		var changed: Dictionary = sim.probe_visual_truth_field(specification.id, specification.plant, specification.field, specification.value)
+		var baseline: Dictionary = sim.probe_visual_truth_field(creature.id, false, specification.field, specification.baseline)
+		var changed: Dictionary = sim.probe_visual_truth_field(creature.id, false, specification.field, specification.value)
 		if not baseline.ok or not changed.ok:
 			failures.append("Unsupported probe field " + specification.field)
 			continue
 		baseline.creatures.snapshot_seq = 1
-		baseline.plants.snapshot_seq = 1
 		changed.creatures.snapshot_seq = 2
-		changed.plants.snapshot_seq = 2
 		creatures.apply_motion_state(baseline.creatures)
 		creatures.advance(0.0, true)
-		plants.apply_state(baseline.plants)
-		var before: Dictionary = measure.channels(measure.plant_readback(plants, plant.id) if specification.plant else measure.creature_readback(creatures, creature.id))
+		var before: Dictionary = measure.channels(measure.creature_readback(creatures, creature.id))
 		var peers: Dictionary[int, Dictionary] = {}
 		for id: int in creatures.slots:
-			if id != specification.id:
-				peers[id] = {"plant": false, "channels": measure.channels(measure.creature_readback(creatures, id))}
-		for id: int in plants.slots:
-			if id != specification.id:
-				peers[id] = {"plant": true, "channels": measure.channels(measure.plant_readback(plants, id))}
+			if id != creature.id:
+				peers[id] = measure.channels(measure.creature_readback(creatures, id))
 		creatures.apply_motion_state(changed.creatures)
 		creatures.advance(0.0, true)
-		plants.apply_state(changed.plants)
-		var after: Dictionary = measure.channels(measure.plant_readback(plants, plant.id) if specification.plant else measure.creature_readback(creatures, creature.id))
+		var after: Dictionary = measure.channels(measure.creature_readback(creatures, creature.id))
 		var observed: Array[String] = []
 		for channel: String in before:
 			if measure.channel_changed(before[channel], after[channel]):
 				observed.append(channel)
 				if channel not in specification.allowed:
-					cross_talk.append({"plant": specification.plant, "field": specification.field, "unexpected_channel": channel})
+					cross_talk.append({"field": specification.field, "unexpected_channel": channel})
 		for id: int in peers:
 			var peer: Dictionary = peers[id]
-			var after_peer: Dictionary = measure.channels(measure.plant_readback(plants, id) if peer.plant else measure.creature_readback(creatures, id))
-			for channel: String in peer.channels:
-				if measure.channel_changed(peer.channels[channel], after_peer[channel]):
+			var after_peer: Dictionary = measure.channels(measure.creature_readback(creatures, id))
+			for channel: String in peer:
+				if measure.channel_changed(peer[channel], after_peer[channel]):
 					cross_talk.append({"field": specification.field, "other_entity_id": id, "unexpected_channel": channel})
-		cases.append({"plant": specification.plant, "field": specification.field, "changed_channels": observed, "allowed_channels": specification.allowed})
-	var report: Dictionary = {"status": "BASELINE", "cases": cases, "cross_talk": cross_talk, "failures": failures, "scope": "Private WorldSnapshot copy -> same native product packers -> actual MultiMesh buffer. All non-target entities checked for isolation; GPU skin channels deferred to Phase 3/4."}
+		cases.append({"field": specification.field, "changed_channels": observed, "allowed_channels": specification.allowed})
+	var report: Dictionary = {"status": "BASELINE", "cases": cases, "cross_talk": cross_talk, "failures": failures, "scope": "Private WorldSnapshot copy -> same native product packers -> actual MultiMesh buffer. All non-target creatures checked for isolation; GPU skin channels deferred to Phase 3/4."}
 	var path: String = ProjectSettings.globalize_path("res://../output/visual_truth/snapshot_perturbations.json")
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var file := FileAccess.open(path, FileAccess.WRITE)
@@ -104,5 +86,4 @@ func run() -> void:
 	print("[VISUAL_TRUTH_SNAPSHOT_PERTURBATIONS] fields=%d cross_talk=%d failures=%d" % [cases.size(), cross_talk.size(), failures.size()])
 	sim.free()
 	creatures.free()
-	plants.free()
 	quit(0 if failures.is_empty() else 1)

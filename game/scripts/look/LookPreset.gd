@@ -6,7 +6,7 @@ extends Resource
 ## every curve below is a function of the simulation's solar phase only.
 ## Key-light energy is indexed by simulation daylight and must stay monotonic in it.
 
-@export var display_name := "Specimen Isle"
+@export var display_name := "Diorama"
 
 @export_group("Solar arc")
 ## Tilt of the sun's daily circle; noon elevation is 90° minus this.
@@ -32,9 +32,6 @@ extends Resource
 @export var ambient_colors := PackedColorArray([
 	Color(0.24, 0.33, 0.62), Color(0.36, 0.30, 0.48), Color(0.46, 0.40, 0.54),
 	Color(0.50, 0.54, 0.64), Color(0.54, 0.62, 0.74), Color(0.55, 0.64, 0.77)])
-@export var cloud_lit_colors := PackedColorArray([
-	Color(0.17, 0.23, 0.36), Color(0.75, 0.53, 0.42), Color(1.00, 0.80, 0.56),
-	Color(1.00, 0.92, 0.70), Color(0.96, 0.94, 0.78), Color(0.94, 0.93, 0.79)])
 @export var cloud_shade_colors := PackedColorArray([
 	Color(0.03, 0.04, 0.08), Color(0.10, 0.10, 0.16), Color(0.14, 0.18, 0.24),
 	Color(0.14, 0.22, 0.28), Color(0.12, 0.23, 0.29), Color(0.12, 0.23, 0.29)])
@@ -70,7 +67,6 @@ extends Resource
 @export_group("Sky")
 @export var sun_disc_cos := 0.99955
 @export var sun_glow := 0.55
-@export var high_cloud_opacity := 0.38
 @export var star_intensity := 1.6
 
 @export_group("Wind (viewer-only; the sim has no wind yet)")
@@ -81,25 +77,10 @@ extends Resource
 ## Gust fronts travel this fast across the island (m/s).
 @export var wind_gust_speed := 4.5
 
-@export_group("Cloud sea")
-## Gap between the keel tip and the cloud tops (m).
-@export var cloud_sea_gap := 26.0
-## The raymarched carpet sits this far below the cumulus tops: a hazy under-layer.
-@export var cloud_floor_drop := 110.0
-@export var cloud_sea_thickness := 110.0
-@export var cloud_sea_tile := 800.0
-@export var cloud_sea_fade := 5200.0
-## Cumulus heads standing on the sea (CumulusField): count, the ring they fill
-## around the island centre (m), and cloud width near .. far (m).
-@export var cumulus_count := 55
-@export var cumulus_inner_radius := 80.0
-@export var cumulus_outer_radius := 1600.0
-@export var cumulus_width := Vector2(60.0, 340.0)
-
 @export_group("Post")
 @export var tonemapper: Environment.ToneMapper = Environment.TONE_MAPPER_FILMIC
 ## Linear value that maps to display white (Filmic/Reinhard/ACES). Headroom keeps
-## the unshaded sky and cloud sea from clipping while the land stays saturated.
+## the unshaded sky from clipping while the land stays saturated.
 @export var tonemap_white := 3.0
 @export var exposure := 1.25
 @export var saturation := 1.2
@@ -119,9 +100,6 @@ extends Resource
 @export var sun_angular_size_deg := 0.7
 
 @export_group("Diorama")
-## Island framing: the cloud sea and cumulus ring under the island. Off for a grounded
-## woodland that ends in hills and haze.
-@export var island_sky := true
 ## Forward+ volumetric fog: sunbeams through canopy gaps (LookQuality.volumetric_fog gates it).
 ## Density 0 keeps it off.
 @export var volumetric_fog_density := 0.0

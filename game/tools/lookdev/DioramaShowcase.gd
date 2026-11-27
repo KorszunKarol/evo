@@ -475,7 +475,7 @@ func _build_pond(height_at: Callable, rect: Rect2, level: float) -> void:
 	var pond := MeshInstance3D.new()
 	pond.name = "Pond"
 	pond.mesh = st.commit()
-	pond.material_override = WorldRenderer.water_material(true)
+	pond.material_override = WorldRenderer.water_material()
 	pond.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(pond)
 

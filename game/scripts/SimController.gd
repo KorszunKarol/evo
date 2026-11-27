@@ -12,7 +12,7 @@ func reset_product_sim() -> void:
 	var scenario_name := OS.get_environment("EVOL_VIEWER_SCENARIO")
 	if scenario_name.is_empty():
 		scenario_name = "product_viewer"
-	super.set_scenario_overrides(_scenario_overrides())
+	super.set_scenario_overrides(_scenario_overrides(scenario_name))
 	super.set_scenario_name(scenario_name)
 	_apply_runtime_controls(true)
 	var result: Dictionary = super.start_product_runtime()
@@ -21,13 +21,18 @@ func reset_product_sim() -> void:
 
 ## NAME=VALUE switches from EVOL_VIEWER_OVERRIDES (space separated) and user args after `--`,
 ## e.g. `-- EVOL_SCENT=1 EVOL_CARCASSES=1`.
-func _scenario_overrides() -> PackedStringArray:
+func _scenario_overrides(scenario_name: String) -> PackedStringArray:
 	var out := PackedStringArray()
 	for item in OS.get_environment("EVOL_VIEWER_OVERRIDES").split(" ", false):
 		out.append(item)
 	for item in OS.get_cmdline_user_args():
 		if item.contains("="):
 			out.append(item)
+	# Diorama renders morphology rows. Honor explicit flora choices when running probes.
+	if scenario_name == "product_viewer" and not Array(out).any(func(item: String) -> bool:
+		return item.begins_with("EVOL_FLORA_V3=") or item.begins_with("EVOL_FLORA_V2=")
+	) and not OS.has_environment("EVOL_FLORA_V3") and not OS.has_environment("EVOL_FLORA_V2"):
+		out.append("EVOL_FLORA_V3=1")
 	return out
 
 func _validate_extension_package() -> void:

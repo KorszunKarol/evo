@@ -1,5 +1,6 @@
 extends Node3D
 
+const BAKE_SIZE := 512
 const TILE_METRES := 8.0
 const TILE_RADIUS := 7
 const RING_SIZE := 2 * TILE_RADIUS + 1
@@ -16,17 +17,16 @@ var _camera_tile := Vector2i(2147483647, 2147483647)
 var _map_tiles: Vector2i
 var _landscape_size := Vector2.ZERO
 var _landscape_textures: Array[Texture2D] = []
-var _ground_albedo: Texture2D
 
 func build(terrain: WorldRenderer) -> void:
 	name = "LivingMeadow"
-	var grass_material := terrain.grass.material
-	var height_map: Texture2D = grass_material.get_shader_parameter("height_map")
 	var grid := Vector2(terrain.terrainWidth, terrain.terrainHeight)
 	var cell := terrain.terrainCell
 	_map_tiles = Vector2i(((grid - Vector2.ONE) * cell / TILE_METRES).ceil())
 	_material.shader = load("res://assets/shaders/living_meadow.gdshader")
-	_material.set_shader_parameter("height_map", height_map)
+	var heights := Image.create_from_data(int(grid.x), int(grid.y), false, Image.FORMAT_RF,
+		terrain.terrainHeights.to_byte_array())
+	_material.set_shader_parameter("height_map", ImageTexture.create_from_image(heights))
 	_material.set_shader_parameter("grid_size", grid)
 	_material.set_shader_parameter("cell_size", cell)
 	_material.set_shader_parameter("water_level", terrain.surfaceLevel)
@@ -102,6 +102,47 @@ func build(terrain: WorldRenderer) -> void:
 		_tiles.append(tile)
 		add_child(tile)
 	_landscape_textures.resize(LANDSCAPE_FIELDS.size())
+	_bake_ground(terrain.terrain_instance, maxf(grid.x, grid.y) * cell)
+
+# Sample the Diorama terrain's unlit albedo at blade roots.
+func _bake_ground(terrain: MeshInstance3D, size: float) -> void:
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	viewport.size = Vector2i(BAKE_SIZE, BAKE_SIZE)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(viewport)
+	var proxy := MeshInstance3D.new()
+	proxy.mesh = terrain.mesh
+	var bake_material: ShaderMaterial = terrain.material_override.duplicate()
+	bake_material.set_shader_parameter("albedo_bake", true)
+	proxy.material_override = bake_material
+	viewport.add_child(proxy)
+	proxy.global_transform = terrain.global_transform
+
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = size
+	camera.far = 2000.0
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color.BLACK
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	camera.environment = environment
+	viewport.add_child(camera)
+	camera.position = Vector3(size * 0.5, 800.0, size * 0.5)
+	camera.rotation.x = -PI * 0.5
+	camera.current = true
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var image := viewport.get_texture().get_image()
+	viewport.queue_free()
+	if image == null or image.is_empty():
+		return
+	var capture_plan := OS.get_environment("EVOL_VIEWER_CAPTURE")
+	if not capture_plan.is_empty():
+		image.save_png(capture_plan.get_base_dir().path_join("ground_bake.png"))
+	_material.set_shader_parameter("ground_albedo", ImageTexture.create_from_image(image))
+	_material.set_shader_parameter("ground_rect", Vector4(0.0, 0.0, size, 1.0))
 
 func get_material() -> ShaderMaterial:
 	return _material
@@ -113,12 +154,6 @@ func set_herb_cover(tex: Texture2D, size: Vector2) -> void:
 		_material.set_shader_parameter("herb_cover_size", size)
 
 func apply_landscape(terrain: WorldRenderer) -> void:
-	var ground: Texture2D = terrain.grass.material.get_shader_parameter("ground_albedo")
-	if ground != _ground_albedo:
-		_ground_albedo = ground
-		_material.set_shader_parameter("ground_albedo", ground)
-		_material.set_shader_parameter("ground_rect", terrain.grass.material.get_shader_parameter("ground_rect"))
-
 	var terrain_material := terrain.terrain_instance.material_override as ShaderMaterial
 	var size := Vector2.ZERO
 	if terrain.landscape_active:
