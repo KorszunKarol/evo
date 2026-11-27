@@ -7,16 +7,7 @@ extends Node3D
 ## presentation sim time; there is no wall-clock dependence, so pausing the
 ## simulation freezes light, clouds, water and sway together.
 
-const SKY_SHADER := preload("res://assets/shaders/look_sky.gdshader")
-const DIORAMA_ISLAND := preload("res://assets/look/diorama_island.tres")
-const DIORAMA_GLADE := preload("res://assets/look/diorama_glade.tres")
-const DEFAULT_PRESET := preload("res://assets/look/specimen_isle.tres")
-const CLOUD_TEXTURE := preload("res://assets/look/clouds.png")
 const STAR_TEXTURE := preload("res://assets/look/stars.png")
-const CLOUD_SEA_SHADER := preload("res://assets/shaders/look_cloud_sea.gdshader")
-const CUMULUS_TEXTURE := preload("res://assets/look/cumulus.png")
-## Cloud sea lid size (m): far beyond the fade distance so its edge is never seen.
-const CLOUD_SEA_SIZE := 4000.0
 ## Sky uniforms re-bake radiance when they change; push them at most this often (sim s).
 const SKY_PUSH_INTERVAL := 0.1
 
@@ -34,12 +25,8 @@ var world_environment := WorldEnvironment.new()
 var camera_attributes := CameraAttributesPractical.new()
 var sky := Sky.new()
 var sky_material := ShaderMaterial.new()
-var _diorama_sky := ShaderMaterial.new()
 var _volumetric_clouds := false
 static var _cloud_globals_registered := false
-var cloud_sea := MeshInstance3D.new()
-var cloud_sea_material := ShaderMaterial.new()
-var cumulus := CumulusField.new()
 ## LOOK-DEV TOOL ONLY: unlit black world with creatures in flat white, for the
 ## readability metric. Built once; swapped in by set_mask_pass().
 var _mask_environment := Environment.new()
@@ -61,13 +48,11 @@ var _sky_pushed_time := -INF
 var _sky_pushed_phase := -1.0
 
 func setup(look: LookPreset = null, tier: LookQuality = null) -> void:
-	preset = look if look != null else DEFAULT_PRESET
+	preset = look if look != null else load("res://assets/look/diorama_island.tres")
 	quality = tier if tier != null else LookQuality.from_environment()
 	name = "LookDirector"
-	sky_material.shader = SKY_SHADER
-	sky_material.set_shader_parameter("cloud_tex", CLOUD_TEXTURE)
+	sky_material.shader = preload("res://assets/shaders/diorama_cloud_sky.gdshader")
 	sky_material.set_shader_parameter("star_tex", STAR_TEXTURE)
-	sky_material.set_shader_parameter("cumulus_tex", CUMULUS_TEXTURE)
 	sky.sky_material = sky_material
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	environment.background_mode = Environment.BG_SKY
@@ -90,7 +75,6 @@ func setup(look: LookPreset = null, tier: LookQuality = null) -> void:
 		light.shadow_bias = preset.shadow_bias
 		light.light_angular_distance = preset.sun_angular_size_deg
 		add_child(light)
-	_build_cloud_sea()
 	sun.name = "Sun"
 	moon.name = "Moon"
 	moon.light_color = preset.moon_color
@@ -110,14 +94,14 @@ func set_mask_pass(on: bool) -> void:
 	if on:
 		sun.visible = false
 		moon.visible = false
-		for global_name in [&"look_rim_color", &"look_sky_horizon", &"look_sky_zenith", &"look_shadow_tint", &"look_cloud_lit", &"look_cloud_shade", &"look_sun_color"]:
+		for global_name in [&"look_rim_color", &"look_sky_horizon", &"look_sky_zenith", &"look_shadow_tint", &"look_sun_color"]:
 			RenderingServer.global_shader_parameter_set(global_name, Vector3.ZERO)
 	else:
 		_sky_pushed_phase = -1.0
 		_evaluate()
 
-static func ensure_cloud_globals() -> void:
-	if _cloud_globals_registered or DisplayServer.get_name() == "headless":
+static func _ensure_cloud_globals() -> void:
+	if _cloud_globals_registered:
 		return
 	var weather := FastNoiseLite.new()
 	weather.seed = 4481
@@ -144,27 +128,16 @@ static func ensure_cloud_globals() -> void:
 		atlas[2 * i] = roundi(255.0 * smoothstep(0.34, 0.72, lerpf(broad, detail, 0.22)))
 		atlas[2 * i + 1] = roundi(255.0 * smoothstep(0.44, 0.80, lerpf(broad, detail, 0.39)))
 	var texture := ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_RG8, atlas))
-	RenderingServer.global_shader_parameter_add(&"cloud_weather_tex", RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, texture)
-	RenderingServer.global_shader_parameter_add(&"cloud_advection", RenderingServer.GLOBAL_VAR_TYPE_VEC2, Vector2.ZERO)
-	RenderingServer.global_shader_parameter_add(&"diorama_clouds_enabled", RenderingServer.GLOBAL_VAR_TYPE_BOOL, false)
+	RenderingServer.global_shader_parameter_set(&"cloud_weather_tex", texture)
 	_cloud_globals_registered = true
-
-func _register_cloud_globals() -> void:
-	ensure_cloud_globals()
 
 ## Preset-driven environment state that is not re-evaluated per frame.
 func _apply_preset() -> void:
-	var diorama := preset == DIORAMA_ISLAND or preset == DIORAMA_GLADE
-	if diorama and DisplayServer.get_name() != "headless":
-		_register_cloud_globals()
-	_volumetric_clouds = diorama and DisplayServer.get_name() != "headless" \
+	_volumetric_clouds = DisplayServer.get_name() != "headless" \
 		and RenderingServer.get_current_rendering_method() == "forward_plus"
-	if _volumetric_clouds and _diorama_sky.shader == null:
-		_diorama_sky.shader = load("res://assets/shaders/diorama_cloud_sky.gdshader")
-		_diorama_sky.set_shader_parameter("star_tex", STAR_TEXTURE)
-	sky.sky_material = _diorama_sky if _volumetric_clouds else sky_material
-	if _cloud_globals_registered:
-		RenderingServer.global_shader_parameter_set(&"diorama_clouds_enabled", _volumetric_clouds)
+	if _volumetric_clouds:
+		_ensure_cloud_globals()
+	RenderingServer.global_shader_parameter_set(&"diorama_clouds_enabled", _volumetric_clouds)
 	environment.tonemap_mode = preset.tonemapper
 	environment.tonemap_exposure = preset.exposure
 	environment.tonemap_white = preset.tonemap_white
@@ -190,8 +163,6 @@ func _apply_preset() -> void:
 	environment.volumetric_fog_sky_affect = 0.0
 	sun.light_volumetric_fog_energy = preset.sun_fog_energy
 	moon.light_volumetric_fog_energy = preset.sun_fog_energy * 0.5
-	cloud_sea.visible = preset.island_sky
-	cumulus.visible = preset.island_sky
 
 ## LOOK-DEV / tooling seam: re-apply a (possibly reloaded) preset and quality tier
 ## in place without rebuilding nodes. Used by the look-dev server after hot reloads.
@@ -279,42 +250,9 @@ func set_focus_distance(distance: float) -> void:
 	camera_attributes.dof_blur_far_distance = distance + preset.dof_far_gap
 	camera_attributes.dof_blur_far_transition = maxf(1.0, preset.dof_far_gap)
 
-## The island's lowest point; the cloud sea and height fog sit below it.
+## Anchor height fog below the island.
 func set_world_floor(y: float) -> void:
 	environment.fog_height = y + preset.fog_height_offset
-	var top := y - preset.cloud_sea_gap
-	cloud_sea.position.y = top - preset.cloud_floor_drop
-	cumulus.position.y = top
-	cloud_sea_material.set_shader_parameter("layer_base", top - preset.cloud_floor_drop - preset.cloud_sea_thickness)
-	cloud_sea_material.set_shader_parameter("layer_height", preset.cloud_sea_thickness)
-
-func _build_cloud_sea() -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(CLOUD_SEA_SIZE, CLOUD_SEA_SIZE)
-	cloud_sea.mesh = plane
-	cloud_sea.name = "CloudSea"
-	cloud_sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cloud_sea_material.shader = CLOUD_SEA_SHADER
-	cloud_sea_material.set_shader_parameter("cumulus", CUMULUS_TEXTURE)
-	cloud_sea_material.set_shader_parameter("tile_metres", preset.cloud_sea_tile)
-	# The carpet is the far under-layer: it hazes out faster than the cumulus.
-	cloud_sea_material.set_shader_parameter("fade_distance", preset.cloud_sea_fade * 0.7)
-	cloud_sea_material.set_shader_parameter("march_steps", quality.cloud_steps)
-	cloud_sea.material_override = cloud_sea_material
-	# Placed under the island by set_island() once the static world is known.
-	cloud_sea.position = Vector3(0.0, -60.0, 0.0)
-	add_child(cloud_sea)
-	cumulus.position.y = -60.0
-	add_child(cumulus)
-
-## Centre the cloud sea on the island and ring the cumulus heads around it at a
-## radius that scales with the island, so any world size floats in open air.
-func set_island(center: Vector2, span: float) -> void:
-	cloud_sea.position.x = center.x
-	cloud_sea.position.z = center.y
-	for child in cumulus.get_children():
-		child.free()
-	cumulus.build(preset, center, maxf(preset.cumulus_inner_radius, span * 0.62 + 40.0))
 
 ## Called once per consumed snapshot with the HUD dictionary.
 func apply_hud(hud: Dictionary) -> void:
@@ -395,10 +333,7 @@ func _evaluate() -> void:
 	RenderingServer.global_shader_parameter_set(&"look_sky_zenith", Vector3(zenith.r, zenith.g, zenith.b))
 	RenderingServer.global_shader_parameter_set(&"look_rim_color", Vector3(rim_color.r, rim_color.g, rim_color.b))
 	RenderingServer.global_shader_parameter_set(&"look_shadow_tint", Vector3(ambient.r, ambient.g, ambient.b))
-	var cloud_lit := _script(preset.cloud_lit_colors, height)
 	var cloud_shade := _script(preset.cloud_shade_colors, height)
-	RenderingServer.global_shader_parameter_set(&"look_cloud_lit", Vector3(cloud_lit.r, cloud_lit.g, cloud_lit.b))
-	RenderingServer.global_shader_parameter_set(&"look_cloud_shade", Vector3(cloud_shade.r, cloud_shade.g, cloud_shade.b))
 	RenderingServer.global_shader_parameter_set(&"look_sun_color", Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b) * sun_share)
 	if _volumetric_clouds:
 		# Constant velocity in world metres per simulation second. Modulo matches atlas repeat.
@@ -408,22 +343,16 @@ func _evaluate() -> void:
 		return
 	_sky_pushed_time = presentation_time
 	_sky_pushed_phase = solar_phase
-	var active_sky := _diorama_sky if _volumetric_clouds else sky_material
-	active_sky.set_shader_parameter("zenith_color", zenith)
-	active_sky.set_shader_parameter("horizon_color", horizon)
-	active_sky.set_shader_parameter("cloud_shade_color", cloud_shade)
-	active_sky.set_shader_parameter("sun_color", sun.light_color)
-	active_sky.set_shader_parameter("moon_color", preset.moon_color)
-	active_sky.set_shader_parameter("moon_dir", moon_dir)
-	active_sky.set_shader_parameter("night", night)
-	active_sky.set_shader_parameter("sun_disc_cos", preset.sun_disc_cos)
-	active_sky.set_shader_parameter("sun_glow", preset.sun_glow)
-	active_sky.set_shader_parameter("star_intensity", preset.star_intensity)
-	if not _volumetric_clouds:
-		sky_material.set_shader_parameter("cloud_lit_color", cloud_lit)
-		sky_material.set_shader_parameter("sun_dir", sun_dir)
-		sky_material.set_shader_parameter("high_cloud_opacity", preset.high_cloud_opacity)
-		sky_material.set_shader_parameter("world_time", presentation_time)
+	sky_material.set_shader_parameter("zenith_color", zenith)
+	sky_material.set_shader_parameter("horizon_color", horizon)
+	sky_material.set_shader_parameter("cloud_shade_color", cloud_shade)
+	sky_material.set_shader_parameter("sun_color", sun.light_color)
+	sky_material.set_shader_parameter("moon_color", preset.moon_color)
+	sky_material.set_shader_parameter("moon_dir", moon_dir)
+	sky_material.set_shader_parameter("night", night)
+	sky_material.set_shader_parameter("sun_disc_cos", preset.sun_disc_cos)
+	sky_material.set_shader_parameter("sun_glow", preset.sun_glow)
+	sky_material.set_shader_parameter("star_intensity", preset.star_intensity)
 
 func _aim(light: DirectionalLight3D, toward_light: Vector3) -> void:
 	var up := Vector3.UP if absf(toward_light.y) < 0.98 else Vector3.FORWARD

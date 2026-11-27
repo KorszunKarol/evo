@@ -23,7 +23,7 @@ extends Resource
 @export var scaling_3d_mode := Viewport.SCALING_3D_MODE_BILINEAR
 @export var scaling_3d_scale := 1.0
 ## Off by default: Godot 4.4 Forward+ MSAA resolves sub-pixel grass blades to
-## black pixels (verified with look_grass; 705 specks per frame with 2x, 0 without).
+## black pixels.
 @export var msaa_3d := Viewport.MSAA_DISABLED
 @export var screen_space_aa := Viewport.SCREEN_SPACE_AA_FXAA
 ## TAA resolves sub-pixel grass and foliage that FXAA cannot (MSAA is off, see above).
@@ -64,13 +64,7 @@ extends Resource
 @export var depth_of_field := true
 
 @export_group("Features")
-## Cloud sea heightfield raymarch steps.
-@export var cloud_steps := 40
-## Ground-cover blades per 4 m tile at full detail (0 disables the carpet).
-## Cost scales with this times the tiles inside grass_distance * 0.45.
-@export var grass_tile_blades := 2400
-## Blades thin out with distance and vanish here (m); terrain carries the far field.
-@export var grass_distance := 38.0
+@export var living_meadow := true
 ## Interactive ripple heightfield resolution (0 disables).
 @export var ripple_resolution := 256
 @export var water_refraction := true
@@ -94,7 +88,7 @@ static func from_environment() -> LookQuality:
 		push_warning("Unknown EVOL_VIEWER_QUALITY '%s'; using high" % name)
 		path = "res://assets/look/quality_high.tres"
 	var tier: LookQuality = load(path)
-	# Perf sweeps (tools/look/live_capture.py --set): "ssao=false;grass_tile_blades=0".
+	# Perf sweeps (tools/look/live_capture.py --set): "ssao=false;living_meadow=false".
 	var overrides := OS.get_environment("EVOL_VIEWER_QUALITY_SET")
 	if not overrides.is_empty():
 		tier = tier.duplicate()

@@ -1,5 +1,9 @@
 shader_type sky;
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
 render_mode use_quarter_res_pass, use_debanding, disable_fog;
+#else
+render_mode use_debanding, disable_fog;
+#endif
 #include "res://assets/shaders/diorama_clouds.gdshaderinc"
 
 uniform vec3 horizon_color : source_color;
@@ -60,10 +64,12 @@ void sky() {
 	clear += sun_color * halo * sun_glow * sun_up * smoothstep(-0.10, 0.02, ray.y);
 	if (AT_CUBEMAP_PASS) {
 		COLOR = clear;
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
 	} else if (AT_QUARTER_RES_PASS) {
 		vec4 clouds = march_clouds(POSITION, ray);
 		COLOR = clouds.rgb;
 		ALPHA = clouds.a;
+#endif
 	} else {
 		if (ray.y >= 0.0) {
 			vec2 star_uv = vec2(atan(ray.x, ray.z) / TAU + 0.5, acos(clamp(ray.y, -1.0, 1.0)) / PI);
@@ -74,6 +80,10 @@ void sky() {
 				+ 0.12 * pow(max(moon_cos, 0.0), 60.0));
 			clear += sun_color * smoothstep(sun_disc_cos, sun_disc_cos + 0.00012, sun_cos) * 22.0 * sun_up;
 		}
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
 		COLOR = QUARTER_RES_COLOR.rgb + (1.0 - QUARTER_RES_COLOR.a) * clear;
+#else
+		COLOR = clear;
+#endif
 	}
 }

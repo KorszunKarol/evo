@@ -158,7 +158,10 @@ func _toggle(feature: String, enabled: bool) -> void:
 		"softshadow": RenderingServer.directional_soft_shadow_filter_set_quality(
 			look.get("quality").soft_shadow_quality if enabled else RenderingServer.SHADOW_QUALITY_HARD)
 		"taa": get_viewport().use_taa = enabled
-		"grass": world.get("grass").visible = enabled
+		"grass":
+			var meadow: Node3D = _main.get("meadow")
+			if meadow != null:
+				meadow.visible = enabled
 		"plants": world.get("plant_renderer").visible = enabled
 		"plant_shadows":
 			for node in world.get("plant_renderer").find_children("*", "GeometryInstance3D", true, false):
@@ -166,18 +169,5 @@ func _toggle(feature: String, enabled: bool) -> void:
 		"creatures": world.get("creature_renderer").visible = enabled
 		"water": world.get("water_instance").visible = enabled
 		"section": world.get("island_section").visible = enabled
-		"cloud_sea": look.get("cloud_sea").visible = enabled
-		"cumulus": look.get("cumulus").visible = enabled
 		_:
-			if feature.begins_with("shadow_species_"):
-				var prefix := "Species%s_" % feature.trim_prefix("shadow_species_")
-				for node in world.get("plant_renderer").get_children():
-					if node is GeometryInstance3D and String(node.name).begins_with(prefix):
-						node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			elif feature.begins_with("species_"):
-				var prefix := "Species%s_" % feature.trim_prefix("species_")
-				for node in world.get("plant_renderer").get_children():
-					if node is Node3D and String(node.name).begins_with(prefix):
-						node.visible = enabled
-			else:
-				push_warning("LiveCapture: unknown toggle %s" % feature)
+			push_warning("LiveCapture: unknown toggle %s" % feature)

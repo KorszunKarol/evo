@@ -1,14 +1,12 @@
 extends SceneTree
 
 const Creatures := preload("res://scripts/CreatureRenderer.gd")
-const Plants := preload("res://scripts/PlantRenderer.gd")
 const Measurements := preload("res://tests/visual_truth_measurements.gd")
 const Tuning := preload("res://scripts/VisualTuning.gd")
 const GOLDEN_TICKS: Array[int] = [600, 3600, 18000]
 const REPORT_PATH := "res://../output/visual_truth/numeric_baseline.json"
 var failures: Array[String] = []
 var creature_renderer: Creatures
-var plant_renderer: Plants
 var samples: Array[Dictionary] = []
 var interpolation := Measurements.new()
 var membership_cases: int = 0
@@ -25,11 +23,8 @@ func check(condition: bool, message: String) -> void:
 
 func run() -> void:
 	creature_renderer = Creatures.new()
-	plant_renderer = Plants.new()
 	root.add_child(creature_renderer)
-	root.add_child(plant_renderer)
 	creature_renderer.setup()
-	plant_renderer.setup()
 	_membership_and_pause()
 	_perturbations()
 	if not "--synthetic-only" in OS.get_cmdline_user_args():
@@ -53,10 +48,8 @@ func run() -> void:
 			sim.tick_once()
 			var raw: Dictionary = sim.get_visual_truth_snapshot()
 			var motion: Dictionary = sim.get_creature_motion_state()
-			var plants: Dictionary = sim.get_plant_render_state()
-			check(raw.tick_count == target and motion.tick_count == target and plants.tick_count == target, "golden tick identity")
+			check(raw.tick_count == target and motion.tick_count == target, "golden tick identity")
 			creature_renderer.apply_motion_state(motion)
-			plant_renderer.apply_state(plants)
 			_measure_interpolation(raw, "arrival")
 			creature_renderer.advance(creature_renderer._display_interval * 0.5)
 			_measure_interpolation(raw, "half_interval")
@@ -73,11 +66,9 @@ func run() -> void:
 					measure.amount_reference[id] = clampf(distance / Tuning.FIXED_TICK_SECONDS / creature.body_length, 0.0, 1.0)
 				measure.phase_reference[id] = phase
 			measure.measure_creatures(creature_renderer, raw, motion)
-			measure.measure_plants(plant_renderer, raw)
 			var result: Dictionary = measure.summary()
 			result.tick = target
 			result.creatures = raw.creatures.size()
-			result.plants = raw.plants.size()
 			_validate_phase1_sample(result)
 			samples.append(result)
 			print("[VISUAL_TRUTH_GOLDEN] ", JSON.stringify(result))
@@ -91,7 +82,7 @@ func run() -> void:
 		"perturbation_cross_talk": cross_talk, "failures": failures,
 		"dimension_scope": "Actual transform scale and undeformed mesh AABB; GPU skin/foot dimensions remain a Phase 3/4 measurement obligation.",
 		"snapshot_perturbation_report": "output/visual_truth/snapshot_perturbations.json",
-		"perturbation_scope": "Renderer boundary: one native-stream field changed per synthetic frame; golden samples independently check native streams against raw snapshot fields. Hidden motion fields are tested as unchanged channels.",
+		"perturbation_scope": "Renderer boundary: one creature-stream field changed per synthetic frame; golden samples independently check native streams against raw snapshot fields. Hidden motion fields are tested as unchanged channels.",
 		"growth_health": "hidden: development and health have no independent presentation channel"
 	}
 	var path: String = ProjectSettings.globalize_path(REPORT_PATH)
@@ -102,14 +93,12 @@ func run() -> void:
 		file.store_string(JSON.stringify(report, "\t") + "\n")
 	print("[VISUAL_TRUTH_RESULT] phase1_failures=%d cross_talk=%d samples=%d" % [failures.size(), cross_talk.size(), samples.size()])
 	creature_renderer.free()
-	plant_renderer.free()
 	quit(1 if not failures.is_empty() else 0)
 
 func _validate_phase1_sample(result: Dictionary) -> void:
 	check(result.missing == 0 and result.extra == 0 and result.duplicate_slots == 0 and result.unmapped_instances == 0, "100% stable-id membership")
-	for prefix: String in ["creature", "plant"]:
-		if result.has(prefix + ".position_metres"):
-			check(result[prefix + ".position_metres"].max <= Tuning.POSITION_TOLERANCE_METRES, prefix + " pause position")
+	if result.has("creature.position_metres"):
+		check(result["creature.position_metres"].max <= Tuning.POSITION_TOLERANCE_METRES, "creature pause position")
 	if result.has("creature.heading_radians"):
 		check(result["creature.heading_radians"].max <= Tuning.HEADING_TOLERANCE_RADIANS, "paused heading")
 	for key: String in result:
@@ -148,20 +137,6 @@ func _creature_state(ids: PackedInt64Array, sequence: int) -> Dictionary:
 		rows[base + 20] = 0.995
 	return {"snapshot_seq": sequence, "sim_time": sequence * Tuning.FIXED_TICK_SECONDS, "stride": 21, "ids": ids, "state": rows}
 
-func _plant_state(ids: PackedInt64Array, sequence: int) -> Dictionary:
-	var rows := PackedFloat32Array()
-	rows.resize(ids.size() * 16)
-	for index in ids.size():
-		var base: int = index * 16
-		rows[base] = 1.0
-		rows[base + 5] = 0.5
-		rows[base + 10] = 1.0
-		rows[base + 3] = 10.0 + index
-		rows[base + 11] = 20.0
-		rows[base + 13] = 0.8
-		rows[base + 14] = 0.2
-	return {"snapshot_seq": sequence, "ids": ids, "buffer": rows}
-
 func _membership_and_pause() -> void:
 	var measure := Measurements.new()
 	for population in [1, 65, 3, 0, 2]:
@@ -170,21 +145,14 @@ func _membership_and_pause() -> void:
 			ids.append(9007199254740993 + index)
 		var sequence: int = 20000 + membership_cases
 		creature_renderer.apply_motion_state(_creature_state(ids, sequence))
-		plant_renderer.apply_state(_plant_state(ids, sequence))
-		check(creature_renderer.slots.size() == population and plant_renderer.slots.size() == population, "spawn/removal membership without advance")
 		var creature_visible: int = 0
 		for bucket in creature_renderer.buckets:
 			creature_visible += bucket.instance.multimesh.visible_instance_count
-		var plant_visible: int = 0
-		for batch in plant_renderer.batches:
-			plant_visible += batch.instance.multimesh.visible_instance_count
-		check(creature_visible == population and plant_visible == population, "zero ghost/hidden slots")
+		check(creature_visible == population, "zero ghost/hidden slots")
 		for index in population:
 			var creature: Dictionary = measure.creature_readback(creature_renderer, ids[index])
-			var plant: Dictionary = measure.plant_readback(plant_renderer, ids[index])
 			var expected := Vector3(10.0 + index, 0.0, 20.0)
 			check(creature.transform.origin.distance_to(expected) <= Tuning.POSITION_TOLERANCE_METRES, "initialized creature slot")
-			check(plant.transform.origin.distance_to(expected) <= Tuning.POSITION_TOLERANCE_METRES, "initialized plant slot")
 		membership_cases += 1
 	var moving: Dictionary = _creature_state(PackedInt64Array([9007199254740993]), 30000)
 	creature_renderer.apply_motion_state(moving)
@@ -219,19 +187,4 @@ func _perturbations() -> void:
 		for channel: String in before:
 			if measure.channel_changed(before[channel], after[channel]) and channel not in allowed[field]:
 				cross_talk.append({"field": Measurements.MOTION_FIELDS[field], "unexpected_channel": channel})
-		perturbation_cases += 1
-	for field in 16:
-		var base: Dictionary = _plant_state(PackedInt64Array([55]), 1)
-		plant_renderer.apply_state(base)
-		var before: Dictionary = measure.plant_readback(plant_renderer, 55)
-		var changed: Dictionary = _plant_state(PackedInt64Array([55]), 0)
-		changed.buffer[field] += 0.1
-		plant_renderer.apply_state(changed)
-		var after: Dictionary = measure.plant_readback(plant_renderer, 55)
-		if field < 12:
-			check(before.custom == after.custom, "plant transform perturbation preserves condition")
-		elif field == 12 or field == 15:
-			check(before.transform == after.transform and before.custom == after.custom, "plant art perturbation preserves state")
-		else:
-			check(before.transform == after.transform, "plant condition preserves transform")
 		perturbation_cases += 1

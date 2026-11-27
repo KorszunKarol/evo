@@ -12,7 +12,6 @@ extends Node3D
 ## ambient sub-cell jitter and yaw hashed from the seat) and the row index; traits stay on the
 ## dual-snapshot pages (FloraTraitPages). Instance buffers are rebuilt only when membership
 ## or a plant's quantised form choice changes; a trait-only commit uploads two textures.
-## Same API as FloraV2Renderer, so PlantRenderer can host either.
 ##
 ## Tile packing runs natively when `tile_packer` (the EvolutionSimNode) offers
 ##   pack_flora_diorama_tiles(positions, rows, texel_width, cell_metres, tile_metres, row_slots)

@@ -35,11 +35,6 @@ func creature_readback(renderer: Node3D, id: int) -> Dictionary:
 	var mm: MultiMesh = renderer.buckets[slot.x].instance.multimesh
 	return _read_slot(mm, slot.y)
 
-func plant_readback(renderer: Node3D, id: int) -> Dictionary:
-	var slot: Vector2i = renderer.slots[id]
-	var mm: MultiMesh = renderer.batches[slot.x].instance.multimesh
-	return _read_slot(mm, slot.y)
-
 func channels(actual: Dictionary) -> Dictionary:
 	var transform: Transform3D = actual.transform
 	var custom: Color = actual.custom
@@ -80,7 +75,7 @@ func measure_creatures(renderer: Node3D, snapshot: Dictionary, motion: Dictionar
 	var stream_slots: Dictionary[int, int] = {}
 	for index in ids.size():
 		stream_slots[ids[index]] = index
-	_membership(renderer, snapshot.creatures, true)
+	_membership(renderer, snapshot.creatures)
 	for raw: Dictionary in snapshot.creatures:
 		var id: int = raw.id
 		if not renderer.slots.has(id) or not stream_slots.has(id):
@@ -114,39 +109,7 @@ func measure_creatures(renderer: Node3D, snapshot: Dictionary, motion: Dictionar
 		for channel in 4:
 			add("creature.color_%d" % channel, actual.color[channel] - coat[channel])
 
-func measure_plants(renderer: Node3D, snapshot: Dictionary) -> void:
-	_membership(renderer, snapshot.plants, false)
-	for raw: Dictionary in snapshot.plants:
-		var id: int = raw.id
-		if not renderer.slots.has(id):
-			missing += 1
-			continue
-		matched += 1
-		var actual: Dictionary = plant_readback(renderer, id)
-		var transform: Transform3D = actual.transform
-		add("plant.position_metres", sqrt(pow(transform.origin.x - raw.position_x, 2.0) + pow(transform.origin.y - raw.position_y, 2.0) + pow(transform.origin.z - raw.position_z, 2.0)))
-		var width: float = maxf(Tuning.MIN_PLANT_DIMENSION_METRES, raw.crown_radius * 2.0)
-		var height: float = maxf(Tuning.MIN_PLANT_DIMENSION_METRES, raw.height)
-		var scale: Vector3 = transform.basis.get_scale()
-		var expected := Vector3(width, height, width)
-		var raw_dimensions := Vector3(raw.crown_radius * 2.0, raw.height, raw.crown_radius * 2.0)
-		var rest_dimensions: Vector3 = actual.mesh.get_aabb().size * scale
-		for axis in 3:
-			add("plant.scale_%d_fraction" % axis, scale[axis] / expected[axis] - 1.0)
-			if raw_dimensions[axis] > 0.0:
-				add("plant.rest_mesh_dimensions_%d_fraction" % axis, rest_dimensions[axis] / raw_dimensions[axis] - 1.0)
-			else:
-				add("plant.zero_dimension_%d_metres" % axis, rest_dimensions[axis])
-		var pattern: int = (id * 2654435761) & 0xffff
-		var ambient_yaw: float = -pattern * TAU / 65536.0
-		add("plant.ambient_heading_radians", angle_difference(atan2(transform.basis.x.z, transform.basis.x.x), ambient_yaw))
-		var custom: Color = actual.custom
-		add("plant.custom_foliage", custom.r - raw.foliage_fraction)
-		add("plant.custom_stress", custom.g - raw.stress)
-		add("plant.custom_unused_b", custom.b)
-		add("plant.custom_unused_a", custom.a)
-
-func _membership(renderer: Node3D, expected: Array, creatures: bool) -> void:
+func _membership(renderer: Node3D, expected: Array) -> void:
 	var reference: Dictionary[int, bool] = {}
 	for raw: Dictionary in expected:
 		reference[raw.id] = true
@@ -159,12 +122,8 @@ func _membership(renderer: Node3D, expected: Array, creatures: bool) -> void:
 			duplicate_slots += 1
 		occupied[slot] = true
 	var visible: int = 0
-	if creatures:
-		for bucket in renderer.buckets:
-			visible += bucket.instance.multimesh.visible_instance_count
-	else:
-		for batch in renderer.batches:
-			visible += batch.instance.multimesh.visible_instance_count
+	for bucket in renderer.buckets:
+		visible += bucket.instance.multimesh.visible_instance_count
 	unmapped_instances += absi(visible - renderer.slots.size())
 
 func expected_coat(raw: Dictionary) -> Color:

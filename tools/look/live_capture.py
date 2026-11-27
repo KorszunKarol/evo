@@ -210,7 +210,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--burst', type=int, default=5)
     ap.add_argument('--views', default=','.join(v['name'] for v in VIEWS), help='subset of views; empty = perf only')
     ap.add_argument('--toggles', default='', help='features to cost by interleaved A/B, e.g. grass,ssao,shadows')
-    ap.add_argument('--set', default='', help='quality overrides, e.g. "ssao=false;grass_tile_blades=0"')
+    ap.add_argument('--set', default='', help='quality overrides, e.g. "ssao=false;living_meadow=false"')
     ap.add_argument('--settle', type=int, default=45)
     ap.add_argument('--perf-seconds', type=float, default=20.0)
     ap.add_argument('--timeout', type=float, default=900.0)

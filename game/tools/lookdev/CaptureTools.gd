@@ -118,11 +118,12 @@ func _pick_subject() -> int:
 ## Plant root positions (x, z) of plants taller than 0.6 m, from the live instance buffers.
 func _tall_plant_points() -> PackedVector2Array:
 	var points := PackedVector2Array()
-	for batch in _main.get("world_renderer").get("plant_renderer").get("batches"):
-		for i in batch.count:
-			var b: int = i * 16
-			if Vector3(batch.buffer[b + 1], batch.buffer[b + 5], batch.buffer[b + 9]).length() > 0.6:
-				points.append(Vector2(batch.buffer[b + 3], batch.buffer[b + 11]))
+	var world: WorldRenderer = _main.get("world_renderer")
+	var flora := world.plant_renderer.flora
+	for row in flora.pages.row_count:
+		if flora.pages.current_rows[row * flora.pages.row_floats] > 0.6:
+			var root := flora.seat_of(row)
+			points.append(Vector2(root.x, root.z))
 	return points
 
 func _frame_close() -> void:

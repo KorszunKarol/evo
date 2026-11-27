@@ -7,7 +7,6 @@ const MAX_VISIBLE_CREATURES := 12000
 var screenshot_delay := 3.0
 const WorldRendererScript := preload("res://scripts/WorldRenderer.gd")
 const LookDirectorScript := preload("res://scripts/look/LookDirector.gd")
-const DIORAMA_PRESET := LookDirectorScript.DIORAMA_ISLAND
 const LivingMeadowClipmapScript := preload("res://scripts/look/LivingMeadowClipmap.gd")
 const HorizonSkirtScript := preload("res://scripts/look/HorizonSkirt.gd")
 const CanopyGiDirectorScript := preload("res://scripts/look/CanopyGiDirector.gd")
@@ -60,21 +59,19 @@ var brain_panel: BrainInspectorPanelScript
 
 func _ready() -> void:
 	_configure_perf_probe()
-	LookDirectorScript.ensure_cloud_globals()
 	world_renderer = WorldRendererScript.new()
 	world_renderer.name = "WorldRenderer"
 	world_root.add_child(world_renderer)
 	world_renderer.setup()
-	world_renderer.plant_renderer.flora_tile_packer = sim_controller
+	world_renderer.plant_renderer.flora.tile_packer = sim_controller
 	canopy_gi = CanopyGiDirectorScript.new()
 	canopy_gi.register_materials(world_renderer.collect_gi_materials())
 	look = LookDirectorScript.new()
 	add_child(look)
-	look.setup(DIORAMA_PRESET if OS.get_environment("EVOL_FLORA_LOOK") == "diorama" else null)
+	look.setup()
 	_create_hud()
 	sim_controller.call("reset_product_sim")
 	_build_static_world_once()
-	_match_flora_look()
 	# LOOK-DEV TOOL ONLY: tools/look/live_capture.py drives the real viewer.
 	var capture_plan := OS.get_environment("EVOL_VIEWER_CAPTURE")
 	if not capture_plan.is_empty():
@@ -148,16 +145,10 @@ func _build_static_world_once() -> void:
 	var terrain: Dictionary = sim_controller.call("get_static_terrain")
 	var water: Dictionary = sim_controller.call("get_static_water")
 	camera.call("set_water_level", float(water.get("water_level", -1000.0)))
-	static_ready = bool(world_renderer.call(
-		"apply_static_maps",
-		terrain,
-		water,
-		camera
-	))
+	_apply_static_world(terrain, water)
 	var mapWidth: float = float(terrain.get("width", 96)) * float(terrain.get("cell_size", 1.25))
 	var mapHeight: float = float(terrain.get("height", 96)) * float(terrain.get("cell_size", 1.25))
 	var mapCenter := Vector3(mapWidth * 0.5, 0.0, mapHeight * 0.5)
-	look.set_island(Vector2(mapCenter.x, mapCenter.z), maxf(mapWidth, mapHeight))
 	camera.global_position = mapCenter + Vector3(0.0, 34.0, 42.0)
 	camera.look_at(mapCenter, Vector3.UP)
 
@@ -166,12 +157,7 @@ func _consume_latest_snapshot() -> void:
 	if not bool(sim_controller.call("poll_render_snapshot")):
 		return
 	if not static_ready:
-		static_ready = bool(world_renderer.call(
-			"apply_static_maps",
-			sim_controller.call("get_static_terrain"),
-			sim_controller.call("get_static_water"),
-			camera
-		))
+		_apply_static_world(sim_controller.call("get_static_terrain"), sim_controller.call("get_static_water"))
 	var plant_state: Dictionary = sim_controller.call(
 		"get_plant_render_state",
 		MAX_VISIBLE_PLANTS
@@ -183,16 +169,13 @@ func _consume_latest_snapshot() -> void:
 	var tick := int(plant_state.get("tick_count", 0))
 	if tick < flora_tick or tick - flora_tick >= FLORA_REFRESH_TICKS:
 		flora_tick = tick
-		var flora := _flora_state()
-		world_renderer.apply_flora_state(flora)
-		_match_flora_look(int(flora.get("schema_version", 0)) == 3)
+		world_renderer.apply_flora_state(_flora_state())
 		if meadow != null and meadow.visible:
 			meadow.apply_landscape(world_renderer)
 	world_renderer.call("apply_dynamic_buffers", plant_state, creature_state)
 	if world_renderer.island_section != null:
 		var soil: Dictionary = sim_controller.call("get_soil_section")
 		world_renderer.island_section.apply_soil(soil)
-		world_renderer.grass.apply_soil(soil)
 	world_renderer.scent_overlay.apply(sim_controller.call("get_scent_overlay"))
 	var hud: Dictionary = sim_controller.call("get_current_render_hud")
 	look.apply_hud(hud)
@@ -347,32 +330,17 @@ func _panel_style(fill: Color, border: Color) -> StyleBoxFlat:
 	style.content_margin_bottom = 10.0
 	return style
 
-## The Diorama preset while Diorama kits draw the plants; the default preset otherwise, unless
-## EVOL_FLORA_LOOK=diorama asked for the Diorama look from the start.
-func _match_flora_look(v3_rows := false) -> void:
-	var diorama: bool = v3_rows or world_renderer.plant_renderer.uses_diorama() or OS.get_environment("EVOL_FLORA_LOOK") == "diorama"
-	var wanted: LookPreset = DIORAMA_PRESET if diorama else LookDirectorScript.DEFAULT_PRESET
-	if look.preset != wanted:
-		print("[LOOK] preset=%s (diorama flora %s)" % [wanted.display_name, diorama])
-		look.reapply(wanted)
-		look.set_world_floor(float(world_renderer.get("skirtTop")))
-
+func _apply_static_world(terrain: Dictionary, water: Dictionary) -> void:
+	static_ready = world_renderer.apply_static_maps(terrain, water, camera)
 	if not static_ready or DisplayServer.get_name() == "headless":
 		return
-	if diorama and horizon_skirt == null:
-		horizon_skirt = HorizonSkirtScript.new()
-		world_renderer.add_child(horizon_skirt)
-		horizon_skirt.build(world_renderer)
-	if horizon_skirt != null and horizon_skirt.visible != diorama:
-		horizon_skirt.visible = diorama
-	if diorama and meadow == null and look.quality.grass_tile_blades > 0:
+	horizon_skirt = HorizonSkirtScript.new()
+	world_renderer.add_child(horizon_skirt)
+	horizon_skirt.build(world_renderer)
+	if look.quality.living_meadow:
 		meadow = LivingMeadowClipmapScript.new()
 		world_renderer.add_child(meadow)
 		meadow.build(world_renderer)
-		_set_legacy_grass_visible(false)
-	if meadow != null and meadow.visible != diorama:
-		meadow.visible = diorama
-		_set_legacy_grass_visible(not diorama)
 	_sync_canopy_gi_targets()
 
 func _sync_canopy_gi_targets() -> void:
@@ -382,12 +350,6 @@ func _sync_canopy_gi_targets() -> void:
 	if meadow != null:
 		canopy_gi.register_material(meadow.get_material())
 		meadow.set_herb_cover(canopy_gi.herb_cover_tex, canopy_gi.world_size)
-
-func _set_legacy_grass_visible(enabled: bool) -> void:
-	# The offscreen ground bake shares GrassField's tree and must remain visible.
-	for child in world_renderer.grass.get_children():
-		if child is MeshInstance3D and child.layers == 1:
-			child.visible = enabled
 
 ## PlantMorphologyV3 rows (schema 3, 11 texels) when the extension publishes them, otherwise
 ## the FloraV2 rows (schema 2, 6 texels).
