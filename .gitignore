@@ -223,6 +223,10 @@ game/assets/generated/
 
 # Lean 4 compiled artifacts & bulky experiment run outputs under analysis/
 *.olean
+analysis/**/.mpl/
+analysis/**/*.png
+analysis/**/*.arena
+analysis/**/.*_arena
 analysis/**/*.sqlite
 analysis/**/*.sqlite-*
 analysis/**/*.cohort
@@ -230,3 +234,9 @@ analysis/**/*.cohort.*
 analysis/**/*.jsonl
 analysis/**/*.gz
 analysis/**/runs/
+
+# Generated look terrain texture kit (rebuilt by tools/look/texture_kit.py)
+game/assets/look/kit/
+# Auto-extracted PNGs next to look/flora GLBs
+game/assets/look/flora/*_*.png
+game/assets/look/flora/*_*.png.import
