@@ -47,6 +47,9 @@ uniform bool kit_groundcover = false;
 uniform float kit_far_fade = 0.0;
 uniform vec3 lod_thin = vec3(0.3, 0.85, 0.6);
 uniform float lod_fade = 0.12;
+// Near-camera fade (viewer-only): woody forms dither out between x and y metres from the camera
+// so an eye-level camera inside a shrub or beside a trunk is not walled off by it. 0 disables.
+uniform vec2 kit_near_fade = vec2(0.0);
 
 const int DIORAMA_ROW_SLOTS = 256;
 // Sim default leaf reflectance (flora_v2.cpp express()); the painted atlas is this plant's look.
@@ -229,14 +232,26 @@ vec3 diorama_leaf_tint(vec3 leaf_rgb, bool v3) {
 	return clamp(diorama_earthy(max(leaf_rgb, vec3(0.002))) / diorama_earthy(reference), vec3(0.2), vec3(3.0));
 }
 
+float diorama_bayer(vec2 frag) {
+	ivec2 p = ivec2(frag) % 4;
+	const float bayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+	return (bayer[p.x + 4 * p.y] + 0.5) / 16.0;
+}
+
+// True where a fragment `depth` metres in front of the camera is inside the near fade.
+bool diorama_near_out(vec2 frag, float depth) {
+	if (kit_near_fade.y <= 0.0) {
+		return false;
+	}
+	return diorama_bayer(frag) >= smoothstep(kit_near_fade.x, kit_near_fade.y, depth);
+}
+
 // 4x4 ordered dither: a plant inside a growth-form transition draws in two kits with adjacent
 // threshold ranges [0, w) and [w, 1), so the pair covers each pixel exactly once.
 bool diorama_dither_out(vec2 frag, vec2 range) {
 	if (range.x <= 0.0 && range.y >= 1.0) {
 		return false;
 	}
-	ivec2 p = ivec2(frag) % 4;
-	const float bayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-	float threshold = (bayer[p.x + 4 * p.y] + 0.5) / 16.0;
+	float threshold = diorama_bayer(frag);
 	return threshold < range.x || threshold >= range.y;
 }

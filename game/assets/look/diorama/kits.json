@@ -120,22 +120,22 @@
   },
   "bramble": {
    "file": "bramble.glb",
-   "crown_radius": 1.56041,
-   "trunk_radius": 0.01536,
+   "crown_radius": 0.75429,
+   "trunk_radius": 0.0117,
    "leaf_area": [
-    2.01753,
-    0.84245
+    0.46809,
+    0.91622
    ],
-   "crown_mid": 0.6768,
+   "crown_mid": 0.67543,
    "cards": [
-    32,
-    14
+    18,
+    36
    ],
    "fruits": 4,
    "berries": 12,
-   "fruit_mid": 0.55857,
-   "vertices": 393,
-   "triangles": 348
+   "fruit_mid": 0.59371,
+   "vertices": 450,
+   "triangles": 396
   }
  }
 }

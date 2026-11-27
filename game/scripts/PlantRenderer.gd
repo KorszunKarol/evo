@@ -42,6 +42,17 @@ var _snapshot_seq: int = -1
 ## EVOL_FLORA_LOOK=diorama draws them as Diorama botanical kits instead of parametric cutouts
 ## (same API: setup, apply_state, set_presentation_tick, is_active, clear).
 var flora_v2: Node3D = FloraDioramaRenderer.new() if OS.get_environment("EVOL_FLORA_LOOK") == "diorama" else FloraV2RendererScript.new()
+## Native tile packer handed to a FloraDioramaRenderer (also after the V3 swap below).
+var flora_tile_packer: Object = null:
+	set(value):
+		flora_tile_packer = value
+		if flora_v2 is FloraDioramaRenderer:
+			flora_v2.tile_packer = value
+
+## Whether plants are currently drawn as Diorama botanical kits (EVOL_FLORA_LOOK=diorama with
+## rows, or PlantMorphologyV3 rows). Main switches the look preset on this.
+func uses_diorama() -> bool:
+	return flora_v2 is FloraDioramaRenderer and flora_v2.is_active()
 
 func setup() -> void:
 	name = "LivingVegetation"
@@ -80,6 +91,7 @@ func apply_flora_state(state: Dictionary) -> void:
 	if FloraTraitPages.is_v3(state) and not (flora_v2 is FloraDioramaRenderer):
 		flora_v2.free()
 		flora_v2 = FloraDioramaRenderer.new()
+		flora_v2.tile_packer = flora_tile_packer
 		flora_v2.setup()
 		add_child(flora_v2)
 	var active: bool = flora_v2.apply_state(state)

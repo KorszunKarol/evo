@@ -56,3 +56,7 @@ ssao_power = 1.6
 dof_near_gap = 30.0
 dof_far_gap = 60.0
 dof_amount = 0.04
+ssil_radius = 4.0
+ssil_intensity = 1.35
+ssil_sharpness = 0.96
+volumetric_fog_detail_spread = 1.6

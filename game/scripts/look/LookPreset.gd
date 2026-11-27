@@ -138,6 +138,14 @@ extends Resource
 @export var ssr_depth_tolerance := 0.2
 @export var ssao_radius := 1.2
 @export var ssao_power := 1.5
+## Forward+ screen-space indirect light (LookQuality.ssil gates it): canopy and sunlit ground
+## bounce colour into shade, trails and creature bellies.
+@export var ssil_radius := 5.0
+@export var ssil_intensity := 1.0
+@export var ssil_sharpness := 0.98
+@export var ssil_normal_rejection := 1.0
+## Volumetric fog detail: > 1 puts more depth slices near the camera.
+@export var volumetric_fog_detail_spread := 2.0
 ## Miniature (tilt-shift) depth of field around the focus distance set by set_focus_distance():
 ## blur begins this many metres in front of / behind it. 0 disables that side
 ## (LookQuality.depth_of_field gates both).
