@@ -32,6 +32,12 @@ void fragment() {
 	float inset = min(min(q.x, q.y), min(island_extent.x - q.x, island_extent.y - q.y));
 	if (inset > 12.0) { discard; }
 	ALPHA = 1.0 - smoothstep(0.0, 12.0, inset);
+#else
+	// Leave the live island interior open so diorama_pond refracts the real
+	// submerged terrain bed instead of hitting this plane 15 mm underneath it.
+	if (q.x > 0.0 && q.y > 0.0 && q.x < island_extent.x && q.y < island_extent.y) {
+		discard;
+	}
 #endif
 	vec3 ray = CAMERA_POSITION_WORLD - sea_pos;
 	float distance_m = length(ray);
