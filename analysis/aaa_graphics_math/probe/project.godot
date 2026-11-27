@@ -1,0 +1,14 @@
+config_version=5
+
+[application]
+config/name="Biosphere transport probe"
+run/main_scene="res://probe.tscn"
+config/features=PackedStringArray("4.4", "Forward Plus")
+
+[display]
+window/size/viewport_width=2560
+window/size/viewport_height=1440
+window/vsync/vsync_mode=0
+
+[rendering]
+renderer/rendering_method="forward_plus"

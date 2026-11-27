@@ -1,0 +1,12 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D clouds;
+layout(set=0,binding=1) uniform sampler2D depth;
+layout(set=0,binding=2,rgba16f) uniform image2D hdr;
+void main(){
+    ivec2 xy=ivec2(gl_GlobalInvocationID.xy), size=imageSize(hdr);
+    if(any(greaterThanEqual(xy,size)) || texelFetch(depth,xy,0).r>0.) return;
+    vec4 old=imageLoad(hdr,xy);
+    vec4 c=textureLod(clouds,(vec2(xy)+.5)/vec2(size),0.);
+    imageStore(hdr,xy,vec4(c.rgb+(1.-c.a)*old.rgb,old.a));
+}
