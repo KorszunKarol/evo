@@ -9,7 +9,7 @@ const AmbientDressingScript := preload("res://scripts/look/AmbientDressing.gd")
 const ScentOverlayScript := preload("res://scripts/ScentOverlay.gd")
 ## Terrain splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine).
 const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color(0, 1, 0, 1), Color(0, 0, 1, 1)]
-## EVOL_FLORA_V2 landscape fields -> diorama_terrain.gdshader `landscape_<field>` samplers.
+## FloraV3 landscape fields -> diorama_terrain.gdshader `landscape_<field>` samplers.
 ## Uploaded as half floats (linear filtering is guaranteed for 16-bit float formats).
 const LANDSCAPE_SCALARS: Array[String] = ["humus", "soil_moisture", "compaction_trail", "canopy_shade"]
 
@@ -176,7 +176,7 @@ func apply_dynamic_buffers(
 		focused = true
 		print("[WORLD_VISIBLE] terrain=%dx%d cell=%.2f focus=%s" % [terrainWidth, terrainHeight, terrainCell, focus])
 
-## get_flora_trait_state(): V2 plants plus the living landscape fields.
+## get_flora_v3_trait_state(): FloraV3 plant rows plus the living landscape fields.
 func apply_flora_state(state: Dictionary) -> void:
 	plant_renderer.flora.apply_state(state)
 	apply_landscape(state)

@@ -14,11 +14,11 @@ const BrainInspectorPanelScript := preload("res://scripts/BrainInspectorPanel.gd
 ## Live inspection cadence; the sim thread answers a new selection within a tick.
 const INSPECT_INTERVAL := 1.0 / 6.0
 const INSPECT_RETRY := 0.05
-## Flora V2 commits every 30 ticks; polling every 10 snapshot ticks catches each commit
+## FloraV3 commits every 30 ticks; polling every 10 snapshot ticks catches each commit
 ## without copying every trait row and landscape field on every frame.
 const FLORA_REFRESH_TICKS := 10
-## Flora V2 has two seats per cell and draws every live seat (160 x 160 cells = 51 200 rows).
-const MAX_FLORA_V2_ROWS := 1 << 17
+## Upper bound on FloraV3 rows drawn per commit.
+const MAX_FLORA_ROWS := 1 << 17
 
 @onready var sim_controller: Node = $SimController
 @onready var world_root: Node3D = $World
@@ -351,15 +351,9 @@ func _sync_canopy_gi_targets() -> void:
 		canopy_gi.register_material(meadow.get_material())
 		meadow.set_herb_cover(canopy_gi.herb_cover_tex, canopy_gi.world_size)
 
-## PlantMorphologyV3 rows (schema 3, 11 texels) when the extension publishes them, otherwise
-## the FloraV2 rows (schema 2, 6 texels).
+## PlantMorphologyV3 rows (11 texels) and the landscape fields.
 func _flora_state() -> Dictionary:
-	if sim_controller.has_method("get_flora_v3_trait_state"):
-		var v3: Dictionary = sim_controller.call("get_flora_v3_trait_state", MAX_FLORA_V2_ROWS)
-		var ids: PackedInt64Array = v3.get("ids", PackedInt64Array())
-		if not ids.is_empty():
-			return v3
-	return sim_controller.call("get_flora_trait_state", MAX_FLORA_V2_ROWS)
+	return sim_controller.call("get_flora_v3_trait_state", MAX_FLORA_ROWS)
 
 func _update_hud(hud: Dictionary) -> void:
 	var sequence := int(hud.get("snapshot_seq", 0))

@@ -13,11 +13,7 @@ namespace {
 enum Form : int { kFern, kGrass, kReed, kBramble, kBroadleaf, kConifer, kForms };
 
 // FloraDioramaRenderer.gd constants. Vector2 constants are float32 in Godot.
-constexpr double kHerbHeight = 0.25;
-constexpr float kReedHeight[2] = {0.55F, 0.85F};
-constexpr float kFernSpread[2] = {0.3F, 0.6F};
 constexpr float kTreeHeight[2] = {1.6F, 2.6F};
-constexpr float kConiferSpread[2] = {0.2F, 0.45F};
 constexpr float kFernDissection[2] = {0.3F, 0.55F};
 constexpr float kBladeAspect[2] = {4.0F, 8.0F};
 constexpr float kReedAspect[2] = {18.0F, 24.0F};
@@ -55,21 +51,6 @@ void woody(Weights& w, double tree, double conifer) noexcept {
     w[kConifer] = static_cast<float>(conifer);
     w[kBroadleaf] = static_cast<float>(tree - conifer);
     w[kBramble] = static_cast<float>(1.0 - tree);
-}
-
-/// form_weights(): six-texel PlantMorphology rows.
-Weights weights_v2(const float* r) noexcept {
-    Weights w{};
-    const double height = r[0];
-    const double spread = r[11] / maxf(height, 0.05);
-    if (r[8] <= 0.0 || height < kHerbHeight) {
-        const double fern = smoothstep(kFernSpread, spread);
-        groundcover(w, fern, (1.0 - fern) * smoothstep(kReedHeight, height));
-        return w;
-    }
-    const double tree = smoothstep(kTreeHeight, height);
-    woody(w, tree, tree * (1.0 - smoothstep(kConiferSpread, spread)));
-    return w;
 }
 
 /// _form_weights_v3(): eleven-texel PlantMorphologyV3 rows.
@@ -175,9 +156,8 @@ bool pack_flora_diorama(const float* positions, std::size_t row_count, const flo
     out.aabbs.clear();
     out.emissions.clear();
     out.seats.clear();
-    const bool v3 = texel_width == 11;
     const std::size_t row_floats = 4 * static_cast<std::size_t>(texel_width);
-    if ((texel_width != 6 && !v3) || row_slots <= 0 || !(tile_metres > 0.0) || row_floats_total < row_count * row_floats) {
+    if (texel_width != 11 || row_slots <= 0 || !(tile_metres > 0.0) || row_floats_total < row_count * row_floats) {
         return false;
     }
     if (row_count == 0) return true;
@@ -185,7 +165,7 @@ bool pack_flora_diorama(const float* positions, std::size_t row_count, const flo
     out.choices.resize(row_count);
     for (std::size_t row = 0; row < row_count; ++row) {
         const float* r = rows + row * row_floats;
-        out.choices[row] = classify(v3 ? weights_v3(r) : weights_v2(r));
+        out.choices[row] = classify(weights_v3(r));
     }
     if (previous_choices.size() == row_count &&
         std::memcmp(previous_choices.data(), out.choices.data(), previous_choices.size_bytes()) == 0) {
@@ -207,11 +187,9 @@ bool pack_flora_diorama(const float* positions, std::size_t row_count, const flo
         float sx = static_cast<float>(x + (hy - 0.5) * 2.0 * kJitter[0] * cell_metres);
         float sy = positions[3 * row + 1];
         float sz = static_cast<float>(z + (hz - 0.5) * 2.0 * kJitter[1] * cell_metres);
-        if (v3) {
-            sx = sx + r[42];
-            sy = sy + 0.0F;
-            sz = sz + r[43];
-        }
+        sx = sx + r[42];
+        sy = sy + 0.0F;
+        sz = sz + r[43];
         out.seats[row] = {sx, sy, sz, turn, static_cast<float>(std::cos(turn * kTau)),
                           static_cast<float>(std::sin(turn * kTau))};
         const auto tx = static_cast<std::int32_t>(std::floor(sx / tile_metres));
@@ -270,8 +248,7 @@ bool pack_flora_diorama(const float* positions, std::size_t row_count, const flo
         const auto row = static_cast<std::size_t>(e.row);
         const float* r = rows + row * row_floats;
         const auto& seat = out.seats[row];
-        double inst_reach = maxf(r[1], 0.3 * r[0]);
-        if (!v3) inst_reach += std::fabs(static_cast<double>(r[5])) + std::fabs(static_cast<double>(r[6]));
+        const double inst_reach = maxf(r[1], 0.3 * r[0]);
         float* b = out.buffer.data() + 16 * k;
         b[0] = seat[4];
         b[1] = 0.0F;

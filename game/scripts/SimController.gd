@@ -30,8 +30,8 @@ func _scenario_overrides(scenario_name: String) -> PackedStringArray:
 			out.append(item)
 	# Diorama renders morphology rows. Honor explicit flora choices when running probes.
 	if scenario_name == "product_viewer" and not Array(out).any(func(item: String) -> bool:
-		return item.begins_with("EVOL_FLORA_V3=") or item.begins_with("EVOL_FLORA_V2=")
-	) and not OS.has_environment("EVOL_FLORA_V3") and not OS.has_environment("EVOL_FLORA_V2"):
+		return item.begins_with("EVOL_FLORA_V3=")
+	) and not OS.has_environment("EVOL_FLORA_V3"):
 		out.append("EVOL_FLORA_V3=1")
 	return out
 

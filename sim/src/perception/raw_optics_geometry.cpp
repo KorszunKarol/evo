@@ -1,6 +1,5 @@
 #include "raw_optics_geometry.h"
 #include "evolution/sim/biomechanics_runtime.h"
-#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/energy.h"
@@ -104,8 +103,6 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
     const auto* plant_index = context.world().plant_spatial_index();
     const auto* creatures = context.world().creature_spatial_index();
     const auto tick = context.tick_count();
-    const auto* flora_view = scene.ctx().find<FloraV2View>();
-    const auto* flora = flora_view != nullptr ? flora_view->world : nullptr;
     const auto* flora_v3_view = scene.ctx().find<FloraV3View>();
     const auto* flora3 = flora_v3_view != nullptr ? flora_v3_view->world : nullptr;
     const auto* carcasses = scene.ctx().find<CarcassField*>();
@@ -182,10 +179,6 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                             const auto cell = flora3->cell_at(point.x, point.z);
                             rgb = soil_color(static_cast<double>(flora3->cells[cell].litter));
                             for (double& band : rgb) band *= flora3->irradiance[cell];
-                        } else if (flora != nullptr) {
-                            const auto cell = flora->cell_at(point.x, point.z);
-                            rgb = soil_color(static_cast<double>(flora->cells[cell].humus));
-                            for (double& band : rgb) band *= flora->irradiance[cell];
                         }
                         return OpticalSurface{i == kTerrainSteps ? std::numeric_limits<double>::infinity() : depth,
                                               1.0, rgb, rgb};
@@ -323,32 +316,6 @@ void sample_raw_optics(SimulationContext& context, std::uint32_t interval_ticks,
                                 bark[band] = wood[band] * (1 - m.moss_fraction) + moss[band] * m.moss_fraction;
                             project(target, m.stem_count * radius, bark, bark);
                         }
-                    }
-                }
-            }
-        } else if (flora != nullptr) {
-            const double extent = refresh ? range + 2.0 : body_radius + 2.0;
-            const auto lo = flora->cell_at(position.x - extent, position.z - extent);
-            const auto hi = flora->cell_at(position.x + extent, position.z + extent);
-            for (int z = lo / flora->width; z <= hi / flora->width; ++z) {
-                for (int x = lo % flora->width; x <= hi % flora->width; ++x) {
-                    const auto cell = z * flora->width + x;
-                    for (int slot = 0; slot < 2; ++slot) {
-                        const auto seat = 2 * cell + slot;
-                        const auto& shape = flora->morphology[seat];
-                        if (flora->seats[seat].id == 0) continue;
-                        const Vec3 target{(x + 0.5) * flora->cell_m, position.y, (z + 0.5) * flora->cell_m};
-                        const double leaf_area = shape.leaf_low_m2 + shape.leaf_high_m2;
-                        if (leaf_area <= 0.0 && shape.fruit_count <= 0.0) continue;
-                        const OpticalRgb leaf{shape.leaf_r, shape.leaf_g, shape.leaf_b};
-                        // Area-weighted fruit reflectance in the crown footprint. The
-                        // two half-footprints see leaf and fruit/leaf radiance.
-                        const double fruit_area = shape.fruit_count * kPi * shape.fruit_radius * shape.fruit_radius;
-                        const double fraction = fruit_area / (leaf_area + fruit_area);
-                        OpticalRgb mixed{};
-                        for (std::size_t band = 0; band < mixed.size(); ++band)
-                            mixed[band] = leaf[band] * (1 - fraction) + kFruitReflectance[band] * fraction;
-                        visit_plant(target, shape.crown_radius, mixed, leaf);
                     }
                 }
             }

@@ -8,9 +8,8 @@ extends Node3D
 ## Synthetic mode (default): hand-placed PlantMorphologyV3 rows (schema 3, eleven texels) and
 ## landscape fields, deterministic.
 ## Live mode (-- --live, needs the evolution_sim GDExtension): a product_viewer sim with
-## EVOL_FLORA_V2, BiomechanicsV2 and RawOpticsV1 on; its terrain, landscape, plant rows
-## (get_flora_v3_trait_state when the extension has it, else the FloraV2 rows) and creature
-## rows drive the same renderers.
+## FloraV3, BiomechanicsV2 and RawOpticsV1 on; its terrain, landscape, plant rows
+## (get_flora_v3_trait_state) and creature rows drive the same renderers.
 ##
 ##   godot --path game res://tools/lookdev/DioramaShowcase.tscn -- [--time=golden|day]
 ##         [--view=glade|creatures|pond|thicket] [--capture=/abs/path.png] [--frames=N] [--live] [--live-ticks=N]
@@ -559,9 +558,7 @@ func _build_live() -> void:
 	add_child(sim)
 	sim.call("set_scenario_name", "product_viewer")
 	sim.call("set_telemetry_profile", "off")
-	var use_v3: bool = _args.get("flora", "v3" if sim.has_method("get_flora_v3_trait_state") else "v2") == "v3"
-	var flora_flag := "EVOL_FLORA_V3=1" if use_v3 else "EVOL_FLORA_V2=1"
-	sim.call("set_scenario_overrides", PackedStringArray([flora_flag, "EVOL_RAW_OPTICS=1", "EVOL_BIOMECHANICS_V2=1", "EVOL_GAME_TRAILS=1"]))
+	sim.call("set_scenario_overrides", PackedStringArray(["EVOL_FLORA_V3=1", "EVOL_RAW_OPTICS=1", "EVOL_BIOMECHANICS_V2=1", "EVOL_GAME_TRAILS=1"]))
 	sim.call("reset_sim", 1, true)
 	flora.tile_packer = sim
 	for tick in int(_args.get("live-ticks", "600")):
@@ -580,12 +577,7 @@ func _build_live() -> void:
 		var j := clampi(roundi(z / cell), 0, depth - 1)
 		return heights[j * width + i]
 	_build_pond(height_at, Rect2(0.0, 0.0, (width - 1) * cell, (depth - 1) * cell), level)
-	# PlantMorphologyV3 rows when the extension publishes them, else the FloraV2 rows.
-	var state: Dictionary = {}
-	if sim.has_method("get_flora_v3_trait_state"):
-		state = sim.call("get_flora_v3_trait_state", 1 << 17)
-	if PackedInt64Array(state.get("ids", PackedInt64Array())).is_empty():
-		state = sim.call("get_flora_trait_state", 1 << 17)
+	var state: Dictionary = sim.call("get_flora_v3_trait_state", 1 << 17)
 	flora.apply_state(state)
 	var lw := int(state.get("landscape_width", 0))
 	var ld := int(state.get("landscape_depth", 0))

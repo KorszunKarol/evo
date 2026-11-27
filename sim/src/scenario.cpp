@@ -27,7 +27,6 @@
 #include "evolution/sim/digestion_system.h"
 #include "evolution/sim/disease_system.h"
 #include "evolution/sim/scent_system.h"
-#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/game_trail_system.h"
 #include "evolution/sim/biomechanics_runtime.h"
@@ -525,8 +524,6 @@ void setup_scenario(SimulationApp& app,
         tuning.scripted_drives = scenario.scripted_drives;
         tuning.biomechanics_v2_enabled = scenario.biomechanics_v2_enabled;
         tuning.paid_bodies = scenario.paid_bodies;
-        // Exactly one flora system owns the terrain: V3 supersedes V2.
-        tuning.flora_v2 = scenario.flora_v2_enabled && !scenario.flora_v3_enabled;
         tuning.flora_v3 = scenario.flora_v3_enabled;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
@@ -787,17 +784,6 @@ void setup_scenario(SimulationApp& app,
         const auto cadence = flora_v3->world().config.cadence_ticks;
         app.scheduler().add_system(Scheduler::SystemStage::Physics, std::move(flora_v3),
                                    SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks, .interval_ticks = cadence});
-    } else if (scenario.flora_v2_enabled) {
-        // Coarse physiology after physics, so the trail grid it samples is this tick's commit.
-        const flora_v2::Config flora_config{};
-        auto flora = std::make_unique<FloraV2System>(flora_config, app.world(),
-                                                     scenario.environment.plants.seed ^ 0xF10AB10E5ULL,
-                                                     scenario.primary_production.solar_day_length_s,
-                                                     scenario.primary_production.minimum_light_fraction);
-        flora->publish(app.registry());
-        app.scheduler().add_system(Scheduler::SystemStage::Physics, std::move(flora),
-                                   SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks,
-                                                      .interval_ticks = flora_config.cadence_ticks});
     }
     app.scheduler().add_system(
         Scheduler::SystemStage::Accounting,

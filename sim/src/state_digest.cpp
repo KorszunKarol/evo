@@ -52,7 +52,7 @@ void append_state_digest(StateDigestBuilder& writer, const EnergyStockSnapshot& 
 }
 void append_state_digest(StateDigestBuilder& writer, const NitrogenStockSnapshot& record) {
     writer.fields(record.soil_mineral, record.plant_stored, record.creature_gut);
-    // Gut seed N is a stock only with EVOL_FLORA_V2; zero keeps older digests byte-identical.
+    // Gut seed N is a stock only with FloraV3; zero keeps older digests byte-identical.
     if (record.gut_seed != 0.0) writer.fields(record.gut_seed);
 }
 void append_state_digest(StateDigestBuilder& writer, const EnergyAccountingFrame& record) {
@@ -112,7 +112,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
                  ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
                  brain_contract, ray_food_sense, scripted_drives, paid_bodies,
-                 biomechanics_v2_enabled, canopy_stealth, flora_v2, flora_v3] = record;
+                 biomechanics_v2_enabled, canopy_stealth, flora_v3] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -149,9 +149,6 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     if (biomechanics_v2_enabled) writer.fields(biomechanics_v2_enabled);
     if (canopy_stealth) {
         writer.fields(canopy_stealth);
-    }
-    if (flora_v2) {
-        writer.fields(flora_v2);
     }
     if (flora_v3) writer.fields(flora_v3);
 }

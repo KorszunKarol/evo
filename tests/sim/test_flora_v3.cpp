@@ -20,7 +20,7 @@
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/canopy_gi.h"
 #include "evolution/sim/environment/feeding_system.h"
-#include "evolution/sim/environment/flora_v2.h"
+#include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/flora_v3_system.h"
@@ -892,7 +892,7 @@ TEST(FloraV3, LowEyeSeesThroughClearUnderstoreyTallEyeSeesCrown) {
     // Eye 0.3 m above ground, 1 m beside the trunk line, beneath the crown: the ray ends on ground.
     const auto low = look(0.0, 2.5);
     const int end = grid.cell_at(0.5 + 6.0, 2.5);
-    auto ground = flora_v2::soil_color(grid.cells[end].litter);
+    auto ground = soil_color(grid.cells[end].litter);
     for (double& band : ground) band *= grid.irradiance[end];
     EXPECT_NEAR(low[0], ground[0], 1e-6);
     EXPECT_GT(std::abs(low[0] - crown.leaf_r), 0.1);

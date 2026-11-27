@@ -1,4 +1,3 @@
-#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/environment/plant_systems.h"
 #include "evolution/sim/environment/plant_genetics.h"
@@ -763,8 +762,8 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
         world.environment_stats() != nullptr ? world.environment_stats()->demography : no_stats;
     double germinated_energy = 0.0;
     double germinated_nitrogen = 0.0;
-    // EVOL_FLORA_V2: gut packets are a ledger stock, so germination is an internal transfer.
-    const bool on_ledger = tuning != nullptr && (tuning->flora_v2 || tuning->flora_v3);
+    // FloraV3: gut packets are a ledger stock, so germination is an internal transfer.
+    const bool on_ledger = tuning != nullptr && tuning->flora_v3;
     double decayed_energy = 0.0;
     double decayed_nitrogen_returned = 0.0;
     double decayed_nitrogen_exported = 0.0;
@@ -777,12 +776,6 @@ void SeedDispersalSystem::tick(SimulationContext& context) {
             const GutSeedPacket packet = gut.packets[i];
             if (packet.release_tick > tick) {
                 gut.packets[kept++] = packet;
-                continue;
-            }
-            if (packet.flora_packet_id != 0) {
-                if (const auto* flora = registry.ctx().find<FloraV2View>(); flora != nullptr && flora->world != nullptr) {
-                    flora->world->drop_packet(packet.flora_packet_id, flora->world->cell_at(drop.x, drop.z));
-                }
                 continue;
             }
             ++demography.gut_failed;  // Undone below if the seed establishes.

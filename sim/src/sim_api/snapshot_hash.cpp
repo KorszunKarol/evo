@@ -151,12 +151,8 @@ std::uint64_t hash_render_snapshot(const RenderSnapshot& snapshot,
         mix_plant(hash, plant);
     }
 
-    // Flora V2 rows and fields; both empty (and absent from the hash) when flora V2 is off.
-    if (!snapshot.world.flora_v2_plants.empty() || snapshot.world.landscape.width != 0) {
-        mix(hash, snapshot.world.flora_v2_plants.size());
-        for (const auto& plant : snapshot.world.flora_v2_plants) {
-            mix_plant(hash, plant);
-        }
+    // Landscape fields; empty (and absent from the hash) when FloraV3 is off.
+    if (snapshot.world.landscape.width != 0) {
         const auto& field = snapshot.world.landscape;
         mix(hash, static_cast<std::uint64_t>(field.width));
         mix(hash, static_cast<std::uint64_t>(field.depth));

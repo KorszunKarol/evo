@@ -17,7 +17,6 @@
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/carcass_system.h"
-#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/components/energy.h"
@@ -145,24 +144,6 @@ int main() {
         const auto balance = field->balance(app.registry());
         spdlog::info("[biomechanics-v2] population={} residual_uJ={} residual_g={}",
                      app.registry().view<BiomechanicsV2>().size(), balance.energy_uJ, balance.grams);
-    }
-    if (const auto* flora = app.registry().ctx().find<FloraV2View>(); flora != nullptr) {
-        const auto& grid = *flora->world;
-        const auto metrics = grid.totals();
-        const auto* counts = app.world().population_event_counters();
-        std::size_t herbivores = 0, carnivores = 0, live_raised = 0;
-        for (const auto [entity, diet] : app.registry().view<const DietComponent>().each()) {
-            if (diet.type == DietType::Herbivore) ++herbivores;
-            else ++carnivores;
-        }
-        for (const auto& plant : grid.seats) {
-            if (plant.id != 0 && plant.live[flora_v2::low] == 0 && plant.live[flora_v2::high] > 0 &&
-                plant.consumed_leaves > 0) ++live_raised;
-        }
-        spdlog::info("[v2-bridge] births={} herbivores={} carnivores={} bites={} browse_raises={} live_raised={} packets={} exported_lots={} flora_balanced={}",
-                     counts != nullptr ? counts->births_total : 0, herbivores, carnivores, metrics.bites,
-                     metrics.browse_raises, live_raised, metrics.packets,
-                     grid.exported[flora_v2::kC] / 4, grid.balanced());
     }
     if (const auto* flora = app.registry().ctx().find<FloraV3View>(); flora != nullptr) {
         // Observer census with the reference form proxies (bench.cpp metrics); names never reach the sim.

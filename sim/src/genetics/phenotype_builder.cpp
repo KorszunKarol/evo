@@ -529,7 +529,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.remove<sim::PursuitComponent>(entity);
     }
 
-    if (tuning != nullptr && (tuning->flora_v2 || tuning->flora_v3)) registry.emplace_or_replace<sim::GutSeedComponent>(entity);
+    if (tuning != nullptr && tuning->flora_v3) registry.emplace_or_replace<sim::GutSeedComponent>(entity);
 
     if (tuning != nullptr && tuning->biomechanics_v2_enabled) {
         auto& body = registry.emplace_or_replace<sim::BiomechanicsV2>(entity);

@@ -261,8 +261,6 @@ add_library(sim_ecology
     sim/src/environment/scent_field.cpp
     sim/src/environment/compaction_grid.cpp
     sim/src/game_trail_system.cpp
-    sim/src/environment/flora_v2.cpp
-    sim/src/environment/flora_v2_system.cpp
     sim/src/environment/flora_v3.cpp
     sim/src/environment/canopy_gi.cpp
     sim/src/environment/flora_v3_system.cpp
@@ -553,8 +551,6 @@ add_executable(sim_tests
     tests/sim/ecology/test_patch_ecology.cpp
     tests/sim/ecology/test_niche_ecology.cpp
     tests/sim/test_game_trails.cpp
-    tests/sim/test_flora_v2.cpp
-    tests/sim/test_v2_bridge.cpp
     tests/sim/test_flora_v3.cpp
     tests/sim/test_canonical_stack.cpp
 )

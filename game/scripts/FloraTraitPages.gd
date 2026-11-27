@@ -2,15 +2,12 @@ class_name FloraTraitPages
 extends RefCounted
 ## Dual-snapshot plant morphology pages for FloraDioramaRenderer: the previous and current
 ## committed rows as RGBA32F textures (texel_width texels per row, 256 rows per line) and the
-## blend between them by snapshot time. Two row schemas, chosen by the state's texel_width:
-##   6 texels  schema_version 2, the locked FloraV2 PlantMorphology (24 floats)
-##   11 texels schema_version 3, PlantMorphologyV3 (44 floats,
-##             analysis/flora_v3_architecture/flora_v3.hpp)
+## blend between them by snapshot time. Rows are PlantMorphologyV3, eleven texels (44 floats,
+## analysis/flora_v3_architecture/flora_v3.hpp).
 
 const ROW_SLOTS := 256
-const V2_TEXELS := 6
 const V3_TEXELS := 11
-## Flora commits every 30 ticks (FloraV2System cadence); used until two commits were seen.
+## Flora commits every 30 ticks (FloraV3System cadence); used until two commits were seen.
 const DEFAULT_COMMIT_TICKS := 30
 
 enum Change { NONE, TRAITS, MEMBERSHIP }
@@ -23,9 +20,9 @@ var current_rows := PackedFloat32Array()
 var prev_texture: ImageTexture
 var curr_texture: ImageTexture
 var row_count := 0
-## Texels per row of the committed pages (V2_TEXELS or V3_TEXELS); row_floats = 4 x texels.
-var texel_width := V2_TEXELS
-var row_floats := 4 * V2_TEXELS
+## Texels per row of the committed pages; row_floats = 4 x texels.
+var texel_width := V3_TEXELS
+var row_floats := 4 * V3_TEXELS
 var blend := 1.0
 var _capacity := 0
 var _commit_tick := -1
@@ -35,32 +32,22 @@ var _active_packer: Object
 func has_native_packer(packer: Object) -> bool:
 	return is_instance_valid(packer) and packer.has_method("prepare_flora_trait_pages")
 
-static func is_v3(state: Dictionary) -> bool:
-	return int(state.get("texel_width", V2_TEXELS)) == V3_TEXELS
-
-## Commits get_flora_trait_state() (6 texels) or get_flora_v3_trait_state() (11 texels).
-## Returns a Change; invalid or empty rows clear the pages and return MEMBERSHIP when
-## something was drawn before. A schema switch restarts both pages from the new rows.
+## Commits get_flora_v3_trait_state() rows. Returns a Change; invalid or empty rows (including
+## any texel_width other than V3_TEXELS) clear the pages and return MEMBERSHIP when something
+## was drawn before.
 func commit(state: Dictionary, page_packer: Object = null) -> Change:
 	var next_ids: PackedInt64Array = state.get("ids", PackedInt64Array())
 	var texels: PackedFloat32Array = state.get("texels", PackedFloat32Array())
 	var next_positions: PackedFloat32Array = state.get("positions", PackedFloat32Array())
-	var width := int(state.get("texel_width", V2_TEXELS))
+	var width := int(state.get("texel_width", V3_TEXELS))
 	var tick := int(state.get("tick_count", 0))
 	if has_native_packer(page_packer):
 		return _commit_native(page_packer, next_ids, next_positions, texels, width, tick)
 	_active_packer = null
-	if width not in [V2_TEXELS, V3_TEXELS] or next_ids.is_empty() or texels.size() != next_ids.size() * 4 * width or next_positions.size() != next_ids.size() * 3:
+	if width != V3_TEXELS or next_ids.is_empty() or texels.size() != next_ids.size() * 4 * width or next_positions.size() != next_ids.size() * 3:
 		var had_rows := row_count > 0
 		clear()
 		return Change.MEMBERSHIP if had_rows else Change.NONE
-	if width != texel_width:
-		clear()
-		texel_width = width
-		row_floats = 4 * width
-		_capacity = 0
-		prev_texture = null
-		curr_texture = null
 	var membership := next_ids != ids
 	if not membership and texels == current_rows:
 		return Change.NONE
@@ -143,7 +130,7 @@ func clear() -> void:
 	blend = 1.0
 
 ## Row r occupies texels width * (r % 256) .. + width - 1 of line r / 256.
-static func page(rows: PackedFloat32Array, capacity: int, width := V2_TEXELS) -> Image:
+static func page(rows: PackedFloat32Array, capacity: int, width := V3_TEXELS) -> Image:
 	var padded := rows.duplicate()
 	padded.resize(capacity * 4 * width)
 	return _page_image(padded.to_byte_array(), capacity, width)

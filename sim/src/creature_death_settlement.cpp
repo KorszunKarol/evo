@@ -1,5 +1,4 @@
 #include "evolution/sim/creature_death_settlement.h"
-#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/core.h"
@@ -40,14 +39,12 @@ struct GutSeedRemains {
     GutSeedRemains remains{};
     const auto* tuning = world.evolution_tuning();
     auto* gut = registry.try_get<GutSeedComponent>(entity);
-    if (tuning == nullptr || !(tuning->flora_v2 || tuning->flora_v3) || gut == nullptr) return remains;
+    if (tuning == nullptr || !tuning->flora_v3 || gut == nullptr) return remains;
     for (std::uint8_t i = 0; i < gut->count; ++i) {
         if (const auto id = gut->packets[i].flora_packet_id; id != 0) {
             const auto& pos = registry.get<TransformComponent>(entity).position;
             if (const auto* v3 = registry.ctx().find<FloraV3View>(); v3 != nullptr && v3->world != nullptr) {
                 (void)v3->world->drop_packet(id, v3->world->cell_at(pos.x, pos.z));
-            } else if (const auto* v2 = registry.ctx().find<FloraV2View>(); v2 != nullptr && v2->world != nullptr) {
-                v2->world->drop_packet(id, v2->world->cell_at(pos.x, pos.z));
             }
             continue;
         }

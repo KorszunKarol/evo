@@ -34,7 +34,6 @@
 #include "evolution/sim/hot/creature_frame_table.h"
 #include "evolution/sim/hot/plant_frame_table.h"
 #include "evolution/sim/carcass_system.h"
-#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scent_sensing.h"
@@ -73,50 +72,6 @@ namespace {
     m.root_depth = 0.5F * plant.height;
     m.fruit_count = m.fruit_radius > 0.0F ? 1.0F : 0.0F;
     return m;
-}
-
-void fill_flora_v2(const sim::flora_v2::World& flora, const sim::Terrain* terrain, bool include_landscape,
-                   std::uint32_t max_plants, WorldSnapshot& snapshot) {
-    const std::size_t cells = flora.cells.size();
-    snapshot.flora_v2_plants.reserve(std::min<std::size_t>(flora.live_plants(), max_plants));
-    for (std::size_t seat = 0; seat < flora.seats.size() && snapshot.flora_v2_plants.size() < max_plants; ++seat) {
-        const auto& plant = flora.seats[seat];
-        if (plant.id == 0) continue;
-        const std::size_t cell = seat / 2;
-        const double x = (static_cast<double>(cell % flora.width) + 0.3 + 0.4 * static_cast<double>(seat % 2)) * flora.cell_m;
-        const double z = (static_cast<double>(cell / flora.width) + 0.5) * flora.cell_m;
-        PlantRenderInstance instance{};
-        instance.id = kFloraV2IdBit | plant.id;
-        instance.position = sim::Vec3{x, terrain != nullptr ? terrain->height(x, z) : 0.0, z};
-        instance.morphology = flora.morphology[seat];
-        instance.height = instance.morphology.height;
-        instance.crown_radius = instance.morphology.crown_radius;
-        instance.radius = instance.morphology.crown_radius;
-        const double leaves = static_cast<double>(plant.live[sim::flora_v2::low] + plant.live[sim::flora_v2::high]);
-        const double body = static_cast<double>(std::max<sim::flora_v2::Q>(1, sim::flora_v2::total(plant.live)));
-        instance.foliage_fraction = static_cast<float>(leaves / body);
-        instance.energy_fraction = instance.foliage_fraction;
-        snapshot.flora_v2_plants.push_back(instance);
-    }
-    if (!include_landscape) return;
-    auto& field = snapshot.landscape;
-    field.width = flora.width;
-    field.depth = flora.depth;
-    field.cell_size = flora.cell_m;
-    field.humus.resize(cells);
-    field.soil_moisture.resize(cells);
-    field.compaction_trail.resize(cells);
-    field.canopy_shade.resize(cells);
-    field.soil_linear_rgb.resize(3 * cells);
-    for (std::size_t i = 0; i < cells; ++i) {
-        const auto& c = flora.cells[i];
-        field.humus[i] = static_cast<float>(c.humus);
-        field.soil_moisture[i] = static_cast<float>(std::clamp(static_cast<double>(c.top) / static_cast<double>(c.cap()), 0.0, 1.0));
-        field.compaction_trail[i] = static_cast<float>(c.compaction);
-        field.canopy_shade[i] = static_cast<float>(1.0 - flora.irradiance[i]);
-        const auto rgb = sim::soil_color(static_cast<double>(c.humus));
-        for (int b = 0; b < 3; ++b) field.soil_linear_rgb[3 * i + b] = static_cast<float>(rgb[b]);
-    }
 }
 
 /// V3 rows use the one anchor shared by the ledger, optics and mouths. Landscape `humus` carries
@@ -687,10 +642,6 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
     }
 
     std::size_t flora_live_plants = 0;
-    if (const auto* flora = registry.ctx().find<sim::FloraV2View>(); flora != nullptr && flora->world != nullptr) {
-        fill_flora_v2(*flora->world, world.terrain(), config.include_landscape, config.max_plants, snapshot);
-        flora_live_plants = flora->world->live_plants();
-    }
     if (const auto* flora = registry.ctx().find<sim::FloraV3View>(); flora != nullptr && flora->world != nullptr) {
         fill_flora_v3(*flora->world, world.terrain(), config.include_landscape, config.max_plants, snapshot);
         flora_live_plants = flora->world->live_plants();

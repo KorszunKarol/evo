@@ -23,7 +23,7 @@ struct SnapshotConfig {
     bool include_soil{false};
     /// Scent fields, wind and carcasses for the overlay; refreshed with the soil.
     bool include_scent{false};
-    /// EVOL_FLORA_V2/V3 landscape fields for terrain splatting (empty when both are off).
+    /// FloraV3 landscape fields for terrain splatting (empty when it is off).
     bool include_landscape{true};
 };
 
@@ -76,8 +76,8 @@ struct ScentSnapshot {
     float wind_z{0.0F};
 };
 
-/// EVOL_FLORA_V2 landscape fields, one value per flora cell, row-major x then z. Empty when
-/// flora V2 is off. Refreshed by each coarse flora update; a static state republishes the same bits.
+/// FloraV3 landscape fields, one value per flora cell, row-major x then z. Empty when
+/// FloraV3 is off. Refreshed by each coarse flora update; a static state republishes the same bits.
 struct LandscapeFieldSnapshot {
     int width{0};
     int depth{0};
@@ -206,9 +206,7 @@ struct PlantRenderInstance {
     PlantMorphology morphology{};
 };
 
-/// Flora V2 render ids never collide with ECS stable ids.
-inline constexpr sim::EntityStableId kFloraV2IdBit = sim::EntityStableId{1} << 62U;
-/// Flora V3 render ids never collide with ECS or V2 ids.
+/// Flora V3 render ids never collide with ECS stable ids.
 inline constexpr sim::EntityStableId kFloraV3IdBit = sim::EntityStableId{1} << 61U;
 
 /// One live FloraV3 plant: stable id, anchor on the terrain, and its committed morphology.
@@ -251,8 +249,6 @@ struct WorldSnapshot {
     ScentSnapshot scent{};
     std::vector<CarcassVisual> carcasses{};  ///< filled with include_scent (EVOL_CARCASSES)
     std::vector<PlantRenderInstance> plants{};
-    /// EVOL_FLORA_V2 plants (own stable-id space, kFloraV2IdBit set); empty when it is off.
-    std::vector<PlantRenderInstance> flora_v2_plants{};
     /// EVOL_FLORA_V3 plants (kFloraV3IdBit set); empty when it is off.
     std::vector<FloraV3PlantRow> flora_v3_plants{};
     LandscapeFieldSnapshot landscape{};

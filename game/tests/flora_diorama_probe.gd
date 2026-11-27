@@ -2,7 +2,7 @@ extends SceneTree
 ## Earthy Naturalist Diorama flora contracts:
 ##   godot --headless --path game -s res://tests/flora_diorama_probe.gd
 ## Kit vertex contract and budgets (diorama_flora_kit.py), trait-only growth-form choice for
-## both row schemas (FloraV2 six texels, PlantMorphologyV3 eleven texels), instance placement
+## PlantMorphologyV3 rows (eleven texels), instance placement
 ## and rebuild rules, dual-snapshot pages, and that every diorama shader compiles.
 ## With a real renderer (no --headless, e.g. --rendering-method gl_compatibility) it also
 ## renders V3 rows and checks on pixels that fruit needs ripe_count > 0 and that moss_fraction
@@ -25,7 +25,6 @@ func check(ok: bool, message: String) -> void:
 
 func run() -> void:
 	_kits()
-	_forms()
 	_forms_v3()
 	_pages_v3()
 	_native_trait_pages()
@@ -65,13 +64,6 @@ static func v3row(height: float, stems: int, lma: float, dissection: float, aspe
 			floor_m = LEVELS[b]
 	r[2] = maxf(floor_m, 0.0)
 	r[3] = area
-	return r
-
-static func row(height: float, stem: float, tip_span: float, crown := 1.0) -> PackedFloat32Array:
-	var r := PackedFloat32Array()
-	r.resize(24)
-	r[0] = height; r[1] = crown; r[3] = 1.0; r[4] = 1.0; r[8] = stem; r[11] = tip_span
-	r[16] = 0.08; r[17] = 0.18; r[18] = 0.06
 	return r
 
 func _kits() -> void:
@@ -131,33 +123,7 @@ func _kits() -> void:
 	print("[DIORAMA_BUDGET] triangles %s fruit clusters %s" % [budgets, clusters])
 	print("[DIORAMA_KITS] surfaces %s contract=PASS" % [" ".join(summary)])
 
-func _forms() -> void:
-	var cases := {
-		Form.GRASS: row(0.4, 0.0, 0.04),
-		Form.FERN: row(0.7, 0.0, 0.9),
-		Form.REED: row(1.4, 0.0, 0.14),
-		Form.BRAMBLE: row(1.2, 0.012, 0.9),
-		Form.BROADLEAF: row(18.0, 0.25, 12.0),
-		Form.CONIFER: row(20.0, 0.25, 2.0),
-	}
-	var exact := true
-	for form: int in cases:
-		var w := FloraDioramaRenderer.form_weights(cases[form], 0)
-		var total := 0.0
-		for value in w:
-			total += value
-		exact = exact and w[form] > 0.99 and absf(total - 1.0) < 1e-5
-	check(exact, "each archetypal row is wholly its own form")
-	# A woody seedling below HERB_HEIGHT is groundcover; zero wood never becomes a tree.
-	check(FloraDioramaRenderer.form_weights(row(0.2, 0.01, 0.05), 0)[Form.GRASS] > 0.99, "woody seedling reads as groundcover")
-	check(FloraDioramaRenderer.form_weights(row(25.0, 0.0, 1.0), 0)[Form.REED] > 0.99, "tall herb stays herbaceous")
-	var middle := FloraDioramaRenderer.classify(row(2.1, 0.05, 1.2), 1)[0]
-	check((middle & 15) != ((middle >> 4) & 15) and (middle >> 8) < 16 and (middle >> 8) >= 8, "transition band draws two forms with a split share")
-	check(FloraDioramaRenderer.classify(row(18.0, 0.25, 12.0), 1)[0] >> 8 == 16, "settled form draws once")
-	print("[DIORAMA_FORMS] archetypes=PASS seedling=PASS transition=PASS")
-
 func _forms_v3() -> void:
-	const V3 := FloraTraitPages.V3_TEXELS
 	var cases := {
 		Form.GRASS: v3row(0.4, 0, 60.0, 0.05, 17.0),
 		Form.FERN: v3row(0.4, 0, 60.0, 0.8, 3.0),
@@ -168,41 +134,41 @@ func _forms_v3() -> void:
 	}
 	var exact := true
 	for form: int in cases:
-		var w := FloraDioramaRenderer.form_weights(cases[form], 0, V3)
+		var w := FloraDioramaRenderer.form_weights(cases[form], 0)
 		var total := 0.0
 		for value in w:
 			total += value
 		exact = exact and w[form] > 0.99 and absf(total - 1.0) < 1e-5
 	check(exact, "V3: each archetypal row is wholly its own form")
 	# Zero stems is groundcover at any height; any stem is never groundcover.
-	var tall_herb := FloraDioramaRenderer.form_weights(v3row(25.0, 0, 60.0, 0.05, 17.0), 0, V3)
+	var tall_herb := FloraDioramaRenderer.form_weights(v3row(25.0, 0, 60.0, 0.05, 17.0), 0)
 	check(tall_herb[Form.GRASS] > 0.99, "V3: stem_count 0 stays groundcover however tall")
-	var woody_seedling := FloraDioramaRenderer.form_weights(v3row(0.15, 1, 70.0, 0.1, 2.5), 0, V3)
+	var woody_seedling := FloraDioramaRenderer.form_weights(v3row(0.15, 1, 70.0, 0.1, 2.5), 0)
 	check(woody_seedling[Form.BRAMBLE] > 0.99, "V3: a short single stem is a shrub, never groundcover")
-	check(FloraDioramaRenderer.form_weights(v3row(4.0, 3, 70.0, 0.1, 2.5), 0, V3)[Form.BRAMBLE] > 0.99, "V3: a 4 m multi-stem plant stays a shrub")
-	check(FloraDioramaRenderer.form_weights(v3row(4.0, 1, 70.0, 0.1, 2.5), 0, V3)[Form.BROADLEAF] > 0.99, "V3: a 4 m single stem is a tree")
-	check(FloraDioramaRenderer.form_weights(v3row(8.0, 3, 70.0, 0.1, 2.5), 0, V3)[Form.BROADLEAF] > 0.99, "V3: an 8 m multi-stem plant is a coppiced tree")
+	check(FloraDioramaRenderer.form_weights(v3row(4.0, 3, 70.0, 0.1, 2.5), 0)[Form.BRAMBLE] > 0.99, "V3: a 4 m multi-stem plant stays a shrub")
+	check(FloraDioramaRenderer.form_weights(v3row(4.0, 1, 70.0, 0.1, 2.5), 0)[Form.BROADLEAF] > 0.99, "V3: a 4 m single stem is a tree")
+	check(FloraDioramaRenderer.form_weights(v3row(8.0, 3, 70.0, 0.1, 2.5), 0)[Form.BROADLEAF] > 0.99, "V3: an 8 m multi-stem plant is a coppiced tree")
 	# LMA drives needles: x = (lma - 40) / 200, monotonic, 0 at soft leaves and 1 at the top.
 	var monotonic := true
 	var previous := -1.0
 	for lma in range(40, 241, 10):
-		var share := FloraDioramaRenderer.conifer_share(v3row(8.0, 1, float(lma), 0.0, 2.0), 0, V3)
+		var share := FloraDioramaRenderer.conifer_share(v3row(8.0, 1, float(lma), 0.0, 2.0), 0)
 		monotonic = monotonic and share >= previous
 		previous = share
 	check(monotonic, "V3: conifer share rises monotonically with LMA")
-	check(FloraDioramaRenderer.conifer_share(v3row(8.0, 1, 40.0, 0.0, 2.0), 0, V3) == 0.0 and FloraDioramaRenderer.conifer_share(v3row(8.0, 1, 240.0, 0.0, 2.0), 0, V3) == 1.0, "V3: lma 40 is broadleaf, lma 240 is conifer")
-	var mid := FloraDioramaRenderer.form_weights(v3row(8.0, 1, 145.0, 0.0, 2.0), 0, V3)
+	check(FloraDioramaRenderer.conifer_share(v3row(8.0, 1, 40.0, 0.0, 2.0), 0) == 0.0 and FloraDioramaRenderer.conifer_share(v3row(8.0, 1, 240.0, 0.0, 2.0), 0) == 1.0, "V3: lma 40 is broadleaf, lma 240 is conifer")
+	var mid := FloraDioramaRenderer.form_weights(v3row(8.0, 1, 145.0, 0.0, 2.0), 0)
 	check(mid[Form.CONIFER] > 0.05 and mid[Form.BROADLEAF] > 0.05, "V3: intermediate LMA blends broadleaf and conifer")
 	# Dissection drives fronds continuously for blade-shaped groundcover.
 	monotonic = true
 	previous = -1.0
 	for step in 11:
-		var fern := FloraDioramaRenderer.form_weights(v3row(0.4, 0, 60.0, step / 10.0, 17.0), 0, V3)[Form.FERN]
+		var fern := FloraDioramaRenderer.form_weights(v3row(0.4, 0, 60.0, step / 10.0, 17.0), 0)[Form.FERN]
 		monotonic = monotonic and fern >= previous
 		previous = fern
 	check(monotonic and previous > 0.99, "V3: fern share rises monotonically with dissection")
-	check(FloraDioramaRenderer.form_weights(v3row(0.4, 0, 60.0, 0.0, 17.0), 0, V3)[Form.FERN] == 0.0, "V3: undissected narrow blades are not fern")
-	var split := FloraDioramaRenderer.classify(v3row(0.4, 0, 60.0, 0.42, 17.0), 1, V3)[0]
+	check(FloraDioramaRenderer.form_weights(v3row(0.4, 0, 60.0, 0.0, 17.0), 0)[Form.FERN] == 0.0, "V3: undissected narrow blades are not fern")
+	var split := FloraDioramaRenderer.classify(v3row(0.4, 0, 60.0, 0.42, 17.0), 1)[0]
 	check((split & 15) != ((split >> 4) & 15) and (split >> 8) < 16, "V3: a fern/grass transition draws two forms")
 	print("[DIORAMA_FORMS_V3] archetypes=PASS stems=PASS lma=PASS dissection=PASS")
 
@@ -219,7 +185,6 @@ func _pages_v3() -> void:
 		ids.append(i + 1)
 		positions.append_array(PackedFloat32Array([float(i), 0.0, 0.0]))
 	var state := {"ids": ids, "positions": positions, "texels": rows, "texel_width": 11, "schema_version": 3, "tick_count": 30}
-	check(Pages.is_v3(state), "V3 state is recognised by texel_width 11")
 	check(pages.commit(state) == Pages.Change.MEMBERSHIP and pages.texel_width == 11 and pages.row_floats == 44, "V3 rows commit with 11 texels")
 	var image := pages.curr_texture.get_image()
 	check(image.get_width() == 256 * 11 and image.get_height() == 2, "V3 page: 256 rows x 11 texels per line")
@@ -231,13 +196,12 @@ func _pages_v3() -> void:
 			exact = exact and c.r == rows[o] and c.g == rows[o + 1] and c.b == rows[o + 2] and c.a == rows[o + 3]
 	check(exact, "V3 page texel k of row r holds floats 44r + 4k .. +3")
 	check(pages.commit({"ids": ids, "positions": positions, "texels": rows.slice(0, rows.size() - 4), "texel_width": 11}) == Pages.Change.MEMBERSHIP and pages.row_count == 0, "a V3 state with a short texel array clears")
-	var v2 := PackedFloat32Array()
-	v2.resize(300 * 24)
-	pages.commit({"ids": ids, "positions": positions, "texels": v2, "texel_width": 6, "tick_count": 60})
 	pages.commit(state)
-	check(pages.texel_width == 11 and pages.previous_rows == rows and pages.current_rows == rows, "a schema switch restarts both pages from the new rows")
+	check(pages.texel_width == 11 and pages.previous_rows == rows and pages.current_rows == rows, "a commit after a clear restarts both pages from the new rows")
+	check(pages.commit({"ids": ids, "positions": positions, "texels": rows.slice(0, 300 * 24), "texel_width": 6}) == Pages.Change.MEMBERSHIP and pages.row_count == 0, "six-texel rows are rejected")
+	pages.commit(state)
 	check(pages.commit({"ids": ids, "positions": positions, "texels": rows, "texel_width": 7}) == Pages.Change.MEMBERSHIP and pages.row_count == 0, "unknown texel widths are rejected")
-	print("[DIORAMA_PAGES_V3] packing=PASS schema switch=PASS")
+	print("[DIORAMA_PAGES_V3] packing=PASS restart=PASS")
 
 func _renderer_v3() -> void:
 	var flora := FloraDioramaRenderer.new()
@@ -290,18 +254,15 @@ func _plant_renderer_v3() -> void:
 	check(not flora.is_active() and plants.get_child_count() == 1, "empty flora does not activate another renderer")
 	plants.free()
 
-## Random rows of both schemas spanning every growth-form band.
-func _random_rows(rng: RandomNumberGenerator, count: int, v3: bool) -> PackedFloat32Array:
+## Random PlantMorphologyV3 rows spanning every growth-form band.
+func _random_rows(rng: RandomNumberGenerator, count: int) -> PackedFloat32Array:
 	var rows := PackedFloat32Array()
 	for i in count:
-		if v3:
-			var bands := PackedFloat32Array([0, rng.randf(), rng.randf(), 0, 0, 0, 0])
-			var r := v3row(rng.randf_range(0.05, 9.0), rng.randi_range(0, 4), rng.randf_range(40.0, 260.0), rng.randf(), rng.randf_range(1.0, 30.0), rng.randf_range(0.05, 3.0), bands)
-			r[42] = rng.randf_range(-0.2, 0.2)
-			r[43] = rng.randf_range(-0.2, 0.2)
-			rows.append_array(r)
-		else:
-			rows.append_array(row(rng.randf_range(0.05, 9.0), rng.randf_range(0.0, 0.2) if rng.randf() < 0.8 else 0.0, rng.randf_range(0.0, 4.0), rng.randf_range(0.05, 3.0)))
+		var bands := PackedFloat32Array([0, rng.randf(), rng.randf(), 0, 0, 0, 0])
+		var r := v3row(rng.randf_range(0.05, 9.0), rng.randi_range(0, 4), rng.randf_range(40.0, 260.0), rng.randf(), rng.randf_range(1.0, 30.0), rng.randf_range(0.05, 3.0), bands)
+		r[42] = rng.randf_range(-0.2, 0.2)
+		r[43] = rng.randf_range(-0.2, 0.2)
+		rows.append_array(r)
 	return rows
 
 ## The allocation-free GDScript fallback equals the per-row reference: classify() against
@@ -312,13 +273,13 @@ func _fallback_packer() -> void:
 	var same := true
 	var instances_ok := true
 	var timings := []
-	for v3 in [false, true]:
-		var texels := Pages.V3_TEXELS if v3 else Pages.V2_TEXELS
+	for pass_index in 2:
+		var texels := Pages.V3_TEXELS
 		var count := 600
-		var rows := _random_rows(rng, count, v3)
-		var choices := FloraDioramaRenderer.classify(rows, count, texels)
+		var rows := _random_rows(rng, count)
+		var choices := FloraDioramaRenderer.classify(rows, count)
 		for r in count:
-			var w := FloraDioramaRenderer.form_weights(rows, r * 4 * texels, texels)
+			var w := FloraDioramaRenderer.form_weights(rows, r * 4 * texels)
 			var first := 0
 			for f in range(1, w.size()):
 				if w[f] > w[first]:
@@ -341,7 +302,7 @@ func _fallback_packer() -> void:
 			positions.append_array(PackedFloat32Array([float(r % 40) * 1.7, 0.3, float(r / 40) * 4.1]))
 		var start := Time.get_ticks_usec()
 		flora.apply_state({"ids": ids, "positions": positions, "texels": rows, "texel_width": texels, "tick_count": 30, "landscape_cell_size": 1.25})
-		timings.append("%s %.2f ms" % ["v3" if v3 else "v2", (Time.get_ticks_usec() - start) / 1000.0])
+		timings.append("pass %d %.2f ms" % [pass_index, (Time.get_ticks_usec() - start) / 1000.0])
 		same = same and flora.choices == choices
 		var builds: Dictionary[Vector3i, FloraDioramaRenderer.TileBuild] = {}
 		for r in count:
@@ -363,7 +324,7 @@ func _fallback_packer() -> void:
 			expected_drawn += 1 if (choice >> 8) == 16 else 2
 		instances_ok = instances_ok and drawn == expected_drawn
 		flora.free()
-	check(same, "classify() equals the form_weights() reference for both schemas")
+	check(same, "classify() equals the form_weights() reference")
 	check(instances_ok, "fallback instances follow the 16-float layout and tile keys")
 	print("[DIORAMA_FALLBACK] classify=PASS layout=PASS apply_state 600 rows: %s" % ", ".join(timings))
 
@@ -444,21 +405,15 @@ func _native_trait_pages() -> void:
 	var churn := {"ids": churn_ids, "positions": churn_positions, "texels": churn_rows, "texel_width": 11, "tick_count": 90}
 	var smaller := {"ids": churn_ids.slice(1, 5), "positions": churn_positions.slice(3, 15),
 		"texels": churn_rows.slice(44, 220), "texel_width": 11, "tick_count": 120}
-	var v2 := smaller.duplicate()
-	v2.texel_width = 6
-	v2.texels = PackedFloat32Array()
-	for i in 4:
-		v2.texels.append_array(row(0.4 + i, 0.1, 0.3))
-	var invalid := v2.duplicate()
-	invalid.texels = v2.texels.slice(1)
+	var invalid := smaller.duplicate()
+	invalid.texels = smaller.texels.slice(1)
 	_check_native_page_bytes(sim, fallback, initial, "first commit")
 	_check_native_page_bytes(sim, fallback, growth, "trait changes")
 	_check_native_page_bytes(sim, fallback, growth, "unchanged state")
 	_check_native_page_bytes(sim, fallback, churn, "membership churn and seat takeover")
 	_check_native_page_bytes(sim, fallback, smaller, "unused rows after shrink")
-	_check_native_page_bytes(sim, fallback, v2, "schema switch")
 	_check_native_page_bytes(sim, fallback, invalid, "malformed rows")
-	_check_native_page_bytes(sim, fallback, v2, "repopulate after clear")
+	_check_native_page_bytes(sim, fallback, smaller, "repopulate after clear")
 
 	var native := Pages.new()
 	check(native.commit(initial, sim) == Pages.Change.MEMBERSHIP and native.curr_texture.get_size() == Vector2(2816, 2),
@@ -524,12 +479,12 @@ func _renderer() -> void:
 	var rows := PackedFloat32Array()
 	var ids := PackedInt64Array()
 	var positions := PackedFloat32Array()
-	var forms := [row(0.4, 0.0, 0.04), row(18.0, 0.25, 12.0), row(2.1, 0.05, 1.2)]
+	var forms := [v3row(0.4, 0, 60.0, 0.05, 17.0), v3row(8.0, 1, 70.0, 0.1, 2.5), v3row(0.4, 0, 60.0, 0.42, 17.0)]
 	for i in 90:
 		rows.append_array(forms[i % 3])
 		ids.append((1 << 62) | (i + 1))
 		positions.append_array(PackedFloat32Array([float(i % 30) * 2.0, 0.0, float(i / 30) * 20.0]))
-	var state := {"ids": ids, "positions": positions, "texels": rows, "tick_count": 30, "landscape_cell_size": 1.0}
+	var state := {"ids": ids, "positions": positions, "texels": rows, "texel_width": 11, "tick_count": 30, "landscape_cell_size": 1.0}
 	check(flora.apply_state(state), "rows activate the renderer")
 	var drawn := 0
 	var decoded := true
@@ -550,7 +505,7 @@ func _renderer() -> void:
 		before[key] = flora.tiles[key].multimesh.buffer
 	var grown := rows.duplicate()
 	for i in 90:
-		grown[i * 24 + 3] *= 0.5
+		grown[i * 44 + 3] *= 0.5
 	var next := state.duplicate()
 	next.texels = grown
 	next.tick_count = 60
@@ -589,7 +544,7 @@ func _shaders() -> void:
 		var names: Array[String] = []
 		for uniform: Dictionary in (load(path) as Shader).get_shader_uniform_list():
 			names.append(uniform.name)
-		check("flora_texels" in names and "kit_far_fade" in names, "%s decodes both schemas and has distance LOD" % path)
+		check("flora_texels" in names and "kit_far_fade" in names, "%s decodes flora rows and has distance LOD" % path)
 	print("[DIORAMA_SHADERS] bark foliage terrain pond sky meadow coat=PASS")
 
 ## The product world is unconditionally the Diorama look: diorama terrain, pond

@@ -17,7 +17,7 @@ namespace evolution::sim {
 
 namespace {
 
-/// Rain boundary forcing per biome, shared with FloraV2.
+/// Rain boundary forcing per biome.
 [[nodiscard]] double biome_wetness(BiomeId biome) noexcept {
     switch (biome) {
         case BiomeId::Wetland: return 1.0;

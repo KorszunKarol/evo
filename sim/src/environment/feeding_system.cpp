@@ -13,7 +13,6 @@
 #include "evolution/sim/components/optics.h"
 #include "../perception/raw_optics_geometry.h"
 #include "evolution/sim/biomechanics_runtime.h"
-#include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include <atomic>
 #include "evolution/sim/components/lifecycle.h"
@@ -405,7 +404,7 @@ namespace {
 // landing cell. Horizontal reach meets the funded crown or the fallen fruit;
 // vertical reach meets the lowest nonempty band, and ripe fruit independently.
 // One lot is one nutrient-equivalent gram (4 C, 1 N, 1 W, 4 x 20 J).
-bool browse_flora_v3(SimulationContext& context, entt::entity entity, BiomechanicsV2* body) {
+bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV2* body) {
     namespace bio = biomechanics_v2;
     namespace flora = flora_v3;
     auto& registry = context.registry();
@@ -566,148 +565,12 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
     return true;
 }
 
-// The animal ledger measures nutrient-equivalent wet grams, with 80 J per gram.
-// A flora recipe lot is one such gram: its four chemical quanta are 20 J each.
-bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV2* body) {
-    namespace bio = biomechanics_v2;
-    namespace flora = flora_v2;
-    auto& registry = context.registry();
-    if (registry.ctx().contains<FloraV3View>()) return browse_flora_v3(context, entity, body);
-    const auto* view = registry.ctx().find<FloraV2View>();
-    if (view == nullptr || view->world == nullptr) return false;
-    auto& grid = *view->world;
-    auto* gut = registry.try_get<GutSeedComponent>(entity);
-    if (gut == nullptr) return false;
-    auto& metabolism = registry.get<MetabolismComponent>(entity);
-    const auto& intent = registry.get<FeedingIntent>(entity);
-    const auto& pos = registry.get<TransformComponent>(entity).position;
-    const auto& morph = registry.get<MorphologyComponent>(entity);
-    const double reach = body != nullptr ? bio::visual(body->budget, body->shape).width_m : morph.height;
-    const int cell = grid.cell_at(pos.x, pos.z);
-    const int ix = cell % grid.width;
-    const int iz = cell / grid.width;
-    int best = -1;
-    double nearest = std::numeric_limits<double>::infinity();
-    for (int z = std::max(0, iz - 1); z <= std::min(grid.depth - 1, iz + 1); ++z) {
-        for (int x = std::max(0, ix - 1); x <= std::min(grid.width - 1, ix + 1); ++x) {
-            for (int slot = 0; slot < 2; ++slot) {
-                const int seat = 2 * (z * grid.width + x) + slot;
-                const auto& plant = grid.seats[seat];
-                const auto& shape = grid.morphology[seat];
-                if (plant.id == 0 || (plant.live[flora::low] == 0 && plant.live[flora::high] == 0) ||
-                    shape.browse_floor > reach) continue;
-                const double distance = std::hypot(pos.x - (x + 0.5) * grid.cell_m,
-                                                   pos.z - (z + 0.5) * grid.cell_m);
-                if (distance > intent.reach + shape.crown_radius) continue;
-                if (plant.id == gut->browse_lock || distance < nearest) {
-                    best = seat;
-                    nearest = plant.id == gut->browse_lock ? -1.0 : distance;
-                }
-            }
-        }
-    }
-    if (best < 0) {
-        gut->browse_lock = 0;
-        gut->browse_carry = 0.0;
-        return false;
-    }
-    const auto& plant = grid.seats[best];
-    const auto& shape = grid.morphology[best];
-    const double resistance = 38.0 + 192.0 * std::clamp<double>(shape.thorn_density, 0.0, 1.0);
-    const double rate = body != nullptr
-        ? bio::oral_rate(body->shape, body->budget.allocation, resistance, true)
-        : intent.rate / bio::energy_units(bio::plant_energy);
-    if (plant.id != gut->browse_lock) {
-        gut->browse_lock = plant.id;
-        gut->browse_carry = 0.0;
-    }
-    gut->browse_carry += rate * context.fixed_dt();
-    if (body != nullptr) body->plant_lock = plant.id;
-    const auto max_request = static_cast<flora::Q>(std::ceil(
-        (plant.live[flora::low] + plant.live[flora::high]) * (1.0 + shape.thorn_density)));
-    gut->browse_carry = std::min(gut->browse_carry,
-        static_cast<double>(max_request + plant.live[flora::spine] + plant.live[flora::toxin] + 1));
-    auto demand = std::min(static_cast<flora::Q>(gut->browse_carry), max_request);
-    if (demand <= 0) return true;
-
-    // Preview the attached defence before committing. The oral service covers
-    // every ingested lot, including fruit and defence. Select the largest
-    // request fitting the accumulated service without consuming the donor.
-    flora::Lots expected{};
-    flora::Q service = 0;
-    for (; demand > 0; --demand) {
-        auto preview = plant;
-        expected = {};
-        const auto leaves = flora::bite(preview, expected, reach, demand, 9);
-        if (leaves == 0) return true;
-        if (preview.live[flora::fruit] > 0 && reach >= shape.fruit_height) ++expected[flora::fruit];
-        service = std::max(demand, flora::total(expected));
-        if (service <= gut->browse_carry) break;
-    }
-    if (demand <= 0) return true;
-    const auto expected_grams = static_cast<int>(flora::total(expected));
-    if (body != nullptr && body->budget.charge_uJ < 4 * bio::cutting_work(expected_grams, resistance))
-        return true;
-    if (body == nullptr) {
-        const auto& digestion = registry.get<DigestionComponent>(entity);
-        if (bio::energy_units(expected_grams * bio::plant_energy) > digestion.capacity - digestion.total_substrate())
-            return true;
-    }
-    gut->browse_carry -= service;
-    flora::Lots harvest{};
-    flora::Id packet = 0;
-    flora::BiteClaim claim{
-        .seat = best, .plant_id = plant.id, .claimant = StableIdOf(registry, entity),
-        .reach = reach,
-        .demand = demand,
-        .detox_n = 9, .harvest = &harvest,
-        .gut_packet = gut->count < GutSeedComponent::kCapacity ? &packet : nullptr,
-        .fruit_reach = reach,
-    };
-    grid.commit_bites(std::span{&claim, 1});
-    const int ingested = static_cast<int>(flora::total(harvest));
-    if (ingested == 0) return true;
-    if (packet != 0) {
-        gut->packets[gut->count++] = GutSeedPacket{
-            .release_tick = context.tick_count() + 600, .flora_packet_id = packet};
-    }
-    const auto elements = flora::atoms(harvest);
-    const auto energy = elements[flora::kEnergy] * (bio::plant_energy / flora::recipe(flora::low)[flora::kEnergy]);
-    // Nitrogen units are the recipient ledger's nutrient-equivalent quanta.
-    const double nitrogen = static_cast<double>(elements[flora::kN]) / 32.0;
-    auto& digestion = registry.get<DigestionComponent>(entity);
-    digestion.nitrogen_by_plant_species[0] += nitrogen;
-    auto& economy = context.world().energy_economy();
-    economy.record_external_nitrogen_input(nitrogen);
-    double gain;
-    if (body != nullptr) {
-        const auto debit = 4 * bio::cutting_work(ingested, resistance);
-        body->budget.charge_uJ -= debit;
-        body->heat_uJ += debit;
-        auto& ledger = *registry.ctx().get<CarcassField*>();
-        ledger.forage_g += ingested;
-        ledger.forage_uJ += energy;
-        const auto absorbed = accept_food(*body, {ingested, energy});
-        project_charge(*body, metabolism);
-        gain = bio::energy_units(absorbed);
-        economy.record_storage_effect(EnergyFlowKind::HerbivoryConversion, bio::energy_units(absorbed - debit));
-    } else {
-        // Legacy herbivores digest the same transferred chemical substrate.
-        digestion.substrate_by_plant_species[0] += bio::energy_units(energy);
-        gain = bio::energy_units(energy);
-        economy.record_storage_effect(EnergyFlowKind::HerbivoryConversion, gain);
-    }
-    (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
-        gain, bio::energy_units(bio::plant_energy), context.tick_count(), ActionSource::Brain);
-    return true;
-}
-
 void feed_biomechanics(SimulationContext& context) {
     namespace bio = biomechanics_v2;
     auto& registry = context.registry();
     auto& world = context.world();
     auto* plants = world.plant_spatial_index();
-    const bool flora_enabled = registry.ctx().contains<FloraV2View>() || registry.ctx().contains<FloraV3View>();
+    const bool flora_enabled = registry.ctx().contains<FloraV3View>();
     const auto* creatures = world.creature_spatial_index();
     const auto* species = world.plant_species_registry();
     const auto* table = world.creature_frame_table();
@@ -1662,8 +1525,8 @@ void FeedingSystem::tick(SimulationContext& context) {
                                                   : 0.0;
             // Seeds in eaten fruit: a share of the bite that may survive the gut and travel
             // with the eater (SeedDispersalSystem). Legacy: surviving seed energy and N leave
-            // every ledger stock here and re-enter only if the seed germinates. EVOL_FLORA_V2:
-            // the packet is a gut-seed stock from ingestion to germination or decay.
+            // every ledger stock here and re-enter only if the seed germinates. FloraV3: the
+            // packet is a gut-seed stock from ingestion to germination or decay.
             double seed_energy = 0.0;
             double seed_nitrogen = 0.0;
             if (fruit_bite && plant_evolution.enabled && genome_storage.contains(queued_claim.claim.target)) {
@@ -2051,7 +1914,7 @@ void FeedingSystem::tick(SimulationContext& context) {
     world.energy_economy().record_storage_effect(
         EnergyFlowKind::HerbivoryConversion, herbivory_storage_delta + seed_dispersal_energy);
     const bool gut_seeds_on_ledger = world.evolution_tuning() != nullptr &&
-        (world.evolution_tuning()->flora_v2 || world.evolution_tuning()->flora_v3);
+        world.evolution_tuning()->flora_v3;
     if (seed_dispersal_energy > 0.0 && !gut_seeds_on_ledger) {
         // Seeds carried off in guts are outside every stock until they germinate.
         world.energy_economy().record_storage_effect(EnergyFlowKind::PlantSeedingAdjustment,
