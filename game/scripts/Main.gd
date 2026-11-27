@@ -89,6 +89,15 @@ func _process(delta: float) -> void:
 	_consume_latest_snapshot()
 	_tick_inspection(delta)
 	world_renderer.creature_renderer.advance(delta, bool(sim_controller.get("paused")))
+	if selected_id > 0 and camera.call("is_following"):
+		var track: Variant = world_renderer.creature_renderer.tracks.get(selected_id)
+		if track != null:
+			camera.call("set_follow_position", track.pos + Vector3(0.0, 0.4, 0.0))
+		else:
+			camera.call("set_follow_active", false)
+			camera_mode_label.text = "ORBIT"
+	elif camera_mode_label.text.begins_with("FOLLOW"):
+		camera_mode_label.text = "ORBIT"
 	if look.preset.dof_near_gap > 0.0 or look.preset.dof_far_gap > 0.0:
 		look.set_focus_distance(float(camera.get("distance")))
 	look.update(world_renderer.creature_renderer.get("_interpolation"))
@@ -123,6 +132,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				camera_mode_label.text = "TOPOGRAPHIC"
 			KEY_HOME:
 				camera.call("reset_frame")
+				camera_mode_label.text = "ORBIT"
+			KEY_F:
+				if selected_id > 0 and world_renderer.creature_renderer.tracks.has(selected_id):
+					var next_follow := not bool(camera.call("is_following"))
+					camera.call("set_follow_active", next_follow)
+					camera_mode_label.text = "FOLLOW #%d" % selected_id if next_follow else "ORBIT"
 			KEY_O:
 				world_renderer.scent_overlay.toggle()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -131,10 +146,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _build_static_world_once() -> void:
 	world_renderer.call("set_biomes", sim_controller.call("get_static_biomes"))
 	var terrain: Dictionary = sim_controller.call("get_static_terrain")
+	var water: Dictionary = sim_controller.call("get_static_water")
+	camera.call("set_water_level", float(water.get("water_level", -1000.0)))
 	static_ready = bool(world_renderer.call(
 		"apply_static_maps",
 		terrain,
-		sim_controller.call("get_static_water"),
+		water,
 		camera
 	))
 	var mapWidth: float = float(terrain.get("width", 96)) * float(terrain.get("cell_size", 1.25))
@@ -260,9 +277,9 @@ func _create_hud() -> void:
 	var bottom_panel := PanelContainer.new()
 	bottom_panel.name = "ControlBar"
 	bottom_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_panel.offset_left = -224.0
+	bottom_panel.offset_left = -360.0
 	bottom_panel.offset_top = -70.0
-	bottom_panel.offset_right = 224.0
+	bottom_panel.offset_right = 360.0
 	bottom_panel.offset_bottom = -18.0
 	bottom_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.035, 0.075, 0.09, 0.94), Color(0.40, 0.62, 0.60, 0.48)))
 	layer.add_child(bottom_panel)
@@ -281,7 +298,7 @@ func _create_hud() -> void:
 	step_button.pressed.connect(_on_step_pressed)
 	controls.add_child(step_button)
 	var hint := Label.new()
-	hint.text = "R orbit   T topographic   Home reset"
+	hint.text = "WASD move · Q/E turn · RMB orbit · MMB pan · Scroll zoom · F follow · Shift fast"
 	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 11)
 	controls.add_child(hint)
