@@ -20,7 +20,7 @@ func reset_product_sim() -> void:
 		push_error("Failed to start product runtime: %s" % String(result.get("message", "")))
 
 ## NAME=VALUE switches from EVOL_VIEWER_OVERRIDES (space separated) and user args after `--`,
-## e.g. `-- EVOL_SCENT=1 EVOL_CARCASSES=1`.
+## e.g. `-- EVOL_SCENT=0 EVOL_GAME_TRAILS=0`.
 func _scenario_overrides() -> PackedStringArray:
 	var out := PackedStringArray()
 	for item in OS.get_environment("EVOL_VIEWER_OVERRIDES").split(" ", false):

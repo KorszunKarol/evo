@@ -59,12 +59,10 @@ struct GutSeedRemains {
                                             entt::entity entity) noexcept {
     const auto* metabolism = registry.try_get<MetabolismComponent>(entity);
     const auto* digestion = registry.try_get<DigestionComponent>(entity);
-    const auto* body = registry.try_get<BodyBiomassComponent>(entity);
     const auto* optics = registry.try_get<RawOpticsComponent>(entity);
     return std::max(0.0, metabolism != nullptr ? metabolism->energy : 0.0) +
            std::max(0.0,
                     digestion != nullptr ? digestion->total_substrate() : 0.0) +
-           (body != nullptr ? kTissueEnergyPerKg * body->tissue_kg : 0.0) +
            (optics != nullptr ? kOralEnergyQuantum * optics->gland_charge : 0.0);
 }
 
@@ -162,8 +160,8 @@ void settle_creature_death(entt::registry& registry,
     auto* digestion = registry.try_get<DigestionComponent>(entity);
     const double gut_nitrogen = std::max(0.0, digestion != nullptr ? digestion->total_nitrogen() : 0.0) +
                                 seeds.nitrogen;
-    // With carcasses, the stored energy stays in the world where the body fell (it moves from
-    // the creature stock to the carcass stock, so nothing is booked); otherwise it leaves.
+    // A corpse keeps the body's stock in the world where it fell (creature stock to carcass
+    // stock, so nothing is booked); otherwise it leaves.
     auto* const* carcasses = registry.ctx().find<CarcassField*>();
     const auto* body_position = registry.try_get<TransformComponent>(entity);
     auto* body_v2 = registry.try_get<BiomechanicsV2>(entity);
@@ -180,9 +178,6 @@ void settle_creature_death(entt::registry& registry,
             // The V2 tissue pool only stores body energy. Settle gut seed energy separately.
             world.energy_economy().record_storage_effect(EnergyFlowKind::DeathExport, -seeds.energy);
         }
-    } else if (carcasses != nullptr && disposition == CreatureDeathDisposition::BiologicalCorpse &&
-        body_position != nullptr) {
-        (*carcasses)->add(body_position->position, residual_energy, tick);
     } else {
         world.energy_economy().record_storage_effect(EnergyFlowKind::DeathExport, -residual_energy);
     }

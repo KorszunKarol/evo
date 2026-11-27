@@ -29,7 +29,6 @@
 #include "evolution/sim/motor_system.h"
 #include "evolution/sim/metabolism_system.h"
 #include "evolution/sim/stats_system.h"
-#include "evolution/sim/digestion_system.h"
 #include "evolution/sim/energy_accounting_system.h"
 #include "evolution/sim/simulation_app.h"
 #include <stdexcept>
@@ -116,19 +115,18 @@ TEST(StateDigest, DetectsPoolOrderThatCanChangeReductionResults) {
     EXPECT_NE(digest_registry_state(registry), expected);
 }
 
-TEST(StateDigest, DetectsLiveDecisionAndPerceptionCacheChanges) {
+TEST(StateDigest, DetectsLiveDecisionChanges) {
     entt::registry registry;
     const auto entity = registry.create();
     RuntimeAiState ai;
     const auto empty = digest_live_ai_state(registry, ai);
     auto& decision = ai.decisions.get_or_create(entity);
     EXPECT_NE(digest_live_ai_state(registry, ai), empty);
-    auto& perception = ai.perception.get_or_create(entity);
     const auto expected = digest_live_ai_state(registry, ai);
     decision.meta.age_s = std::nextafter(0.0, 1.0);
     EXPECT_NE(digest_live_ai_state(registry, ai), expected);
     decision.meta.age_s = 0.0;
-    perception.memory_danger_gradient_magnitude = 0.1;
+    decision.courtship = true;
     EXPECT_NE(digest_live_ai_state(registry, ai), expected);
     registry.destroy(entity);
     EXPECT_EQ(digest_live_ai_state(registry, ai), digest_live_ai_state(registry, RuntimeAiState{}));
@@ -390,7 +388,6 @@ TEST(SystemStateDigest, RetainsWaterCacheAndCadenceWithoutPointerAddresses) {
 }
 
 TEST(SystemStateDigest, DetectsSystemSpecificConfiguration) {
-    EXPECT_NE(environment_digest(MotorSystem(90.0)), environment_digest(MotorSystem(91.0)));
     EXPECT_NE(environment_digest(MetabolismSystem(true)), environment_digest(MetabolismSystem(false)));
     EXPECT_NE(environment_digest(DerivedStateRefreshSystem(DerivedStateRefreshSystem::Mode::SpatialOnly, {}, 1, 1)),
               environment_digest(DerivedStateRefreshSystem(DerivedStateRefreshSystem::Mode::SpatialOnly, {}, 2, 1)));
@@ -399,19 +396,13 @@ TEST(SystemStateDigest, DetectsSystemSpecificConfiguration) {
     EXPECT_NE(environment_digest(PlantGrowthSystem(1.0)), environment_digest(PlantGrowthSystem(2.0)));
 }
 
-TEST(SystemStateDigest, VisionAndFeedingRetainScientificSettingsOnly) {
+TEST(SystemStateDigest, VisionRetainsScientificSettingsOnly) {
     const auto vision = environment_digest(VisionSystem{});
     EXPECT_NE(vision, environment_digest(VisionSystem({.interval_ticks = 2})));
     EXPECT_NE(vision, environment_digest(VisionSystem({.bucket_salt = 7})));
     EXPECT_NE(vision, environment_digest(VisionSystem({.max_snapshot_age_s = 0.5})));
     EXPECT_EQ(vision, environment_digest(VisionSystem({.parallel_min_entities = 1, .parallel_grain_size = 64})));
 
-    const auto feeding = environment_digest(FeedingSystem{});
-    EXPECT_NE(feeding, environment_digest(FeedingSystem({.predation_damage_scale = 2.0})));
-    EXPECT_NE(feeding, environment_digest(FeedingSystem({.predation_conversion_efficiency_scale = 2.0})));
-    EXPECT_NE(feeding, environment_digest(FeedingSystem({.pursuit_timeout_scale = 2.0})));
-    EXPECT_NE(feeding, environment_digest(FeedingSystem({.attack_cooldown_scale = 2.0})));
-    EXPECT_EQ(feeding, environment_digest(FeedingSystem({.enable_debug = false, .debug_interval_s = 9.0})));
     StateDigestBuilder digest;
     EXPECT_EQ(VisionSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
     EXPECT_EQ(FeedingSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
@@ -430,9 +421,6 @@ TEST(SystemStateDigest, ReproductionRetainsSeedConfigurationAndGates) {
     EXPECT_NE(initial, environment_digest(ReproductionSystem(storage, {}, 8)));
     EXPECT_NE(initial, environment_digest(ReproductionSystem(storage, {.mutation_rate_scale = 2.0}, 7)));
     ReproductionSystem system(storage, {}, 7);
-    system.set_asexual_fallback(true);
-    EXPECT_NE(initial, environment_digest(system));
-    system.set_asexual_fallback(false);
     EXPECT_EQ(initial, environment_digest(system));
     system.set_freeze_evolution(true);
     EXPECT_NE(initial, environment_digest(system));
@@ -555,9 +543,8 @@ TEST(SystemStateDigest, PhysicsRetainsContactsAcrossTicksAndDropsRebuiltScratch)
     EXPECT_EQ(initial, environment_digest(backend));
 }
 
-TEST(SystemStateDigest, DigestionAndAccountingDeclareCoverage) {
+TEST(SystemStateDigest, AccountingDeclaresCoverage) {
     StateDigestBuilder digest;
-    EXPECT_EQ(DigestionSystem{}.append_state_digest(digest), StateDigestCoverage::Covered);
     EnergyAccountingSystem begin(EnergyAccountingSystem::Pass::BeginTick);
     EnergyAccountingSystem finalize(EnergyAccountingSystem::Pass::FinalizeTick);
     EXPECT_EQ(begin.append_state_digest(digest), StateDigestCoverage::Covered);

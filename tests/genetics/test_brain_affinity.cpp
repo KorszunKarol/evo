@@ -12,7 +12,6 @@
 #include "evolution/genetics/genome_ops.h"
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/sim/brain_contract.h"
-#include "evolution/sim/hemifield_vision.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/simulation_context.h"
@@ -459,16 +458,14 @@ TEST(BrainAffinity, CurlSwitchOffCompilesZeroCurlAndKeepsRngStream) {
     EXPECT_EQ(on_genes.out_rx, off_genes.out_rx);
 }
 
-// The founder may wire only its diet's reach and visual target; every other external cue
-// (water, conspecific, cover, scent, wind) starts with zero edges.
+// The founder may wire only its reach senses and the raw optical pools; every other external
+// cue (cover, scent, wind) starts with zero edges.
 bool FounderMayWire(std::uint16_t src, bool carnivore) {
     using sim::InputPort;
     const auto port = static_cast<InputPort>(src);
-    if (src < static_cast<std::uint16_t>(InputPort::VisPlantL)) return true;  // interoception, contact, reach
-    if (carnivore) {
-        return port == InputPort::VisSmallAnimalL || port == InputPort::VisSmallAnimalR || port == InputPort::PreyInReach;
-    }
-    return port == InputPort::VisPlantL || port == InputPort::VisPlantR;
+    if (src < sim::kRawOpticalInputStart) return true;  // interoception, contact, reach
+    if (src < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size()) return true;
+    return carnivore && port == InputPort::PreyInReach;
 }
 
 TEST(BrainAffinity, ZeroFounderPriorOnAllUnwiredExternalCues) {
@@ -525,45 +522,17 @@ TEST(BrainAffinity, FounderReflexesFollowDiet) {
         EXPECT_GT(SettledOutputs(carnivore, prey_close)[kAttack], 0.0f) << "founder " << f;
         EXPECT_LE(SettledOutputs(herbivore, prey_close)[kAttack], 0.0f) << "founder " << f;
 
-        // A target in the left hemifield turns the animal left (+); its own diet's target only.
-        auto prey_left = idle;
-        prey_left[static_cast<std::size_t>(sim::InputPort::VisSmallAnimalL)] = 0.6f;
-        auto plant_left = idle;
-        plant_left[static_cast<std::size_t>(sim::InputPort::VisPlantL)] = 0.6f;
-        EXPECT_GT(SettledOutputs(carnivore, prey_left)[kTurn], 0.3f) << "founder " << f;
-        EXPECT_GT(SettledOutputs(herbivore, plant_left)[kTurn], 0.3f) << "founder " << f;
-        EXPECT_FLOAT_EQ(SettledOutputs(herbivore, prey_left)[kTurn], 0.0f) << "founder " << f;
-    }
-}
-
-TEST(BrainAffinity, HemifieldVisionIsMaxSalienceAndMirrorsBitwise) {
-    using sim::VisionHitType;
-    using sim::PoolHemifieldVision;
-    // One plant on a left ray among 16 registers at its own salience, not diluted by empty rays.
-    std::array<sim::VisionRaySample, 16> rays{};
-    rays[10] = {.distance_normalized = 0.4, .hit_type = VisionHitType::Plant};
-    const float u10 = static_cast<float>(2 * 10 - 15) / 15.0f;
-    const auto one = PoolHemifieldVision(rays);
-    EXPECT_FLOAT_EQ(one.plant_l, 0.6f * (1.0f - 0.5f * u10));
-    EXPECT_EQ(one.plant_r, 0.0f);
-
-    Pcg32 rng(5ULL);
-    for (int trial = 0; trial < 200; ++trial) {
-        const std::size_t n = 2 + rng.next_u32() % 31;
-        std::array<sim::VisionRaySample, 32> a{}, m{};
-        for (std::size_t i = 0; i < n; ++i) {
-            a[i].hit_type = static_cast<VisionHitType>(rng.next_u32() % 5);
-            a[i].distance_normalized = rng.next_unit();
+        // Optical salience in the left hemifield turns either diet left (+), the right one right.
+        auto light_left = idle;
+        auto light_right = idle;
+        for (std::size_t band = 0; band < sim::kRawOpticalInputNames.size() / 2; ++band) {
+            light_left[sim::kRawOpticalInputStart + 2 * band] = 1.0f;
+            light_right[sim::kRawOpticalInputStart + 2 * band + 1] = 1.0f;
         }
-        for (std::size_t i = 0; i < n; ++i) m[i] = a[n - 1 - i];
-        const auto va = PoolHemifieldVision(std::span(a.data(), n));
-        const auto vm = PoolHemifieldVision(std::span(m.data(), n));
-        EXPECT_EQ(va.plant_l, vm.plant_r);
-        EXPECT_EQ(va.plant_r, vm.plant_l);
-        EXPECT_EQ(va.herbivore_l, vm.herbivore_r);
-        EXPECT_EQ(va.herbivore_r, vm.herbivore_l);
-        EXPECT_EQ(va.carnivore_l, vm.carnivore_r);
-        EXPECT_EQ(va.terrain_l, vm.terrain_r);
+        for (const auto* brain : {&carnivore, &herbivore}) {
+            EXPECT_GT(SettledOutputs(*brain, light_left)[kTurn], 0.0f) << "founder " << f;
+            EXPECT_LT(SettledOutputs(*brain, light_right)[kTurn], 0.0f) << "founder " << f;
+        }
     }
 }
 

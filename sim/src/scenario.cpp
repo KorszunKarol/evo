@@ -24,7 +24,6 @@
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/derived_state_refresh_system.h"
-#include "evolution/sim/digestion_system.h"
 #include "evolution/sim/disease_system.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/flora_v3_system.h"
@@ -212,7 +211,8 @@ void apply_founder_maturity(entt::registry& registry,
                                world.evolution_tuning());
     }
     if (auto* body = registry.try_get<BiomechanicsV2>(entity)) {
-        const auto& tuning = *world.evolution_tuning();
+        const EvolutionTuning defaults{};
+        const auto& tuning = world.evolution_tuning() != nullptr ? *world.evolution_tuning() : defaults;
         if (mature_founder) {
             body->budget.grams = static_cast<int>(std::round(body->budget.allocation.adult_kg * 1000.0));
             // The mature-founder contract starts at the first reproductive stage.
@@ -336,9 +336,7 @@ void seed_initial_population(entt::registry& registry,
                 control_diet && i < static_cast<std::size_t>(scenario.founder_carnivores);
             for (int attempt = 0; attempt < (control_diet ? 512 : 1); ++attempt) {
                 genome_id = storage.create_random(rng(), genetics::FounderPriorOptions{
-                    .scent_seeded = scenario.scent.founder_seeded,
-                    .raw_optics = scenario.brain_contract == BrainContractVersion::RawOpticsV1,
-                    .biomechanics_v2 = scenario.biomechanics_v2_enabled});
+                    .scent_seeded = scenario.scent.founder_seeded});
                 const auto* genome = storage.get(genome_id);
                 const bool carnivore = genome != nullptr && genome->body() != nullptr &&
                                        genome->body()->mass_density() > 780.0f;
@@ -509,21 +507,12 @@ void setup_scenario(SimulationApp& app,
         tuning.enable_patch_sensors = scenario.enable_patch_sensors;
         // The ray food sense removes the engine's biomass gradient from the brain inputs too.
         tuning.enable_patch_food_gradient_sensors =
-            scenario.enable_patch_food_gradient_sensors && !scenario.ray_food_sense;
+            scenario.enable_patch_food_gradient_sensors;
         tuning.enable_food_payoff_sensors = scenario.enable_food_payoff_sensors;
         tuning.enable_plant_defense_costs = scenario.enable_plant_defense_costs;
         tuning.plant_evolution = scenario.plant_evolution;
         tuning.carnivores_allowed = scenario.carnivores_allowed;
-        tuning.ray_prey_sense = scenario.ray_prey_sense;
-        tuning.canopy_stealth = scenario.canopy_stealth;
-        tuning.juveniles_are_prey = scenario.juveniles_are_prey;
-        tuning.ray_mate_cue = scenario.ray_mate_cue;
         tuning.repair_rate_per_min = scenario.repair_rate_per_min;
-        tuning.brain_contract = scenario.brain_contract;
-        tuning.ray_food_sense = scenario.ray_food_sense;
-        tuning.scripted_drives = scenario.scripted_drives;
-        tuning.biomechanics_v2_enabled = scenario.biomechanics_v2_enabled;
-        tuning.paid_bodies = scenario.paid_bodies;
         tuning.flora_v3 = scenario.flora_v3_enabled;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
@@ -553,17 +542,6 @@ void setup_scenario(SimulationApp& app,
         }
     }
     seed_initial_population(app.registry(), app.world(), storage, scenario);
-    if (scenario.paid_bodies && !scenario.biomechanics_v2_enabled) {
-        // Founders' tissue is an endowment: it is in the opening stock, like their reserve.
-        for (auto [entity, handle, lifecycle, metabolism] :
-             app.registry().view<GenomeHandleComponent, LifecycleComponent, MetabolismComponent>().each()) {
-            if (const auto* genome = storage.get(handle.id); genome != nullptr && lifecycle.base_max_energy > 0.0) {
-                const double adult_kg = lifecycle.base_max_energy / kCapacityPerTissueKg;
-                InitPaidBody(app.registry(), entity, *genome,
-                             adult_kg * std::min(1.0, metabolism.max_energy / lifecycle.base_max_energy));
-            }
-        }
-    }
     attach_water_ecology_components(app.registry(), scenario.water_ecology);
 
     const Terrain* terrain = app.world().terrain();
@@ -677,17 +655,6 @@ void setup_scenario(SimulationApp& app,
             .bucket_salt = 0xA11CEU,
             .max_snapshot_age_s = scenario.max_perception_age_s,
         }));
-    FeedingSystem::Tuning feeding_tuning{};
-    feeding_tuning.enable_debug = scenario.enable_feeding_debug;
-    feeding_tuning.debug_interval_s = scenario.feeding_debug_interval_s;
-    feeding_tuning.predation_damage_scale = scenario.predation_damage_scale;
-    feeding_tuning.predation_conversion_efficiency_scale = scenario.predation_conversion_efficiency_scale;
-    feeding_tuning.pursuit_timeout_scale = scenario.pursuit_timeout_scale;
-    feeding_tuning.engage_distance_scale = scenario.predation_engage_distance_scale;
-    feeding_tuning.attack_cooldown_scale = scenario.attack_cooldown_scale;
-    feeding_tuning.carnivores_are_prey = scenario.predation_carnivore_prey;
-    feeding_tuning.ray_prey_sense = scenario.ray_prey_sense;
-    feeding_tuning.juveniles_are_prey = scenario.juveniles_are_prey;
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
                                std::make_unique<LifecycleUpdateSystem>(storage));
     app.scheduler().add_system(Scheduler::SystemStage::Decide,
@@ -699,18 +666,12 @@ void setup_scenario(SimulationApp& app,
                                         .max_perception_age_s = scenario.max_perception_age_s,
                                         .affinity_curl = scenario.reproduction.affinity_curl,
                                     }));
-    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
-                               std::make_unique<MotorSystem>(90.0,
-                                    scenario.brain_contract == BrainContractVersion::RawOpticsV1
-                                        ? 0.0 : scenario.predation_locomotion_pursuit_blend));
-    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
-                               std::make_unique<FeedingSystem>(feeding_tuning));
-    if (scenario.carcasses.enabled || scenario.biomechanics_v2_enabled) {
+    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MotorSystem>());
+    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
+    {
         auto carcasses = std::make_unique<CarcassSystem>(scenario.carcasses);
         carcasses->publish(app.registry());
-        if (scenario.biomechanics_v2_enabled) {
-            app.registry().ctx().get<CarcassField*>()->initialize_v2(app.registry());
-        }
+        app.registry().ctx().get<CarcassField*>()->initialize_v2(app.registry());
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::move(carcasses));
     }
     if (scenario.disease.enabled) {
@@ -721,8 +682,6 @@ void setup_scenario(SimulationApp& app,
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                   std::make_unique<DiseaseSystem>(), timing);
     }
-    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
-                               std::make_unique<DigestionSystem>());
     if (scenario.water_ecology.enabled && scenario.water_ecology.creature_hydration.enabled) {
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology,
                                    std::make_unique<HydrationSystem>(scenario.water_ecology.creature_hydration));
@@ -730,9 +689,6 @@ void setup_scenario(SimulationApp& app,
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MetabolismSystem>());
     auto reproduction_system =
         std::make_unique<ReproductionSystem>(storage, scenario.reproduction, scenario.reproduction_seed);
-    reproduction_system->set_asexual_fallback(scenario.asexual_fallback);
-    reproduction_system->set_cross_diet_mating(scenario.cross_diet_mating);
-    reproduction_system->set_courtship_action(scenario.courtship_action);
     reproduction_system->set_freeze_evolution(scenario.freeze_evolution);
     reproduction_system->set_density_gate_enabled(scenario.enable_reproduction_density_gate);
     reproduction_system->set_state_log_interval(scenario.stats_interval_s);
@@ -862,8 +818,6 @@ SimulationScenario make_default_scenario() {
     s.reproduction_seed = 0xBADA55;
     s.species_index_interval_s = 5.0;
     s.stats_interval_s = 2.0;
-    s.enable_feeding_debug = false;
-    s.feeding_debug_interval_s = 5.0;
     s.enable_species_info_logs = false;
     s.telemetry.profile = TelemetryProfile::Lean;
     s.telemetry.flush_interval_ticks = 120;
@@ -875,7 +829,6 @@ SimulationScenario make_default_scenario() {
     s.starting_energy_fraction = 0.70;
     s.asexual_offspring_start_energy_fraction = 0.35;
     s.sexual_offspring_start_energy_fraction = 0.40;
-    s.asexual_fallback = false;
     s.enable_reproduction_density_gate = false;
     s.enable_food_payoff_sensors = true;
     s.water_ecology.enabled = true;
@@ -886,7 +839,6 @@ SimulationScenario make_default_scenario() {
     s.min_recent_successful_feeds_for_reproduction = 1;
     s.successful_feed_window_ticks = 1200;
     s.require_brain_attributed_feeds_for_reproduction = false;
-    s.predation_locomotion_pursuit_blend = 0.0;
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.25;
@@ -925,8 +877,6 @@ SimulationScenario make_benchmark_scenario() {
     s.enable_species_info_logs = false;
     s.enable_population_system = true;
     s.enable_species_index = false;
-
-    s.asexual_fallback = true;
     s.basal_rate_scale = 2.0;
     s.plant_growth_scale = 0.20;
     s.max_age_seconds = 200.0;
@@ -996,11 +946,6 @@ SimulationScenario make_memory_microcosm_ablation_scenario() {
     s.starting_energy_fraction = 0.68;
     s.forage_radius = 72.0;
     s.niche_competition_alpha = 0.12;
-    s.asexual_fallback = true;
-    s.predation_damage_scale = 0.85;
-    s.predation_conversion_efficiency_scale = 1.0;
-    s.pursuit_timeout_scale = 1.25;
-    s.attack_cooldown_scale = 1.0;
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.20;
@@ -1170,7 +1115,6 @@ SimulationScenario make_water_food_tradeoff_scenario() {
     s.max_age_seconds = 180.0;
     s.forage_radius = 72.0;
     s.niche_competition_alpha = 0.10;
-    s.asexual_fallback = true;
     s.vision_interval_ticks = 6;
     s.brain_interval_ticks = 3;
     s.max_perception_age_s = 0.30;
@@ -1265,12 +1209,6 @@ void configure_patch_validation_base(SimulationScenario& s, std::string run_id) 
     s.starting_energy_fraction = 0.70;
     s.forage_radius = 76.0;
     s.niche_competition_alpha = 0.12;
-    s.predation_damage_scale = 0.95;
-    s.predation_conversion_efficiency_scale = 1.0;
-    s.pursuit_timeout_scale = 1.15;
-    s.attack_cooldown_scale = 1.0;
-    s.predation_locomotion_pursuit_blend = 0.65;
-    s.asexual_fallback = true;
     s.vision_interval_ticks = 1;
     s.brain_interval_ticks = 1;
     s.max_perception_age_s = 0.20;
@@ -1348,9 +1286,6 @@ SimulationScenario make_patch_autonomous_strategy_validation_scenario() {
     s.reproduction.mutation_rate_scale = 0.45;
     s.reproduction.mutation_sigma_scale = 0.35;
     s.forage_radius = 96.0;
-    s.predation_damage_scale = 1.20;
-    s.attack_cooldown_scale = 0.90;
-    s.predation_locomotion_pursuit_blend = 0.70;
     s.telemetry.feeding_event_sample_rate = 0.40;
     s.telemetry.movement_trace_sample_rate = 0.12;
     s.telemetry.brain_trace_sample_rate = 0.06;
@@ -1494,7 +1429,6 @@ SimulationScenario make_brain_risky_feast_scenario() {
     s.environment.plants.patch_radius = 13.0;
     s.environment.plants.patch_species_ids = {0, 6};
     s.environment.plants.initial_count = 430;
-    s.predation_damage_scale = 0.95;
     s.ecological_memory.half_life_s = {25.0, 70.0, 90.0, 100.0};
     s.ecological_memory.max_value = {8.0, 12.0, 14.0, 16.0};
     return s;

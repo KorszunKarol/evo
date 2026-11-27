@@ -26,43 +26,27 @@ void MetabolismSystem::tick(SimulationContext& context) {
     const bool repair_enabled = tuning != nullptr && tuning->repair_rate_per_min > 0.0;
     double metabolic_energy_delta = 0.0;
 
-    auto view = registry.view<MetabolismComponent>();
-    view.each([&](const entt::entity entity, MetabolismComponent& metabolism) {
+    namespace bio = biomechanics_v2;
+    auto view = registry.view<MetabolismComponent, BiomechanicsV2>();
+    view.each([&](const entt::entity entity, MetabolismComponent& metabolism, BiomechanicsV2& body) {
         const double stored_before = metabolism.energy;
-        if (auto* body = registry.try_get<BiomechanicsV2>(entity)) {
-            namespace bio = biomechanics_v2;
-            const auto available = std::clamp(bio::microjoules(metabolism.energy), bio::Count{0},
-                bio::capacity(body->budget.grams, body->budget.allocation));
-            body->heat_uJ += body->budget.charge_uJ - available;
-            const auto basal = static_cast<bio::Count>(std::ceil(metabolism.basal_rate * dt * bio::uJ_per_energy_unit));
-            const auto debit = std::min(available, basal);
-            body->budget.charge_uJ = available - debit;
-            body->heat_uJ += debit;
-            if (auto* health = repair_enabled ? registry.try_get<HealthComponent>(entity) : nullptr;
-                health != nullptr && health->health > 0.0 && body->wound_uJ > 0) {
-                const auto repair = std::min({body->wound_uJ, body->budget.charge_uJ / 4,
-                    bio::uj(health->regen_rate * health->max_health * dt)});
-                apply_wound(*body, *health, -repair);
-                body->budget.charge_uJ -= 4 * repair;
-                body->heat_uJ += 4 * repair;
-            }
-            project_charge(*body, metabolism);
-        } else if (dt > 0.0 && metabolism.basal_rate != 0.0) {
-            metabolism.energy -= metabolism.basal_rate * dt;
-        }
-        // Repair: regain health at regen_rate, paid at the cost of building the body
-        // (max energy per max health), from whatever energy the animal has.
+        const auto available = std::clamp(bio::microjoules(metabolism.energy), bio::Count{0},
+            bio::capacity(body.budget.grams, body.budget.allocation));
+        body.heat_uJ += body.budget.charge_uJ - available;
+        const auto basal = static_cast<bio::Count>(std::ceil(metabolism.basal_rate * dt * bio::uJ_per_energy_unit));
+        const auto debit = std::min(available, basal);
+        body.budget.charge_uJ = available - debit;
+        body.heat_uJ += debit;
+        // Repair: wounds heal at regen_rate, paid four times their energy from the charge.
         if (auto* health = repair_enabled ? registry.try_get<HealthComponent>(entity) : nullptr;
-            !registry.all_of<BiomechanicsV2>(entity) && dt > 0.0 && health != nullptr && health->regen_rate > 0.0 &&
-            health->health > 0.0 && health->health < health->max_health && metabolism.energy > 0.0) {
-            const double cost_per_health =
-                std::max(1e-6, metabolism.max_energy) / std::max(1e-6, health->max_health);
-            const double repair = std::min({health->regen_rate * dt,
-                                            health->max_health - health->health,
-                                            metabolism.energy / cost_per_health});
-            health->health += repair;
-            metabolism.energy -= repair * cost_per_health;
+            health != nullptr && health->health > 0.0 && body.wound_uJ > 0) {
+            const auto repair = std::min({body.wound_uJ, body.budget.charge_uJ / 4,
+                bio::uj(health->regen_rate * health->max_health * dt)});
+            apply_wound(body, *health, -repair);
+            body.budget.charge_uJ -= 4 * repair;
+            body.heat_uJ += 4 * repair;
         }
+        project_charge(body, metabolism);
 
         if (const auto* lifecycle = registry.try_get<LifecycleComponent>(entity)) {
             metabolism.age = lifecycle->age;

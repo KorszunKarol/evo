@@ -107,58 +107,6 @@ TEST(PlantGenetics, SeedProvisionTradesNumberForSize) {
     EXPECT_GE(own.seed_min_energy, own.seed_cost);
 }
 
-// Every plant fruits and every seed survives the gut: seeds must travel inside eaters, some must
-// germinate as new plants, and energy and nitrogen ledgers must stay closed every tick.
-TEST(PlantEvolutionWorld, FruitSeedsTravelThroughGutsAndGerminateWithClosedLedgers) {
-    auto scenario = resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"}).scenario;
-    scenario.flora_v3_enabled = false;  // V1 plant genetics, eaten by V1 bodies.
-    scenario.biomechanics_v2_enabled = false;
-    scenario.brain_contract = BrainContractVersion::SemanticV0;
-    scenario.telemetry.enabled = false;
-    scenario.telemetry.profile = TelemetryProfile::Off;
-    scenario.plant_evolution.gut_transit_s = 2.0;
-    scenario.plant_evolution.gut_survival_base = 1.0;
-    scenario.plant_evolution.coat_germination_penalty = 0.0;
-    evolution::genetics::GenomeStorage genomes;
-    SimulationConfig config;
-    config.jobs.worker_count = 1;
-    SimulationApp app(config);
-    setup_scenario(app, genomes, scenario);
-
-    auto& registry = app.registry();
-    std::size_t fruiting = 0;
-    for (auto [entity, plant, genome, traits] :
-         registry.view<PlantComponent, PlantGenome, PlantTraitsComponent>().each()) {
-        genome.fruit_investment = 0.5;
-        traits.fruit_investment = 0.5;
-        traits.fruit_energy = 0.6 * plant.energy;
-        ++fruiting;
-    }
-    ASSERT_GT(fruiting, 100U);
-
-    std::size_t max_packets = 0;
-    double worst_energy_closure = 0.0;
-    double worst_nitrogen_closure = 0.0;
-    for (int tick = 0; tick < 1800; ++tick) {
-        app.tick();
-        std::size_t packets = 0;
-        for (auto [entity, gut] : registry.view<GutSeedComponent>().each()) packets += gut.count;
-        max_packets = std::max(max_packets, packets);
-        if (const auto* frame = app.world().energy_economy().frame()) {
-            worst_energy_closure = std::max(worst_energy_closure, std::abs(frame->closure_error));
-            worst_nitrogen_closure = std::max(worst_nitrogen_closure, std::abs(frame->nitrogen_closure_error));
-        }
-    }
-    std::size_t dispersed = 0;  // Gut seeds carry a mutated genome with fruit investment kept near 0.5.
-    for (auto [entity, genome] : registry.view<PlantGenome>().each()) {
-        dispersed += genome.generation >= 1U && genome.fruit_investment > 0.0 ? 1U : 0U;
-    }
-    EXPECT_GT(max_packets, 0U) << "no seeds were carried in guts";
-    EXPECT_GT(dispersed, 0U) << "no fruit-lineage plants established";
-    EXPECT_LT(worst_energy_closure, 1e-6);
-    EXPECT_LT(worst_nitrogen_closure, 1e-3);
-}
-
 TEST(ExperimentSwitches, FounderCarnivoreCountIsExact) {
     for (const int wanted : {0, 3, 12}) {
         auto scenario = resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"}).scenario;

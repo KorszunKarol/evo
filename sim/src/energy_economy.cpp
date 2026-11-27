@@ -29,9 +29,6 @@ capture_legacy_energy_stocks(const entt::registry& registry, bool include_gut_se
         if (const auto* digestion = registry.try_get<DigestionComponent>(entity)) {
             snapshot.creature_gut_substrate += digestion->total_substrate();
         }
-        if (const auto* body = registry.try_get<BodyBiomassComponent>(entity)) {
-            snapshot.tissue_stored += kTissueEnergyPerKg * body->tissue_kg;
-        }
         if (biomechanics != nullptr && biomechanics->contains(entity)) {
             const auto& body = biomechanics->get(entity);
             snapshot.tissue_stored += biomechanics_v2::energy_units(
@@ -75,7 +72,7 @@ NitrogenStockSnapshot capture_nitrogen_stocks(
         snapshot.creature_gut += std::max(
             0.0, digestion_view.get<DigestionComponent>(entity).total_nitrogen());
     }
-    if (const auto* field = registry.ctx().find<CarcassField*>(); field != nullptr && (*field)->biomechanics_v2) {
+    if (const auto* field = registry.ctx().find<CarcassField*>(); field != nullptr) {
         for (const auto& corpse : (*field)->carcasses) snapshot.creature_gut += corpse.nitrogen;
     }
     if (include_gut_seeds) {

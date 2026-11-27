@@ -106,10 +106,9 @@ TEST(BiomechanicsV2, ResistsAbrasionAndRecyclesSerialCarcassBitesExactly) {
 TEST(BiomechanicsV2, TransfersBroodAndChargeThenSettlesDeathWithoutResidual) {
     SimulationApp app;
     auto tuning = std::make_unique<EvolutionTuning>();
-    tuning->biomechanics_v2_enabled = true;
     app.world().set_evolution_tuning(std::move(tuning));
     genetics::GenomeStorage genomes;
-    const auto id = genomes.create_random(19, {.biomechanics_v2 = true});
+    const auto id = genomes.create_random(19);
     auto& registry = app.registry();
     const auto parent = app.world().create_entity();
     ASSERT_TRUE(genetics::PhenotypeBuilder::build(id, registry, parent, genomes, &app.world()).ok);
@@ -139,10 +138,8 @@ TEST(BiomechanicsV2, TransfersBroodAndChargeThenSettlesDeathWithoutResidual) {
 TEST(BiomechanicsV2, ProductViewer1800TickReplay) {
     const ScenarioRequest request{
         .scenario_name = "product_viewer",
-        .raw_overrides = {{"EVOL_BIOMECHANICS_V2", "1", "test"}},
     };
     auto scenario = resolve_scenario(request).scenario;
-    ASSERT_TRUE(scenario.biomechanics_v2_enabled);
     scenario.telemetry.enabled = false;
 
     std::vector<NamedStateDigest> baseline;

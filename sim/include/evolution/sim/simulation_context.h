@@ -180,12 +180,6 @@ public:
     return *world_;
   }
 
-  [[nodiscard]] PerceptionCache &perception() noexcept {
-    return ai_state_ != nullptr ? ai_state_->perception : perception_;
-  }
-  [[nodiscard]] const PerceptionCache &perception() const noexcept {
-    return ai_state_ != nullptr ? ai_state_->perception : perception_;
-  }
   [[nodiscard]] DecisionBuffer &decisions() noexcept {
     return ai_state_ != nullptr ? ai_state_->decisions : decisions_;
   }
@@ -218,12 +212,10 @@ public:
   /// Call once per tick before systems access perception/decisions.
   void prepare_caches() {
     const auto entity_capacity = registry_.storage<entt::entity>().size();
-    perception().prepare(entity_capacity);
     decisions().prepare(entity_capacity);
   }
 
   void begin_ai_tick() {
-    perception().begin_tick(tick_count_, fixed_dt_);
     decisions().begin_tick(tick_count_, fixed_dt_);
   }
 
@@ -252,7 +244,6 @@ private:
   RuntimeAiState *ai_state_{nullptr};
   JobSystem *jobs_{nullptr};
   std::uint32_t elapsed_ticks_for_system_{1};
-  PerceptionCache perception_{};
   DecisionBuffer decisions_{};
   FrameTelemetry frame_telemetry_{};
 };

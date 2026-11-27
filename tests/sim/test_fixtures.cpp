@@ -145,8 +145,6 @@ entt::entity SimulationFixture::spawn_herbivore(const Vec3& position,
     registry.emplace_or_replace<DietComponent>(entity, DietComponent{DietType::Herbivore});
     registry.emplace_or_replace<HerbivoreTag>(entity);
     registry.remove<CarnivoreTag>(entity);
-    registry.remove<CombatComponent>(entity);
-    registry.remove<PursuitComponent>(entity);
 
     return entity;
 }

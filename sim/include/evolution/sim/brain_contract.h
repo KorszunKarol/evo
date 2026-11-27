@@ -15,8 +15,8 @@ namespace evolution::sim {
 inline constexpr std::uint16_t kBilateralInputCount = 42;
 inline constexpr std::uint16_t kBilateralOutputCount = 8;
 
-enum class BrainContractVersion : std::uint8_t { SemanticV0, RawOpticsV1 };
-
+/// Ports 12..23 carry the RawOpticsV1 retina pools (red, green, blue, contrast, change, extent
+/// per hemifield); their legacy enumerator names below are kept only as stable ids.
 inline constexpr std::size_t kRawOpticalInputStart = 12;
 inline constexpr std::array<std::string_view, 12> kRawOpticalInputNames{{
     "red_l", "red_r", "green_l", "green_r", "blue_l", "blue_r",

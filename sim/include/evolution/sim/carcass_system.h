@@ -14,15 +14,11 @@ namespace evolution::sim {
 class SimulationContext;
 class StateDigestBuilder;
 
-/// Carcasses (phase D, EVOL_CARCASSES): a creature that dies on land leaves its stored energy
-/// (reserve plus gut) where it fell. Carcasses decay, smell of meat, and are eaten by
-/// carnivores at their feeding rate. A kill no longer pays at once: the predator eats from
-/// the carcass, so handling time and scavenging come from the mechanism.
+/// Carcasses: a BiomechanicsV2 body that dies on land leaves its tissue, brood, gut food and
+/// charge where it fell. Carcasses smell of meat, are bitten by any mouth that can cut them,
+/// and mineralise; their nitrogen returns to FloraV3. A kill pays only through eating the
+/// carcass, so handling time and scavenging come from the mechanism.
 struct CarcassConfig {
-    bool enabled{false};
-    double decay_half_life_s{120.0};
-    /// A carcass below this much energy is gone; the rest is booked as decay.
-    double min_energy{0.5};
     /// Carcass energy per kg-equivalent of meat, for odour emission (founder capacity: 140 EU/kg).
     double energy_per_kg{140.0};
 };
@@ -47,7 +43,6 @@ struct CarcassField {
     double decayed{0.0};
     double eaten{0.0};
 
-    bool biomechanics_v2{false};
     biomechanics_v2::Count opening_uJ{0}, opening_g{0};
     biomechanics_v2::Count forage_uJ{0}, forage_g{0};
     biomechanics_v2::Count settled_heat_uJ{0}, mineralized_g{0};
@@ -58,7 +53,6 @@ struct CarcassField {
     /// carcasses are dropped. One added later in the tick is found from the next.
     std::vector<std::pair<std::int64_t, std::size_t>> buckets{};
 
-    void add(const Vec3& position, double energy, std::uint64_t tick);
     void add_v2(const Vec3& position, const BiomechanicsV2& body, std::uint64_t tick,
                 double nitrogen, bool export_body);
     [[nodiscard]] double stock() const noexcept;
@@ -69,7 +63,7 @@ struct CarcassField {
 
 class CarcassSystem final : public ISystem {
 public:
-    explicit CarcassSystem(const CarcassConfig& config) : field_{.config = config} {}
+    explicit CarcassSystem(const CarcassConfig& config = {}) : field_{.config = config} {}
 
     /// Publishes the field in registry.ctx(); call at setup.
     void publish(entt::registry& registry);
@@ -79,12 +73,6 @@ public:
 
 private:
     CarcassField field_;
-    struct Eater {
-        std::uint64_t id;
-        entt::entity entity;
-    };
-    std::vector<Eater> eaters_{};
-    void tick_v2(SimulationContext& context);
     void rebuild_buckets();
 };
 

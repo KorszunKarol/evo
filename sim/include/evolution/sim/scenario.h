@@ -82,8 +82,7 @@ struct SimulationScenario {
         config.fold_change_scent = true;
         return config;
     }();
-    CarcassConfig carcasses{};              ///< EVOL_CARCASSES (off by default).
-    bool paid_bodies{false};                ///< EVOL_PAID_BODIES: tissue is built from the reserve.
+    CarcassConfig carcasses{};              ///< BiomechanicsV2 carcasses (always on).
     EnvironmentConfig environment{};        ///< Terrain/soil/plants configuration.
     genetics::ReproConfig reproduction{};   ///< Reproduction and mutation parameters.
     std::size_t initial_population{24};     ///< Number of randomly generated creatures at start.
@@ -100,38 +99,16 @@ struct SimulationScenario {
     double species_index_interval_s{5.0};  ///< Cadence for expensive species clustering updates.
     std::size_t species_index_max_genomes_per_tick{16}; ///< Amortized clustering budget; 0 means full pass.
     double stats_interval_s{2.0};          ///< Stats emission interval in seconds.
-    bool enable_feeding_debug{false};      ///< Enables periodic feeding diagnostic logs.
-    double feeding_debug_interval_s{5.0};  ///< Feeding debug log interval in seconds.
     bool enable_species_info_logs{false};  ///< Enables species index info-level clustering logs.
-    double predation_damage_scale{1.0}; ///< Scalar for carnivore damage application.
-    double predation_conversion_efficiency_scale{1.0}; ///< Scalar for carnivore harvest efficiency.
-    double pursuit_timeout_scale{1.0}; ///< Scalar for pursuit timeout windows.
-    /// Experiment switches (predator-prey stability study): scale on how far a predator
-    /// senses and acquires prey (encounter rate ~ radius); exact founder carnivore count
-    /// (-1 = whatever the random founders are).
-    double predation_engage_distance_scale{1.0};
-    int founder_carnivores{-1};
-    /// Experiment switches (persisting predator-prey baseline). Defaults keep current behaviour.
-    bool cross_diet_mating{true};         ///< When false, a herbivore and a carnivore cannot mate.
-    /// Founders' reserve horizon gene, uniform in [min, max] seconds. Max < 0 (default): founders
-    /// carry no gene and parents keep the legacy reserve.
-    bool ray_prey_sense{false};    ///< Predator target and prey threat from own rays, not the engine.
-    bool canopy_stealth{false};    ///< Predator or prey under canopy cover c is seen only within R(1-c).
-    bool biomechanics_v2_enabled{true}; ///< Conserved gram/microjoule bodies; carcasses come with them.
+    int founder_carnivores{-1};  ///< Exact founder carnivore count (-1: whatever the random founders are).
     bool game_trails{true};        ///< Walked ground compacts into trails: cheaper gait, thinner low cover.
     bool flora_v3_enabled{true};   ///< FloraV3 seven-locus canopy ledger; replaces legacy plants.
-    bool juveniles_are_prey{false}; ///< When true, juveniles can be hunted.
-    bool ray_mate_cue{false};       ///< Ready-mate cue only from mates the animal's rays end on.
-    double repair_rate_per_min{0.0}; ///< Health regained per minute at body-building energy cost.
-    BrainContractVersion brain_contract{BrainContractVersion::RawOpticsV1};
-    bool ray_food_sense{false};      ///< Plant traits only from plants in view or reach; no biomass compass.
-    bool scripted_drives{true};      ///< Hand-written steering drives after the network, and the graze brace.
-    bool courtship_action{false};    ///< Pairing needs both brains' courtship output (option 5) on.
+    double repair_rate_per_min{0.0}; ///< Wounds heal at this many health per minute, paid from charge.
+    /// Founders' reserve horizon gene, uniform in [min, max] seconds. Max < 0 (default): founders
+    /// carry no gene and parents keep the legacy reserve.
     double reserve_horizon_founder_min_s{-1.0};
     double reserve_horizon_founder_max_s{-1.0};
-    bool predation_carnivore_prey{false}; ///< When true, carnivores can be hunted like any other animal.
     bool carnivores_allowed{true};        ///< When false, no animal develops the carnivore diet.
-    double attack_cooldown_scale{1.0}; ///< Scalar for attack cooldown.
     double basal_rate_scale{2.0}; ///< Multiplier on basal metabolic drain (higher = faster starvation).
     double plant_growth_scale{0.18}; ///< Multiplier on potential external-light capture by plants.
     double max_age_seconds{160.0}; ///< Maximum creature age before death (0 = disabled).
@@ -150,12 +127,10 @@ struct SimulationScenario {
     bool enable_food_payoff_sensors{false}; ///< Expose reachable plant payoff gradients to brain inputs.
     bool enable_plant_defense_costs{true}; ///< Apply plant hardness/toxin/thorn costs in feeding.
     bool enable_reproduction_density_gate{true}; ///< Enforce local/global density reproduction gates.
-    bool asexual_fallback{true}; ///< When true, creatures clone themselves if no mate is found.
     std::uint32_t min_successful_feeds_for_reproduction{0}; ///< Lifetime successful feeds required before reproduction.
     std::uint32_t min_recent_successful_feeds_for_reproduction{0}; ///< Recent successful feeds required before reproduction.
     std::uint32_t successful_feed_window_ticks{0}; ///< Tick window for the recent feeding gate; 0 disables it.
     bool require_brain_attributed_feeds_for_reproduction{false}; ///< Reproduction feeding gates count only brain-sourced successful feeds.
-    double predation_locomotion_pursuit_blend{0.0}; ///< LocomotionV1 predator steering assist, 0 keeps pure brain control.
     std::uint32_t plant_growth_interval_ticks{6}; ///< PlantGrowthSystem cadence (accumulated dt).
     PlantEvolutionConfig plant_evolution{};        ///< Heritable plant traits, fruit, gut dispersal.
     std::uint32_t vision_interval_ticks{1}; ///< Creature vision bucket interval; 1 updates every creature each tick.

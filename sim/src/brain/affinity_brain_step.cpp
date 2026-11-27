@@ -34,7 +34,6 @@
 
 
 #include "evolution/sim/brain_input_features.h"
-#include "evolution/sim/hemifield_vision.h"
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/simulation_context.h"
@@ -47,13 +46,9 @@ namespace {
 // Read-only inputs every AffinityBrain gather needs; safe to share across worker threads.
 struct AffinitySenseContext {
     const entt::registry& registry;
-    const PerceptionCache& perception;
     const Terrain* terrain;
     const ScentFieldsView* scent;
-    const CarcassField* carcasses;  ///< null without EVOL_CARCASSES
     std::uint64_t tick;
-    double max_perception_age_s;
-    bool raw_optics;
 };
 
 // Builds the contract inputs for one entity and advances its intake/pain traces in `state`.
@@ -140,10 +135,6 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
             static_cast<float>(std::clamp(body->yaw_rate, -1.0, 1.0));
     }
 
-    const auto* perception_snap = sense.perception.try_get(entity);
-    const bool perception_is_usable = perception_snap != nullptr && perception_snap->meta.valid &&
-                                      perception_snap->meta.age_s <= sense.max_perception_age_s;
-
     // Direct tactile contact sense (works even when visual perception is masked)
     // plus symmetric boundary whiskers against terrain world walls.
     float contact_l = 0.0f;
@@ -182,89 +173,13 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
     in[static_cast<std::size_t>(InputPort::ContactL)] = contact_l;
     in[static_cast<std::size_t>(InputPort::ContactR)] = contact_r;
 
-    if (sense.raw_optics) {
-        if (const auto* optics = registry.try_get<RawOpticsComponent>(entity)) {
-            in[static_cast<std::size_t>(InputPort::FoodInReach)] = optics->plant_touch ? 1.0f : 0.0f;
-            in[static_cast<std::size_t>(InputPort::PreyInReach)] = optics->animal_touch ? 1.0f : 0.0f;
-            for (std::size_t band = 0; band < OpticalPorts{}.size(); ++band) {
-                const float scale = band < 3 ? 1.0f : 1.0f / 255.0f;
-                in[kRawOpticalInputStart + 2 * band] = scale * optics->pools[0][band];
-                in[kRawOpticalInputStart + 2 * band + 1] = scale * optics->pools[1][band];
-            }
-        }
-    } else if (perception_is_usable) {
-        // Mouth reach indicators. In a carcass world a carnivore's food at the mouth is meat: a
-        // carcass within the reach CarcassSystem bites at.
-        if (sense.carcasses != nullptr && registry.all_of<CarnivoreTag>(entity)) {
-            const auto* feeding = registry.try_get<FeedingIntent>(entity);
-            if (feeding != nullptr && sense.carcasses->nearest_within(transform.position, feeding->reach) != nullptr) {
-                in[static_cast<std::size_t>(InputPort::FoodInReach)] = 1.0f;
-            }
-        } else if (perception_snap->nearest_plant_dist_norm < 0.14) {
-            in[static_cast<std::size_t>(InputPort::FoodInReach)] = 1.0f;
-        }
-        if (perception_snap->nearest_drinkable_water_dist_norm < 0.14) {
-            in[static_cast<std::size_t>(InputPort::WaterInReach)] = 1.0f;
-        }
-
-        // Per-class hemifield vision: max salience per side.
-        const std::uint32_t n_rays = std::min<std::uint32_t>(
-            perception_snap->active_ray_count, static_cast<std::uint32_t>(perception_snap->vision_rays.size()));
-        const HemifieldVision vis = PoolHemifieldVision(std::span(perception_snap->vision_rays.data(), n_rays));
-        float prey_l = vis.herbivore_l;
-        float prey_r = vis.herbivore_r;
-        // PreyInReach ramps from 0 at twice the attack reach to 1 at contact, so it is 0.5 where a
-        // strike first connects and gives the brain a tick or two to raise Attack before it does.
-        const auto* combat = registry.try_get<CombatComponent>(entity);
-        const double reach_ramp = combat != nullptr ? 2.0 * std::max(0.1, combat->attack_reach) : 6.0;
-        const auto closeness = [reach_ramp](double dist) {
-            return static_cast<float>(std::clamp(1.0 - dist / reach_ramp, 0.0, 1.0));
-        };
-        float prey_in_reach = 0.0f;
-        if (perception_snap->nearest_prey_dist_norm < 1.0) {
-            if (const auto* vision = registry.try_get<VisionComponent>(entity); vision != nullptr) {
-                prey_in_reach = closeness(perception_snap->nearest_prey_dist_norm * std::max(0.1, vision->max_range));
-            }
-        }
-        if (perception_snap->pursuit_target != entt::null) {
-            // Without ray sense the engine's pursuit target is sensed all around (as the legacy
-            // pursuit inputs are); with it, the target is the prey this refresh's rays end on.
-            const float p = static_cast<float>(perception_snap->pursuit_proximity);
-            const float b = static_cast<float>(perception_snap->pursuit_bearing);
-            prey_l = std::max(prey_l, p * std::clamp(0.5f + b, 0.0f, 1.0f));
-            prey_r = std::max(prey_r, p * std::clamp(0.5f - b, 0.0f, 1.0f));
-            // Proximity is 1 - d / engage_distance; recover the distance.
-            const auto* pursuit = registry.try_get<PursuitComponent>(entity);
-            if (p > 0.0f && pursuit != nullptr) {
-                prey_in_reach = std::max(prey_in_reach,
-                                         closeness((1.0 - p) * std::max(0.1, pursuit->engage_distance)));
-            }
-        }
-        in[static_cast<std::size_t>(InputPort::VisPlantL)] = vis.plant_l;
-        in[static_cast<std::size_t>(InputPort::VisPlantR)] = vis.plant_r;
-        in[static_cast<std::size_t>(InputPort::VisSmallAnimalL)] = prey_l;
-        in[static_cast<std::size_t>(InputPort::VisSmallAnimalR)] = prey_r;
-        in[static_cast<std::size_t>(InputPort::VisLargeAnimalL)] = vis.carnivore_l;
-        in[static_cast<std::size_t>(InputPort::VisLargeAnimalR)] = vis.carnivore_r;
-        in[static_cast<std::size_t>(InputPort::VisObstacleL)] = vis.terrain_l;
-        in[static_cast<std::size_t>(InputPort::VisObstacleR)] = vis.terrain_r;
-        in[static_cast<std::size_t>(InputPort::PreyInReach)] = prey_in_reach;
-        in[static_cast<std::size_t>(InputPort::CoverCanopyL)] = perception_snap->cover.left;
-        in[static_cast<std::size_t>(InputPort::CoverCanopyR)] = perception_snap->cover.right;
-        in[static_cast<std::size_t>(InputPort::UnderCover)] = perception_snap->cover.under;
-
-        // Water & conspecific bilateral salience from perception bearings
-        if (perception_snap->nearest_drinkable_water_dist_norm < 1.0) {
-            const float wsal = static_cast<float>(std::clamp(1.0 - perception_snap->nearest_drinkable_water_dist_norm, 0.0, 1.0));
-            const float b = static_cast<float>(perception_snap->nearest_drinkable_water_bearing_rel);
-            in[static_cast<std::size_t>(InputPort::VisWaterL)] = wsal * std::clamp(0.5f + b, 0.0f, 1.0f);
-            in[static_cast<std::size_t>(InputPort::VisWaterR)] = wsal * std::clamp(0.5f - b, 0.0f, 1.0f);
-        }
-        if (perception_snap->nearest_ready_mate_dist_norm < 1.0) {
-            const float msal = static_cast<float>(std::clamp(1.0 - perception_snap->nearest_ready_mate_dist_norm, 0.0, 1.0));
-            const float b = static_cast<float>(perception_snap->nearest_ready_mate_bearing_rel);
-            in[static_cast<std::size_t>(InputPort::VisConspecificColorL)] = msal * std::clamp(0.5f + b, 0.0f, 1.0f);
-            in[static_cast<std::size_t>(InputPort::VisConspecificColorR)] = msal * std::clamp(0.5f - b, 0.0f, 1.0f);
+    if (const auto* optics = registry.try_get<RawOpticsComponent>(entity)) {
+        in[static_cast<std::size_t>(InputPort::FoodInReach)] = optics->plant_touch ? 1.0f : 0.0f;
+        in[static_cast<std::size_t>(InputPort::PreyInReach)] = optics->animal_touch ? 1.0f : 0.0f;
+        for (std::size_t band = 0; band < OpticalPorts{}.size(); ++band) {
+            const float scale = band < 3 ? 1.0f : 1.0f / 255.0f;
+            in[kRawOpticalInputStart + 2 * band] = scale * optics->pools[0][band];
+            in[kRawOpticalInputStart + 2 * band + 1] = scale * optics->pools[1][band];
         }
     }
 
@@ -328,23 +243,16 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
 
     // Each slot depends only on its own entity, so any chunking gives identical results.
     const auto neural_begin = std::chrono::steady_clock::now();
-    const auto* const* carcass_slot = registry.ctx().find<CarcassField*>();
-    const CarcassField* carcass_field = carcass_slot != nullptr ? *carcass_slot : nullptr;
-    const auto* tuning = context.world().evolution_tuning();
     const AffinitySenseContext sense{
         .registry = std::as_const(registry),
-        .perception = std::as_const(context.perception()),
         .terrain = context.world().terrain(),
         .scent = scent_view,
-        .carcasses = carcass_field,
         .tick = context.tick_count(),
-        .max_perception_age_s = timing_.max_perception_age_s,
-        .raw_optics = tuning != nullptr && tuning->brain_contract == BrainContractVersion::RawOpticsV1,
     };
+    // Network operations are paid from the charge, after the optics already exposed this tick.
     namespace bio = biomechanics_v2;
     bio::Count brain_debit = 0;
-    const bool budgeted = tuning != nullptr && tuning->biomechanics_v2_enabled;
-    if (budgeted) {
+    {
         set.admitted.assign(count, true);
         for (std::size_t i = 0; i < count; ++i) {
             auto* body = registry.try_get<BiomechanicsV2>(set.entity[i]);
@@ -352,7 +260,7 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
             const auto& brain = *set.compiled[i];
             const auto operations = static_cast<std::uint32_t>(
                 4 * brain.edges.size() * brain.affinity_dim + 16 * brain.non_input_count());
-            const auto occupied = sense.raw_optics ? body->optical_ops : 0;
+            const auto occupied = body->optical_ops;
             auto combined_budget = body->budget;
             combined_budget.charge_uJ += occupied; // Exposure has already been paid.
             const auto grant = bio::sensory_grant(combined_budget, body->shape, 0, operations + occupied, set.dt[i]);
@@ -372,11 +280,11 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
                                                                -bio::energy_units(brain_debit));
     }
     auto step = [&](std::size_t i) {
-        if (budgeted && !set.admitted[i]) return;
+        if (!set.admitted[i]) return;
         GatherAffinityInputs(sense, set.entity[i], set.dt[i], set.state[i],
                              fold_change ? &set.olfaction[i] : nullptr, set.inputs[i]);
         genetics::StepAffinityBrain(*set.compiled[i], set.state[i], set.inputs[i], set.dt[i], set.outputs[i],
-                                    sense.raw_optics ? BrainContractVersion::RawOpticsV1 : BrainContractVersion::SemanticV0);
+                                    /*mirror_paired_sums=*/true);
     };
     constexpr std::size_t kGrain = 32;
     JobSystem* jobs = context.jobs();

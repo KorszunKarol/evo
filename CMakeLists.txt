@@ -233,7 +233,6 @@ add_library(sim_environment
     sim/src/environment/water_ecology_system.cpp
     sim/src/environment/creature_spatial_index.cpp
     sim/src/environment/feeding_system.cpp
-    sim/src/diagnostics/feeding_diagnostics.cpp
     sim/src/diagnostics/plant_diagnostics.cpp
 )
 
@@ -265,7 +264,6 @@ add_library(sim_ecology
     sim/src/environment/canopy_gi.cpp
     sim/src/environment/flora_v3_system.cpp
     sim/src/energy_accounting_system.cpp
-    sim/src/digestion_system.cpp
     sim/src/creature_death_settlement.cpp
     sim/src/derived_state_refresh_system.cpp
     sim/src/lifecycle_update_system.cpp
@@ -422,13 +420,6 @@ target_link_libraries(sim_app PRIVATE
 add_executable(plant_community_probe tools/ecology/plant_community_probe.cpp)
 target_link_libraries(plant_community_probe PRIVATE sim_core)
 
-add_executable(predation_arena tools/ecology/predation_arena.cpp)
-target_link_libraries(predation_arena PRIVATE sim_core)
-add_executable(forage_arena tools/ecology/forage_arena.cpp)
-target_link_libraries(forage_arena PRIVATE sim_core)
-add_executable(brain_evolvability_arena tools/ecology/brain_evolvability_arena.cpp)
-target_link_libraries(brain_evolvability_arena PRIVATE sim_core)
-
 add_executable(genome_census tools/ecology/genome_census.cpp)
 target_link_libraries(genome_census PRIVATE sim_core)
 
@@ -516,10 +507,8 @@ add_executable(sim_tests
     tests/sim/test_species_clustering.cpp
     tests/sim/test_biome_water_determinism.cpp
     tests/sim/test_water_ecology.cpp
-    tests/sim/test_locomotion_system.cpp
     tests/sim/test_plant_species_mapping.cpp
     tests/sim/test_reproduction_determinism.cpp
-    tests/sim/test_offspring_first_feed.cpp
     tests/sim/test_integration_system_ordering.cpp
     tests/sim/test_telemetry.cpp
     tests/sim/test_state_digest.cpp
@@ -530,26 +519,22 @@ add_executable(sim_tests
     tests/sim/test_ecs_lifecycle.cpp
     tests/sim/test_energy_economy.cpp
     tests/sim/test_plant_community.cpp
-    tests/sim/test_consumer_energy_microcosms.cpp
     tests/sim/test_integration_invariants.cpp
     tests/sim/test_creature_spatial_index.cpp
     tests/sim/test_plant_spatial_index.cpp
-    tests/sim/test_vision_system.cpp
+    tests/sim/test_frame_tables.cpp
     tests/sim/test_raw_optics.cpp
     tests/sim/test_biomechanics_v2.cpp
     tests/sim/test_action_observation.cpp
     tests/sim/test_contact_sense.cpp
     tests/sim/test_physics_world_bounds.cpp
-    tests/sim/test_advanced_predation.cpp
     tests/sim/test_population_monitor.cpp
-    tests/sim/test_density_reproduction.cpp
     tests/sim/test_population_dynamics_e2e.cpp
     tests/sim/test_environment_bootstrap_regression.cpp
     tests/sim/test_scenario_bootstrap_feeding.cpp
     tests/sim/test_scaling_controls.cpp
     tests/sim/test_sim_api.cpp
     tests/sim/ecology/test_patch_ecology.cpp
-    tests/sim/ecology/test_niche_ecology.cpp
     tests/sim/test_game_trails.cpp
     tests/sim/test_flora_v3.cpp
     tests/sim/test_canonical_stack.cpp
@@ -566,7 +551,7 @@ endif()
 # Files whose file-local helpers share names with a batch neighbour; compiled on their own.
 set_source_files_properties(
     sim/src/motor_system.cpp sim/src/sim_api/snapshot_hash.cpp
-    sim/src/genetics/trait_extraction.cpp tests/sim/test_density_reproduction.cpp
+    sim/src/genetics/trait_extraction.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 target_link_libraries(sim_tests PRIVATE

@@ -267,16 +267,6 @@ void ConfigureVision(sim::VisionComponent& vision, const DerivedTraits& traits) 
     vision.eye_height_offset = std::clamp(0.25 + traits.mass * 0.03, 0.2, 1.2);
 }
 
-void ConfigureCombat(sim::CombatComponent& combat, const DerivedTraits& traits) {
-    const double latent0 = traits.trait_latent[0];
-    const double latent6 = traits.trait_latent[6];
-    combat.attack_cooldown = std::clamp(0.9 - latent6 * 0.2, 0.2, 1.5);
-    combat.attack_timer = 0.0;
-    combat.attack_power = std::clamp(30.0 + traits.mass * 5.0 + latent6 * 10.0, 15.0, 120.0);
-    combat.attack_reach = std::clamp(2.0 + latent0 * 1.0 + traits.mass * 0.2, 1.5, 5.0);
-    combat.conversion_efficiency = std::clamp(0.6 + latent6 * 0.15, 0.35, 0.9);
-}
-
 void ConfigureHealth(sim::HealthComponent& health, const DerivedTraits& traits) {
     health.max_health = std::max(40.0, traits.mass * 80.0);
     health.health = health.max_health;
@@ -413,7 +403,6 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
     auto& vision = registry.emplace_or_replace<sim::VisionComponent>(entity);
     ConfigureVision(vision, result.traits);
     vision.num_rays = std::min(vision.num_rays, 16U);
-    registry.emplace_or_replace<sim::VisionResult>(entity);
     registry.emplace_or_replace<sim::HeadingComponent>(entity);
     registry.emplace_or_replace<sim::ContactSenseComponent>(entity);
 
@@ -473,7 +462,7 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.emplace_or_replace<sim::SignalEmissionComponent>(entity);
     }
     const auto* tuning = world != nullptr ? world->evolution_tuning() : nullptr;
-    if (tuning != nullptr && tuning->brain_contract == sim::BrainContractVersion::RawOpticsV1) {
+    {
         auto& optics = registry.emplace_or_replace<sim::RawOpticsComponent>(entity);
         if (const auto* optical_genome = genome->optics()) {
             const auto unit = [](float allele) {
@@ -516,22 +505,16 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         registry.remove<sim::HerbivoreTag>(entity);
         registry.emplace_or_replace<sim::DietComponent>(entity,
                                                         sim::DietComponent{sim::DietType::Carnivore});
-        auto& combat = registry.emplace_or_replace<sim::CombatComponent>(entity);
-        ConfigureCombat(combat, result.traits);
-        combat.attack_power *= physics.attack_power_scale;
-        registry.emplace_or_replace<sim::PursuitComponent>(entity);
     } else {
         registry.emplace_or_replace<sim::HerbivoreTag>(entity);
         registry.remove<sim::CarnivoreTag>(entity);
         registry.emplace_or_replace<sim::DietComponent>(entity,
                                                         sim::DietComponent{sim::DietType::Herbivore});
-        registry.remove<sim::CombatComponent>(entity);
-        registry.remove<sim::PursuitComponent>(entity);
     }
 
     if (tuning != nullptr && tuning->flora_v3) registry.emplace_or_replace<sim::GutSeedComponent>(entity);
 
-    if (tuning != nullptr && tuning->biomechanics_v2_enabled) {
+    {
         auto& body = registry.emplace_or_replace<sim::BiomechanicsV2>(entity);
         auto& allocation = body.budget.allocation;
         allocation = sim::biomechanics_v2::reference_genome();
@@ -550,7 +533,8 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
             sim::biomechanics_v2::capacity(body.birth_g, allocation) * std::clamp(start_frac, 0.0, 1.0));
         metabolism.max_age = sim::biomechanics_v2::lifespan(metabolism.max_age, allocation.adult_kg);
         kinematics.linear_damping = 0.0;
-        sim::refresh_biomechanics(registry, entity, body, tuning->basal_rate_scale);
+        sim::refresh_biomechanics(registry, entity, body,
+                                  tuning != nullptr ? tuning->basal_rate_scale : sim::EvolutionTuning{}.basal_rate_scale);
     }
 
     result.ok = true;

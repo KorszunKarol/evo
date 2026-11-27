@@ -2,13 +2,12 @@
 
 #include <cstdint>
 #include <string_view>
-#include <vector>
 
-#include "evolution/sim/math_types.h"
 #include "evolution/sim/scheduler.h"
 
 namespace evolution::sim {
 
+/// RawOpticsV1 retinas: each due creature samples its rays (perception/raw_optics_geometry).
 class VisionSystem final : public ISystem {
 public:
   struct Timing {
@@ -32,8 +31,6 @@ public:
 private:
   static constexpr std::string_view name_ = "vision";
   Timing timing_{};
-  std::vector<double> patch_cover_{};  ///< canopy cover per patch, rebuilt each tick (scratch)
-  std::vector<double> target_cover_{};  ///< cover per creature frame row under game trails (scratch)
 };
 
 } // namespace evolution::sim

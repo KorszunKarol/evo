@@ -110,9 +110,7 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
                  enable_patch_sensors,
                  enable_patch_food_gradient_sensors, enable_food_payoff_sensors,
                  enable_plant_defense_costs, plant_evolution, carnivores_allowed,
-                 ray_prey_sense, juveniles_are_prey, ray_mate_cue, repair_rate_per_min,
-                 brain_contract, ray_food_sense, scripted_drives, paid_bodies,
-                 biomechanics_v2_enabled, canopy_stealth, flora_v3] = record;
+                 repair_rate_per_min, flora_v3] = record;
     writer.fields(basal_rate_scale, max_age_seconds, starting_energy_fraction, feeding_rate_scale,
                   reproduction_energy_threshold_scale, asexual_offspring_start_energy_fraction,
                   sexual_offspring_start_energy_fraction, heritable_diet, morphology_neutral,
@@ -124,31 +122,8 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     if (!carnivores_allowed) {
         writer.fields(carnivores_allowed);
     }
-    if (ray_prey_sense) {
-        writer.fields(ray_prey_sense);
-    }
-    if (paid_bodies) {
-        writer.fields(paid_bodies);
-    }
-    if (ray_mate_cue) {
-        writer.fields(ray_mate_cue);
-    }
-    if (juveniles_are_prey) {
-        writer.fields(juveniles_are_prey);
-    }
     if (repair_rate_per_min != 0.0) {
         writer.fields(repair_rate_per_min);
-    }
-    if (brain_contract != BrainContractVersion::SemanticV0) writer.fields(brain_contract);
-    if (ray_food_sense) {
-        writer.fields(ray_food_sense);
-    }
-    if (!scripted_drives) {
-        writer.fields(scripted_drives);
-    }
-    if (biomechanics_v2_enabled) writer.fields(biomechanics_v2_enabled);
-    if (canopy_stealth) {
-        writer.fields(canopy_stealth);
     }
     if (flora_v3) writer.fields(flora_v3);
 }
@@ -256,9 +231,6 @@ DIGEST_FIELDS(EcologicalFitnessLedgerComponent,
     kill_energy_offered, kill_energy_retained, hits_taken)
 DIGEST_FIELDS(DietComponent,
     type)
-DIGEST_FIELDS(CombatComponent,
-    attack_cooldown, attack_timer, target, damage_dealt, attack_power,
-    attack_reach, conversion_efficiency)
 DIGEST_FIELDS(MetabolismComponent,
     energy, max_energy, basal_rate, max_age, age)
 DIGEST_FIELDS(DigestionComponent,
@@ -266,8 +238,6 @@ DIGEST_FIELDS(DigestionComponent,
     digestion_rate, digestion_cursor)
 DIGEST_FIELDS(MeatIntakeComponent,
     recent_eu, tick_written)
-DIGEST_FIELDS(BodyBiomassComponent,
-    tissue_kg, adult_kg, birth_kg, adult_age_s)
 DIGEST_FIELDS(ScentReceptorComponent,
     previous)
 DIGEST_FIELDS(SignalEmissionComponent,
@@ -295,20 +265,12 @@ DIGEST_FIELDS(MateChoiceOpticsV1, tolerance, frames, green_hits)
 DIGEST_FIELDS(ContactOutcomeMemoryV1, net, expiry)
 DIGEST_FIELDS(RawOpticsComponent, genome, ticket_seed, retina, previous_ray_count, pools,
     plant_touch, animal_touch, courtship, partner, last_presentation_frame, mouth, gland_charge)
-DIGEST_FIELDS(VisionRaySample,
-    distance_normalized, hit_type, hit_energy_fraction)
 DIGEST_FIELDS(VisionComponent,
     fov_degrees, num_rays, max_range, eye_height_offset)
-DIGEST_FIELDS(VisionResult,
-    rays, buffer, active_rays)
 DIGEST_FIELDS(ContactSenseComponent,
     contact_count, contact_normal_sum, contact_force_magnitude)
-DIGEST_FIELDS(PursuitComponent,
-    target_entity, pursuit_time, max_pursuit_time, engage_distance)
 DIGEST_FIELDS(HealthComponent,
     health, max_health, regen_rate)
-DIGEST_FIELDS(ThreatComponent,
-    attacker_entity, threat_direction)
 DIGEST_FIELDS(MemoryComponent,
     last_feed_bearing, ticks_since_feed, last_threat_bearing)
 DIGEST_FIELDS(FitnessComponent,
@@ -367,32 +329,6 @@ DIGEST_FIELDS(ActionObservationComponent,
 DIGEST_FIELDS(SnapshotMetadata,
     valid, fresh_this_tick, last_update_tick, age_s)
 // The ray-sense and cover blocks are appended only when present, so the default fingerprint is unchanged.
-#define DIGEST_FIELDS_THEN_SIGHT(Type, ...) \
-    void append_state_digest(StateDigestBuilder& writer, const Type& record) { \
-        const auto& [__VA_ARGS__, sight, cover] = record; \
-        writer.fields(__VA_ARGS__); \
-        if (!sight.empty()) writer.fields(sight.prey, sight.predator, sight.predator_direction); \
-        if (!cover.empty()) writer.fields(cover.under, cover.left, cover.right); \
-    }
-DIGEST_FIELDS_THEN_SIGHT(PerceptionSnapshot,
-    meta, heading_forward, vision_rays, vision_buffer,
-    active_ray_count, contact_count_norm, contact_normal_sum, contact_force_norm,
-    threat_present, threat_direction, pursuit_target, pursuit_proximity,
-    pursuit_bearing, nearest_plant_bearing_rel, nearest_plant_dist_norm, plant_ray_fraction,
-    nearest_prey_bearing_rel, nearest_prey_dist_norm, prey_ray_fraction, nearest_ready_mate_bearing_rel,
-    nearest_ready_mate_dist_norm, distant_food_bearing_rel, distant_food_dist_norm, nearest_easy_food_dist_norm,
-    nearest_easy_food_bearing_rel, nearest_high_energy_food_dist_norm, nearest_high_energy_food_bearing_rel, nearest_toxic_food_dist_norm,
-    nearest_toxic_food_bearing_rel, local_food_toxicity_mean, local_food_hardness_mean, local_food_energy_mean,
-    local_competition_pressure, food_payoff_bearing_rel, food_payoff_strength, nearest_positive_food_dist_norm,
-    positive_food_confidence, reachable_food_bearing_rel, reachable_food_strength, reachable_food_dist_norm,
-    reachable_food_confidence, memory_local_traffic, memory_local_grazing, memory_local_danger,
-    memory_local_corpse_nutrients, memory_grazing_contrast, memory_danger_contrast, memory_corpse_nutrients_contrast,
-    memory_danger_gradient_magnitude, memory_corpse_nutrients_gradient_magnitude, memory_nearest_grazing_bearing_rel, memory_nearest_grazing_dist_norm,
-    memory_nearest_danger_bearing_rel, memory_nearest_danger_dist_norm, memory_nearest_corpse_bearing_rel, memory_nearest_corpse_dist_norm,
-    local_water_zone_norm, local_water_depth_norm, shore_distance_norm, water_availability_norm,
-    nearest_drinkable_water_bearing_rel, nearest_drinkable_water_dist_norm, nearest_drinkable_water_confidence, nearest_shoreline_bearing_rel,
-    nearest_shoreline_dist_norm, water_gradient_bearing_rel, water_gradient_magnitude, terrain_slope_bearing_rel,
-    terrain_slope_magnitude)
 DIGEST_FIELDS(DecisionSnapshot,
     meta, impulse_x, impulse_z, turn,
     throttle, brake, strafe, desired_speed,
@@ -494,13 +430,11 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(HerbivoreTag);
     DIGEST_POOL(CarnivoreTag);
     DIGEST_POOL(DietComponent);
-    DIGEST_POOL(CombatComponent);
     DIGEST_POOL(MetabolismComponent);
     DIGEST_POOL(DigestionComponent);
     // Scent-only state: hashed only once populated, so scent-off digests stay byte-identical.
     if (registry.view<const MeatIntakeComponent>().size() != 0) DIGEST_POOL(MeatIntakeComponent);
     if (registry.view<const ScentReceptorComponent>().size() != 0) DIGEST_POOL(ScentReceptorComponent);
-    if (registry.view<const BodyBiomassComponent>().size() != 0) DIGEST_POOL(BodyBiomassComponent);
     if (registry.view<const SignalEmissionComponent>().size() != 0) DIGEST_POOL(SignalEmissionComponent);
     if (registry.view<const AirOlfactionBackgroundComponent>().size() != 0) DIGEST_POOL(AirOlfactionBackgroundComponent);
     DIGEST_POOL(HeadingComponent);
@@ -508,9 +442,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
     DIGEST_POOL(LocomotionTraitsComponent);
     DIGEST_POOL(MorphologyComponent);
     DIGEST_POOL(LocomotionStateComponent);
-    DIGEST_POOL(VisionRaySample);
     DIGEST_POOL(VisionComponent);
-    DIGEST_POOL(VisionResult);
     if (const auto* pool = registry.storage<RawOpticsComponent>(); pool != nullptr && !pool->empty()) {
         DIGEST_POOL(RawOpticsComponent);
     }
@@ -518,9 +450,7 @@ std::vector<NamedStateDigest> digest_registry_state(const entt::registry& regist
         DIGEST_POOL(BiomechanicsV2);
     }
     DIGEST_POOL(ContactSenseComponent);
-    DIGEST_POOL(PursuitComponent);
     DIGEST_POOL(HealthComponent);
-    DIGEST_POOL(ThreatComponent);
     DIGEST_POOL(MemoryComponent);
     DIGEST_POOL(FitnessComponent);
     DIGEST_POOL(GenomeHandleComponent);
@@ -558,16 +488,13 @@ std::vector<NamedStateDigest> digest_live_ai_state(
         for (const auto [entity] : storage->each()) entities.push_back(entity);
     }
     std::sort(entities.begin(), entities.end());
-    StateDigestBuilder perceptions, decisions;
+    StateDigestBuilder decisions;
     for (const auto entity : entities) {
-        const auto* perception = ai.perception.try_get(entity);
-        perceptions.fields(entity, perception != nullptr);
-        if (perception != nullptr) perceptions.add(*perception);
         const auto* decision = ai.decisions.try_get(entity);
         decisions.fields(entity, decision != nullptr);
         if (decision != nullptr) decisions.add(*decision);
     }
-    return {{"live_perceptions", perceptions.finish()}, {"live_decisions", decisions.finish()}};
+    return {{"live_decisions", decisions.finish()}};
 }
 
 void EnergyEconomyState::append_state_digest(StateDigestBuilder& digest) const {

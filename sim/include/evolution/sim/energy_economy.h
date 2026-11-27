@@ -43,7 +43,7 @@ struct EnergyStockSnapshot {
     double creature_gut_substrate{0.0};
     double plant_stored{0.0};
     double carcass_stored{0.0};
-    double tissue_stored{0.0};  ///< paid bodies' structural tissue
+    double tissue_stored{0.0};  ///< BiomechanicsV2 soma and brood tissue
     double gut_seed_stored{0.0};  ///< seeds in transit in guts (FloraV3 only)
     std::uint64_t creature_count{0};
     std::uint64_t plant_count{0};

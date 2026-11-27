@@ -90,48 +90,6 @@ TEST(EcologicalMemoryField, DiffusionStaysFiniteAndIndependent) {
     EXPECT_DOUBLE_EQ(traffic.max, 0.0);
 }
 
-TEST(EcologicalMemorySystems, MovementAndDeathDepositTrafficAndCorpseNutrients) {
-    entt::registry registry;
-    SimulationWorld world(registry);
-    world.set_ecological_memory(std::make_unique<EcologicalMemoryField>(test_config()));
-    SimulationContext context(registry, 1.0, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
-
-    const auto creature = registry.create();
-    registry.emplace<TransformComponent>(creature, TransformComponent{Vec3{2.0, 0.0, 2.0}});
-    registry.emplace<KinematicsComponent>(creature).linear_velocity = Vec3{3.0, 0.0, 0.0};
-    registry.emplace<MetabolismComponent>(creature).energy = 0.0;
-    registry.get<MetabolismComponent>(creature).max_energy = 10.0;
-
-    MotorSystem motor;
-    motor.tick(context);
-    EXPECT_GT(world.ecological_memory()->sample(EcologicalMemoryTrace::Traffic, Vec3{2.0, 0.0, 2.0}), 0.0);
-
-    MetabolismSystem metabolism;
-    metabolism.tick(context);
-    EXPECT_GT(world.ecological_memory()->sample(EcologicalMemoryTrace::CorpseNutrients, Vec3{2.0, 0.0, 2.0}), 0.0);
-}
-
-TEST(EcologicalMemorySystems, PerceptionReceivesMemoryFeatures) {
-    entt::registry registry;
-    SimulationWorld world(registry);
-    world.set_ecological_memory(std::make_unique<EcologicalMemoryField>(test_config()));
-    world.ecological_memory()->deposit(EcologicalMemoryTrace::Danger, Vec3{2.0, 0.0, 2.0}, 1.0);
-    world.ecological_memory()->deposit(EcologicalMemoryTrace::Danger, Vec3{3.0, 0.0, 2.0}, 3.0);
-    SimulationContext context(registry, 0.1, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &world);
-
-    const auto creature = registry.create();
-    registry.emplace<TransformComponent>(creature, TransformComponent{Vec3{2.0, 0.0, 2.0}});
-    registry.emplace<VisionComponent>(creature);
-    registry.emplace<HeadingComponent>(creature).forward = Vec3{1.0, 0.0, 0.0};
-
-    VisionSystem vision;
-    vision.tick(context);
-    const auto* snap = context.perception().try_get(creature);
-    ASSERT_NE(snap, nullptr);
-    EXPECT_GT(snap->memory_local_danger, 0.0);
-    EXPECT_LT(snap->memory_nearest_danger_dist_norm, 1.0);
-}
-
 TEST(EcologicalMemorySystems, PlantGrowthDependsOnDaylightAndSoilNitrogen) {
     auto grow = [](float nitrogen, double time) {
         entt::registry registry;
@@ -155,60 +113,6 @@ TEST(EcologicalMemorySystems, PlantGrowthDependsOnDaylightAndSoilNitrogen) {
     EXPECT_GT(noon, night);
     EXPECT_GT(night, 1.0);
     EXPECT_DOUBLE_EQ(grow(0.0F, 0.0), 1.0);
-}
-
-TEST(EcologicalMemorySystems, ToxicPlantFeedingDepositsDanger) {
-    entt::registry registry;
-    SimulationWorld world(registry);
-    EnvironmentConfig env{};
-    env.terrain.width_cells = 32;
-    env.terrain.height_cells = 32;
-    env.terrain.cell_size = 1.0;
-    env.soil.width_cells = 32;
-    env.soil.height_cells = 32;
-    env.soil.cell_size = 1.0;
-    initialize_environment(registry, world, env);
-    world.set_ecological_memory(std::make_unique<EcologicalMemoryField>(test_config()));
-
-    const auto plant_entity = registry.create();
-    registry.emplace<TransformComponent>(plant_entity, TransformComponent{Vec3{2.0, 0.0, 2.0}});
-    auto& plant = registry.emplace<PlantComponent>(plant_entity);
-    plant.species_id = 6;
-    plant.patch_id = 42;
-    plant.energy = 10.0;
-    plant.max_energy = 20.0;
-    plant.radius = 1.0;
-
-    const auto creature = registry.create();
-    registry.emplace<TransformComponent>(creature, TransformComponent{Vec3{2.2, 0.0, 2.0}});
-    auto& metabolism = registry.emplace<MetabolismComponent>(creature);
-    metabolism.energy = 10.0;
-    metabolism.max_energy = 100.0;
-    registry.emplace<FeedingIntent>(creature, FeedingIntent{.request_eat = true, .reach = 2.0, .rate = 8.0});
-    registry.emplace<DietComponent>(creature, DietComponent{.type = DietType::Herbivore});
-    registry.emplace<HerbivoreTag>(creature);
-    registry.emplace<EcologicalTraitComponent>(creature);
-    registry.emplace<HealthComponent>(creature);
-    auto& digestion = registry.emplace<DigestionComponent>(creature);
-    digestion.capacity = std::max(8.0, registry.get<MetabolismComponent>(creature).max_energy * 0.35);
-    digestion.digestion_rate = std::max(1.0, 8.0 * (0.38 + 0.22 * std::clamp((1.0 - 0.45) / 1.0, 0.0, 1.0)));
-    registry.emplace<PatchMemoryComponent>(creature);
-
-    SimulationContext refresh_context(registry, 1.0, 0.0, 0, FramePhase::RefreshDerivedState, nullptr, &world);
-    DerivedStateRefreshSystem refresh;
-    refresh.tick(refresh_context);
-
-    SimulationContext feed_context(registry, 1.0, 0.0, 0, FramePhase::ResolveEcology, nullptr, &world);
-    FeedingSystem feeding;
-    feeding.tick(feed_context);
-
-    EXPECT_GT(world.ecological_memory()->sample(EcologicalMemoryTrace::Grazing, Vec3{2.0, 0.0, 2.0}), 0.0);
-    EXPECT_GT(world.ecological_memory()->sample(EcologicalMemoryTrace::Danger, Vec3{2.0, 0.0, 2.0}), 0.0);
-    const auto& patch_memory = registry.get<PatchMemoryComponent>(creature);
-    EXPECT_EQ(patch_memory.current_patch_id, 42U);
-    EXPECT_EQ(patch_memory.slots[0].patch_id, 42U);
-    EXPECT_GT(patch_memory.slots[0].visit_count, 0U);
-    EXPECT_GT(patch_memory.slots[0].last_feed_rate, 0.0);
 }
 
 TEST(EcologicalMemorySystems, DisabledMemoryProducesNoInfluence) {

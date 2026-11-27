@@ -18,7 +18,6 @@
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/derived_state_refresh_system.h"
-#include "evolution/sim/digestion_system.h"
 #include "evolution/sim/environment/compaction_grid.h"
 #include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/environment/feeding_system.h"
@@ -52,16 +51,15 @@ flora::World land(int width, int depth) {
 struct StackMicrocosm {
     test::SimulationFixture fixture;
     flora::World grid = land(3, 3);
-    CarcassSystem carcasses{CarcassConfig{.enabled = true}};
+    CarcassSystem carcasses{};
     entt::entity actor{entt::null};
 
     StackMicrocosm() {
         auto& registry = fixture.app().registry();
         auto tuning = std::make_unique<EvolutionTuning>();
-        tuning->biomechanics_v2_enabled = true;
         tuning->flora_v3 = true;
         fixture.app().world().set_evolution_tuning(std::move(tuning));
-        const auto genome = fixture.storage().create_random(19, {.biomechanics_v2 = true});
+        const auto genome = fixture.storage().create_random(19);
         actor = fixture.spawn_herbivore({1.5, 0.0, 1.5}, genome);
         auto& body = registry.get<BiomechanicsV2>(actor);
         body.budget.grams = 1850;
@@ -142,40 +140,6 @@ TEST(CanonicalStack, GrazedNitrogenReturnsToFloraV3ThroughCarcassExactly) {
                 m.grid.import_carry, rounds);
 }
 
-// Dung (the legacy-body digestion path): released gut nitrogen lands in FloraV3's mineral store
-// under the animal, not in the soil volume.
-TEST(CanonicalStack, DungNitrogenReturnsToFloraV3MineralStore) {
-    test::SimulationFixture fixture;
-    auto& registry = fixture.app().registry();
-    auto grid = land(3, 3);
-    registry.ctx().insert_or_assign(FloraV3View{&grid});
-    grid.open_ledger();
-    const auto actor = fixture.spawn_herbivore({2.5, 0.0, 0.5}, fixture.create_test_genome(7));
-    auto& digestion = registry.get<DigestionComponent>(actor);
-    digestion = {};
-    digestion.substrate_by_plant_species[0] = 6.0;
-    digestion.nitrogen_by_plant_species[0] = 0.3;  // 9.6 quanta: exercises the carry
-    digestion.efficiency_by_plant_species[0] = 0.5;
-    auto& metabolism = registry.get<MetabolismComponent>(actor);
-    metabolism.max_energy = 1000.0;
-    metabolism.energy = 0.0;
-    const auto* soil = fixture.app().world().soil_volume();
-    const double soil_before = soil != nullptr ? soil->total_nitrogen() : 0.0;
-    DigestionSystem system;
-    SimulationContext context(registry, 1.0 / 60.0, 0.0, 0, FramePhase::ResolveEcology, nullptr,
-                              &fixture.app().world());
-    for (int tick = 0; tick < 600; ++tick) system.tick(context);
-    EXPECT_EQ(digestion.total_nitrogen(), 0.0);
-    const flora::Q expected = 9;  // floor(0.3 * 32); 0.6 quantum waits in the carry
-    EXPECT_EQ(grid.imported[flora::kN], expected);
-    EXPECT_NEAR(static_cast<double>(grid.imported[flora::kN]) + grid.import_carry, 0.3 / flora::kLotNitrogen, 1e-9);
-    EXPECT_EQ(grid.cells[grid.cell_at(2.5, 0.5)].mineral, flora::Cell{}.mineral + expected);
-    EXPECT_TRUE(grid.balanced());
-    if (soil != nullptr) {
-        EXPECT_EQ(soil->total_nitrogen(), soil_before);
-    }
-}
-
 struct EyeMicrocosm {
     entt::registry registry;
     SimulationWorld world{registry};
@@ -185,9 +149,7 @@ struct EyeMicrocosm {
 
     explicit EyeMicrocosm(int rays) {
         auto tuning = std::make_unique<EvolutionTuning>();
-        tuning->brain_contract = BrainContractVersion::RawOpticsV1;
         tuning->flora_v3 = true;
-        tuning->biomechanics_v2_enabled = true;
         world.set_evolution_tuning(std::move(tuning));
         registry.ctx().insert_or_assign(FloraV3View{&grid});
         grid.publish(nullptr);
@@ -258,11 +220,8 @@ TEST(CanonicalStack, RawOpticsSeesAndTouchesFallenFruitPackets) {
 // exact): its carcass must smell of meat, mineralise into FloraV3 and keep every ledger closed.
 TEST(CanonicalStack, FullStackClosesLedgersAndReplaysAcrossWorkers) {
     ScenarioRequest request{.scenario_name = "product_viewer"};
-    for (const auto* flag : {"EVOL_FLORA_V3", "EVOL_BIOMECHANICS_V2", "EVOL_RAW_OPTICS", "EVOL_CARCASSES",
-                             "EVOL_SCENT", "EVOL_SCENT_AIR", "EVOL_GAME_TRAILS"})
-        request.raw_overrides.push_back({flag, "1", "test"});
+    // Zero overrides: the default product world is the canonical stack.
     const auto scenario = resolve_scenario(request).scenario;
-    ASSERT_EQ(scenario.brain_contract, BrainContractVersion::RawOpticsV1);
     std::vector<NamedStateDigest> baseline;
     for (const std::uint32_t workers : {1U, 4U}) {
         SimulationConfig config{};
@@ -274,7 +233,6 @@ TEST(CanonicalStack, FullStackClosesLedgersAndReplaysAcrossWorkers) {
         const auto* flora = registry.ctx().get<FloraV3View>().world;
         ASSERT_NE(flora, nullptr);
         auto* carcasses = registry.ctx().get<CarcassField*>();
-        ASSERT_TRUE(carcasses->biomechanics_v2);
         const auto* scent = registry.ctx().find<ScentFieldsView>();
         ASSERT_NE(scent, nullptr);
         ASSERT_NE(scent->air, nullptr);

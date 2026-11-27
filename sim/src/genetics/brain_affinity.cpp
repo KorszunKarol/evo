@@ -455,8 +455,7 @@ void EnforceAffinitySymmetry(evolution::genome::AffinityBrainT& brain) noexcept 
     }
 }
 
-evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool seed_scent_signal1, bool is_carnivore,
-                                                         bool raw_optics) {
+evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool seed_scent_signal1, bool is_carnivore) {
     evolution::genome::AffinityBrainT b{};
     b.input_count = sim::kBilateralInputCount;
     b.output_count = sim::kBilateralOutputCount;
@@ -476,7 +475,7 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
     // Developed weight w = sign(t.r) * (|t.r| - theta), theta = 0.52, on the channels below.
     // Channels 0..3 are symmetric, 4..7 antisymmetric. Scent, wind and cover ports stay exactly 0.
     // Ch 0: FoodInReach -> Eat (w = 1.22; Eat bias -0.25 -> on at reach).
-    set_in(raw_optics && is_carnivore ? sim::InputPort::PreyInReach : sim::InputPort::FoodInReach, 0, 1.32f);
+    set_in(is_carnivore ? sim::InputPort::PreyInReach : sim::InputPort::FoodInReach, 0, 1.32f);
     set_out(sim::OutputPort::Eat, 0, 1.32f);
     // Ch 1: hunger -> cruise thrust. Energy -0.45 x 1.15 sits at threshold, so the interoceptive
     // noise below decides whether a founder has it. Carnivores add PreyInReach (w = 0.23): close in.
@@ -498,21 +497,16 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
     // Ch 4 (anti): ContactL/R -> turn away from the bump (w = -1.30).
     set_in(sim::InputPort::ContactL, 4, -1.35f);
     set_out(sim::OutputPort::Turn, 4, 1.35f);
-    // Ch 5 (anti): steer toward the diet's visual target, plants (w = 1.17) or herbivores (w = 1.44).
+    // Ch 5 (anti): weak equal-band optical salience steers the animal. Carnivores also wire
+    // touch/salience to Attack; herbivores keep Attack receptive on ch 3 (so predation can evolve)
+    // without biting mates/offspring.
     set_out(sim::OutputPort::Turn, 5, 1.35f);
-    if (raw_optics) {
-        // Weak equal-band salience steers the animal. Carnivores also wire touch/salience to Attack;
-        // herbivores keep Attack receptive on ch 3 (so predation can evolve) without biting mates/offspring.
-        for (std::size_t port = sim::kRawOpticalInputStart;
-             port < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size(); port += 2) {
-            set_in(static_cast<sim::InputPort>(port), 5, 0.62f);
-            if (is_carnivore) set_in(static_cast<sim::InputPort>(port), 3, 0.65f);
-        }
-        if (is_carnivore) set_in(sim::InputPort::PreyInReach, 3, 1.55f);
-    } else {
-        set_in(is_carnivore ? sim::InputPort::VisSmallAnimalL : sim::InputPort::VisPlantL, 5,
-               is_carnivore ? 1.45f : 1.25f);
+    for (std::size_t port = sim::kRawOpticalInputStart;
+         port < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size(); port += 2) {
+        set_in(static_cast<sim::InputPort>(port), 5, 0.62f);
+        if (is_carnivore) set_in(static_cast<sim::InputPort>(port), 3, 0.65f);
     }
+    if (is_carnivore) set_in(sim::InputPort::PreyInReach, 3, 1.55f);
     // Ch 6, 7 (anti): free receptive Turn channels with no input, so a new cue (a scent) wires onto
     // steering with one mutation without colliding with vision.
     set_out(sim::OutputPort::Turn, 6, 1.30f);
@@ -877,7 +871,7 @@ void StepAffinityBrain(const CompiledAffinityBrain& c,
                        std::span<const float, sim::kBilateralInputCount> inputs,
                        float dt,
                        std::span<float, sim::kBilateralOutputCount> outputs_out,
-                       sim::BrainContractVersion contract) noexcept {
+                       bool mirror_paired_sums) noexcept {
     const std::size_t n_in = c.input_count;
     const std::size_t n_hid = c.hidden_count;
     const std::size_t n_out = c.output_count;
@@ -887,7 +881,7 @@ void StepAffinityBrain(const CompiledAffinityBrain& c,
     // 1. Per-channel multiplicative gain g_c(t) = clip(base + U @ mod + v, -2, 2)
     const std::array<float, 8> g = AffinityChannelGains(c, s);
 
-    const bool paired_sums = contract == sim::BrainContractVersion::RawOpticsV1;
+    const bool paired_sums = mirror_paired_sums;
     const auto mirror_source = [&](std::size_t source) -> std::size_t {
         if (source < n_in) return sim::kInputMirror[source].mate;
         if (source < n_in + n_hid) return n_in + ((source - n_in) ^ 1U);

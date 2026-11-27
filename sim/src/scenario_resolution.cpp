@@ -1,12 +1,14 @@
 #include "evolution/sim/scenario_resolution.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cstdlib>
 #include <cmath>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -326,12 +328,39 @@ bool apply_disease_override(SimulationScenario& scenario, const ScenarioOverride
     return false;
 }
 
+/// Switches of deleted pillars (SemanticV0 vision, V1 bodies and feeding, scripted drives,
+/// engine senses). The canonical stack always runs; these are reported as ignored.
+constexpr std::array<std::string_view, 18> kRetiredOverrides{{
+    "EVOL_ASEXUAL_FALLBACK",
+    "EVOL_CROSS_DIET_MATING",
+    "EVOL_RAY_PREY_SENSE",
+    "EVOL_CANOPY_STEALTH",
+    "EVOL_BIOMECHANICS_V2",
+    "EVOL_COURTSHIP_ACTION",
+    "EVOL_SCRIPTED_DRIVES",
+    "EVOL_RAW_OPTICS",
+    "EVOL_RAY_FOOD_SENSE",
+    "EVOL_PAID_BODIES",
+    "EVOL_CARCASSES",
+    "EVOL_CARCASS_HALF_LIFE_S",
+    "EVOL_RAY_MATE_CUE",
+    "EVOL_JUVENILES_ARE_PREY",
+    "EVOL_PREDATION_CARNIVORE_PREY",
+    "EVOL_PREDATION_CONVERSION_SCALE",
+    "EVOL_PREDATION_ENGAGE_SCALE",
+    "EVOL_PREDATION_LOCOMOTION_PURSUIT_BLEND",
+}};
+
 void apply_raw_override(SimulationScenario& scenario,
                         const ScenarioOverrideRecord& r,
                         std::vector<ScenarioOverrideRecord>& applied,
                         std::vector<ScenarioWarning>& warnings) {
     if (apply_disease_override(scenario, r, applied, warnings)) return;
     const std::string& n = r.name;
+    if (std::find(kRetiredOverrides.begin(), kRetiredOverrides.end(), n) != kRetiredOverrides.end()) {
+        warn(warnings, r.name, r.value, "retired: the canonical stack is always on; ignored");
+        return;
+    }
     if (n == "EVOL_BASAL_SCALE") {
         parse_double(r, warnings, [&](double v) { scenario.basal_rate_scale = v; record(applied, r); });
     } else if (n == "EVOL_PLANT_GROWTH_SCALE") {
@@ -424,46 +453,18 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_double(r, warnings, [&](double v) { scenario.plant_evolution.mutation_scale = std::clamp(v, 0.0, 1.0); record(applied, r); });
     } else if (n == "EVOL_FOUNDER_CARNIVORES") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.founder_carnivores = static_cast<int>(std::min<std::uint64_t>(v, 100000)); record(applied, r); });
-    } else if (n == "EVOL_ASEXUAL_FALLBACK") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.asexual_fallback = v != 0; record(applied, r); });
-    } else if (n == "EVOL_CROSS_DIET_MATING") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.cross_diet_mating = v != 0; record(applied, r); });
-    } else if (n == "EVOL_RAY_PREY_SENSE") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.ray_prey_sense = v != 0; record(applied, r); });
-    } else if (n == "EVOL_CANOPY_STEALTH") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.canopy_stealth = v != 0; record(applied, r); });
-    } else if (n == "EVOL_BIOMECHANICS_V2") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.biomechanics_v2_enabled = v != 0; record(applied, r); });
     } else if (n == "EVOL_GAME_TRAILS") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.game_trails = v != 0; record(applied, r); });
     } else if (n == "EVOL_FLORA_V3") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.flora_v3_enabled = v != 0; record(applied, r); });
     } else if (n == "EVOL_REPAIR_RATE_PER_MIN") {
         parse_double(r, warnings, [&](double v) { scenario.repair_rate_per_min = std::clamp(v, 0.0, 600.0); record(applied, r); });
-    } else if (n == "EVOL_COURTSHIP_ACTION") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.courtship_action = v != 0; record(applied, r); });
-    } else if (n == "EVOL_SCRIPTED_DRIVES") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.scripted_drives = v != 0; record(applied, r); });
-    } else if (n == "EVOL_RAW_OPTICS") {
-        parse_u64(r, warnings, [&](std::uint64_t v) {
-            scenario.brain_contract = v != 0 ? BrainContractVersion::RawOpticsV1
-                                             : BrainContractVersion::SemanticV0;
-            record(applied, r);
-        });
-    } else if (n == "EVOL_RAY_FOOD_SENSE") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.ray_food_sense = v != 0; record(applied, r); });
     } else if (n == "EVOL_SCENT") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.scent.enabled = v != 0; record(applied, r); });
     } else if (n == "EVOL_SCENT_TRAIL_HALF_LIFE_S") {
         parse_double(r, warnings, [&](double v) { scenario.scent.trail_half_life_s = std::clamp(v, 0.0, 3600.0); record(applied, r); });
     } else if (n == "EVOL_SCENT_EMISSION_PER_KG_S") {
         parse_double(r, warnings, [&](double v) { scenario.scent.emission_per_kg_s = std::clamp(v, 0.0, 100.0); record(applied, r); });
-    } else if (n == "EVOL_PAID_BODIES") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.paid_bodies = v != 0; record(applied, r); });
-    } else if (n == "EVOL_CARCASSES") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.carcasses.enabled = v != 0; record(applied, r); });
-    } else if (n == "EVOL_CARCASS_HALF_LIFE_S") {
-        parse_double(r, warnings, [&](double v) { scenario.carcasses.decay_half_life_s = std::clamp(v, 0.0, 36000.0); record(applied, r); });
     } else if (n == "EVOL_SCENT_MASK") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.scent.mask_inputs = v != 0; record(applied, r); });
     } else if (n == "EVOL_SCENT_FOUNDERS") {
@@ -483,12 +484,8 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.scent.intermittent_wind = v != 0; record(applied, r); });
     } else if (n == "EVOL_FOLD_CHANGE_SCENT") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.scent.fold_change_scent = v != 0; record(applied, r); });
-    } else if (n == "EVOL_RAY_MATE_CUE") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.ray_mate_cue = v != 0; record(applied, r); });
     }
-    if (n == "EVOL_JUVENILES_ARE_PREY") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.juveniles_are_prey = v != 0; record(applied, r); });
-    } else if (n == "EVOL_RESERVE_HORIZON_FOUNDER_MIN_S") {
+    if (n == "EVOL_RESERVE_HORIZON_FOUNDER_MIN_S") {
         parse_double(r, warnings, [&](double v) { scenario.reserve_horizon_founder_min_s = std::clamp(v, 0.0, 3600.0); record(applied, r); });
     } else if (n == "EVOL_RESERVE_HORIZON_FOUNDER_MAX_S") {
         parse_double(r, warnings, [&](double v) { scenario.reserve_horizon_founder_max_s = std::clamp(v, 0.0, 3600.0); record(applied, r); });
@@ -500,12 +497,6 @@ void apply_raw_override(SimulationScenario& scenario,
         parse_double(r, warnings, [&](double v) { scenario.environment.plants.initial_reserve_fill = std::clamp(v, 0.0, 1.0); record(applied, r); });
     } else if (n == "EVOL_ALLOW_CARNIVORES") {
         parse_u64(r, warnings, [&](std::uint64_t v) { scenario.carnivores_allowed = v != 0; record(applied, r); });
-    } else if (n == "EVOL_PREDATION_CARNIVORE_PREY") {
-        parse_u64(r, warnings, [&](std::uint64_t v) { scenario.predation_carnivore_prey = v != 0; record(applied, r); });
-    } else if (n == "EVOL_PREDATION_CONVERSION_SCALE") {
-        parse_double(r, warnings, [&](double v) { scenario.predation_conversion_efficiency_scale = std::clamp(v, 0.1, 5.0); record(applied, r); });
-    } else if (n == "EVOL_PREDATION_ENGAGE_SCALE") {
-        parse_double(r, warnings, [&](double v) { scenario.predation_engage_distance_scale = std::clamp(v, 0.05, 4.0); record(applied, r); });
     } else if (n == "EVOL_SOLAR_DAY_LENGTH_S") {
         // 0 disables the day/night cycle: plants then receive constant full light.
         parse_double(r, warnings, [&](double v) { scenario.primary_production.solar_day_length_s = std::max(0.0, v); record(applied, r); });
@@ -804,11 +795,6 @@ void apply_raw_override(SimulationScenario& scenario,
     } else if (n == "EVOL_IMPORT_GENOME_COHORT") {
         scenario.imported_genome_cohort = r.value;
         record(applied, r);
-    } else if (n == "EVOL_PREDATION_LOCOMOTION_PURSUIT_BLEND") {
-        parse_double(r, warnings, [&](double v) {
-            scenario.predation_locomotion_pursuit_blend = std::clamp(v, 0.0, 1.0);
-            record(applied, r);
-        });
     } else if (n == "EVOL_PATCH_CELL_SIZE") {
         parse_double(r, warnings, [&](double v) {
             scenario.patch_ecology.cell_size = std::max(0.5, v);
@@ -862,7 +848,7 @@ void apply_raw_override(SimulationScenario& scenario,
         {"seeds", {{"genome_seed", s.genome_seed}, {"reproduction_seed", s.reproduction_seed}, {"terrain_seed", s.environment.terrain.seed}, {"biome_seed", s.environment.biome.seed}, {"water_seed", s.environment.water.seed}, {"plant_seed", s.environment.plants.seed}}},
         {"evolution", {{"freeze_evolution", s.freeze_evolution}, {"imported_genome_cohort", s.imported_genome_cohort.string()}}},
         {"primary_production", {{"model", "npp"}, {"solar_day_length_s", s.primary_production.solar_day_length_s}, {"minimum_light_fraction", s.primary_production.minimum_light_fraction}, {"nitrogen_per_energy", s.primary_production.nitrogen_per_energy}, {"nitrogen_half_saturation", s.primary_production.nitrogen_half_saturation}, {"plant_development_enabled", s.primary_production.plant_development_enabled}}},
-        {"tuning", {{"basal_rate_scale", s.basal_rate_scale}, {"plant_growth_scale", s.plant_growth_scale}, {"max_age_seconds", s.max_age_seconds}, {"starting_energy_fraction", s.starting_energy_fraction}, {"feeding_rate_scale", s.feeding_rate_scale}, {"reproduction_energy_threshold_scale", s.reproduction_energy_threshold_scale}, {"asexual_offspring_start_energy_fraction", s.asexual_offspring_start_energy_fraction}, {"sexual_offspring_start_energy_fraction", s.sexual_offspring_start_energy_fraction}, {"heritable_diet", s.heritable_diet}, {"morphology_neutral", s.morphology_neutral}, {"forage_radius", s.forage_radius}, {"niche_competition_alpha", s.niche_competition_alpha}, {"predation_damage_scale", s.predation_damage_scale}, {"predation_conversion_efficiency_scale", s.predation_conversion_efficiency_scale}, {"pursuit_timeout_scale", s.pursuit_timeout_scale}, {"attack_cooldown_scale", s.attack_cooldown_scale}, {"predation_locomotion_pursuit_blend", s.predation_locomotion_pursuit_blend}, {"predation_carnivore_prey", s.predation_carnivore_prey}, {"asexual_fallback", s.asexual_fallback}, {"cross_diet_mating", s.cross_diet_mating}, {"reserve_horizon_founder_min_s", s.reserve_horizon_founder_min_s}, {"reserve_horizon_founder_max_s", s.reserve_horizon_founder_max_s}, {"ray_prey_sense", s.ray_prey_sense}, {"canopy_stealth", s.canopy_stealth}, {"game_trails", s.game_trails}, {"flora_v3", s.flora_v3_enabled}, {"juveniles_are_prey", s.juveniles_are_prey}, {"ray_mate_cue", s.ray_mate_cue}, {"repair_rate_per_min", s.repair_rate_per_min}, {"ray_food_sense", s.ray_food_sense}, {"raw_optics", s.brain_contract == BrainContractVersion::RawOpticsV1}, {"scripted_drives", s.scripted_drives}, {"courtship_action", s.courtship_action}, {"carnivores_allowed", s.carnivores_allowed}}},
+        {"tuning", {{"basal_rate_scale", s.basal_rate_scale}, {"plant_growth_scale", s.plant_growth_scale}, {"max_age_seconds", s.max_age_seconds}, {"starting_energy_fraction", s.starting_energy_fraction}, {"feeding_rate_scale", s.feeding_rate_scale}, {"reproduction_energy_threshold_scale", s.reproduction_energy_threshold_scale}, {"asexual_offspring_start_energy_fraction", s.asexual_offspring_start_energy_fraction}, {"sexual_offspring_start_energy_fraction", s.sexual_offspring_start_energy_fraction}, {"heritable_diet", s.heritable_diet}, {"morphology_neutral", s.morphology_neutral}, {"forage_radius", s.forage_radius}, {"niche_competition_alpha", s.niche_competition_alpha}, {"reserve_horizon_founder_min_s", s.reserve_horizon_founder_min_s}, {"reserve_horizon_founder_max_s", s.reserve_horizon_founder_max_s}, {"game_trails", s.game_trails}, {"flora_v3", s.flora_v3_enabled}, {"repair_rate_per_min", s.repair_rate_per_min}, {"carnivores_allowed", s.carnivores_allowed}}},
         {"brain_and_movement", {{"initial_brain_kind", "affinity"}, {"vision_interval_ticks", s.vision_interval_ticks}, {"brain_interval_ticks", s.brain_interval_ticks}, {"max_perception_age_s", s.max_perception_age_s}, {"enable_personal_patch_memory", s.enable_personal_patch_memory}, {"enable_patch_sensors", s.enable_patch_sensors}, {"enable_patch_food_gradient_sensors", s.enable_patch_food_gradient_sensors}, {"enable_food_payoff_sensors", s.enable_food_payoff_sensors}}},
         {"ecological_memory", {{"enabled", s.ecological_memory.enabled}, {"width_cells", s.ecological_memory.width_cells}, {"height_cells", s.ecological_memory.height_cells}, {"cell_size", s.ecological_memory.cell_size}, {"perception_influence", s.ecological_memory.perception_influence}, {"plant_growth_influence", s.ecological_memory.plant_growth_influence}, {"behavior_influence", s.ecological_memory.behavior_influence}, {"randomize_perception_samples", s.ecological_memory.randomize_perception_samples}, {"random_field_seed", s.ecological_memory.random_field_seed}, {"telemetry_interval_ticks", s.ecological_memory.telemetry_interval_ticks}}},
         {"patch_ecology", {{"enabled", s.patch_ecology.enabled}, {"enable_canopy_competition", s.patch_ecology.enable_canopy_competition}, {"affect_plant_growth", s.patch_ecology.affect_plant_growth}, {"affect_plant_seeding", s.patch_ecology.affect_plant_seeding}, {"enable_depletion", s.patch_ecology.enable_depletion}, {"enable_recovery_lag", s.patch_ecology.enable_recovery_lag}, {"enable_succession_stage", s.patch_ecology.enable_succession_stage}, {"enable_corpse_nutrients", s.patch_ecology.enable_corpse_nutrients}, {"enable_plant_defense_costs", s.enable_plant_defense_costs}, {"enable_reproduction_density_gate", s.enable_reproduction_density_gate}, {"width_cells", s.patch_ecology.width_cells}, {"height_cells", s.patch_ecology.height_cells}, {"cell_size", s.patch_ecology.cell_size}, {"carrying_capacity_per_patch", s.patch_ecology.carrying_capacity_per_patch}, {"telemetry_interval_ticks", s.patch_ecology.telemetry_interval_ticks}, {"telemetry_top_patch_count", s.patch_ecology.telemetry_top_patch_count}}},
@@ -870,7 +856,6 @@ void apply_raw_override(SimulationScenario& scenario,
         {"telemetry", {{"enabled", s.telemetry.enabled}, {"profile", to_string(s.telemetry.profile)}, {"output_dir", s.telemetry.output_dir.string()}, {"run_id", s.telemetry.run_id}, {"brain_trace_sample_rate", s.telemetry.brain_trace_sample_rate}, {"movement_trace_sample_rate", s.telemetry.movement_trace_sample_rate}, {"debug_event_sample_rate", s.telemetry.debug_event_sample_rate}, {"feeding_event_sample_rate", s.telemetry.feeding_event_sample_rate}, {"flush_interval_ticks", s.telemetry.flush_interval_ticks}, {"runtime_metrics_enabled", s.telemetry.runtime_metrics_enabled}}},
         {"reproduction", {{"immune_receptor_bit_mutation_probability", s.reproduction.immune_receptor_bit_mutation_probability}, {"immune_investment_mutation_probability", s.reproduction.immune_investment_mutation_probability}, {"immune_investment_mutation_sigma", s.reproduction.immune_investment_mutation_sigma}, {"reserve_horizon_mutation_sd_s", s.reproduction.reserve_horizon_mutation_sd_s}, {"mutate_rate_struct", s.reproduction.mutate_rate_struct}, {"mutate_rate_param", s.reproduction.mutate_rate_param}, {"weight_sigma", s.reproduction.weight_sigma}, {"mutation_rate_scale", s.reproduction.mutation_rate_scale}, {"mutation_sigma_scale", s.reproduction.mutation_sigma_scale}, {"body_distance_weight", s.reproduction.body_distance_weight}, {"affinity_curl", s.reproduction.affinity_curl}, {"affinity_distance_mode", s.reproduction.affinity_distance_mode == genetics::AffinityDistanceMode::Behavioral ? "behavioral" : "expressed"}, {"min_successful_feeds_for_reproduction", s.min_successful_feeds_for_reproduction}, {"min_recent_successful_feeds_for_reproduction", s.min_recent_successful_feeds_for_reproduction}, {"successful_feed_window_ticks", s.successful_feed_window_ticks}, {"require_brain_attributed_feeds_for_reproduction", s.require_brain_attributed_feeds_for_reproduction}}},
     };
-    if (s.biomechanics_v2_enabled) scenario["tuning"]["biomechanics_v2_enabled"] = true;
     return scenario;
 }
 

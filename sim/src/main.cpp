@@ -139,7 +139,7 @@ int main() {
             telemetry->record_completed_frame(tick, duration_ms);
         }
     }
-    if (resolved.scenario.biomechanics_v2_enabled) {
+    {
         const auto* field = app.registry().ctx().get<CarcassField*>();
         const auto balance = field->balance(app.registry());
         spdlog::info("[biomechanics-v2] population={} residual_uJ={} residual_g={}",

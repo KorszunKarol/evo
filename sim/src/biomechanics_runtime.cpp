@@ -85,7 +85,8 @@ bool fund_biomechanics_birth(entt::registry& registry, SimulationWorld& world, e
     const auto charge_b =
         b != nullptr ? std::min({request_b, b->budget.charge_uJ, charge_capacity - charge_a}) : 0;
     if (charge_a + charge_b <= 0) return false;
-    const double basal_scale = world.evolution_tuning()->basal_rate_scale;
+    const auto* tuning = world.evolution_tuning();
+    const double basal_scale = tuning != nullptr ? tuning->basal_rate_scale : EvolutionTuning{}.basal_rate_scale;
     auto& newborn_nitrogen = registry.get<DigestionComponent>(child).nitrogen_by_plant_species[0];
     const auto transfer = [&](entt::entity parent, BiomechanicsV2& body, int grams, bio::Count charge) {
         auto& nitrogen = registry.get<DigestionComponent>(parent).nitrogen_by_plant_species[0];

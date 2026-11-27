@@ -89,33 +89,6 @@ struct DietComponent {
     DietType type{DietType::Herbivore};
 };
 
-/**
- * @brief Combat state for predator entities.
- * @param None.
- * @return None.
- * @throws None.
- * @complexity O(1).
- * @note Tracks per-entity cooldown and active target selection.
- * @warning Cooldown timers should be advanced by the feeding system only.
- * @threadsafe @notthreadsafe Registry writes require synchronization.
- */
-struct CombatComponent {
-    /// @brief Duration between attack attempts (seconds).
-    double attack_cooldown{1.0};
-    /// @brief Time remaining before next attack is permitted (seconds).
-    double attack_timer{0.0};
-    /// @brief Current attack target entity handle.
-    entt::entity target{entt::null};
-    /// @brief Total damage dealt during current pursuit.
-    double damage_dealt{0.0};
-    /// @brief Base attack power in damage-per-second units.
-    double attack_power{12.0};
-    /// @brief Maximum distance at which attacks can connect (meters).
-    double attack_reach{1.5};
-    /// @brief Fraction of prey energy converted to predator energy on kill.
-    double conversion_efficiency{0.65};
-};
-
 ///
 /// @brief Tracks the energetic state of an entity.
 ///
@@ -129,21 +102,6 @@ struct MetabolismComponent {
     double age{0.0};
 };
 
-/// Raw plant chemical energy awaiting conversion into metabolic reserve.
-/// Lane indices are authoritative plant species IDs and are digested in index order.
-/// Paid bodies (EVOL_PAID_BODIES; analysis/scent_v1/astra_3_reply.md). Structural tissue is
-/// built from the energy reserve at kTissueConstructionEfficiency and holds kTissueEnergyPerKg;
-/// capacity follows paid tissue (adult capacity x tissue / adult tissue), and a carcass holds the
-/// tissue energy. One kg of tissue per 140 EU of adult capacity, as capacity is defined.
-inline constexpr double kTissueEnergyPerKg = 35.0;
-inline constexpr double kTissueConstructionEfficiency = 0.8;
-inline constexpr double kCapacityPerTissueKg = 140.0;
-struct BodyBiomassComponent {
-    double tissue_kg{0.0};
-    double adult_kg{0.0};
-    double birth_kg{0.0};
-    double adult_age_s{0.0};  ///< age of the first breeding stage: growth aims to finish by then
-};
 
 /// Recent meat intake in EU, decaying with the scent config's meat memory; written at kills
 /// only when scent is on. Read as `recent_eu * exp(-(tick - tick_written) * dt / tau)`.

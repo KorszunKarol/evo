@@ -150,7 +150,6 @@ TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
     ScopedEnv asexual_start("EVOL_ASEXUAL_OFFSPRING_START_ENERGY_FRAC", "0.33");
     ScopedEnv sexual_start("EVOL_SEXUAL_OFFSPRING_START_ENERGY_FRAC", "0.44");
     ScopedEnv freeze("EVOL_FREEZE_EVOLUTION", "1");
-    ScopedEnv pursuit_blend("EVOL_PREDATION_LOCOMOTION_PURSUIT_BLEND", "0.42");
 
     const ResolvedScenario resolved = resolve_scenario(ScenarioRequest::from_environment());
     const auto json = nlohmann::json::parse(resolved.provenance.json);
@@ -170,7 +169,6 @@ TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
     EXPECT_DOUBLE_EQ(resolved.scenario.asexual_offspring_start_energy_fraction, 0.33);
     EXPECT_DOUBLE_EQ(resolved.scenario.sexual_offspring_start_energy_fraction, 0.44);
     EXPECT_TRUE(resolved.scenario.freeze_evolution);
-    EXPECT_DOUBLE_EQ(resolved.scenario.predation_locomotion_pursuit_blend, 0.42);
     EXPECT_FALSE(patch.at("enable_depletion").get<bool>());
     EXPECT_FALSE(patch.at("enable_plant_defense_costs").get<bool>());
     EXPECT_FALSE(patch.at("enable_reproduction_density_gate").get<bool>());
@@ -185,8 +183,6 @@ TEST(ScenarioResolution, PatchAblationEnvOverridesReachProvenance) {
     EXPECT_DOUBLE_EQ(json.at("scenario").at("tuning").at("sexual_offspring_start_energy_fraction").get<double>(),
                      0.44);
     EXPECT_TRUE(json.at("scenario").at("evolution").at("freeze_evolution").get<bool>());
-    EXPECT_DOUBLE_EQ(json.at("scenario").at("tuning").at("predation_locomotion_pursuit_blend").get<double>(),
-                     0.42);
 }
 
 TEST(ScenarioResolution, PatchFoodGradientSensorEnvOverrideReachesProvenance) {
@@ -286,36 +282,6 @@ TEST(ScenarioResolution, RejectsMalformedDiseaseControlsWithoutChangingDefaults)
     EXPECT_DOUBLE_EQ(result.scenario.disease.growth_rate, DiseaseConfig{}.growth_rate);
     EXPECT_EQ(result.scenario.disease.initial_infections, DiseaseConfig{}.initial_infections);
     EXPECT_GE(result.provenance.warnings.size(), 3U);
-}
-
-TEST(ScenarioResolution, PredatorPreyBaselineSwitchesDefaultToCurrentBehaviour) {
-    const SimulationScenario product = make_registered_scenario("product_viewer");
-    EXPECT_FALSE(product.asexual_fallback);
-    EXPECT_TRUE(product.cross_diet_mating);
-    EXPECT_FALSE(product.predation_carnivore_prey);
-    EXPECT_TRUE(product.carnivores_allowed);
-    EXPECT_DOUBLE_EQ(product.environment.plants.initial_shoot_scale, 1.0);
-    EXPECT_DOUBLE_EQ(product.environment.plants.initial_reserve_fill, 1.0);
-
-    ScopedEnv preset("SIM_PRESET", "product_viewer");
-    ScopedEnv no_carnivores("EVOL_ALLOW_CARNIVORES", "0");
-    ScopedEnv shoot("EVOL_INITIAL_SHOOT_SCALE", "0.25");
-    ScopedEnv reserve("EVOL_INITIAL_RESERVE_FILL", "0");
-    ScopedEnv asexual("EVOL_ASEXUAL_FALLBACK", "1");
-    ScopedEnv cross_diet("EVOL_CROSS_DIET_MATING", "0");
-    ScopedEnv carnivore_prey("EVOL_PREDATION_CARNIVORE_PREY", "1");
-    const auto result = resolve_scenario(ScenarioRequest::from_environment());
-    EXPECT_TRUE(result.scenario.asexual_fallback);
-    EXPECT_FALSE(result.scenario.cross_diet_mating);
-    EXPECT_TRUE(result.scenario.predation_carnivore_prey);
-    const auto tuning = nlohmann::json::parse(result.provenance.json).at("scenario").at("tuning");
-    EXPECT_TRUE(tuning.at("asexual_fallback").get<bool>());
-    EXPECT_FALSE(tuning.at("cross_diet_mating").get<bool>());
-    EXPECT_TRUE(tuning.at("predation_carnivore_prey").get<bool>());
-    EXPECT_FALSE(result.scenario.carnivores_allowed);
-    EXPECT_FALSE(tuning.at("carnivores_allowed").get<bool>());
-    EXPECT_DOUBLE_EQ(result.scenario.environment.plants.initial_shoot_scale, 0.25);
-    EXPECT_DOUBLE_EQ(result.scenario.environment.plants.initial_reserve_fill, 0.0);
 }
 
 TEST(ScenarioResolution, SolarDayLengthOverrideDefaultsToPresetAndZeroDisablesTheCycle) {

@@ -632,10 +632,9 @@ struct MouthFixture {
     explicit MouthFixture(int grams = 1850) {
         auto& registry = fixture.app().registry();
         auto tuning = std::make_unique<EvolutionTuning>();
-        tuning->biomechanics_v2_enabled = true;
         tuning->flora_v3 = true;
         fixture.app().world().set_evolution_tuning(std::move(tuning));
-        const auto genome = fixture.storage().create_random(19, {.biomechanics_v2 = true});
+        const auto genome = fixture.storage().create_random(19);
         actor = fixture.spawn_herbivore({1.5, 0.0, 1.5}, genome);
         auto& body = registry.get<BiomechanicsV2>(actor);
         body.budget.grams = grams;
@@ -857,9 +856,7 @@ TEST(FloraV3, LowEyeSeesThroughClearUnderstoreyTallEyeSeesCrown) {
     entt::registry registry;
     SimulationWorld world(registry);
     auto tuning = std::make_unique<EvolutionTuning>();
-    tuning->brain_contract = BrainContractVersion::RawOpticsV1;
     tuning->flora_v3 = true;
-    tuning->biomechanics_v2_enabled = true;
     world.set_evolution_tuning(std::move(tuning));
     auto grid = land(8, 3);
     registry.ctx().insert_or_assign(FloraV3View{&grid});
@@ -908,10 +905,7 @@ TEST(FloraV3, LowEyeSeesThroughClearUnderstoreyTallEyeSeesCrown) {
 }
 
 TEST(FloraV3, ProductViewerReplayFloraV3AllPillars) {
-    ScenarioRequest request{.scenario_name = "product_viewer"};
-    for (const auto* flag : {"EVOL_FLORA_V3", "EVOL_BIOMECHANICS_V2", "EVOL_RAW_OPTICS", "EVOL_GAME_TRAILS"})
-        request.raw_overrides.push_back({flag, "1", "test"});
-    const auto scenario = resolve_scenario(request).scenario;
+    const auto scenario = resolve_scenario(ScenarioRequest{.scenario_name = "product_viewer"}).scenario;
     std::vector<NamedStateDigest> baseline;
     for (const std::uint32_t workers : {1U, 4U}) {
         SimulationConfig config{};

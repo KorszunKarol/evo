@@ -31,9 +31,8 @@ void DerivedStateRefreshSystem::tick(SimulationContext& context) {
         plant_index->rebuild(registry);
     }
     if (auto* creature_index = world.creature_spatial_index()) {
-        const auto* tuning = world.evolution_tuning();
-        creature_index->rebuild(registry,
-            tuning != nullptr && tuning->brain_contract == BrainContractVersion::RawOpticsV1);
+        // RawOptics bodies stay visible and touchable at zero charge.
+        creature_index->rebuild(registry, /*include_depleted=*/true);
     }
     world.ensure_hot_frame_tables();
     if (auto* creature_table = world.creature_frame_table()) {

@@ -75,14 +75,6 @@ namespace {
     return scenario;
 }
 
-[[nodiscard]] SimulationScenario make_stability_predator_pressure_scenario() {
-    SimulationScenario scenario = make_default_scenario();
-    scenario.predation_damage_scale = 1.25;
-    scenario.predation_conversion_efficiency_scale = 0.85;
-    scenario.attack_cooldown_scale = 0.85;
-    return scenario;
-}
-
 [[nodiscard]] SimulationScenario make_toxic_world_scenario() {
     SimulationScenario scenario = make_default_scenario();
     scenario.environment.plants.initial_count = 1200;
@@ -118,7 +110,7 @@ namespace {
     return scenario;
 }
 
-constexpr std::array<ScenarioDefinition, 36> kScenarios{{
+constexpr std::array<ScenarioDefinition, 35> kScenarios{{
     {"default", ScenarioCategory::Product, ScenarioStability::Stable, "Interactive product default", "", make_default_scenario},
     {"product_viewer", ScenarioCategory::Product, ScenarioStability::Experimental, "Slower interactive viewer scenario", "", make_product_viewer_scenario},
     {"benchmark", ScenarioCategory::Benchmark, ScenarioStability::Stable, "Headless benchmark scenario", "", make_benchmark_scenario},
@@ -151,7 +143,6 @@ constexpr std::array<ScenarioDefinition, 36> kScenarios{{
     {"patch_no_reproduction_density_gate", ScenarioCategory::Validation, ScenarioStability::Experimental, "Patch ecology ablation without reproduction density gates", "patch_ecology_ablations", make_patch_no_reproduction_density_gate_scenario},
     {"stability_low_resources", ScenarioCategory::Validation, ScenarioStability::Stable, "Low-resource stability validation", "", make_stability_low_resources_scenario},
     {"stability_high_density", ScenarioCategory::Benchmark, ScenarioStability::Stable, "High-density stability benchmark", "", make_stability_high_density_scenario},
-    {"stability_predator_pressure", ScenarioCategory::Validation, ScenarioStability::Stable, "Predator-pressure stability validation", "", make_stability_predator_pressure_scenario},
     {"toxic_world", ScenarioCategory::Research, ScenarioStability::Experimental, "Toxic-resource research world", "", make_toxic_world_scenario},
     {"thorn_world", ScenarioCategory::Research, ScenarioStability::Experimental, "Thorn-resource research world", "", make_thorn_world_scenario},
     {"shoreline_world", ScenarioCategory::Research, ScenarioStability::Experimental, "Shoreline-resource research world", "", make_shoreline_world_scenario},

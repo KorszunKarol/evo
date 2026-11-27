@@ -1,6 +1,6 @@
 /**
  * @file motor_system.h
- * @brief Converts brain actuation commands into physics impulses.
+ * @brief Converts brain thrust, turn and brake into BiomechanicsV2 locomotion.
  */
 
 #pragma once
@@ -8,7 +8,6 @@
 #include <string_view>
 
 #include "evolution/sim/scheduler.h"
-#include "evolution/sim/scenario.h"
 
 namespace evolution::sim {
 
@@ -24,19 +23,6 @@ namespace evolution::sim {
  */
 class MotorSystem final : public ISystem {
 public:
-    /**
-     * @brief Configure scaling coefficients for planar and jump thrust.
-     * @param jump_impulse Vertical impulse magnitude for jump command.
-     * @return None.
-     * @throws None.
-     * @complexity O(1).
-     * @note Values tuned for prototype; adjust for balancing.
-     * @warning Excessive magnitudes may destabilize physics integration.
-     * @threadsafe @notthreadsafe.
-     */
-    explicit MotorSystem(double jump_impulse = 90.0,
-                         double predation_pursuit_blend = 0.0) noexcept;
-
     /**
      * @brief Apply forces derived from ActuationComponent and deduct energy cost.
      * @param context SimulationContext& Supplies registry and timestep.
@@ -64,8 +50,6 @@ public:
 
 private:
     static constexpr std::string_view name_ = "motor";
-    double jump_impulse_{90.0};
-    double predation_pursuit_blend_{0.0};
 };
 
 }  // namespace evolution::sim

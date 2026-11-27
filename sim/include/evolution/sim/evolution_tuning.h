@@ -1,7 +1,5 @@
 #pragma once
 
-#include "evolution/sim/brain_contract.h"
-
 namespace evolution::sim {
 
 /// Plant evolution (sim/src/environment/plant_genetics.cpp). Starting values; Codex's
@@ -45,16 +43,7 @@ struct EvolutionTuning {
     PlantEvolutionConfig plant_evolution{};
     /// false: no animal develops the carnivore diet (founders or mutants). Herbivore-only control.
     bool carnivores_allowed{true};
-    bool ray_prey_sense{false};  ///< prey and threat come from the animal's own rays
-    bool juveniles_are_prey{false};  ///< ray sense: a juvenile herbivore is a target, not cover
-    bool ray_mate_cue{false};    ///< the ready-mate cue comes from the animal's own rays
-    double repair_rate_per_min{0.0};  ///< health regained per minute, paid at body-building cost
-    BrainContractVersion brain_contract{BrainContractVersion::SemanticV0};
-    bool ray_food_sense{false};  ///< plant traits only from plants in view or reach; no biomass compass
-    bool scripted_drives{true};  ///< hand-written steering drives and the graze brace
-    bool paid_bodies{false};     ///< tissue is built from the reserve; children's tissue is paid by parents
-    bool biomechanics_v2_enabled{false};
-    bool canopy_stealth{false};  ///< a predator or prey under canopy cover c is seen only within R(1-c)
+    double repair_rate_per_min{0.0};  ///< wounds heal at this many health per minute, paid from charge
     bool flora_v3{false};        ///< EVOL_FLORA_V3: gut seeds are native packets on the V3 ledger
 };
 

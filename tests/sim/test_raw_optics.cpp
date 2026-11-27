@@ -7,6 +7,7 @@
 #include "evolution/genetics/brain_affinity.h"
 #include "evolution/genetics/derived_traits.h"
 #include "evolution/genetics/rng.h"
+#include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/brain_contract.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
@@ -30,7 +31,6 @@ constexpr double kOpticalTick = 1.0 / 60.0;
 
 void set_raw_optics(SimulationWorld& world) {
     auto tuning = std::make_unique<EvolutionTuning>();
-    tuning->brain_contract = BrainContractVersion::RawOpticsV1;
     world.set_evolution_tuning(std::move(tuning));
 }
 
@@ -89,11 +89,10 @@ TEST(RawOptics, StaticMetamerAndLabelBlindGeometry) {
         vision.tick(moved);
 
         genetics::Pcg32 rng(51);
-        const auto brain = genetics::CompileAffinityBrain(genetics::CreateFounderAffinityBrain(rng, false, true, true));
+        const auto brain = genetics::CompileAffinityBrain(genetics::CreateFounderAffinityBrain(rng, false, true));
         genetics::AffinityBrainState state;
         std::array<float, kBilateralOutputCount> outputs{};
-        genetics::StepAffinityBrain(brain, state, optical_inputs(optics.pools), 0.1f, outputs,
-                                    BrainContractVersion::RawOpticsV1);
+        genetics::StepAffinityBrain(brain, state, optical_inputs(optics.pools), 0.1f, outputs, true);
         return std::pair{optics.pools, outputs};
     };
 
@@ -117,7 +116,7 @@ TEST(RawOptics, MirrorTicketsSwapPoolsAndPreserveMotorParity) {
     const OpticalRgb surround{0.12, 0.18, 0.12};
     const OpticalGenomeV1 coat{.red_pigment = 0.72, .middle_albedo = 0.93, .stripe_contrast = 0.78};
     genetics::Pcg32 rng(53);
-    const auto brain = genetics::CompileAffinityBrain(genetics::CreateFounderAffinityBrain(rng, false, true, true));
+    const auto brain = genetics::CompileAffinityBrain(genetics::CreateFounderAffinityBrain(rng, false, true));
     bool observed_turn = false;
     for (std::size_t n = 1; n <= 9; ++n) {
         genetics::AffinityBrainState left_state, right_state;
@@ -137,8 +136,8 @@ TEST(RawOptics, MirrorTicketsSwapPoolsAndPreserveMotorParity) {
             ASSERT_EQ(original[0], reflection[1]);
             ASSERT_EQ(original[1], reflection[0]);
             std::array<float, kBilateralOutputCount> left{}, right{};
-            genetics::StepAffinityBrain(brain, left_state, optical_inputs(original), 0.1f, left, BrainContractVersion::RawOpticsV1);
-            genetics::StepAffinityBrain(brain, right_state, optical_inputs(reflection), 0.1f, right, BrainContractVersion::RawOpticsV1);
+            genetics::StepAffinityBrain(brain, left_state, optical_inputs(original), 0.1f, left, true);
+            genetics::StepAffinityBrain(brain, right_state, optical_inputs(reflection), 0.1f, right, true);
             const auto attack = static_cast<std::size_t>(OutputPort::Attack);
             const auto turn = static_cast<std::size_t>(OutputPort::Turn);
             EXPECT_EQ(left[attack], right[attack]);
@@ -165,34 +164,32 @@ TEST(RawOptics, CourtshipUsesFourVisibleContactFramesAndFundedBirths) {
     std::fill(heights.begin(), heights.end(), 0.0);
     world.set_terrain(std::move(terrain));
 
-    const auto founder = fixture.storage().create_random(31, {.raw_optics = true});
-    const std::unique_ptr<evolution::genome::GenomeT> genes(fixture.storage().get(founder)->UnPack());
-    const double adult_capacity = std::max(50.0, genetics::ComputeDerivedTraits(*genes).mass * 140.0);
-    genes->life_stages.front()->energy_scale = static_cast<float>(200.0 / adult_capacity);
-    const double juvenile_capacity = adult_capacity * genes->life_stages.front()->energy_scale;
-    const auto genome = fixture.storage().insert(std::move(*genes));
-    auto tuning = std::make_unique<EvolutionTuning>(*world.evolution_tuning());
-    tuning->sexual_offspring_start_energy_fraction = 20.0 / juvenile_capacity;
-    world.set_evolution_tuning(std::move(tuning));
+    const auto genome = fixture.storage().create_random(31);
     const auto a = fixture.spawn_herbivore(Vec3{0.375, 0.0, 0.5}, genome);
     const auto b = fixture.spawn_herbivore(Vec3{0.625, 0.0, 0.5}, genome);
     for (const auto parent : {a, b}) {
-        registry.remove<ColliderComponent>(parent);
-        registry.get_or_emplace<LifecycleComponent>(parent).reproduction_allowed = true;
         registry.get<ReproductionComponent>(parent).reserve_horizon_s = 0.0;
         auto& optical = registry.get_or_emplace<RawOpticsComponent>(parent);
         optical.ticket_seed = 400 + entt::to_integral(parent);
         optical.courtship.tolerance = 2;
         optical.genome.middle_albedo = (0.70 - 0.10) / 0.68;
     }
+    // Adult soma, one full brood and a full charge every tick: only courtship can gate a birth.
+    const auto ready = [&](entt::entity parent) {
+        auto& body = registry.get<BiomechanicsV2>(parent);
+        body.budget.grams = static_cast<int>(std::round(1000.0 * body.budget.allocation.adult_kg));
+        body.budget.brood_g = body.birth_g;
+        body.budget.charge_uJ = biomechanics_v2::capacity(body.budget.grams, body.budget.allocation);
+        project_charge(body, registry.get<MetabolismComponent>(parent));
+        registry.get<LifecycleComponent>(parent).reproduction_allowed = true;
+        registry.get<ReproductionComponent>(parent).timer = 0.0;
+    };
 
     ReproductionSystem reproduction(fixture.storage(), genetics::ReproConfig{}, 111);
     reproduction.set_freeze_evolution(true);
-    FeedingSystem feeding;
     DerivedStateRefreshSystem refresh;
     std::array<int, 3> births{};
     std::array<int, 2> hits{};
-    double reservoir = 1'000'000.0;
 
     for (std::uint64_t tick = 0; tick < 3600; ++tick) {
         const auto treatment = static_cast<std::size_t>(tick / 1200);
@@ -200,15 +197,8 @@ TEST(RawOptics, CourtshipUsesFourVisibleContactFramesAndFundedBirths) {
         if (tick == 2400) {
             for (std::size_t row = 0; row < 5; ++row) heights[5 * row + 2] = 2.0;
         }
-        const bool simultaneous_bite = tick == 1199;
-        const double parental_stock = simultaneous_bite ? 10.1 : 1000.0;
-        for (auto entity : {a, b}) {
-            auto& metabolism = registry.get<MetabolismComponent>(entity);
-            reservoir -= parental_stock - metabolism.energy;
-            metabolism.energy = parental_stock;
-            registry.get<ReproductionComponent>(entity).timer = 0.0;
-        }
-
+        ready(a);
+        ready(b);
         if (treatment == 1) {
             const auto a_ticket = optical_tickets(registry.get<RawOpticsComponent>(a).ticket_seed, tick,
                                                   kMaxOpticalRays + 1);
@@ -218,141 +208,35 @@ TEST(RawOptics, CourtshipUsesFourVisibleContactFramesAndFundedBirths) {
             hits[1] += b_ticket.green < 0.78;
         }
         const bool completed = tick % 4 == 3;
-        const bool expected_birth = completed && treatment < 2 && !simultaneous_bite &&
-            (treatment == 0 || (hits[0] <= 2 && hits[1] <= 2));
+        // Light coats accept each other; a dark coat is rejected unless few green frames were
+        // seen; a ridge between them hides every frame.
+        const bool expected_birth = completed && treatment < 2 && (treatment == 0 || (hits[0] <= 2 && hits[1] <= 2));
 
-        entt::entity hunter = entt::null;
-        if (simultaneous_bite) {
-            world.initialize_spatial_indexes(1.0, 5, 5, 0.25);
-            hunter = registry.create();
-            registry.emplace<TransformComponent>(hunter, TransformComponent{Vec3{0.25, 0.0, 0.5}});
-            registry.emplace<MetabolismComponent>(hunter, MetabolismComponent{.energy = 40.0});
-            registry.emplace<FeedingIntent>(hunter, FeedingIntent{.request_eat = true, .rate = 20.0});
-            registry.emplace<DietComponent>(hunter, DietComponent{DietType::Carnivore});
-            registry.emplace<CombatComponent>(hunter);
-            registry.emplace<RawOpticsComponent>(hunter);
-            reservoir -= 40.0;
-        }
-        const auto opening = capture_legacy_energy_stocks(registry);
-        world.energy_economy().begin_tick(tick, opening);
         SimulationContext context(registry, kOpticalTick, tick * kOpticalTick, tick, FramePhase::ResolveEcology,
                                   nullptr, &world);
         context.decisions().get_or_create(a).courtship = true;
         context.decisions().get_or_create(b).courtship = true;
         if (tick >= 1199) refresh.tick(context);
-        if (simultaneous_bite) {
-            context.decisions().get_or_create(hunter).attack = true;
-            feeding.tick(context);
-        }
         reproduction.tick(context);
         entt::entity child = entt::null;
         for (auto entity : registry.view<GenomeHandleComponent>()) {
             if (entity != a && entity != b) child = entity;
         }
         ASSERT_EQ(child != entt::null, expected_birth) << "frame " << tick;
-        const auto closing = capture_legacy_energy_stocks(registry);
-        world.energy_economy().finalize_tick(closing);
-        EXPECT_NEAR(closing.total_stored(), opening.total_stored(), 1e-9);
-        EXPECT_NEAR(world.energy_economy().frame()->closure_error, 0.0, 1e-9);
-        if (simultaneous_bite) {
-            EXPECT_DOUBLE_EQ(registry.get<MetabolismComponent>(hunter).energy, 46.0);
-            reservoir += registry.get<MetabolismComponent>(hunter).energy;
-            registry.destroy(hunter);
-        }
         if (expected_birth) {
             ++births[treatment];
-            const double energy = registry.get<MetabolismComponent>(child).energy;
-            EXPECT_NEAR(energy, 20.0, 1e-9);
-            EXPECT_NEAR(1000.0 - registry.get<MetabolismComponent>(a).energy, 10.0, 1e-9);
-            EXPECT_NEAR(1000.0 - registry.get<MetabolismComponent>(b).energy, 10.0, 1e-9);
+            const auto& newborn = registry.get<BiomechanicsV2>(child);
+            EXPECT_EQ(newborn.budget.grams, newborn.birth_g);
+            EXPECT_GT(newborn.budget.charge_uJ, 0);
             EXPECT_EQ(registry.get<RawOpticsComponent>(child).mouth.expiry, (std::array<std::uint64_t, 2>{}));
-            reservoir += energy;
             registry.destroy(child);
         }
         if (completed) hits = {};
     }
-    EXPECT_GT(reservoir, 0.0);
-    EXPECT_EQ(births[0], 299);
+    EXPECT_EQ(births[0], 300);
     EXPECT_GT(births[1], 0);
     EXPECT_LT(births[1], births[0]);
     EXPECT_EQ(births[2], 0);
-}
-
-TEST(RawOptics, SixtySecondOralMemoryAndRealTransfers) {
-    const OpticalRgb ground{0.44, 0.18, 0.12};
-    const OpticalRgb upper{0.40, 0.46, 0.48};
-    const OpticalRgb lower{0.48, 0.46, 0.40};
-    const OpticalFootprintV1 model{upper, upper, ground, ground};
-    const OpticalFootprintV1 mimic{lower, lower, ground, ground};
-    const auto upper_blue = 0.36 / 0.64;
-    const auto lower_blue = 0.28 / 0.64;
-    EXPECT_DOUBLE_EQ((2 * upper_blue - upper_blue * upper_blue) -
-                     (2 * lower_blue - lower_blue * lower_blue), 0.125);
-
-    entt::registry registry;
-    SimulationWorld world(registry);
-    set_raw_optics(world);
-    world.initialize_spatial_indexes(1.0, 8, 8, 1.0);
-    const auto hunter = registry.create();
-    const auto prey = registry.create();
-    registry.emplace<TransformComponent>(hunter, TransformComponent{Vec3{2.0, 0.0, 2.0}});
-    registry.emplace<TransformComponent>(prey, TransformComponent{Vec3{2.25, 0.0, 2.0}});
-    registry.emplace<MetabolismComponent>(hunter);
-    registry.emplace<MetabolismComponent>(prey);
-    registry.emplace<FeedingIntent>(hunter, FeedingIntent{.request_eat = true, .rate = 20.0});
-    registry.emplace<DietComponent>(hunter, DietComponent{DietType::Carnivore});
-    registry.emplace<CombatComponent>(hunter);
-    registry.emplace<HealthComponent>(prey);
-    auto& mouth = registry.emplace<RawOpticsComponent>(hunter);
-    mouth.genome = {.red_pigment = 0.5, .middle_albedo = 0.0, .red_receptor = 1.0};
-    auto& gland = registry.emplace<RawOpticsComponent>(prey);
-    gland.genome = {.red_pigment = 0.0, .middle_albedo = 1.0, .gland_capacity = 2};
-
-    DerivedStateRefreshSystem refresh;
-    FeedingSystem feeding;
-    int blue_model = 0;
-    int blue_mimic = 0;
-    for (std::uint64_t tick = 0; tick < 3600; ++tick) {
-        const OpticalTickets tickets{(static_cast<double>(tick) + 0.5) / 3600.0, 0.50};
-        EXPECT_EQ(expose(model, 1.0, tickets), expose(mimic, 1.0, tickets));
-        blue_model += expose(model, 0.0, tickets)[2];
-        blue_mimic += expose(mimic, 0.0, tickets)[2];
-
-        const auto offset = tick % 100;
-        if (offset == 0) {
-            gland.gland_charge = 1;
-            registry.get<MetabolismComponent>(hunter).energy = 42.0;
-        }
-        SimulationContext context(registry, kOpticalTick, tick * kOpticalTick, tick, FramePhase::ResolveEcology,
-                                  nullptr, &world);
-        if (offset <= 64) {
-            // Fix the visible feature at green for each attempted training or recall contact.
-            while (optical_tickets(mouth.ticket_seed, tick, kMaxOpticalRays).green >= 0.78) {
-                ++mouth.ticket_seed;
-            }
-            if (offset == 64) {
-                EXPECT_EQ(mouth.mouth.drive(2, tick), 0);
-            }
-            const auto opening = capture_legacy_energy_stocks(registry);
-            world.energy_economy().begin_tick(tick, opening);
-            const double before = registry.get<MetabolismComponent>(hunter).energy;
-            refresh.tick(context);
-            context.decisions().get_or_create(hunter).attack = true;
-            feeding.tick(context);
-            EXPECT_EQ(gland.gland_charge, 0);
-            EXPECT_DOUBLE_EQ(registry.get<MetabolismComponent>(hunter).energy - before,
-                             offset == 0 ? -8.0 : offset == 64 ? 6.0 : 0.0);
-            const auto closing = capture_legacy_energy_stocks(registry);
-            world.energy_economy().finalize_tick(closing);
-            EXPECT_DOUBLE_EQ(world.energy_economy().frame()->closure_error, 0.0);
-            EXPECT_DOUBLE_EQ(opening.total_stored() - closing.total_stored(), offset == 0 ? 9.0 : 0.0);
-            if (offset == 64) registry.get<MetabolismComponent>(prey).energy += 6.0;
-        }
-        EXPECT_EQ(mouth.mouth.drive(1, tick), 0);
-        EXPECT_EQ(mouth.mouth.drive(2, tick), offset < 64 ? -8 : 6);
-    }
-    EXPECT_EQ(blue_model - blue_mimic, 450);
-    EXPECT_EQ(ContactOutcomeMemoryV1{}.drive(3, 3600), 0);
 }
 
 }  // namespace

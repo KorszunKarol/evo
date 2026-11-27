@@ -125,24 +125,4 @@ enum class DietType : std::uint8_t {
     Carnivore = 1  ///< Consumes other entities.
 };
 
-///
-/// @brief Coarse classification for vision ray hits.
-///
-enum class VisionHitType : std::uint8_t {
-    Nothing = 0,
-    Plant = 1,
-    Herbivore = 2,
-    Carnivore = 3,
-    Terrain = 4,
-};
-
-///
-/// @brief Single vision ray sample generated each tick.
-///
-struct VisionRaySample {
-    double distance_normalized{1.0};
-    VisionHitType hit_type{VisionHitType::Nothing};
-    double hit_energy_fraction{0.0};
-};
-
 }  // namespace evolution::sim
