@@ -15,6 +15,11 @@ const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color
 ## Uploaded as half floats (linear filtering is guaranteed for 16-bit float formats).
 const LANDSCAPE_SCALARS: Array[String] = ["humus", "soil_moisture", "compaction_trail", "canopy_shade"]
 
+## The Diorama look (terrain, pond water, ambient dressing, botanical kits, preset) is the product
+## default. EVOL_FLORA_LOOK=legacy selects the previous look until it is retired.
+static func diorama_look() -> bool:
+	return OS.get_environment("EVOL_FLORA_LOOK") != "legacy"
+
 var plant_renderer: Node3D
 var creature_renderer: CreatureRendererScript
 var dressing_renderer: Node3D
@@ -75,7 +80,7 @@ func setup() -> void:
 	creature_renderer.max_visible = MAX_VISIBLE_CREATURES
 	creature_renderer.setup()
 	add_child(creature_renderer)
-	if OS.get_environment("EVOL_FLORA_LOOK") == "diorama":
+	if diorama_look():
 		dressing_renderer = AmbientDressingScript.new()
 		dressing_renderer.name = "DioramaAmbientDressing"
 	else:
@@ -276,7 +281,7 @@ static func water_material(diorama: bool) -> ShaderMaterial:
 	return material
 
 func _create_materials() -> void:
-	var diorama := OS.get_environment("EVOL_FLORA_LOOK") == "diorama"
+	var diorama := diorama_look()
 	if diorama:
 		_terrain_material = diorama_terrain_material()
 	else:

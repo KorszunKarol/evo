@@ -37,6 +37,7 @@ func run() -> void:
 	_woody_reach()
 	_creature_fallback()
 	_shaders()
+	_world_default_look()
 	if DisplayServer.get_name() != "headless":
 		await _pixels()
 	else:
@@ -595,6 +596,27 @@ func _shaders() -> void:
 			names.append(uniform.name)
 		check("flora_texels" in names and "kit_far_fade" in names, "%s decodes both schemas and has distance LOD" % path)
 	print("[DIORAMA_SHADERS] bark foliage terrain pond coat=PASS")
+
+## The product world is the Diorama look with no environment variable: diorama terrain, pond
+## water (Forward+ only; Compatibility keeps the flat water shader), ambient dressing and kit plants.
+func _world_default_look() -> void:
+	if not OS.get_environment("EVOL_FLORA_LOOK").is_empty():
+		print("[DIORAMA_DEFAULT] skipped (EVOL_FLORA_LOOK=%s)" % OS.get_environment("EVOL_FLORA_LOOK"))
+		return
+	var world: Node3D = load("res://scripts/WorldRenderer.gd").new()
+	root.add_child(world)
+	world.setup()
+	check(world.diorama_look(), "no EVOL_FLORA_LOOK means the Diorama look")
+	check(world.terrain_instance.material_override.shader.resource_path == "res://assets/shaders/diorama_terrain.gdshader",
+		"default terrain uses diorama_terrain (got %s)" % world.terrain_instance.material_override.shader.resource_path)
+	var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var water_path: String = world.water_instance.material_override.shader.resource_path
+	check((water_path == "res://assets/shaders/diorama_pond.gdshader") == forward_plus,
+		"default water is diorama_pond under Forward+ (method %s, got %s)" % [RenderingServer.get_current_rendering_method(), water_path])
+	check(world.dressing_renderer.name == "DioramaAmbientDressing", "default dressing is AmbientDressing (got %s)" % world.dressing_renderer.name)
+	check(world.plant_renderer.flora_v2 is FloraDioramaRenderer, "default plants are Diorama kits")
+	world.free()
+	print("[DIORAMA_DEFAULT] terrain=PASS water=%s dressing=PASS plants=PASS" % ("pond" if forward_plus else "flat"))
 
 # ---- Pixels (real renderer only) --------------------------------------------------------------
 

@@ -39,9 +39,9 @@ var keys: Array[Vector2i] = []
 var slots: Dictionary[int, Vector2i] = {}
 var _snapshot_seq: int = -1
 ## EVOL_FLORA_V2 plants. While it has rows the species batches are hidden and not rebuilt.
-## EVOL_FLORA_LOOK=diorama draws them as Diorama botanical kits instead of parametric cutouts
-## (same API: setup, apply_state, set_presentation_tick, is_active, clear).
-var flora_v2: Node3D = FloraDioramaRenderer.new() if OS.get_environment("EVOL_FLORA_LOOK") == "diorama" else FloraV2RendererScript.new()
+## They are drawn as Diorama botanical kits; EVOL_FLORA_LOOK=legacy (WorldRenderer.diorama_look)
+## keeps the parametric cutouts (same API: setup, apply_state, set_presentation_tick, is_active, clear).
+var flora_v2: Node3D = FloraDioramaRenderer.new() if OS.get_environment("EVOL_FLORA_LOOK") != "legacy" else FloraV2RendererScript.new()
 ## Native tile packer handed to a FloraDioramaRenderer (also after the V3 swap below).
 var flora_tile_packer: Object = null:
 	set(value):
@@ -49,8 +49,8 @@ var flora_tile_packer: Object = null:
 		if flora_v2 is FloraDioramaRenderer:
 			flora_v2.tile_packer = value
 
-## Whether plants are currently drawn as Diorama botanical kits (EVOL_FLORA_LOOK=diorama with
-## rows, or PlantMorphologyV3 rows). Main switches the look preset on this.
+## Whether plants are currently drawn as Diorama botanical kits (FloraV2 rows under the default
+## Diorama look, or PlantMorphologyV3 rows). Main switches the look preset on this.
 func uses_diorama() -> bool:
 	return flora_v2 is FloraDioramaRenderer and flora_v2.is_active()
 

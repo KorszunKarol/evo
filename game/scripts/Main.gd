@@ -70,7 +70,7 @@ func _ready() -> void:
 	canopy_gi.register_materials(world_renderer.collect_gi_materials())
 	look = LookDirectorScript.new()
 	add_child(look)
-	look.setup(DIORAMA_PRESET if OS.get_environment("EVOL_FLORA_LOOK") == "diorama" else null)
+	look.setup(DIORAMA_PRESET if WorldRendererScript.diorama_look() else null)
 	_create_hud()
 	sim_controller.call("reset_product_sim")
 	_build_static_world_once()
@@ -347,10 +347,10 @@ func _panel_style(fill: Color, border: Color) -> StyleBoxFlat:
 	style.content_margin_bottom = 10.0
 	return style
 
-## The Diorama preset while Diorama kits draw the plants; the default preset otherwise, unless
-## EVOL_FLORA_LOOK=diorama asked for the Diorama look from the start.
+## The Diorama preset while Diorama kits draw the plants or the Diorama look is on (the default;
+## EVOL_FLORA_LOOK=legacy turns it off); the legacy preset otherwise.
 func _match_flora_look(v3_rows := false) -> void:
-	var diorama: bool = v3_rows or world_renderer.plant_renderer.uses_diorama() or OS.get_environment("EVOL_FLORA_LOOK") == "diorama"
+	var diorama: bool = v3_rows or world_renderer.plant_renderer.uses_diorama() or WorldRendererScript.diorama_look()
 	var wanted: LookPreset = DIORAMA_PRESET if diorama else LookDirectorScript.DEFAULT_PRESET
 	if look.preset != wanted:
 		print("[LOOK] preset=%s (diorama flora %s)" % [wanted.display_name, diorama])
