@@ -19,7 +19,6 @@
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/flora_v2_system.h"
 #include "evolution/sim/flora_v3_system.h"
-#include <atomic>
 #include "evolution/sim/population_monitor.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/scenario_resolution.h"
@@ -100,7 +99,6 @@ std::size_t max_exported_genomes_from_env() {
 
 }  // namespace
 
-namespace evolution::sim { extern std::atomic<long long> g_dbg[12]; }
 int main() {
     using namespace evolution::sim;
 
@@ -231,7 +229,6 @@ int main() {
                      counts != nullptr ? counts->births_total : 0, herbivores, carnivores, residual[0], residual[1],
                      residual[2], residual[3], grid.balanced());
     }
-    spdlog::info("[dbg] calls={} gut_full={} best={} best_fallen={} fruit_calls={} max_carry={} mean_rate_mg_s={} fallen_scanned={} fallen_in_reach={}", g_dbg[0].load(), g_dbg[1].load(), g_dbg[2].load(), g_dbg[3].load(), g_dbg[4].load(), g_dbg[5].load(), g_dbg[7] ? g_dbg[6] / g_dbg[7] : 0, g_dbg[8].load(), g_dbg[9].load());
     if (const char* checkpoint_path = std::getenv("EVOL_ENTITY_CHECKPOINT_PATH");
         checkpoint_path != nullptr && *checkpoint_path != '\0') {
         try {

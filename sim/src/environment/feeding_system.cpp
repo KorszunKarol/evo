@@ -385,7 +385,6 @@ void sort_candidates_deterministic(std::vector<PlantFeedCandidate>& candidates) 
 
 }  // namespace
 
-std::atomic<long long> g_dbg[12]{};
 // Capacity and validated spatial row lists persist. Decision inputs/outputs
 // are reset each tick; workers never resize these outer arrays.
 struct FeedingSystem::Scratch {
@@ -471,21 +470,16 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
                     const double half = 0.5 * grid.cell_m;
                     const double distance = std::hypot(std::max(0.0, std::abs(pos.x - grid.anchor_x(landing)) - half),
                                                        std::max(0.0, std::abs(pos.z - grid.anchor_z(landing)) - half));
-                    ++g_dbg[8];
-                    if (distance <= intent.reach) { ++g_dbg[9]; pick(seat, true, flora::kHandleTag | pack.id, distance); }
+                    if (distance <= intent.reach) pick(seat, true, flora::kHandleTag | pack.id, distance);
                 }
             }
         }
     }
-    ++g_dbg[0];
-    if (!gut_free) ++g_dbg[1];
     if (best < 0) {
         gut->browse_lock = 0;
         gut->browse_carry = 0.0;
         return false;
     }
-    ++g_dbg[2];
-    if (best_fallen) ++g_dbg[3];
     const auto& plant = grid.plants[best];
     const auto& shape = grid.morphology[best];
     const auto& fallen = grid.packets[best];
@@ -508,7 +502,6 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
     const flora::BiteRequest request{.seat = best, .plant_id = best_fallen ? fallen.id : plant.id, .reach = reach,
                                      .service = static_cast<int>(gut->browse_carry), .gut_slot_free = gut_free,
                                      .fallen = best_fallen};
-    if (fruit) { ++g_dbg[4]; g_dbg[5] = std::max<long long>(g_dbg[5], static_cast<long long>(gut->browse_carry)); g_dbg[6] += static_cast<long long>(rate * 1000); ++g_dbg[7]; }
     const flora::BiteQuote quote = grid.quote(request);
     if (quote.service() == 0) return true;
     // A mixed bite pays each material portion at its own resistance.
