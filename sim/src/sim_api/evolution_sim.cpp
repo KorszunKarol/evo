@@ -136,6 +136,7 @@ void fill_flora_v3(const sim::flora_v3::World& flora, const sim::Terrain* terrai
         });
     }
     if (!include_landscape) return;
+    snapshot.canopy_optics = flora.canopy_optics();
     auto& field = snapshot.landscape;
     field.width = flora.width;
     field.depth = flora.depth;
@@ -1012,6 +1013,7 @@ TelemetryHudSnapshot EvolutionSim::latest_telemetry_summary() const {
                                     .include_terrain = false,
                                     .include_water = false,
                                     .include_biomes = false,
+                                    .include_landscape = false,
                                 })
         .hud;
 }

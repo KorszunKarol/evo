@@ -264,6 +264,7 @@ add_library(sim_ecology
     sim/src/environment/flora_v2.cpp
     sim/src/environment/flora_v2_system.cpp
     sim/src/environment/flora_v3.cpp
+    sim/src/environment/canopy_gi.cpp
     sim/src/environment/flora_v3_system.cpp
     sim/src/energy_accounting_system.cpp
     sim/src/digestion_system.cpp

@@ -6,7 +6,9 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -19,6 +21,9 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
+
+#include "evolution/sim/environment/canopy_gi.h"
+#include "evolution/sim/job_system.h"
 
 namespace evolution::godot_extension {
 
@@ -91,6 +96,8 @@ void EvolutionSimNode::_bind_methods() {
                                 DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_flora_v3_trait_state", "max_instances"),
                                 &EvolutionSimNode::get_flora_v3_trait_state, DEFVAL(50000));
+    godot::ClassDB::bind_method(D_METHOD("get_canopy_gi_state", "sun_elevation_sin"),
+                                &EvolutionSimNode::get_canopy_gi_state);
     godot::ClassDB::bind_method(D_METHOD("prepare_flora_trait_pages", "ids", "positions", "texels", "texel_width", "restart"),
                                 &EvolutionSimNode::prepare_flora_trait_pages);
     godot::ClassDB::bind_method(D_METHOD("pack_flora_diorama_tiles", "positions", "rows", "texel_width", "cell_metres",
@@ -199,6 +206,7 @@ void EvolutionSimNode::set_telemetry_profile(const godot::String& profile) {
     if (runtime_) {
         stop_product_runtime();
     }
+    canopy_gi_commit_.reset();
     if (sim_) {
         sim_ = std::make_unique<sim_api::EvolutionSim>(config_);
     }
@@ -237,6 +245,8 @@ void EvolutionSimNode::stop_product_runtime() {
     current_frame_ = {};
     plant_ids_.resize(0);
     flora_trait_commit_ = {};
+    canopy_gi_commit_.reset();
+    canopy_gi_jobs_.reset();
 }
 
 bool EvolutionSimNode::poll_render_snapshot() {
@@ -246,6 +256,68 @@ bool EvolutionSimNode::poll_render_snapshot() {
     }
     const double presentation_time = runtime_->stats().sim_time_s;
     return runtime_->acquire_render_frame(current_frame_, presentation_time);
+}
+
+godot::Dictionary EvolutionSimNode::get_canopy_gi_state(double sun_elevation_sin) {
+    sim_api::WorldSnapshot synchronous;
+    if (!current_frame_.current && sim_) {
+        synchronous = sim_->build_world_snapshot(sim_api::SnapshotConfig{
+            .max_plants = 0, .max_creatures = 0,
+            .include_terrain = false, .include_water = false, .include_biomes = false,
+        });
+    }
+    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
+    if (!world.canopy_optics || !std::isfinite(sun_elevation_sin)) {
+        godot::Dictionary out;
+        out["valid"] = false;
+        return out;
+    }
+    const auto& optics = *world.canopy_optics;
+    constexpr int kSunBins = 128;
+    const int sun_bin = static_cast<int>(std::lround(kSunBins * std::clamp(sun_elevation_sin, 0.0, 1.0)));
+    if (canopy_gi_commit_ && canopy_gi_commit_->tick == optics.commit_tick && canopy_gi_commit_->sun_bin == sun_bin) {
+        return canopy_gi_commit_->textures;
+    }
+
+    const int width = (optics.width + 1) / 2;
+    const int depth = (optics.depth + 1) / 2;
+    const auto cells = static_cast<std::size_t>(width) * depth;
+    using sim::canopy_gi::Texel;
+    std::vector<Texel> ground_down(cells), ground_up(cells), mid_down(cells);
+    if (!canopy_gi_jobs_ && cells >= 1024) {
+        canopy_gi_jobs_ = std::make_unique<sim::JobSystem>();
+    }
+    sim::canopy_gi::solve_grid(optics, world.landscape.soil_linear_rgb, double(sun_bin) / kSunBins,
+                              ground_down, ground_up, mid_down, canopy_gi_jobs_.get());
+
+    const auto to_rgba_half = [width, depth](const std::vector<Texel>& texels) {
+        godot::PackedByteArray bytes;
+        bytes.resize(texels.size() * sizeof(Texel));
+        std::memcpy(bytes.ptrw(), texels.data(), bytes.size());
+        auto image = godot::Image::create_from_data(width, depth, false, godot::Image::FORMAT_RGBAF, bytes);
+        image->convert(godot::Image::FORMAT_RGBAH);
+        return image->get_data();
+    };
+    godot::PackedByteArray herbs;
+    herbs.resize(optics.herb_area.size() * sizeof(float));
+    std::memcpy(herbs.ptrw(), optics.herb_area.data(), herbs.size());
+    godot::Dictionary out;
+    out["valid"] = true;
+    out["commit_tick"] = static_cast<std::int64_t>(optics.commit_tick);
+    out["sun_bin"] = sun_bin;
+    out["width"] = width;
+    out["depth"] = depth;
+    out["cell_m"] = 2.0 * optics.cell_m;
+    out["ground_down_rgb"] = to_rgba_half(ground_down);
+    out["ground_up_rgb"] = to_rgba_half(ground_up);
+    out["mid_down_rgb"] = to_rgba_half(mid_down);
+    out["herb_cover"] = herbs;
+    out["herb_width"] = optics.width;
+    out["herb_depth"] = optics.depth;
+    out["mid_height_m"] = sim::canopy_gi::kMidHeightM;
+    out.make_read_only();
+    canopy_gi_commit_ = CanopyGiCommit{optics.commit_tick, sun_bin, out};
+    return out;
 }
 
 godot::Dictionary EvolutionSimNode::get_plant_render_state(int max_instances) {

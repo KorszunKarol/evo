@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <vector>
 
 #include "evolution/sim/biomechanics_runtime.h"
@@ -16,6 +18,7 @@
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/plant.h"
 #include "evolution/sim/derived_state_refresh_system.h"
+#include "evolution/sim/environment/canopy_gi.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/flora_v2.h"
 #include "evolution/sim/environment/plant_systems.h"
@@ -120,6 +123,184 @@ TEST(FloraV3, CornerCrownsConserveAreaAndPhotons) {
         EXPECT_EQ(spatial, w.shapes[s].area);
         EXPECT_GT(w.shapes[s].disk, 0);
     }
+}
+
+TEST(FloraV3, CanopyOpticsPreserveReceiverAreaMomentsAndDigest) {
+    auto control = land(12, 12);
+    control.plants[0] = tree(1, 20000, 1300);
+    control.plants[0].g.lma = 191;
+    control.plants[1] = tree(2, 0, 40, 6);  // Unsupported leaf area folds into the herb band.
+    control.plants[1].g.lma = 64;
+    control.publish(nullptr);
+    control.open_ledger();
+    auto observed = control;
+    const auto packet = observed.canopy_optics();
+    EXPECT_EQ(digest_of(control), digest_of(observed));
+    EXPECT_EQ(packet->commit_tick, 0U);
+    EXPECT_EQ(packet->width, 12);
+    EXPECT_EQ(packet->depth, 12);
+    EXPECT_DOUBLE_EQ(packet->cell_m, 1.0);
+    canopy_gi::Bands totals{}, moments{};
+    double herbs = 0;
+    for (std::size_t i = 0; i < control.cells.size(); ++i) {
+        for (int b = 0; b < flora::kBands; ++b) {
+            totals[b] += packet->band_lai[i * flora::kBands + b];
+            moments[b] += packet->band_lma_moment[i * flora::kBands + b];
+        }
+        herbs += packet->herb_area[i];
+    }
+    canopy_gi::Bands expected{}, expected_moments{};
+    for (const auto& f : {control.shapes[0], control.shapes[1]}) {
+        for (int b = 0; b < flora::kBands; ++b) {
+            const auto band = std::min(b, f.top_band);
+            expected[band] += f.area[b] / 1024.0F;
+            expected_moments[band] += f.area[b] * ((f.lma - 40) / (1024.0F * 200.0F));
+        }
+    }
+    for (int b = 0; b < flora::kBands; ++b) {
+        EXPECT_NEAR(totals[b], expected[b], 1e-5);
+        EXPECT_NEAR(moments[b], expected_moments[b], 1e-5);
+    }
+    EXPECT_DOUBLE_EQ(herbs, control.shapes[1].area[6] / 1024.0);
+    EXPECT_EQ(observed.canopy_optics(), packet);
+
+    for (int r = 0; r < 8; ++r) {
+        control.update(0.8, nullptr);
+        observed.update(0.8, nullptr);
+        EXPECT_EQ(digest_of(control), digest_of(observed));
+        EXPECT_EQ(observed.residual(), flora::Inventory{});
+        EXPECT_EQ(observed.canopy_optics()->commit_tick, 1U + r * observed.config.cadence_ticks);
+    }
+    EXPECT_EQ(packet->commit_tick, 0U);
+    EXPECT_NE(observed.canopy_optics(), packet);
+}
+
+TEST(FloraV3, CanopyGiMatchesIndependentEnergyIntegralAndDarkensWithDensity) {
+    const canopy_gi::Bands lai{0.55F, 0.3F, 0.9F, 0.45F, 1.0F, 0.3F, 0.4F};
+    const canopy_gi::Rgb soil{0.105, 0.062, 0.034};
+    constexpr double mu = 0.65;
+    canopy_gi::Bands moment{}, sparse{}, sparse_moment{};
+    for (std::size_t b = 0; b < lai.size(); ++b) {
+        moment[b] = lai[b] * (0.1F + 0.1F * b);
+        sparse[b] = lai[b] * 0.02F;
+        sparse_moment[b] = moment[b] * 0.02F;
+    }
+    const auto dense = canopy_gi::solve_column(lai, moment, soil, mu);
+    const auto thin = canopy_gi::solve_column(sparse, sparse_moment, soil, mu);
+    EXPECT_LT(dense.direct_gap, thin.direct_gap);
+    EXPECT_LT(dense.ground_sky, thin.ground_sky);
+    EXPECT_LT(dense.ground_sky, dense.mid_sky);
+    const double green = dense.ground_down[1] - dense.ground_down_uncollided;
+    const double thin_green = thin.ground_down[1] - thin.ground_down_uncollided;
+    for (int c : {0, 2}) {
+        const double other = dense.ground_down[c] - dense.ground_down_uncollided;
+        const double thin_other = thin.ground_down[c] - thin.ground_down_uncollided;
+        EXPECT_GT(green, other);
+        EXPECT_GT(green * thin_other, thin_green * other);
+    }
+
+    double max_residual = 0;
+    for (int c = 0; c < 3; ++c) {
+        // Integrate the differential equations from the solved soil boundary back to the sky.
+        // The fourth lane integrates local absorption, independently of the boundary flux.
+        const double ground_beam = mu * dense.direct_gap;
+        using Flux = std::array<double, 4>;
+        Flux state{ground_beam, dense.ground_down[c], dense.ground_up[c],
+                   (1 - soil[c]) * (dense.ground_down[c] + ground_beam)};
+        for (std::size_t b = 0; b < lai.size(); ++b) {
+            if (b == 4) {
+                EXPECT_NEAR(state[1], dense.mid_down[c], 1e-8);
+            }
+            const double x = static_cast<double>(moment[b]) / lai[b];
+            const double rho = canopy_gi::Rgb{.095, .23, .065}[c] - canopy_gi::Rgb{.035, .10, .020}[c] * x;
+            const double tau = canopy_gi::Rgb{.15, .24, .10}[c] - canopy_gi::Rgb{.085, .135, .065}[c] * x;
+            const auto derivative = [&](const Flux& f) -> Flux {
+                const auto& [beam, down, up, absorbed] = f;
+                const double incident = beam / mu;
+                return {incident, std::numbers::sqrt3 * ((1 - tau) * down - rho * up) - tau * incident,
+                        std::numbers::sqrt3 * (rho * down - (1 - tau) * up) + rho * incident,
+                        (1 - rho - tau) * (incident + std::numbers::sqrt3 * (down + up))};
+            };
+            constexpr int steps = 128;
+            const double step = std::log1p(static_cast<double>(lai[b])) / steps;
+            const auto advance = [&](const Flux& slope, double fraction) {
+                Flux f = state;
+                for (std::size_t j = 0; j < f.size(); ++j) f[j] += slope[j] * step * fraction;
+                return f;
+            };
+            for (int s = 0; s < steps; ++s) {
+                const auto k1 = derivative(state);
+                const auto k2 = derivative(advance(k1, 0.5));
+                const auto k3 = derivative(advance(k2, 0.5));
+                const auto k4 = derivative(advance(k3, 1.0));
+                for (std::size_t j = 0; j < state.size(); ++j) {
+                    state[j] += (k1[j] + 2 * k2[j] + 2 * k3[j] + k4[j]) * step / 6;
+                }
+            }
+        }
+        EXPECT_NEAR(state[0], mu, 1e-8);
+        EXPECT_NEAR(state[1], 1.0, 1e-8);
+        EXPECT_NEAR(state[2], dense.top_up[c], 1e-8);
+        max_residual = std::max(max_residual, std::abs(1 + mu - dense.top_up[c] - state[3]));
+    }
+    RecordProperty("max_energy_residual", max_residual);
+    EXPECT_LT(max_residual, 1e-6);
+}
+
+TEST(FloraV3, CanopyGridClipsOddFootprintAndGatesNightBeam) {
+    sim_api::CanopyOpticalSnapshot packet{};
+    packet.width = 3;
+    packet.depth = 1;
+    packet.band_lai.assign(21, 0);
+    packet.band_lma_moment.assign(21, 0);
+    packet.band_lai[14] = 1;
+    const std::array<float, 9> soil{};
+    std::array<canopy_gi::Texel, 2> down{}, up{}, mid{};
+    canopy_gi::solve_grid(packet, soil, 1, down, up, mid);
+    EXPECT_EQ(down[0], (canopy_gi::Texel{0, 0, 0, 1}));
+    EXPECT_EQ(mid[1], (canopy_gi::Texel{0, 0, 0, 1}));
+    EXPECT_FLOAT_EQ(up[0][3], 1);
+    EXPECT_FLOAT_EQ(up[1][3], 0.5F);
+    EXPECT_GT(down[1][1], down[1][0]);
+    const float daylight_green = down[1][1];
+    canopy_gi::solve_grid(packet, soil, 0, down, up, mid);
+    EXPECT_FLOAT_EQ(up[0][3], 0);
+    EXPECT_FLOAT_EQ(up[1][3], 0);
+    EXPECT_LT(down[1][1], daylight_green);
+}
+
+TEST(FloraV3, CanopyGridFullSizeBenchmarkMatchesSerial) {
+    constexpr int width = 160;
+    constexpr std::size_t cells = width * width;
+    sim_api::CanopyOpticalSnapshot packet{};
+    packet.width = packet.depth = width;
+    packet.band_lai.resize(cells * flora::kBands);
+    packet.band_lma_moment.resize(packet.band_lai.size());
+    for (std::size_t i = 0; i < packet.band_lai.size(); ++i) {
+        packet.band_lai[i] = static_cast<float>(1 + i % 319) * 0.002F;
+        packet.band_lma_moment[i] = packet.band_lai[i] * static_cast<float>(i % 101) * 0.01F;
+    }
+    const std::vector<float> soil(cells * 3, 0.1F);
+    const auto pages = [] { return std::vector<canopy_gi::Texel>(cells / 4); };
+    auto down = pages(), up = pages(), mid = pages();
+    auto serial_down = pages(), serial_up = pages(), serial_mid = pages();
+    constexpr double mu = 83.0 / 128;
+    canopy_gi::solve_grid(packet, soil, mu, serial_down, serial_up, serial_mid);
+    JobSystem jobs;
+    canopy_gi::solve_grid(packet, soil, mu, down, up, mid, &jobs);
+    std::array<double, 41> timings{};
+    for (auto& ms : timings) {
+        const auto begin = std::chrono::steady_clock::now();
+        canopy_gi::solve_grid(packet, soil, mu, down, up, mid, &jobs);
+        ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+    }
+    EXPECT_EQ(down, serial_down);
+    EXPECT_EQ(up, serial_up);
+    EXPECT_EQ(mid, serial_mid);
+    std::sort(timings.begin(), timings.end());
+    RecordProperty("grid_p50_ms", timings[20]);
+    RecordProperty("grid_p95_ms", timings[38]);
+    RecordProperty("grid_workers", jobs.worker_count());
 }
 
 // The 60 s acceptance microcosm: 24 x 24 m of land, 120 half-second commits, opening inventory
@@ -740,9 +921,12 @@ TEST(FloraV3, ProductViewerReplayFloraV3AllPillars) {
         setup_scenario(app, genomes, scenario);
         auto& registry = app.registry();
         EXPECT_TRUE(registry.view<PlantComponent>().empty()) << "no hidden legacy plants";
-        app.run_for_steps(1800);
         const auto* flora = registry.ctx().get<FloraV3View>().world;
         ASSERT_NE(flora, nullptr);
+        if (workers == 4) {
+            ASSERT_TRUE(flora->canopy_optics());  // Compare full replay with the projection active.
+        }
+        app.run_for_steps(1800);
         EXPECT_EQ(flora->residual(), flora::Inventory{});
         EXPECT_TRUE(flora->balanced());
         const auto* carcasses = registry.ctx().get<CarcassField*>();
@@ -769,13 +953,26 @@ TEST(FloraV3, SnapshotRowsMatchLedgerAndObserversChangeNothing) {
         config.telemetry_enabled = false;
         config.raw_overrides.push_back({"EVOL_FLORA_V3", "1", "test"});
         sim_api::EvolutionSim sim(config);
+        std::uint64_t previous_commit = 0;
         for (int step = 0; step < 4; ++step) {
             sim.tick_n(31);
-            if (!observe) continue;
-            const auto snapshot = sim.build_world_snapshot();
+            const auto snapshot = sim.build_world_snapshot({.include_landscape = observe});
             ASSERT_FALSE(snapshot.flora_v3_plants.empty());
             EXPECT_TRUE(snapshot.plants.empty());
+            if (!observe) {
+                EXPECT_FALSE(snapshot.canopy_optics);
+                continue;
+            }
             EXPECT_EQ(snapshot.landscape.width, 160);
+            ASSERT_TRUE(snapshot.canopy_optics);
+            const auto& optics = *snapshot.canopy_optics;
+            const auto cells = static_cast<std::size_t>(optics.width) * optics.depth;
+            EXPECT_EQ(optics.band_lai.size(), cells * 7);
+            EXPECT_EQ(optics.band_lma_moment.size(), cells * 7);
+            EXPECT_EQ(optics.herb_area.size(), cells);
+            EXPECT_LE(optics.commit_tick, snapshot.tick_count);
+            EXPECT_GT(optics.commit_tick, previous_commit);
+            previous_commit = optics.commit_tick;
             for (const auto& row : snapshot.flora_v3_plants) {
                 ASSERT_NE(row.id & sim_api::kFloraV3IdBit, 0U);
                 const auto& m = row.morphology;
@@ -785,7 +982,7 @@ TEST(FloraV3, SnapshotRowsMatchLedgerAndObserversChangeNothing) {
             }
         }
         // Final committed rows and bodies, bit for bit.
-        const auto snapshot = sim.build_world_snapshot();
+        const auto snapshot = sim.build_world_snapshot({.include_landscape = observe});
         auto& out = finals[observe ? 1 : 0];
         for (const auto& row : snapshot.flora_v3_plants) {
             out.push_back(static_cast<std::uint32_t>(row.id));
