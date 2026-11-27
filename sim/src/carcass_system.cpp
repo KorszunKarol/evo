@@ -160,7 +160,8 @@ void CarcassSystem::tick_v2(SimulationContext& context) {
         const auto& position = registry.get<TransformComponent>(entity).position;
         auto& metabolism = registry.get<MetabolismComponent>(entity);
         if (!intent.request_eat || body->plant_lock != 0 || body->strike_lock != 0 ||
-            metabolism.energy >= metabolism.max_energy || registry.get<HealthComponent>(entity).health <= 0.0) {
+            (metabolism.energy >= metabolism.max_energy && !needs_material(*body)) ||
+            registry.get<HealthComponent>(entity).health <= 0.0) {
             body->mouth_lock = 0;
             body->mouth_carry_g = 0.0;
             continue;
@@ -203,15 +204,23 @@ void CarcassSystem::tick_v2(SimulationContext& context) {
         const auto absorbed = accept_food(*body, transfer);
         target->energy = bio::energy_units(target->pool.energy_uJ);
         project_charge(*body, metabolism);
-        field_.eaten += bio::energy_units(transfer.energy_uJ);
+        const double eaten_eu = bio::energy_units(transfer.energy_uJ);
+        field_.eaten += eaten_eu;
+        if (auto* meat = registry.try_get<MeatIntakeComponent>(entity)) {
+            const double decay = meat->tick_written < tick
+                ? std::exp(-static_cast<double>(tick - meat->tick_written) * context.fixed_dt() / 120.0)
+                : 1.0;
+            meat->recent_eu = meat->recent_eu * decay + eaten_eu;
+            meat->tick_written = tick;
+        }
         if (auto* ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
-            ledger->prey_energy_gained += bio::energy_units(absorbed);
+            ledger->prey_energy_gained += eaten_eu;
             ++ledger->feeding_events;
         }
         economy.record_storage_effect(EnergyFlowKind::DigestionDissipation,
                                       bio::energy_units(absorbed - debit - transfer.energy_uJ));
         (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
-            bio::energy_units(absorbed), bio::energy_units(bio::plant_energy), tick, ActionSource::Brain);
+            eaten_eu, bio::energy_units(bio::plant_energy), tick, ActionSource::Brain);
     }
 }
 

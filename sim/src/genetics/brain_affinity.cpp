@@ -491,7 +491,9 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
     set_out(sim::OutputPort::Attack, 3, 1.40f);
     if (is_carnivore) {
         set_in(sim::InputPort::PreyInReach, 3, 1.55f);
-        set_in(sim::InputPort::Energy, 3, -0.55f);
+        // Sated carnivores (high Energy) pause hunting instead of surplus-killing;
+        // below ~72% charge hunger restores PreyInReach -> Attack (evolvable via mutation).
+        set_in(sim::InputPort::Energy, 3, -1.45f);
     }
     // Ch 4 (anti): ContactL/R -> turn away from the bump (w = -1.30).
     set_in(sim::InputPort::ContactL, 4, -1.35f);
@@ -499,13 +501,14 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
     // Ch 5 (anti): steer toward the diet's visual target, plants (w = 1.17) or herbivores (w = 1.44).
     set_out(sim::OutputPort::Turn, 5, 1.35f);
     if (raw_optics) {
-        // Weak equal-band salience steers the animal. Touch independently permits a blind strike.
+        // Weak equal-band salience steers the animal. Carnivores also wire touch/salience to Attack;
+        // herbivores keep Attack receptive on ch 3 (so predation can evolve) without biting mates/offspring.
         for (std::size_t port = sim::kRawOpticalInputStart;
              port < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size(); port += 2) {
             set_in(static_cast<sim::InputPort>(port), 5, 0.62f);
-            set_in(static_cast<sim::InputPort>(port), 3, 0.65f);
+            if (is_carnivore) set_in(static_cast<sim::InputPort>(port), 3, 0.65f);
         }
-        set_in(sim::InputPort::PreyInReach, 3, 1.55f);
+        if (is_carnivore) set_in(sim::InputPort::PreyInReach, 3, 1.55f);
     } else {
         set_in(is_carnivore ? sim::InputPort::VisSmallAnimalL : sim::InputPort::VisPlantL, 5,
                is_carnivore ? 1.45f : 1.25f);

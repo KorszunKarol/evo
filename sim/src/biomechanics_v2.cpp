@@ -74,8 +74,11 @@ Shape express(const BodyBudgetV2& body, bool uncoupled) {
             6 * std::pow(soma, .75) * (1 + f[eye] + .4 * f[gut]) + 3 * body.brood_g * .001,
             1000 * f[jaw] * x,
             .012 * f[shell] * x,
-            12 * f[jaw] * x2,
-            12 * f[gut] * soma,
+            // Oral throughput aligned with the ~900 s evolutionary lifespan so F1 offspring
+            // fund soma + first brood by ~7-9 min (before founder senescence at 15 min)
+            // and predators finish hunts in ~22 s.
+            72 * f[jaw] * x2,
+            72 * f[gut] * soma,
             .0004 * f[eye] * x2,
             std::min(v, std::sqrt(force / drag))};
 }
@@ -89,7 +92,7 @@ BodyVisualV2 visual(const BodyBudgetV2& b, const Shape& s) {
             s.width,
             s.shell_m,
             std::sqrt(soma * f[muscle] / (4 * 1050 * s.arm * pi)),
-            2 * std::sqrt(s.gape_g_s / (30000 * pi)),
+            2 * std::sqrt(s.gape_g_s / (180000 * pi)),
             2 * std::sqrt(.5 * s.aperture_m2 / pi),
             soma * f[reserve] / 900.,
             .001 * b.brood_g / 1000.};

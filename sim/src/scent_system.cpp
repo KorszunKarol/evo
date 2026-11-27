@@ -95,7 +95,15 @@ void ScentSystem::tick(SimulationContext& context) {
         const bool has_previous = prev < previous_positions_.size() && previous_positions_[prev].first == e.id;
         const auto* gut = registry.try_get<DigestionComponent>(e.entity);
         const auto* meat = registry.try_get<MeatIntakeComponent>(e.entity);
-        const double share = meat_share(gut != nullptr ? gut->total_substrate() : 0.0,
+        double plant_eu = gut != nullptr ? gut->total_substrate() : 0.0;
+        if (const auto* body = registry.try_get<BiomechanicsV2>(e.entity);
+            body != nullptr && body->recent_plant_eu > 0.0) {
+            const double decay = (config_.meat_memory_s > 0.0 && tick > body->plant_intake_tick)
+                ? std::exp(-static_cast<double>(tick - body->plant_intake_tick) * dt / config_.meat_memory_s)
+                : 1.0;
+            plant_eu += body->recent_plant_eu * decay;
+        }
+        const double share = meat_share(plant_eu,
                                         meat != nullptr ? recent_meat_eu(*meat, tick, dt, config_.meat_memory_s) : 0.0);
         const double mass = kinematics.inverse_mass > 0.0 ? 1.0 / kinematics.inverse_mass : 0.0;
         if (config_.air_enabled) {

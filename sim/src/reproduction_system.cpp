@@ -700,9 +700,17 @@ void ReproductionSystem::tick(SimulationContext& context) {
             if (courting(entity)) {
                 const auto& position = presentation.get<TransformComponent>(entity).position;
                 const double radius = optical_body_radius(registry, entity);
+                const double entity_mate_r = registry.get<ReproductionComponent>(entity).mate_radius;
                 const auto consider = [&](entt::entity other, double squared) {
                     if (other == entity || !presentation.contains(other) || !courting(other)) return;
-                    const double touch = radius + optical_body_radius(registry, other);
+                    const double other_radius = optical_body_radius(registry, other);
+                    const double other_mate_r = registry.get<ReproductionComponent>(other).mate_radius;
+                    // Optical courtship is a close-range visual display, not sphere-collider penetration:
+                    // physics separates spheres to r1+r2, so requiring squared <= (r1+r2)^2 resets
+                    // 4-tick courtship on collision resolution. Cap at 1.5 m while keeping LOS occlusion.
+                    const double touch = std::max(
+                        radius + other_radius,
+                        std::min({entity_mate_r, other_mate_r, 3.0}));
                     if (squared > touch * touch || squared > nearest_sq ||
                         (squared == nearest_sq && entt::to_integral(other) >= entt::to_integral(nearest))) return;
                     const auto& recipient = presentation.get<TransformComponent>(other).position;
@@ -711,7 +719,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
                     nearest_sq = squared;
                 };
                 if (creature_index != nullptr) {
-                    creature_queries_.for_each(position, entity, radius + 2.0,
+                    creature_queries_.for_each(position, entity, std::max(radius + 2.0, 3.5),
                         [&](std::size_t, entt::entity other, double squared) { consider(other, squared); });
                 } else {
                     for (auto other : presentation) {

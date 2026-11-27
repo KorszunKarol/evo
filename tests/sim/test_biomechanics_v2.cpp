@@ -80,8 +80,8 @@ TEST(BiomechanicsV2, ResistsAbrasionAndRecyclesSerialCarcassBitesExactly) {
     const auto plated = bio::express({64000, 0, 0, armored});
     const bio::Genome jaws{64.0, {.15, .10, .10, .08, .42, .15}, .25};
     const auto skull = bio::express({64000, 0, 0, jaws});
-    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(soft), false), 57.600, .001);
-    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(plated), false), 11.856, .001);
+    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(soft), false), 345.600, .001);
+    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(plated), false), 71.136, .001);
     const auto work = bio::cutting_work(4, 230.0);
     EXPECT_GT(bio::contact_wound(work, 230.0, bio::surface_resistance(soft)), 0);
     EXPECT_EQ(bio::contact_wound(work, 230.0, bio::surface_resistance(plated)), 0);

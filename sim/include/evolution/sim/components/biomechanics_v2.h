@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace evolution::sim::biomechanics_v2 {
@@ -114,6 +116,17 @@ struct BiomechanicsV2 {
     biomechanics_v2::Count heat_uJ{0};
     biomechanics_v2::Count kinetic_uJ{0};
     std::uint32_t optical_ops{0};
+    double recent_plant_eu{0.0};
+    std::uint64_t plant_intake_tick{0};
 };
+
+// True while the animal still needs material grams to finish growing its adult soma or
+// funding its current brood (even when charge is already at capacity).
+[[nodiscard]] inline bool needs_material(const BiomechanicsV2& body) noexcept {
+    const int adult = static_cast<int>(std::llround(1000.0 * body.budget.allocation.adult_kg));
+    const int missing = std::max(0, adult - body.budget.grams) +
+                        std::max(0, body.birth_g - body.budget.brood_g);
+    return body.food_g < missing;
+}
 
 }  // namespace evolution::sim

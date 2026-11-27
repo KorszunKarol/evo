@@ -536,6 +536,13 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
         const auto absorbed = accept_food(*body, {grams, energy});
         project_charge(*body, metabolism);
         gain = bio::energy_units(absorbed);
+        const double ingested_eu = bio::energy_units(energy);
+        const double decay = body->plant_intake_tick < context.tick_count()
+            ? std::exp(-static_cast<double>(context.tick_count() - body->plant_intake_tick) *
+                       context.fixed_dt() / 120.0)
+            : 1.0;
+        body->recent_plant_eu = body->recent_plant_eu * decay + ingested_eu;
+        body->plant_intake_tick = context.tick_count();
         economy.record_storage_effect(EnergyFlowKind::HerbivoryConversion, bio::energy_units(absorbed - debit));
     } else {
         digestion.substrate_by_plant_species[0] += bio::energy_units(energy);
@@ -543,7 +550,7 @@ bool browse_flora_v3(SimulationContext& context, entt::entity entity, Biomechani
         economy.record_storage_effect(EnergyFlowKind::HerbivoryConversion, gain);
     }
     (void)registry.get<FeedingExperienceComponent>(entity).record_ingested_energy(
-        gain, bio::energy_units(bio::plant_energy), context.tick_count(), ActionSource::Brain);
+        bio::energy_units(energy), bio::energy_units(bio::plant_energy), context.tick_count(), ActionSource::Brain);
     if (auto* fitness_ledger = registry.try_get<EcologicalFitnessLedgerComponent>(entity)) {
         const std::uint8_t bucket = (best_fallen || plant.wood > 0) ? std::uint8_t{1} : std::uint8_t{0};
         fitness_ledger->gross_resource_energy[bucket] += bio::energy_units(energy);
@@ -768,7 +775,7 @@ void feed_biomechanics(SimulationContext& context) {
         body->strike_lock = 0;
         body->strike_carry_g = 0.0;
 
-        if (!intent.request_eat || metabolism.energy >= metabolism.max_energy ||
+        if (!intent.request_eat || (metabolism.energy >= metabolism.max_energy && !needs_material(*body)) ||
             body->mouth_lock != 0) {
             body->plant_lock = 0;
             body->plant_carry_g = 0.0;
@@ -779,8 +786,7 @@ void feed_biomechanics(SimulationContext& context) {
             continue;
         }
         if (flora_enabled) {
-            if (registry.get<DietComponent>(entity).type == DietType::Herbivore &&
-                browse_flora(context, entity, body)) continue;
+            if (browse_flora(context, entity, body)) continue;
             body->plant_lock = 0;
             body->plant_carry_g = 0.0;
             continue;
