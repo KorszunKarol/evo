@@ -21,7 +21,7 @@ struct SnapshotConfig {
     bool include_soil{false};
     /// Scent fields, wind and carcasses for the overlay; refreshed with the soil.
     bool include_scent{false};
-    /// EVOL_FLORA_V2 landscape fields for terrain splatting (empty when flora V2 is off).
+    /// EVOL_FLORA_V2/V3 landscape fields for terrain splatting (empty when both are off).
     bool include_landscape{true};
 };
 
@@ -157,6 +157,9 @@ using sim::TraitTexels;
 using sim::trait_texels;
 static_assert(sizeof(PlantMorphology) == 96);
 static_assert(sizeof(TraitTexels) == 6 * 4 * sizeof(float));
+/// FloraV3 render contract: 44 binary32 = eleven RGBA32F texels.
+using sim::PlantMorphologyV3;
+static_assert(sizeof(PlantMorphologyV3) == 176);
 
 /// Fixed growth-form archetype. Superseded by PlantRenderInstance::morphology, which a legacy
 /// plant fills with a projection of its archetype dimensions.
@@ -203,6 +206,15 @@ struct PlantRenderInstance {
 
 /// Flora V2 render ids never collide with ECS stable ids.
 inline constexpr sim::EntityStableId kFloraV2IdBit = sim::EntityStableId{1} << 62U;
+/// Flora V3 render ids never collide with ECS or V2 ids.
+inline constexpr sim::EntityStableId kFloraV3IdBit = sim::EntityStableId{1} << 61U;
+
+/// One live FloraV3 plant: stable id, anchor on the terrain, and its committed morphology.
+struct FloraV3PlantRow {
+    sim::EntityStableId id{0};
+    sim::Vec3 position{};
+    PlantMorphologyV3 morphology{};
+};
 
 struct OverlayMetric {
     sim::Vec3 position{};
@@ -235,6 +247,8 @@ struct WorldSnapshot {
     std::vector<PlantRenderInstance> plants{};
     /// EVOL_FLORA_V2 plants (own stable-id space, kFloraV2IdBit set); empty when it is off.
     std::vector<PlantRenderInstance> flora_v2_plants{};
+    /// EVOL_FLORA_V3 plants (kFloraV3IdBit set); empty when it is off.
+    std::vector<FloraV3PlantRow> flora_v3_plants{};
     LandscapeFieldSnapshot landscape{};
     std::vector<CreatureRenderInstance> creatures{};
     std::vector<OverlayMetric> overlays{};

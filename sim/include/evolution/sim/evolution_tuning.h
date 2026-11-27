@@ -56,6 +56,7 @@ struct EvolutionTuning {
     bool biomechanics_v2_enabled{false};
     bool canopy_stealth{false};  ///< a predator or prey under canopy cover c is seen only within R(1-c)
     bool flora_v2{false};        ///< EVOL_FLORA_V2: gut seeds stay on the energy and N ledgers
+    bool flora_v3{false};        ///< EVOL_FLORA_V3: gut seeds are native packets on the V3 ledger
 };
 
 }  // namespace evolution::sim

@@ -34,6 +34,7 @@
 #include "evolution/sim/hot/plant_frame_table.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/flora_v2_system.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/scent_system.h"
@@ -113,6 +114,44 @@ void fill_flora_v2(const sim::flora_v2::World& flora, const sim::Terrain* terrai
         field.compaction_trail[i] = static_cast<float>(c.compaction);
         field.canopy_shade[i] = static_cast<float>(1.0 - flora.irradiance[i]);
         const auto rgb = sim::flora_v2::soil_color(c.humus);
+        for (int b = 0; b < 3; ++b) field.soil_linear_rgb[3 * i + b] = static_cast<float>(rgb[b]);
+    }
+}
+
+/// V3 rows use the one anchor shared by the ledger, optics and mouths. Landscape `humus` carries
+/// the V3 litter stock, which also darkens the soil reflectance.
+void fill_flora_v3(const sim::flora_v3::World& flora, const sim::Terrain* terrain, bool include_landscape,
+                   std::uint32_t max_plants, WorldSnapshot& snapshot) {
+    const std::size_t cells = flora.cells.size();
+    snapshot.flora_v3_plants.reserve(std::min<std::size_t>(flora.live_plants(), max_plants));
+    for (std::size_t seat = 0; seat < flora.plants.size() && snapshot.flora_v3_plants.size() < max_plants; ++seat) {
+        const auto& plant = flora.plants[seat];
+        if (plant.id == 0) continue;
+        const double x = flora.anchor_x(static_cast<int>(seat));
+        const double z = flora.anchor_z(static_cast<int>(seat));
+        snapshot.flora_v3_plants.push_back(FloraV3PlantRow{
+            .id = kFloraV3IdBit | plant.id,
+            .position = sim::Vec3{x, terrain != nullptr ? terrain->height(x, z) : 0.0, z},
+            .morphology = flora.morphology[seat],
+        });
+    }
+    if (!include_landscape) return;
+    auto& field = snapshot.landscape;
+    field.width = flora.width;
+    field.depth = flora.depth;
+    field.cell_size = flora.cell_m;
+    field.humus.resize(cells);
+    field.soil_moisture.resize(cells);
+    field.compaction_trail.resize(cells);
+    field.canopy_shade.resize(cells);
+    field.soil_linear_rgb.resize(3 * cells);
+    for (std::size_t i = 0; i < cells; ++i) {
+        const auto& c = flora.cells[i];
+        field.humus[i] = static_cast<float>(c.litter);
+        field.soil_moisture[i] = static_cast<float>(sim::flora_v3::moisture(c));
+        field.compaction_trail[i] = static_cast<float>(c.compaction);
+        field.canopy_shade[i] = 1.0F - flora.irradiance[i];
+        const auto rgb = sim::flora_v2::soil_color(c.litter);
         for (int b = 0; b < 3; ++b) field.soil_linear_rgb[3 * i + b] = static_cast<float>(rgb[b]);
     }
 }
@@ -647,6 +686,9 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
 
     if (const auto* flora = registry.ctx().find<sim::FloraV2View>(); flora != nullptr && flora->world != nullptr) {
         fill_flora_v2(*flora->world, world.terrain(), config.include_landscape, config.max_plants, snapshot);
+    }
+    if (const auto* flora = registry.ctx().find<sim::FloraV3View>(); flora != nullptr && flora->world != nullptr) {
+        fill_flora_v3(*flora->world, world.terrain(), config.include_landscape, config.max_plants, snapshot);
     }
 
     const auto append_creature = [&](entt::entity entity,

@@ -28,6 +28,7 @@
 #include "evolution/sim/disease_system.h"
 #include "evolution/sim/scent_system.h"
 #include "evolution/sim/flora_v2_system.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/game_trail_system.h"
 #include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/energy_accounting_system.h"
@@ -278,7 +279,16 @@ void seed_initial_population(entt::registry& registry,
 
     std::mt19937_64 rng(scenario.genome_seed);
     std::vector<Vec3> plant_positions;
-    {
+    if (const auto* flora = registry.ctx().find<FloraV3View>(); flora != nullptr && flora->world != nullptr) {
+        // No legacy plants: founders start beside living V3 anchors, which are all on land.
+        const auto& grid = *flora->world;
+        for (std::size_t seat = 0; seat < grid.plants.size(); ++seat) {
+            if (grid.plants[seat].id == 0) continue;
+            const double x = grid.anchor_x(static_cast<int>(seat));
+            const double z = grid.anchor_z(static_cast<int>(seat));
+            plant_positions.push_back(Vec3{x, terrain->height(x, z), z});
+        }
+    } else {
         auto plants = registry.view<TransformComponent, PlantComponent>();
         plant_positions.reserve(plants.size_hint());
         for (auto entity : plants) {
@@ -515,14 +525,26 @@ void setup_scenario(SimulationApp& app,
         tuning.scripted_drives = scenario.scripted_drives;
         tuning.biomechanics_v2_enabled = scenario.biomechanics_v2_enabled;
         tuning.paid_bodies = scenario.paid_bodies;
-        tuning.flora_v2 = scenario.flora_v2_enabled;
+        // Exactly one flora system owns the terrain: V3 supersedes V2.
+        tuning.flora_v2 = scenario.flora_v2_enabled && !scenario.flora_v3_enabled;
+        tuning.flora_v3 = scenario.flora_v3_enabled;
         app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>(tuning));
         spdlog::info("Evolution tuning: basal_scale={} plant_growth_scale={} max_age={}s start_energy_frac={} heritable_diet={}",
                      tuning.basal_rate_scale, scenario.plant_growth_scale,
                      tuning.max_age_seconds, tuning.starting_energy_fraction,
                      tuning.heritable_diet);
     }
-    seed_initial_plants(app.registry(), app.world(), scenario.environment);
+    std::unique_ptr<FloraV3System> flora_v3{};
+    if (scenario.flora_v3_enabled) {
+        // Built before the founders so they are placed beside its land anchors.
+        flora_v3 = std::make_unique<FloraV3System>(flora_v3::Config{}, app.world(),
+                                                   scenario.environment.plants.seed ^ 0xF10AB10E5ULL,
+                                                   scenario.primary_production.solar_day_length_s,
+                                                   scenario.primary_production.minimum_light_fraction);
+        flora_v3->publish(app.registry());
+    } else {
+        seed_initial_plants(app.registry(), app.world(), scenario.environment);
+    }
     if (scenario.primary_production.plant_development_enabled) {
         for (auto entity : app.registry().view<PlantComponent>()) {
             auto& plant = app.registry().get<PlantComponent>(entity);
@@ -612,15 +634,19 @@ void setup_scenario(SimulationApp& app,
         app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
                                    std::make_unique<SoilWaterSystem>(scenario.water_ecology.plant_water));
     }
+    // FloraV3 replaces every legacy plant tick; SeedDispersalSystem stays for gut packets.
+    const bool legacy_plants = !scenario.flora_v3_enabled;
     // Plant growth acts on minute timescales; 10 Hz with the accumulated dt keeps its budget
     // while costing a sixth of the per-tick work (4k+ plants).
-    app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
-                                std::make_unique<PlantGrowthSystem>(scenario.plant_growth_scale,
-                                                                    scenario.water_ecology.plant_water,
-                                                                    scenario.primary_production),
-                                SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks,
-                                                   .interval_ticks = std::max<std::uint32_t>(1, scenario.plant_growth_interval_ticks)});
-    if (scenario.patch_ecology.enabled) {
+    if (legacy_plants) {
+        app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
+                                   std::make_unique<PlantGrowthSystem>(scenario.plant_growth_scale,
+                                                                       scenario.water_ecology.plant_water,
+                                                                       scenario.primary_production),
+                                   SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks,
+                                                      .interval_ticks = std::max<std::uint32_t>(1, scenario.plant_growth_interval_ticks)});
+    }
+    if (legacy_plants && scenario.patch_ecology.enabled) {
         // Growth consumes the previous tick's derived light/space cache. The
         // refreshed cache then feeds this tick's brain inputs and telemetry.
         app.scheduler().add_system(Scheduler::SystemStage::WorldUpdate,
@@ -632,11 +658,15 @@ void setup_scenario(SimulationApp& app,
     }
     plant_seeding_tuning.seed = scenario.environment.plants.seed + 7;
     plant_seeding_tuning.update_interval_s = std::max(0.0, scenario.population.seeding_update_interval_s);
-    app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
-                               std::make_unique<PlantSeedingSystem>(plant_seeding_tuning));
+    if (legacy_plants) {
+        app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
+                                   std::make_unique<PlantSeedingSystem>(plant_seeding_tuning));
+    }
     app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld,
                                std::make_unique<SeedDispersalSystem>(plant_seeding_tuning.establishment_water));
-    app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantCleanupSystem>());
+    if (legacy_plants) {
+        app.scheduler().add_system(Scheduler::SystemStage::ResolveWorld, std::make_unique<PlantCleanupSystem>());
+    }
     app.scheduler().add_system(Scheduler::SystemStage::RefreshDerivedState,
                                std::make_unique<DerivedStateRefreshSystem>(
                                    DerivedStateRefreshSystem::Mode::SpatialOnly,
@@ -752,7 +782,12 @@ void setup_scenario(SimulationApp& app,
         trails->publish(app.registry());
         app.scheduler().add_system(Scheduler::SystemStage::Physics, std::move(trails));
     }
-    if (scenario.flora_v2_enabled) {
+    if (flora_v3) {
+        // Coarse physiology after physics, so the trail grid it samples is this tick's commit.
+        const auto cadence = flora_v3->world().config.cadence_ticks;
+        app.scheduler().add_system(Scheduler::SystemStage::Physics, std::move(flora_v3),
+                                   SystemTimingPolicy{.mode = CadenceMode::FixedIntervalTicks, .interval_ticks = cadence});
+    } else if (scenario.flora_v2_enabled) {
         // Coarse physiology after physics, so the trail grid it samples is this tick's commit.
         const flora_v2::Config flora_config{};
         auto flora = std::make_unique<FloraV2System>(flora_config, app.world(),

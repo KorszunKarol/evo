@@ -111,6 +111,7 @@ struct SimulationScenario {
     bool biomechanics_v2_enabled{false};
     bool game_trails{false};       ///< Walked ground compacts into trails: cheaper gait, thinner low cover.
     bool flora_v2_enabled{false};  ///< FloraBiomesV2 tissue/water/canopy ledger and conserved gut seeds.
+    bool flora_v3_enabled{false};  ///< FloraV3 seven-locus canopy ledger; replaces legacy plants and V2.
     bool juveniles_are_prey{false}; ///< When true, juveniles can be hunted.
     bool ray_mate_cue{false};       ///< Ready-mate cue only from mates the animal's rays end on.
     double repair_rate_per_min{0.0}; ///< Health regained per minute at body-building energy cost.

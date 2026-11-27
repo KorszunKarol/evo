@@ -38,6 +38,9 @@ public:
     /// EVOL_FLORA_V2 rows for Architecture A: stable ids, world positions, the 24-float
     /// PlantMorphology per row (six RGBA32F texels) and the landscape splat fields.
     [[nodiscard]] godot::Dictionary get_flora_trait_state(int max_instances = 50000) const;
+    /// EVOL_FLORA_V3 rows: stable ids, anchor positions, the 44-float PlantMorphologyV3 per row
+    /// (eleven RGBA32F texels) and the landscape splat fields.
+    [[nodiscard]] godot::Dictionary get_flora_v3_trait_state(int max_instances = 50000) const;
     /// Per-creature motion state keyed by stable ID, for frame-rate interpolation
     /// and procedural animation in the viewer. Returns its append-only row stride.
     [[nodiscard]] godot::Dictionary get_creature_motion_state(int max_instances = 50000) const;

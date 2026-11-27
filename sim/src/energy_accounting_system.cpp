@@ -16,7 +16,7 @@ namespace evolution::sim {
 void EnergyAccountingSystem::tick(SimulationContext& context) {
     auto& economy = context.world().energy_economy();
     const auto* tuning = context.world().evolution_tuning();
-    const bool gut_seeds = tuning != nullptr && tuning->flora_v2;
+    const bool gut_seeds = tuning != nullptr && (tuning->flora_v2 || tuning->flora_v3);
     const EnergyStockSnapshot stocks = capture_legacy_energy_stocks(context.registry(), gut_seeds);
     const NitrogenStockSnapshot nitrogen = capture_nitrogen_stocks(
         context.registry(), context.world().soil_volume(), gut_seeds);
