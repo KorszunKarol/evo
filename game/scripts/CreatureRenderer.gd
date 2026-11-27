@@ -319,12 +319,13 @@ func apply_motion_state(state: Dictionary) -> void:
 				bucket_idx = plan_idx
 				var dev := buckets[plan_idx].developed_dims
 				if v2_mode:
-					track.envelope_scale = Vector4(
-						clampf(track.dims.x / maxf(dev.x, 1e-4), 0.25, 4.0),
-						clampf(track.dims.y / maxf(dev.y, 1e-4), 0.25, 4.0),
-						clampf(track.dims.z / maxf(dev.z, 1e-4), 0.25, 4.0),
-						1.0
-					)
+					# BiomechanicsV2 publishes an isotropic mass-proxy envelope (width == height);
+					# scale uniformly by cubic root of volume ratio so evolved PlanGenes proportions
+					# (long legs, neck, tail, slender vs broad segments) are never squashed.
+					var live_vol := maxf(track.dims.x * track.dims.y * track.dims.z, 1e-6)
+					var dev_vol := maxf(dev.x * dev.y * dev.z, 1e-6)
+					var iso := clampf(pow(live_vol / dev_vol, 1.0 / 3.0), 0.30, 3.0)
+					track.envelope_scale = Vector4(iso, iso, iso, 1.0)
 				else:
 					track.envelope_scale = Vector4(track.growth, track.growth, track.growth, 0.0)
 		track.bucket_index = bucket_idx

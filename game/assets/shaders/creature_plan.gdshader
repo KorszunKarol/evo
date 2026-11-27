@@ -264,7 +264,7 @@ void fragment() {
 		CanopyGiSample gi = sample_canopy_gi(gi_world_pos.xz, normalize(gi_world_nrm), gi_height);
 		AO = mix(0.86, 1.0, gi.sky_vis);
 		AO_LIGHT_AFFECT = 0.22;
-		EMISSION = gi.bounce * ALBEDO;
+		EMISSION = gi.bounce * ALBEDO * 0.45;
 	} else {
 		// Standard dielectric hide & keratin scutes from inherited linear pigment (converted once).
 		vec3 srgb = clamp(COLOR.rgb, vec3(0.0), vec3(1.0));
@@ -330,7 +330,7 @@ void fragment() {
 		CanopyGiSample gi = sample_canopy_gi(gi_world_pos.xz, normalize(gi_world_nrm), gi_height);
 		AO = mix(0.86, 1.0, gi.sky_vis) * mix(0.76, 1.0, cavity_vis);
 		AO_LIGHT_AFFECT = 0.22;
-		EMISSION = gi.bounce * ALBEDO;
+		EMISSION = gi.bounce * ALBEDO * 0.45;
 	}
 
 	if (look_mask_pass > 0.5) {

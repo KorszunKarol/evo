@@ -90,10 +90,22 @@ func _until_tick(target: int) -> void:
 		await get_tree().process_frame
 		waited += get_process_delta_time()
 
-## Views orbit the player's default target (CameraController.frame_world).
+## Views orbit the player's default target (CameraController.frame_world), or the nearest active
+## creature track when `focus_creature` is true.
 func _aim(camera: Camera3D, view: Dictionary) -> void:
 	var offset: Array = view.get("target_offset", [0.0, 0.0])
 	var target: Vector3 = camera.get("saved_target") + Vector3(float(offset[0]), 0.0, float(offset[1]))
+	if bool(view.get("focus_creature", false)):
+		var cr: Node = _main.get("world_renderer").get("creature_renderer")
+		var best_dist := INF
+		var best_pos := target
+		for id in cr.tracks:
+			var tr: Variant = cr.tracks[id]
+			var d: float = tr.pos.distance_to(target)
+			if d < best_dist:
+				best_dist = d
+				best_pos = tr.pos + Vector3(0.0, maxf(0.20, tr.dims.y * 0.45), 0.0)
+		target = best_pos
 	var pitch: Variant = view.get("pitch")
 	camera.call("set_orbit", target, float(view.get("distance", camera.get("saved_distance"))),
 		float(camera.get("saved_yaw")) + float(view.get("yaw_offset", 0.0)),

@@ -48,6 +48,7 @@ LUMA = np.array([0.2126, 0.7152, 0.0722])
 # Player distances around the default orbit target: ground detail, the default
 # framing, and the whole island in its cloud sea.
 VIEWS = [
+    {'name': 'creature', 'distance': 1.4, 'pitch': -0.25, 'focus_creature': True},
     {'name': 'close', 'distance': 4.5, 'pitch': -0.42},
     {'name': 'orbit', 'distance': None, 'pitch': None},
     {'name': 'side', 'distance': 12.0, 'pitch': -0.3, 'yaw_offset': 1.9},
