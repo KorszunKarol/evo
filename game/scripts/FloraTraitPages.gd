@@ -73,7 +73,12 @@ func commit(state: Dictionary, page_packer: Object = null) -> Change:
 			_capacity *= 2
 		prev_texture = null
 		curr_texture = null
-	prev_texture = _upload(prev_texture, page(previous_rows, _capacity, texel_width))
+	if membership:
+		prev_texture = _upload(prev_texture, page(previous_rows, _capacity, texel_width))
+	else:
+		var old_prev := prev_texture
+		prev_texture = curr_texture
+		curr_texture = old_prev
 	curr_texture = _upload(curr_texture, page(texels, _capacity, texel_width))
 	_finish_commit(next_ids, next_positions, texels, tick)
 	return Change.MEMBERSHIP if membership else Change.TRAITS
@@ -95,7 +100,12 @@ func _commit_native(packer: Object, next_ids: PackedInt64Array, next_positions: 
 	texel_width = width
 	row_floats = 4 * width
 	_capacity = packed.capacity
-	prev_texture = _upload(prev_texture, _page_image(packed.prev_bytes, _capacity, width))
+	if change == Change.MEMBERSHIP:
+		prev_texture = _upload(prev_texture, _page_image(packed.prev_bytes, _capacity, width))
+	else:
+		var old_prev := prev_texture
+		prev_texture = curr_texture
+		curr_texture = old_prev
 	curr_texture = _upload(curr_texture, _page_image(packed.curr_bytes, _capacity, width))
 	_finish_commit(next_ids, next_positions, texels, tick)
 	return change
