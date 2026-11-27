@@ -127,7 +127,7 @@ func is_active() -> bool:
 ## Consumes get_flora_trait_state() or get_flora_v3_trait_state(). Returns whether flora rows
 ## are present.
 func apply_state(state: Dictionary) -> bool:
-	var change := pages.commit(state)
+	var change := pages.commit(state, tile_packer)
 	if change == FloraTraitPages.Change.NONE:
 		return is_active()
 	if not is_active():
@@ -135,12 +135,20 @@ func apply_state(state: Dictionary) -> bool:
 		return false
 	cell_metres = float(state.get("landscape_cell_size", cell_metres))
 	if has_native_packer():
-		var packed: Dictionary = tile_packer.call("pack_flora_diorama_tiles", pages.positions, pages.current_rows, pages.texel_width,
-			cell_metres, TILE_METRES, FloraTraitPages.ROW_SLOTS)
-		var native: PackedInt32Array = packed.get("choices", PackedInt32Array())
-		if change == FloraTraitPages.Change.MEMBERSHIP or native != choices:
-			choices = native
-			_upload_tiles(packed.get("keys", []), packed.get("buffers", []), packed.get("aabbs", []))
+		if pages.has_native_packer(tile_packer):
+			var previous := choices if change == FloraTraitPages.Change.TRAITS else PackedInt32Array()
+			var packed: Dictionary = tile_packer.call("pack_flora_diorama_tiles", pages.positions, pages.current_rows,
+				pages.texel_width, cell_metres, TILE_METRES, FloraTraitPages.ROW_SLOTS, previous)
+			if packed.tiles_changed:
+				choices = packed.choices
+				_upload_tiles(packed.keys, packed.buffers, packed.aabbs)
+		else:
+			var packed: Dictionary = tile_packer.call("pack_flora_diorama_tiles", pages.positions, pages.current_rows,
+				pages.texel_width, cell_metres, TILE_METRES, FloraTraitPages.ROW_SLOTS)
+			var native: PackedInt32Array = packed.get("choices", PackedInt32Array())
+			if change == FloraTraitPages.Change.MEMBERSHIP or native != choices:
+				choices = native
+				_upload_tiles(packed.get("keys", []), packed.get("buffers", []), packed.get("aabbs", []))
 	else:
 		var next := classify(pages.current_rows, pages.row_count, pages.texel_width)
 		if change == FloraTraitPages.Change.MEMBERSHIP or next != choices:

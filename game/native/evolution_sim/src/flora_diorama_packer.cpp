@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <tuple>
 
@@ -105,9 +106,68 @@ std::int32_t classify(const Weights& w) noexcept {
 
 }  // namespace
 
+FloraTraitChange flora_trait_change(const FloraTraitRows& previous, const FloraTraitRows& next) {
+    if (next.ids.size() != previous.ids.size() ||
+        (!next.ids.empty() && std::memcmp(next.ids.data(), previous.ids.data(), next.ids.size_bytes()) != 0)) {
+        return FloraTraitChange::membership;
+    }
+    if (next.texels.size() != previous.texels.size() ||
+        (!next.texels.empty() && std::memcmp(next.texels.data(), previous.texels.data(), next.texels.size_bytes()) != 0)) {
+        return FloraTraitChange::traits;
+    }
+    return FloraTraitChange::none;
+}
+
+void write_flora_trait_pages(const FloraTraitRows& previous, const FloraTraitRows& next,
+                             std::size_t row_bytes, std::size_t capacity, FloraTraitChange change,
+                             std::uint8_t* prev_bytes, std::uint8_t* curr_bytes) {
+    const std::size_t data_bytes = next.texels.size_bytes();
+    const std::size_t padding = capacity * row_bytes - data_bytes;
+    std::memcpy(curr_bytes, next.texels.data(), data_bytes);
+    std::memset(curr_bytes + data_bytes, 0, padding);
+    std::memset(prev_bytes + data_bytes, 0, padding);
+    if (previous.ids.empty() || change == FloraTraitChange::traits) {
+        const auto& source = previous.ids.empty() ? next.texels : previous.texels;
+        std::memcpy(prev_bytes, source.data(), data_bytes);
+        return;
+    }
+
+    // Seats are ordered by (z, x). Survivors carry their last row. A newborn, including a
+    // replacement at the same seat, starts from its own current row.
+    const auto* old_data = reinterpret_cast<const std::uint8_t*>(previous.texels.data());
+    std::size_t row = 0;
+    std::size_t old = 0;
+    while (row < next.ids.size() && old < previous.ids.size()) {
+        if (next.ids[row] == previous.ids[old]) {
+            const std::size_t start_row = row;
+            const std::size_t start_old = old;
+            do {
+                ++row;
+                ++old;
+            } while (row < next.ids.size() && old < previous.ids.size() && next.ids[row] == previous.ids[old]);
+            std::memcpy(prev_bytes + start_row * row_bytes, old_data + start_old * row_bytes,
+                        (row - start_row) * row_bytes);
+            continue;
+        }
+        const float old_z = previous.positions[3 * old + 2];
+        const float old_x = previous.positions[3 * old];
+        const float z = next.positions[3 * row + 2];
+        const float x = next.positions[3 * row];
+        if (old_z < z || (old_z == z && old_x < x)) {
+            ++old;
+            continue;
+        }
+        if (old_z == z && old_x == x) ++old;
+        std::memcpy(prev_bytes + row * row_bytes, curr_bytes + row * row_bytes, row_bytes);
+        ++row;
+    }
+    const std::size_t offset = row * row_bytes;
+    std::memcpy(prev_bytes + offset, curr_bytes + offset, data_bytes - offset);
+}
+
 bool pack_flora_diorama(const float* positions, std::size_t row_count, const float* rows, std::size_t row_floats_total,
                         int texel_width, double cell_metres, double tile_metres, int row_slots,
-                        FloraDioramaPack& out) {
+                        FloraDioramaPack& out, std::span<const std::int32_t> previous_choices) {
     out.choices.clear();
     out.keys.clear();
     out.offsets.assign(1, 0);
@@ -123,14 +183,22 @@ bool pack_flora_diorama(const float* positions, std::size_t row_count, const flo
     if (row_count == 0) return true;
 
     out.choices.resize(row_count);
+    for (std::size_t row = 0; row < row_count; ++row) {
+        const float* r = rows + row * row_floats;
+        out.choices[row] = classify(v3 ? weights_v3(r) : weights_v2(r));
+    }
+    if (previous_choices.size() == row_count &&
+        std::memcmp(previous_choices.data(), out.choices.data(), previous_choices.size_bytes()) == 0) {
+        return true;
+    }
+
     out.seats.resize(row_count);
     out.emissions.reserve(2 * row_count);
     std::int32_t min_x = std::numeric_limits<std::int32_t>::max(), min_z = min_x;
     std::int32_t max_x = std::numeric_limits<std::int32_t>::min(), max_z = max_x;
     for (std::size_t row = 0; row < row_count; ++row) {
         const float* r = rows + row * row_floats;
-        const std::int32_t choice = classify(v3 ? weights_v3(r) : weights_v2(r));
-        out.choices[row] = choice;
+        const std::int32_t choice = out.choices[row];
         // seat_hash() and seat_of(): an R2 sequence of the seat position, stored as float32.
         const double x = positions[3 * row], z = positions[3 * row + 2];
         const float turn = static_cast<float>(fposmod(x * 0.7548777 + z * 0.5698403, 1.0));
@@ -144,7 +212,8 @@ bool pack_flora_diorama(const float* positions, std::size_t row_count, const flo
             sy = sy + 0.0F;
             sz = sz + r[43];
         }
-        out.seats[row] = {sx, sy, sz, turn};
+        out.seats[row] = {sx, sy, sz, turn, static_cast<float>(std::cos(turn * kTau)),
+                          static_cast<float>(std::sin(turn * kTau))};
         const auto tx = static_cast<std::int32_t>(std::floor(sx / tile_metres));
         const auto tz = static_cast<std::int32_t>(std::floor(sz / tile_metres));
         min_x = std::min(min_x, tx);
@@ -203,19 +272,18 @@ bool pack_flora_diorama(const float* positions, std::size_t row_count, const flo
         const auto& seat = out.seats[row];
         double inst_reach = maxf(r[1], 0.3 * r[0]);
         if (!v3) inst_reach += std::fabs(static_cast<double>(r[5])) + std::fabs(static_cast<double>(r[6]));
-        const double c = std::cos(seat[3] * kTau), s = std::sin(seat[3] * kTau);
         float* b = out.buffer.data() + 16 * k;
-        b[0] = static_cast<float>(c);
+        b[0] = seat[4];
         b[1] = 0.0F;
-        b[2] = static_cast<float>(s);
+        b[2] = seat[5];
         b[3] = seat[0];
         b[4] = 0.0F;
         b[5] = 1.0F;
         b[6] = 0.0F;
         b[7] = seat[1];
-        b[8] = static_cast<float>(-s);
+        b[8] = -seat[5];
         b[9] = 0.0F;
-        b[10] = static_cast<float>(c);
+        b[10] = seat[4];
         b[11] = seat[2];
         b[12] = static_cast<float>(e.row % row_slots);
         b[13] = static_cast<float>(e.row / row_slots);

@@ -91,9 +91,11 @@ void EvolutionSimNode::_bind_methods() {
                                 DEFVAL(50000));
     godot::ClassDB::bind_method(D_METHOD("get_flora_v3_trait_state", "max_instances"),
                                 &EvolutionSimNode::get_flora_v3_trait_state, DEFVAL(50000));
+    godot::ClassDB::bind_method(D_METHOD("prepare_flora_trait_pages", "ids", "positions", "texels", "texel_width", "restart"),
+                                &EvolutionSimNode::prepare_flora_trait_pages);
     godot::ClassDB::bind_method(D_METHOD("pack_flora_diorama_tiles", "positions", "rows", "texel_width", "cell_metres",
-                                         "tile_metres", "row_slots"),
-                                &EvolutionSimNode::pack_flora_diorama_tiles);
+                                         "tile_metres", "row_slots", "previous_choices"),
+                                &EvolutionSimNode::pack_flora_diorama_tiles, DEFVAL(godot::PackedInt32Array{}));
     godot::ClassDB::bind_method(D_METHOD("get_flora_trait_state", "max_instances"),
                                 &EvolutionSimNode::get_flora_trait_state,
                                 DEFVAL(50000));
@@ -210,12 +212,8 @@ void EvolutionSimNode::set_paused(bool paused) noexcept {
 }
 
 godot::Dictionary EvolutionSimNode::start_product_runtime() {
-    if (runtime_) {
-        runtime_->stop();
-        runtime_.reset();
-    }
+    stop_product_runtime();
     sim_.reset();
-    current_frame_ = {};
 
     sim_api::ProductTimePolicy policy{};
     policy.start_paused = paused_;
@@ -238,6 +236,7 @@ void EvolutionSimNode::stop_product_runtime() {
     }
     current_frame_ = {};
     plant_ids_.resize(0);
+    flora_trait_commit_ = {};
 }
 
 bool EvolutionSimNode::poll_render_snapshot() {
@@ -260,19 +259,68 @@ godot::Dictionary EvolutionSimNode::get_plant_render_state(int max_instances) {
     return pack_plants(world, sequence, max_instances, plant_multimesh_buffer_, plant_ids_);
 }
 
+godot::Dictionary EvolutionSimNode::prepare_flora_trait_pages(const godot::PackedInt64Array& ids,
+                                                              const godot::PackedFloat32Array& positions,
+                                                              const godot::PackedFloat32Array& texels,
+                                                              int texel_width, bool restart) {
+    auto& committed = flora_trait_commit_;
+    godot::Dictionary out;
+    const auto count = static_cast<std::size_t>(ids.size());
+    if ((texel_width != 6 && texel_width != 11) || count == 0 ||
+        positions.size() != ids.size() * 3 || texels.size() != ids.size() * 4 * texel_width) {
+        committed.ids = {};
+        committed.positions = {};
+        committed.texels = {};
+        return out;
+    }
+
+    const bool new_schema = texel_width != committed.texel_width;
+    const auto view = [](const auto& pack) {
+        return std::span(pack.ptr(), static_cast<std::size_t>(pack.size()));
+    };
+    const FloraTraitRows previous = restart || new_schema ? FloraTraitRows{} :
+        FloraTraitRows{view(committed.ids), view(committed.positions), view(committed.texels)};
+    const FloraTraitRows next{view(ids), view(positions), view(texels)};
+    const auto change = flora_trait_change(previous, next);
+    out["change"] = static_cast<int>(change);
+    if (change == FloraTraitChange::none) return out;
+
+    std::size_t capacity = new_schema ? kFloraRowSlots : committed.capacity;
+    while (capacity < count) capacity *= 2;
+    const std::size_t row_bytes = 4 * static_cast<std::size_t>(texel_width) * sizeof(float);
+    const auto page_bytes = static_cast<std::int64_t>(capacity * row_bytes);
+    godot::PackedByteArray prev_bytes;
+    godot::PackedByteArray curr_bytes;
+    prev_bytes.resize(page_bytes);
+    curr_bytes.resize(page_bytes);
+    write_flora_trait_pages(previous, next, row_bytes, capacity, change, prev_bytes.ptrw(), curr_bytes.ptrw());
+
+    out["capacity"] = static_cast<std::int64_t>(capacity);
+    out["restart"] = previous.ids.empty();
+    out["prev_bytes"] = prev_bytes;
+    out["curr_bytes"] = curr_bytes;
+    committed = {ids, positions, texels, texel_width, capacity};
+    return out;
+}
+
 godot::Dictionary EvolutionSimNode::pack_flora_diorama_tiles(const godot::PackedFloat32Array& positions,
                                                              const godot::PackedFloat32Array& rows, int texel_width,
                                                              double cell_metres, double tile_metres,
-                                                             int row_slots) const {
+                                                             int row_slots,
+                                                             const godot::PackedInt32Array& previous_choices) const {
     FloraDioramaPack& pack = diorama_pack_;
     const auto row_count = static_cast<std::size_t>(positions.size() / 3);
     const bool ok = pack_flora_diorama(positions.ptr(), row_count, rows.ptr(), static_cast<std::size_t>(rows.size()),
-                                       texel_width, cell_metres, tile_metres, row_slots, pack);
+                                       texel_width, cell_metres, tile_metres, row_slots, pack,
+                                       {previous_choices.ptr(), static_cast<std::size_t>(previous_choices.size())});
     godot::PackedInt32Array choices;
     godot::TypedArray<godot::Vector3i> keys;
     godot::Array buffers;
     godot::Array aabbs;
-    if (ok) {
+    const bool tiles_changed = ok && !pack.keys.empty();
+    if (ok && !tiles_changed && row_count > 0) {
+        choices = previous_choices;
+    } else if (tiles_changed) {
         choices.resize(static_cast<std::int64_t>(pack.choices.size()));
         std::copy(pack.choices.begin(), pack.choices.end(), choices.ptrw());
         for (std::size_t k = 0; k < pack.keys.size(); ++k) {
@@ -290,6 +338,7 @@ godot::Dictionary EvolutionSimNode::pack_flora_diorama_tiles(const godot::Packed
         }
     }
     godot::Dictionary out;
+    out["tiles_changed"] = tiles_changed;
     out["choices"] = choices;
     out["keys"] = keys;
     out["buffers"] = buffers;
@@ -358,13 +407,16 @@ godot::Dictionary EvolutionSimNode::get_flora_v3_trait_state(int max_instances) 
     ids.resize(count);
     positions.resize(count * 3);
     texels.resize(count * kFloats);
+    auto* id_writer = ids.ptrw();
+    auto* position_writer = positions.ptrw();
+    auto* texel_writer = texels.ptrw();
     for (int i = 0; i < count; ++i) {
         const auto& plant = world.flora_v3_plants[static_cast<std::size_t>(i)];
-        ids.ptrw()[i] = static_cast<std::int64_t>(plant.id);
-        positions.ptrw()[3 * i] = static_cast<float>(plant.position.x);
-        positions.ptrw()[3 * i + 1] = static_cast<float>(plant.position.y);
-        positions.ptrw()[3 * i + 2] = static_cast<float>(plant.position.z);
-        std::memcpy(texels.ptrw() + kFloats * i, &plant.morphology, sizeof(sim_api::PlantMorphologyV3));
+        id_writer[i] = static_cast<std::int64_t>(plant.id);
+        position_writer[3 * i] = static_cast<float>(plant.position.x);
+        position_writer[3 * i + 1] = static_cast<float>(plant.position.y);
+        position_writer[3 * i + 2] = static_cast<float>(plant.position.z);
+        std::memcpy(texel_writer + kFloats * i, &plant.morphology, sizeof(sim_api::PlantMorphologyV3));
     }
     const auto packed = [](const std::vector<float>& values) {
         godot::PackedFloat32Array out;

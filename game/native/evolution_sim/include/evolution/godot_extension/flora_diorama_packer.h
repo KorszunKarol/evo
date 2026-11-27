@@ -8,9 +8,28 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace evolution::godot_extension {
+
+inline constexpr std::size_t kFloraRowSlots = 256;
+
+struct FloraTraitRows {
+    std::span<const std::int64_t> ids;
+    std::span<const float> positions;
+    std::span<const float> texels;
+};
+
+enum class FloraTraitChange { none, traits, membership };
+
+/// `previous` is from the same schema or empty after a reset or schema switch.
+FloraTraitChange flora_trait_change(const FloraTraitRows& previous, const FloraTraitRows& next);
+
+/// Writes two zero-padded RGBAF pages. Each destination has `capacity * row_bytes` bytes.
+void write_flora_trait_pages(const FloraTraitRows& previous, const FloraTraitRows& next,
+                             std::size_t row_bytes, std::size_t capacity, FloraTraitChange change,
+                             std::uint8_t* prev_bytes, std::uint8_t* curr_bytes);
 
 struct FloraDioramaPack {
     /// Per row: primary form | secondary form << 4 | primary share in 1/16ths << 8.
@@ -29,15 +48,15 @@ struct FloraDioramaPack {
         float lo, hi;
     };
     std::vector<Emission> emissions;
-    std::vector<std::array<float, 4>> seats;  // seat xyz, turn
+    std::vector<std::array<float, 6>> seats;  // seat xyz, turn, cosine, sine
     std::vector<std::uint32_t> order, bins;
 };
 
 /// `rows` holds 4 * texel_width floats per row (texel_width 6: PlantMorphology, 11:
 /// PlantMorphologyV3); `positions` three per row. Returns false (and an empty pack) on a
-/// malformed input.
+/// malformed input. If `previous_choices` matches, leaves the tile output empty.
 bool pack_flora_diorama(const float* positions, std::size_t row_count, const float* rows, std::size_t row_floats_total,
                         int texel_width, double cell_metres, double tile_metres, int row_slots,
-                        FloraDioramaPack& out);
+                        FloraDioramaPack& out, std::span<const std::int32_t> previous_choices = {});
 
 }  // namespace evolution::godot_extension
