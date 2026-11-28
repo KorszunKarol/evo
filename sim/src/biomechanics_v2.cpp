@@ -227,6 +227,12 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     g.wet.drag_kg_m = .30 * x2 + 500 * (.22 * front + .85 * append + .60 * neck_proj);
     g.dry.power_W = 36 * f[muscle] * m * land;
     g.wet.power_W = 36 * f[muscle] * m * swim;
+    // Borelli vertical burst-spring reach from funded leg muscle (20 J/kg_muscle burst work,
+    // ~40% of vertebrate extensor capacity; zero when legless or muscle-free, diluted by brood).
+    if (pairs > 0 && g.hip_m > 0.0) {
+        const double jump_m = (20.0 * f[muscle] * m * land) / ((m + b) * gravity) * (g.hip_m / (g.hip_m + 0.04 * x));
+        g.reach_height_m += jump_m;
+    }
     // Muscular ground traction is separate from the kinematic gallop Froude speed ceiling,
     // so grounded animals retain real push/steering traction while staying capped by stride length.
     g.dry.force_N = std::min(48 * f[muscle] * x2 * land, .85 * gravity * (m + b));

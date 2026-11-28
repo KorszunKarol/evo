@@ -620,9 +620,10 @@ TEST(BiomechanicsV2, BodyPlanPhysicsRedTeamInvariants) {
     for (const auto& plan : plans) {
         const auto small = bio::develop(plan_budget(8000, 0), plan);
         const auto large = bio::develop(plan_budget(64000, 0), plan);
-        // Exact analytic Hölder bound for rearing browse reach (C = 14.312853).
-        EXPECT_LE(small.reach_height_m, 2.8626);
-        EXPECT_LE(large.reach_height_m, 5.7251);
+        // Exact analytic Hölder + Borelli bound for rearing + burst spring reach
+        // (14.312853 * (m/rho)^(1/3) + 20.0 / 9.81 = +2.0388 m).
+        EXPECT_LE(small.reach_height_m, 4.9014);
+        EXPECT_LE(large.reach_height_m, 7.7639);
         // Legless bodies undulate under the Froude cap of their trunk width.
         if (small.leg_pairs == 0) {
             EXPECT_LT(small.dry.terminal_m_s, 0.61);
@@ -851,12 +852,12 @@ PlanAcceptanceRun run_plan_acceptance(std::uint32_t workers) {
         body.kinetic_uJ = bio::kinetic(body.shape, {.vx = 1.0});
     }
 
-    // FloraV3 crowns along one row: an 8 kg founder below 1.2 m foliage, the 64 kg tall witness
-    // at it, and three founders whose mouth is one double below, exactly on and above 0.55 m.
+    // FloraV3 crowns along one row: an 8 kg founder below 2.7 m high canopy, the 64 kg tall
+    // witness at it, and three founders whose mouth is one double below, exactly on and above 0.55 m.
     auto grid = flora_v3::World{};
     grid.reset(64, 64, 1.0, 1729, {});
     for (auto& c : grid.cells) c.rain = 900;
-    const std::array<int, 5> bands{3, 3, 2, 2, 2};
+    const std::array<int, 5> bands{4, 4, 2, 2, 2};
     std::array<int, 5> seats{};
     for (int i = 0; i < 5; ++i) {
         seats[i] = flora_v3::kSlots * (56 * grid.width + 8 + 12 * i);

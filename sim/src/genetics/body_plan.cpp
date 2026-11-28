@@ -109,7 +109,8 @@ SegmentGenes SegmentFrom(const SegmentT& s) noexcept {
 BodyPlanGenes ReferenceBodyPlan() noexcept {
     BodyPlanGenes genes{};
     genes.segment_count = 2;
-    for (std::size_t i = 0; i < 2; ++i) genes.segments[i] = SegmentGenes{0.285f, 0.5f, true, 0.30f, 0.067f};
+    for (std::size_t i = 0; i < 2; ++i) genes.segments[i] = SegmentGenes{0.285f, 0.32f, true, 0.36f, 0.065f};
+    genes.neck_length = 0.18f;
     genes.armour = 0.15f;
     return genes;
 }
@@ -118,14 +119,14 @@ BodyPlanGenes LegacyBodyPlan(evolution::genome::ShapeType shape, float x, float 
     BodyPlanGenes genes{};
     switch (shape) {
         case evolution::genome::ShapeType::Sphere: {
-            // Hexapod crawler with the sphere's volume in a three-segment trunk.
+            // Hexapod crawler with a compact three-segment trunk.
             const float r = std::max(0.05f, x);
             genes.segment_count = 3;
-            for (std::size_t i = 0; i < 3; ++i) genes.segments[i] = SegmentGenes{0.7f * r, 1.6f * r, true, 0.6f * r, 0.12f * r};
-            genes.neck_length = 0.0f;
-            genes.tail_length = 0.0f;
+            for (std::size_t i = 0; i < 3; ++i) genes.segments[i] = SegmentGenes{0.75f * r, 0.95f * r, true, 0.85f * r, 0.15f * r};
+            genes.neck_length = 0.25f * r;
+            genes.tail_length = 0.15f * r;
             genes.armour = 0.35f;
-            genes.mouth = 0.4f;
+            genes.mouth = 0.45f;
             break;
         }
         case evolution::genome::ShapeType::CapsuleY: {
@@ -142,17 +143,17 @@ BodyPlanGenes LegacyBodyPlan(evolution::genome::ShapeType shape, float x, float 
         }
         case evolution::genome::ShapeType::Box:
         default: {
-            // Quadruped; trunk girth preserves the box cross-section area.
+            // Athletic quadruped; proportions stay balanced under volume-conserving development.
             const float hx = std::max(0.05f, x);
             const float hy = std::max(0.05f, y);
             const float hz = std::max(0.05f, z);
-            const float girth = 2.26f * std::sqrt(hy * hz);
+            const float girth = 1.25f * std::sqrt(hy * hz);
             genes.segment_count = 2;
-            for (std::size_t i = 0; i < 2; ++i) genes.segments[i] = SegmentGenes{hx, girth, true, hy, 0.3f * hz};
-            genes.neck_length = 0.4f * hy;
-            genes.tail_length = 0.4f * hx;
+            for (std::size_t i = 0; i < 2; ++i) genes.segments[i] = SegmentGenes{hx, girth, true, 1.25f * hy, 0.25f * hz};
+            genes.neck_length = 0.6f * hy;
+            genes.tail_length = 0.45f * hx;
             genes.armour = 0.15f;
-            genes.mouth = 0.6f;
+            genes.mouth = 0.55f;
             break;
         }
     }
