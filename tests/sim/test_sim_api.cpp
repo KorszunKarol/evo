@@ -1,4 +1,5 @@
 #include "evolution/sim_api/evolution_sim.h"
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/genetics/genome_storage.h"
@@ -130,20 +131,36 @@ TEST(SimApi, VisualTraitsMatchHeritableGenomeFields) {
         EXPECT_FLOAT_EQ(traits.brain_complexity, genome->cached()->trait_latent()->Get(6));
         const auto plan = genetics::PlanGenes(*body);
         EXPECT_EQ(traits.segment_count, plan.segment_count);
-        // Summary dimensions are the BiomechanicsV2 expressed body (MorphologyComponent).
+        // Summary dimensions are the BiomechanicsV2 expressed body (MorphologyComponent), and
+        // per-segment dimensions carry the BiomechanicsV2 unit-soma metres when expressed.
         const sim::MorphologyComponent* morphology = nullptr;
+        const sim::BiomechanicsV2* v2_body = nullptr;
         for (const auto [entity, stable, shape] :
              reference.registry().view<const sim::EntityStableIdComponent, const sim::MorphologyComponent>().each()) {
-            if (stable.id == creature.id) morphology = &shape;
+            if (stable.id == creature.id) {
+                morphology = &shape;
+                v2_body = reference.registry().try_get<sim::BiomechanicsV2>(entity);
+            }
         }
         ASSERT_NE(morphology, nullptr);
         EXPECT_EQ(traits.leg_pairs, morphology->leg_pairs);
         EXPECT_FLOAT_EQ(traits.body_length, static_cast<float>(morphology->length));
         EXPECT_FLOAT_EQ(traits.body_height, static_cast<float>(morphology->height));
         EXPECT_FLOAT_EQ(traits.armour, plan.armour);
-        for (std::size_t i = 0; i < plan.segment_count; ++i) {
-            EXPECT_FLOAT_EQ(traits.segments[i].leg_length, plan.segments[i].leg_length);
-            EXPECT_EQ(traits.segments[i].legs != 0, plan.segments[i].legs);
+        if (v2_body != nullptr && v2_body->has_plan) {
+            const auto split = sim::biomechanics_v2::unit_soma(v2_body->budget, v2_body->plan);
+            EXPECT_FLOAT_EQ(traits.soma_scale, static_cast<float>(split.soma_scale));
+            EXPECT_FLOAT_EQ(traits.brood_wide, static_cast<float>(split.brood_wide));
+            EXPECT_FLOAT_EQ(traits.shell_sleeve, static_cast<float>(split.shell_sleeve));
+            for (std::size_t i = 0; i < split.unit.segment_count; ++i) {
+                EXPECT_FLOAT_EQ(traits.segments[i].leg_length, static_cast<float>(split.unit.segments[i].leg_length_m));
+                EXPECT_EQ(traits.segments[i].legs != 0, split.unit.segments[i].legs);
+            }
+        } else {
+            for (std::size_t i = 0; i < plan.segment_count; ++i) {
+                EXPECT_FLOAT_EQ(traits.segments[i].leg_length, plan.segments[i].leg_length);
+                EXPECT_EQ(traits.segments[i].legs != 0, plan.segments[i].legs);
+            }
         }
         EXPECT_EQ(traits.pattern_seed,
                   static_cast<std::uint32_t>(traits.genome_color_r * 31.0F) * 1024U +
