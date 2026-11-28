@@ -94,9 +94,24 @@ bool fund_biomechanics_birth(entt::registry& registry, SimulationWorld& world, e
     auto* a = registry.try_get<BiomechanicsV2>(parent_a);
     auto* b = parent_b == entt::null ? nullptr : registry.try_get<BiomechanicsV2>(parent_b);
     if (a == nullptr || (parent_b != entt::null && b == nullptr)) return false;
-    const int grams_a = std::min(newborn.birth_g, a->budget.brood_g);
-    const int grams_b = newborn.birth_g - grams_a;
-    if (grams_b > 0 && (b == nullptr || b->budget.brood_g < grams_b)) return false;
+    int grams_a = newborn.birth_g;
+    int grams_b = 0;
+    if (b != nullptr) {
+        if (a->budget.brood_g + b->budget.brood_g < newborn.birth_g) return false;
+        // Each parent pays half the newborn; the parent with the lower stable id pays an odd
+        // gram, and either covers what the other's brood lacks.
+        const auto stable_id = [&](entt::entity parent) {
+            const auto* stable = registry.try_get<EntityStableIdComponent>(parent);
+            return stable != nullptr && stable->id != 0 ? stable->id
+                                                        : static_cast<EntityStableId>(entt::to_integral(parent));
+        };
+        const int odd_gram_to_a = stable_id(parent_a) < stable_id(parent_b) ? 1 : 0;
+        grams_a = std::min((newborn.birth_g + odd_gram_to_a) / 2, a->budget.brood_g);
+        grams_b = std::min(newborn.birth_g - grams_a, b->budget.brood_g);
+        grams_a = newborn.birth_g - grams_b;
+    } else if (a->budget.brood_g < newborn.birth_g) {
+        return false;
+    }
     const auto request_a = std::max<bio::Count>(0, bio::microjoules(contribution_a));
     const auto request_b = std::max<bio::Count>(0, bio::microjoules(contribution_b));
     const auto charge_capacity = bio::capacity(newborn.birth_g, newborn.budget.allocation);

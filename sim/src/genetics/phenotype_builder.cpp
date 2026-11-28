@@ -14,6 +14,7 @@
 #include "evolution/sim/components/reproduction.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -273,7 +274,27 @@ void ConfigureHealth(sim::HealthComponent& health, const DerivedTraits& traits) 
     health.regen_rate = 0.0;
 }
 
+[[nodiscard]] double ExpressedAdultKg(double gene) noexcept {
+    return std::isfinite(gene) ? std::clamp(gene, 0.125, 64.0)
+                               : sim::biomechanics_v2::reference_genome().adult_kg;
+}
+
+[[nodiscard]] int NewbornGrams(double adult_kg, double stage0_energy_scale) noexcept {
+    return std::max(1, static_cast<int>(std::round(
+        1000.0 * adult_kg * std::clamp(stage0_energy_scale, 0.05, 1.0))));
+}
+
 }  // namespace
+
+int BiomechanicsBirthGrams(const evolution::genome::GenomeT& genome) noexcept {
+    const double adult_kg = genome.biomechanics != nullptr
+                                ? ExpressedAdultKg(genome.biomechanics->adult_kg)
+                                : sim::biomechanics_v2::reference_genome().adult_kg;
+    const double energy_scale = !genome.life_stages.empty() && genome.life_stages.front() != nullptr
+                                    ? genome.life_stages.front()->energy_scale
+                                    : 1.0;
+    return NewbornGrams(adult_kg, energy_scale);
+}
 
 PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
                                              entt::registry& registry,
@@ -513,15 +534,14 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
         auto& allocation = body.budget.allocation;
         allocation = sim::biomechanics_v2::reference_genome();
         if (const auto* genes = genome->biomechanics()) {
-            if (std::isfinite(genes->adult_kg())) allocation.adult_kg = std::clamp(genes->adult_kg(), 0.125, 64.0);
+            allocation.adult_kg = ExpressedAdultKg(genes->adult_kg());
             if (std::isfinite(genes->fibre())) allocation.fibre = std::clamp(genes->fibre(), 0.0, 1.0);
             if (const auto* shares = genes->shares(); shares != nullptr && shares->size() == allocation.f.size()) {
                 std::copy(shares->begin(), shares->end(), allocation.f.begin());
             }
         }
         sim::biomechanics_v2::allocate(allocation.f);
-        body.birth_g = std::max(1, static_cast<int>(std::round(
-            1000.0 * allocation.adult_kg * std::clamp(lifecycle.energy_scale, 0.05, 1.0))));
+        body.birth_g = NewbornGrams(allocation.adult_kg, lifecycle.energy_scale);
         body.budget.grams = body.birth_g;
         body.budget.charge_uJ = static_cast<sim::biomechanics_v2::Count>(
             sim::biomechanics_v2::capacity(body.birth_g, allocation) * std::clamp(start_frac, 0.0, 1.0));

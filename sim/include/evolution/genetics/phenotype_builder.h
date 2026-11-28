@@ -16,6 +16,9 @@ class SimulationWorld;
 
 namespace evolution::genetics {
 
+/// Soma grams the builder gives a newborn of this genome, which its parents' brood must fund.
+[[nodiscard]] int BiomechanicsBirthGrams(const evolution::genome::GenomeT& genome) noexcept;
+
 /**
  * @brief Transform stored genomes into runnable ECS phenotypes.
  * @param None.
