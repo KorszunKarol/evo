@@ -89,6 +89,14 @@ struct MediumLoad {
 };
 // Volume-normalised development of a sanitized plan at the funded soma and brood.
 PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept;
+// The developed body as a viewer draws it: the unit-soma geometry (1 kg, no brood) depends only on
+// the plan, scaled isotropically by soma_scale = cbrt(soma kg). Brood dilates the trunk radially by
+// brood_wide, and the dermal sleeve is shell_sleeve of the dilated trunk radius.
+struct UnitSomaPlan {
+    PlanGeometry unit{};
+    double soma_scale{}, brood_wide{1.0}, shell_sleeve{};
+};
+UnitSomaPlan unit_soma(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept;
 Shape express(const BodyBudgetV2& body, const PlanGeometry& geometry) noexcept;
 MediumLoad medium(const PlanGeometry& geometry, double immersion_depth_m, double planar_speed_m_s) noexcept;
 

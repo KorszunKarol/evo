@@ -11,6 +11,9 @@ const BUFFER_STRIDE := 20
 const PLAN_STRIDE_MIN := 80
 ## Rows from 84 floats on carry observed behaviour at 80..83 (bite, attack, courtship, yaw rate).
 const BEHAVIOUR_STRIDE_MIN := 84
+## Rows from 88 floats on carry the plan expression at 84..87 (soma_scale, brood_wide, shell_sleeve,
+## origin_offset_m); soma_scale > 0 marks 33..79 as the unit-soma developed plan in metres.
+const EXPRESSED_STRIDE_MIN := 88
 ## Per-snapshot easing of the behaviour texel, so a lock starting or ending never pops the pose.
 const BEHAVIOUR_EASE := 0.5
 ## Legacy per-instance trait texels (2 RGBA32F texels, 256-slot row width).
@@ -45,6 +48,7 @@ class Track:
 	var body_v2 := Vector4.ZERO
 	var optics := Vector4.ZERO
 	var envelope_scale := Vector4(1.0, 1.0, 1.0, 0.0)
+	var origin_offset := 0.0
 	var behaviour := Vector4.ZERO
 	var bucket_index := 0
 	var seen_seq := -1
@@ -156,15 +160,15 @@ static func _plan_content_hash(rows: PackedFloat32Array, base: int) -> int:
 		h = (h ^ int(roundf(rows[base + k] * 10000.0))) * 1099511628211
 	return h
 
-func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, genome_id: int, v2_mode: bool, seq: int) -> int:
+func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, genome_id: int, seq: int) -> int:
 	if _plan_baker == null:
 		return -1
-	var key := ("g:%d:%d" % [genome_id, 1 if v2_mode else 0]) if genome_id != 0 else ("p:%d:%d" % [_plan_content_hash(rows, base), 1 if v2_mode else 0])
+	var key := ("g:%d" % genome_id) if genome_id != 0 else ("p:%d" % _plan_content_hash(rows, base))
 	var existing: int = _plan_buckets.get(key, -1)
 	if existing >= 0:
 		buckets[existing].last_used_seq = seq
 		return existing
-	var baked: Dictionary = _plan_baker.call("bake_plan", rows, base, v2_mode)
+	var baked: Dictionary = _plan_baker.call("bake_plan", rows, base)
 	if not bool(baked.get("ok", false)):
 		return -1
 	var mesh: ArrayMesh = baked["mesh"]
@@ -324,13 +328,19 @@ func apply_motion_state(state: Dictionary) -> void:
 
 		var bucket_idx: int = track.visual.archetype
 		var v2_mode: bool = track.body_v2.y > 0.0
+		var expressed: bool = stride >= EXPRESSED_STRIDE_MIN and rows[base + 84] > 0.0
+		track.origin_offset = rows[base + 87] if expressed else 0.0
 		if use_plans:
 			var gid := genome_ids[i] if has_genome_ids else 0
-			var plan_idx := _acquire_plan_bucket(rows, base, gid, v2_mode, seq)
+			var plan_idx := _acquire_plan_bucket(rows, base, gid, seq)
 			if plan_idx >= 0:
 				bucket_idx = plan_idx
 				var dev := buckets[plan_idx].developed_dims
-				if v2_mode:
+				if expressed:
+					# The bucket mesh is the unit-soma body; the shader applies this creature's growth,
+					# brood dilation and shell sleeve, so neither growth nor pregnancy rebakes it.
+					track.envelope_scale = Vector4(rows[base + 84], rows[base + 85], rows[base + 86], 2.0)
+				elif v2_mode:
 					# BiomechanicsV2 publishes an isotropic mass-proxy envelope (width == height);
 					# scale uniformly by cubic root of volume ratio so evolved PlanGenes proportions
 					# (long legs, neck, tail, slender vs broad segments) are never squashed.
@@ -434,10 +444,12 @@ func _write_instance(bucket: Bucket, track: Track, amount: float) -> void:
 		x = f * track.dims.x
 		y = Vector3.UP * track.dims.y
 		z = Vector3(-f.z, 0, f.x) * track.dims.z
+	# An expressed plan mesh's origin sits origin_offset forward of the live centre of mass.
+	var origin := track.pos + f * track.origin_offset if bucket.is_plan else track.pos
 	var b := bucket.count * BUFFER_STRIDE
-	bucket.buffer[b] = x.x; bucket.buffer[b + 1] = y.x; bucket.buffer[b + 2] = z.x; bucket.buffer[b + 3] = track.pos.x
-	bucket.buffer[b + 4] = x.y; bucket.buffer[b + 5] = y.y; bucket.buffer[b + 6] = z.y; bucket.buffer[b + 7] = track.pos.y
-	bucket.buffer[b + 8] = x.z; bucket.buffer[b + 9] = y.z; bucket.buffer[b + 10] = z.z; bucket.buffer[b + 11] = track.pos.z
+	bucket.buffer[b] = x.x; bucket.buffer[b + 1] = y.x; bucket.buffer[b + 2] = z.x; bucket.buffer[b + 3] = origin.x
+	bucket.buffer[b + 4] = x.y; bucket.buffer[b + 5] = y.y; bucket.buffer[b + 6] = z.y; bucket.buffer[b + 7] = origin.y
+	bucket.buffer[b + 8] = x.z; bucket.buffer[b + 9] = y.z; bucket.buffer[b + 10] = z.z; bucket.buffer[b + 11] = origin.z
 	bucket.buffer[b + 12] = track.coat.r; bucket.buffer[b + 13] = track.coat.g; bucket.buffer[b + 14] = track.coat.b; bucket.buffer[b + 15] = 1.0
 	bucket.buffer[b + 16] = track.phase
 	bucket.buffer[b + 17] = amount

@@ -243,6 +243,24 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     return g;
 }
 
+UnitSomaPlan unit_soma(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept {
+    if (body.grams <= 0) return {};
+    auto unit_body = body;
+    unit_body.grams = 1000;
+    unit_body.brood_g = 0;
+    UnitSomaPlan out{.unit = develop(unit_body, plan)};
+    const double m = body.grams * .001, b = std::max(0, body.brood_g) * .001;
+    double v_trunk = 0;  // m^3 per kg of soma
+    for (int i = 0; i < out.unit.segment_count; ++i) {
+        v_trunk += cylinder(out.unit.segments[i].diameter_m, out.unit.segments[i].length_m);
+    }
+    const double z = std::clamp(plan.armour * body.allocation.f[shell] * m / (m + b), 0.0, 1.0);
+    out.soma_scale = std::cbrt(m);
+    out.brood_wide = std::sqrt(1 + b / (density * m * v_trunk));
+    out.shell_sleeve = z / (1 + std::sqrt(1 - z));
+    return out;
+}
+
 Shape express(const BodyBudgetV2& body, const PlanGeometry& g) noexcept {
     if (body.grams <= 0) return {};
     const auto& f = body.allocation.f;

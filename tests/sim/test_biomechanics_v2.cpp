@@ -31,6 +31,7 @@
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/state_digest.h"
 #include "evolution/sim/telemetry_system.h"
+#include "evolution/sim_api/evolution_sim.h"
 #include "test_fixtures.h"
 
 namespace evolution::sim {
@@ -1042,6 +1043,96 @@ PlanAcceptanceRun run_plan_acceptance(std::uint32_t workers) {
     run.forage_g = field.forage_g;
     for (const auto [entity, body] : registry.view<const BiomechanicsV2>().each()) run.heat_uJ += body.heat_uJ;
     return run;
+}
+
+// A viewer bakes the unit-soma plan once per genome and expresses it per instance: scaled by
+// soma_scale, the trunk dilated by brood_wide and sleeved by shell_sleeve. That split must rebuild
+// the developed body to 0.1 mm across growth, brood and an unarmoured plan.
+TEST(BiomechanicsV2, UnitSomaPlanTimesLiveExpressionReproducesDevelopedGeometry) {
+    auto unarmoured = kPlanFounder;
+    unarmoured.armour = 0.0f;
+    const std::array<const genetics::BodyPlanGenes*, 5> plans{&kPlanFounder, &kPlanLegless, &kPlanTall, &kPlanEel,
+                                                              &unarmoured};
+    for (const auto* plan : plans) {
+        const auto reference = bio::unit_soma(plan_budget(1000, 0), *plan).unit;
+        for (const auto& [grams, brood] : {std::pair{400, 0}, std::pair{1850, 0}, std::pair{8000, 3000}}) {
+            const auto budget = plan_budget(grams, brood);
+            const auto live = bio::develop(budget, *plan);
+            const auto split = bio::unit_soma(budget, *plan);
+            const auto& unit = split.unit;
+            // The baked body depends on the plan alone.
+            EXPECT_EQ(unit.length_m, reference.length_m);
+            EXPECT_EQ(unit.com_x_m, reference.com_x_m);
+            EXPECT_EQ(unit.trunk_width_m, reference.trunk_width_m);
+
+            const double s = split.soma_scale, wide = split.brood_wide;
+            double girth = 0.0, radius = std::numeric_limits<double>::infinity();
+            for (int i = 0; i < unit.segment_count; ++i) {
+                girth = std::max(girth, unit.segments[i].diameter_m);
+                radius = std::min(radius, .5 * unit.segments[i].diameter_m);
+            }
+            EXPECT_NEAR(s * wide * girth, live.trunk_width_m, 1e-4);
+            EXPECT_NEAR(s * unit.length_m, live.length_m, 1e-4);
+            EXPECT_NEAR(s * unit.hip_m, live.hip_m, 1e-4);
+            EXPECT_NEAR(s * (unit.hip_m + .5 * wide * girth + .6 * unit.neck_m + unit.head_radius_m), live.head_top_m,
+                        1e-4);
+            EXPECT_NEAR(s * wide * radius * split.shell_sleeve, live.shell_m, 1e-4);
+            // Brood moves the centre of mass; the published origin offset puts the mouth back.
+            const double origin_offset = unit.com_x_m * s - live.com_x_m;
+            EXPECT_NEAR(s * unit.reach_forward_m + origin_offset, live.reach_forward_m, 1e-4);
+            if (brood == 0) {
+                EXPECT_EQ(wide, 1.0);
+                EXPECT_NEAR(origin_offset, 0.0, 1e-9);
+            } else {
+                EXPECT_GT(wide, 1.0);
+            }
+            if (plan->armour == 0.0f) {
+                EXPECT_EQ(split.shell_sleeve, 0.0);
+                EXPECT_EQ(live.shell_m, 0.0);
+            }
+        }
+    }
+}
+
+// Every expressed snapshot row rebuilds the published body envelope and support height from its
+// unit-soma plan, with the plan layout the mesh baker uses (hip at 0.9 of the shortest leg).
+TEST(BiomechanicsV2, SnapshotPublishesUnitSomaPlanAndLiveExpression) {
+    sim_api::SimConfig config{};
+    config.scenario_name = "product_viewer";
+    config.serial_jobs = true;
+    config.telemetry_enabled = false;
+    sim_api::EvolutionSim sim(config);
+    sim.tick_n(30);
+    const auto snapshot = sim.build_world_snapshot();
+    int expressed = 0;
+    for (const auto& creature : snapshot.creatures) {
+        const auto& t = creature.visual_traits;
+        if (t.soma_scale <= 0.0F) continue;
+        ++expressed;
+        double girth = 0.0, length = 0.0, radius = std::numeric_limits<double>::infinity();
+        double min_leg = std::numeric_limits<double>::infinity();
+        for (int i = 0; i < t.segment_count; ++i) {
+            const auto& segment = t.segments[i];
+            girth = std::max<double>(girth, segment.girth);
+            radius = std::min<double>(radius, .5 * segment.girth);
+            length += segment.length;
+            if (segment.legs) {
+                min_leg = std::min<double>(min_leg, segment.leg_length);
+                EXPECT_GE(segment.leg_thickness, segment.leg_length / 12 - 1e-7);
+            }
+        }
+        const double s = t.soma_scale, wide = t.brood_wide, head = .35 * t.segments[0].girth;
+        EXPECT_NEAR(t.hip_height, t.leg_pairs > 0 ? .9 * min_leg : 0.0, 1e-6);
+        EXPECT_NEAR(s * wide * girth, t.body_width, 1e-4);
+        EXPECT_NEAR(s * (length + .8 * t.neck_length + 2 * head + t.tail_length), t.body_length, 1e-4);
+        EXPECT_NEAR(s * (t.hip_height + .5 * wide * girth + .6 * t.neck_length + head), t.body_height, 1e-4);
+        EXPECT_NEAR(s * (t.hip_height + .5 * wide * girth), creature.ground_clearance, 1e-4);
+        EXPECT_NEAR(s * wide * radius * t.shell_sleeve, t.shell_thickness_m, 1e-4);
+        if (t.armour == 0.0F) {
+            EXPECT_EQ(t.shell_sleeve, 0.0F);
+        }
+    }
+    EXPECT_GT(expressed, 0);
 }
 
 TEST(BiomechanicsV2, BodyPlan60sMultiMediumAndFloraAcceptance) {

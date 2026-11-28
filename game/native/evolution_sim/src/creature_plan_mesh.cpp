@@ -264,15 +264,10 @@ void append_part(const SweepPart& part,
 
 void CreaturePlanMeshBaker::_bind_methods() {
     using godot::D_METHOD;
-    godot::ClassDB::bind_method(D_METHOD("bake_plan", "rows", "offset", "v2_mode"),
-                                &CreaturePlanMeshBaker::bake_plan,
-                                DEFVAL(0),
-                                DEFVAL(false));
+    godot::ClassDB::bind_method(D_METHOD("bake_plan", "rows", "offset"), &CreaturePlanMeshBaker::bake_plan, DEFVAL(0));
 }
 
-godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Array& rows,
-                                                   int offset,
-                                                   bool v2_mode) const {
+godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Array& rows, int offset) const {
     const auto start = std::chrono::steady_clock::now();
     godot::Dictionary out;
     out["ok"] = false;
@@ -293,13 +288,11 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         return out;
     }
 
-    const float hip = row[35];
     const float neck = row[36];
     const float tail = row[37];
     const float armour = row[38];
     const float mouth = row[39];
-    if (!is_finite_nonneg(hip) || !is_finite_nonneg(neck) || !is_finite_nonneg(tail) ||
-        !is_finite_nonneg(armour) || !std::isfinite(mouth)) {
+    if (!is_finite_nonneg(neck) || !is_finite_nonneg(tail) || !is_finite_nonneg(armour) || !std::isfinite(mouth)) {
         return out;
     }
     const float mouth_clamped = std::clamp(mouth, 0.0F, 1.0F);
@@ -309,6 +302,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     int active_leg_flags = 0;
     float trunk_length = 0.0F;
     float max_girth = 0.0F;
+    float min_leg = std::numeric_limits<float>::infinity();
     for (int i = 0; i < seg_count; ++i) {
         const float* b = row + 40 + 5 * i;
         SegmentPlan& s = segs[static_cast<std::size_t>(i)];
@@ -324,6 +318,8 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             if (!is_finite_pos(s.leg_length) || !is_finite_pos(s.leg_thickness)) {
                 return out;
             }
+            s.leg_thickness = std::max(s.leg_thickness, s.leg_length / 12.0F);
+            min_leg = std::min(min_leg, s.leg_length);
             ++active_leg_flags;
         }
         trunk_length += s.length;
@@ -336,24 +332,58 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     const float front_girth = segs[0].girth;
     const float rear_girth = segs[static_cast<std::size_t>(seg_count - 1)].girth;
     const float rear_len = segs[static_cast<std::size_t>(seg_count - 1)].length;
-    const float front = (trunk_length + 0.6F * tail - 0.7F * neck - 0.7F * front_girth) * 0.5F;
-    const float rear = front - trunk_length;
-    const float cy = hip + max_girth * 0.5F;
-
-    std::array<float, kMaxSegments> mid{};
-    float cursor = front;
-    for (int i = 0; i < seg_count; ++i) {
-        cursor -= segs[static_cast<std::size_t>(i)].length;
-        mid[static_cast<std::size_t>(i)] = cursor + segs[static_cast<std::size_t>(i)].length * 0.5F;
-    }
-
+    const float hip = leg_pairs > 0 ? 0.9F * min_leg : 0.0F;
     const float head_r = 0.35F * front_girth;
-    const float face = front + 0.7F * neck;
+    const float neck_d = std::max(0.40F * front_girth, neck / 8.0F);
+    const float tail_d = std::max(0.32F * front_girth, tail / 12.0F);
+
+    // Longitudinal centre of mass exactly as biomechanics_v2::develop() at zero brood, so the mesh
+    // origin is the physics origin. Coordinates run forward from the rear trunk face.
+    const auto cylinder = [](double diameter, double length) {
+        return std::numbers::pi / 4.0 * diameter * diameter * length;
+    };
+    std::array<float, kMaxSegments> mid{};
+    std::array<float, kMaxSegments> knee_offset{};
+    double mass_sum = 0.0;
+    double moment = 0.0;
+    double front_face = trunk_length;
+    for (int i = 0; i < seg_count; ++i) {
+        const SegmentPlan& seg = segs[static_cast<std::size_t>(i)];
+        const double centre = front_face - 0.5 * seg.length;
+        front_face -= seg.length;
+        mid[static_cast<std::size_t>(i)] = static_cast<float>(centre);
+        const double trunk_v = cylinder(seg.girth, seg.length);
+        mass_sum += trunk_v;
+        moment += trunk_v * centre;
+        if (seg.legs) {
+            const double leg = seg.leg_length;
+            const double bend = 0.5 * std::sqrt(std::max(0.0, leg * leg - static_cast<double>(hip) * hip));
+            const double legs_v = 2.0 * cylinder(seg.leg_thickness, seg.leg_length);
+            knee_offset[static_cast<std::size_t>(i)] = static_cast<float>(bend);
+            mass_sum += legs_v;
+            moment += legs_v * (centre + 0.5 * bend);
+        }
+    }
+    const double neck_v = cylinder(neck_d, neck);
+    const double tail_v = cylinder(tail_d, tail);
+    const double head_v = 4.0 * std::numbers::pi / 3.0 * static_cast<double>(head_r) * head_r * head_r;
+    mass_sum += neck_v + tail_v + head_v;
+    moment += neck_v * (trunk_length + 0.4 * neck) + tail_v * (-0.5 * tail) +
+              head_v * (trunk_length + 0.8 * neck + head_r);
+    const float com = static_cast<float>(moment / mass_sum);
+
+    const float front = trunk_length - com;
+    const float rear = -com;
+    for (int i = 0; i < seg_count; ++i) {
+        mid[static_cast<std::size_t>(i)] -= com;
+    }
+    const float cy = hip + max_girth * 0.5F;
+    const float face = front + 0.8F * neck;
     const float hy = cy + 0.6F * neck;
 
     const bool has_neck = neck > 1e-4F;
     const bool has_tail = tail > 1e-4F;
-    const bool has_plates = armour_clamped > 1e-4F || v2_mode;
+    const bool has_plates = armour_clamped > 1e-4F;
     const int plate_count = has_plates ? seg_count : 0;
 
     // Pre-reserve exact vertex & triangle counts for zero reallocations.
@@ -405,7 +435,8 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         for (int i = seg_count - 1; i >= 0; --i) {
             const float gi = segs[static_cast<std::size_t>(i)].girth;
             const float xi = mid[static_cast<std::size_t>(i)];
-            add_trunk_ring(xi, 0.50F * gi, 0.025F * gi);
+            // Segment midline at the developed diameter (the physical trunk cylinder).
+            trunk.rings.push_back({xi, cy, 0.0F, 0.5F * gi, 0.5F * gi});
             if (i > 0) {
                 const float g_next = segs[static_cast<std::size_t>(i - 1)].girth;
                 const float x_next = mid[static_cast<std::size_t>(i - 1)];
@@ -431,7 +462,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         neck_part.sides = 16;
         neck_part.bone0 = 1;
         neck_part.bone1 = 1;
-        neck_part.ref_len = 0.8F * head_r;
+        neck_part.ref_len = 0.5F * neck_d;
         const float x0 = front - 0.25F * head_r;
         const float x1 = face + 0.25F * head_r;
         for (int k = 0; k < 4; ++k) {
@@ -439,8 +470,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             const float st = t * t * (3.0F - 2.0F * t);
             const float x = x0 + (x1 - x0) * t;
             const float y = cy + (hy - cy) * st;
-            const float rad = (0.82F - 0.13F * st) * head_r;
-            neck_part.rings.push_back({x, y, 0.0F, rad * 1.04F, rad * 0.94F});
+            neck_part.rings.push_back({x, y, 0.0F, 0.5F * neck_d, 0.5F * neck_d});
         }
         append_part(neck_part, pos, nrm, anchor, skin, ref_cavity, indices);
     }
@@ -455,10 +485,10 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         tail_part.ref_len = 0.28F * rear_girth;
         const float tip_y = cy - 0.20F * std::min(tail, cy);
         tail_part.rings = {
-            {rear - 0.60F * tail, tip_y, 0.0F, 0.018F * head_r, 0.018F * head_r},
-            {rear - 0.45F * tail, cy - 0.09F * std::min(tail, cy), 0.0F, 0.11F * head_r, 0.10F * head_r},
-            {rear - 0.30F * tail, cy - 0.02F * std::min(tail, cy), 0.0F, 0.19F * head_r, 0.18F * head_r},
-            {rear - 0.12F * tail, cy, 0.0F, 0.24F * rear_girth, 0.22F * rear_girth},
+            {rear - tail, tip_y, 0.0F, 0.018F * head_r, 0.018F * head_r},
+            {rear - 0.75F * tail, cy - 0.09F * std::min(tail, cy), 0.0F, 0.11F * head_r, 0.10F * head_r},
+            {rear - 0.50F * tail, cy - 0.02F * std::min(tail, cy), 0.0F, 0.19F * head_r, 0.18F * head_r},
+            {rear - 0.20F * tail, cy, 0.0F, 0.24F * rear_girth, 0.22F * rear_girth},
             {rear + 0.06F * rear_len, cy, 0.0F, 0.28F * rear_girth, 0.25F * rear_girth},
         };
         append_part(tail_part, pos, nrm, anchor, skin, ref_cavity, indices);
@@ -553,34 +583,37 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             plate.bone0 = 0;
             plate.bone1 = 0;
             plate.fixed_anchor = true;
-            plate.anchor_point = Vector3(x, cy + 0.42F * seg.girth, 0.0F);
+            // Anchored on the dorsal skin, one segment radius above the trunk axis: the shader
+            // derives the sleeve depth from that radius.
+            const float skin_y = cy + 0.5F * seg.girth;
+            plate.anchor_point = Vector3(x, skin_y, 0.0F);
             plate.ref_len = crown_h;
             plate.rings = {
-                {x - 0.46F * seg.length, cy + 0.36F * seg.girth, 0.0F, 0.035F * seg.girth, 0.16F * seg.girth},
-                {x - 0.28F * seg.length, cy + 0.40F * seg.girth, 0.0F, 0.85F * crown_h, 0.27F * seg.girth},
-                {x - 0.08F * seg.length, cy + 0.425F * seg.girth, 0.0F, crown_h, 0.32F * seg.girth},
-                {x + 0.18F * seg.length, cy + 0.405F * seg.girth, 0.0F, 0.78F * crown_h, 0.29F * seg.girth},
-                {x + 0.43F * seg.length, cy + 0.375F * seg.girth, 0.0F, 0.035F * seg.girth, 0.19F * seg.girth},
+                {x - 0.46F * seg.length, skin_y - 0.06F * seg.girth, 0.0F, 0.035F * seg.girth, 0.16F * seg.girth},
+                {x - 0.28F * seg.length, skin_y - 0.02F * seg.girth, 0.0F, 0.85F * crown_h, 0.27F * seg.girth},
+                {x - 0.08F * seg.length, skin_y + 0.005F * seg.girth, 0.0F, crown_h, 0.32F * seg.girth},
+                {x + 0.18F * seg.length, skin_y - 0.015F * seg.girth, 0.0F, 0.78F * crown_h, 0.29F * seg.girth},
+                {x + 0.43F * seg.length, skin_y - 0.045F * seg.girth, 0.0F, 0.035F * seg.girth, 0.19F * seg.girth},
             };
             append_part(plate, pos, nrm, anchor, skin, ref_cavity, indices);
         }
 
         if (!seg.legs) continue;
 
+        // Folded sagittal leg as in develop(): hip over the foot on Y = 0, two equal links with the
+        // knee forward by half the horizontal span.
         const float radius = seg.leg_thickness * 0.5F;
         const float root_y = hip;
-        const float drop = std::min(root_y, 0.9F * seg.leg_length);
-        const float knee_y = root_y - 0.5F * drop;
-        const float splay = (leg_pairs == 1 ? 0.1F : 0.3F) * seg.leg_length;
-        const float bend_sq = std::max(0.0F, seg.leg_length * seg.leg_length - drop * drop - splay * splay);
-        const float bend = 0.5F * std::sqrt(bend_sq);
+        const float drop = hip;
+        const float knee_y = 0.5F * hip;
+        const float bend = knee_offset[static_cast<std::size_t>(i)];
 
         for (float sign : {-1.0F, 1.0F}) {
             if (leg_index >= kMaxFeet) break;
             const float z = sign * 0.29F * seg.girth;
-            const float foot_z = z + sign * splay;
-            const float mid_z = 0.5F * (foot_z + z);
-            const float foot_y = root_y - drop;
+            const float foot_z = z;
+            const float mid_z = z;
+            const float foot_y = 0.0F;
 
             bone_pivots[static_cast<std::size_t>(3 + 2 * leg_index)] = Vector3(x, root_y, z);
             bone_pivots[static_cast<std::size_t>(4 + 2 * leg_index)] = Vector3(x + bend, knee_y, mid_z);
@@ -599,10 +632,10 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             leg.rings = {
                 {foot_y, -x, foot_z, radius * 0.95F, radius * 0.70F},
                 {foot_y + 0.09F * drop, -x, foot_z, radius * 0.62F, radius * 0.60F},
-                {foot_y + 0.29F * drop, -x - 0.52F * bend, 0.25F * z + 0.75F * foot_z, radius * 0.66F, radius * 0.66F},
+                {foot_y + 0.29F * drop, -x - 0.58F * bend, z, radius * 0.66F, radius * 0.66F},
                 {knee_y, -x - bend, mid_z, radius * 0.72F, radius * 0.74F},
-                {root_y - 0.31F * drop, -x - 0.65F * bend, 0.68F * z + 0.32F * foot_z, radius * 0.88F, radius * 0.88F},
-                {root_y - 0.14F * drop, -x - 0.25F * bend, 0.86F * z + 0.14F * foot_z, radius * 1.02F, radius * 1.00F},
+                {root_y - 0.31F * drop, -x - 0.62F * bend, z, radius * 0.88F, radius * 0.88F},
+                {root_y - 0.14F * drop, -x - 0.28F * bend, z, radius * 1.02F, radius * 1.00F},
                 {cy - 0.22F * seg.girth, -x, z, radius * 1.05F, radius * 1.02F},
             };
             append_part(leg, pos, nrm, anchor, skin, ref_cavity, indices);
@@ -694,7 +727,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         g_feet.set(i, feet[static_cast<std::size_t>(i)]);
     }
 
-    const float dev_length = std::max(1e-4F, trunk_length + 0.7F * front_girth + 0.7F * neck + 0.6F * tail);
+    const float dev_length = std::max(1e-4F, trunk_length + 0.8F * neck + 2.0F * head_r + tail);
     const float dev_height = std::max(1e-4F, max_p.y - std::min(0.0F, min_p.y));
     const float dev_width = std::max(1e-4F, max_girth);
     const Vector3 developed_dims(dev_length, dev_height, dev_width);
@@ -712,6 +745,9 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     mesh->set_meta("bone_pivots", g_pivots);
     mesh->set_meta("feet", g_feet);
     mesh->set_meta("head_pivot", Vector3(face, hy, 0.0F));
+    // Physics mouth point: the head sphere's front at the resting mouth height.
+    mesh->set_meta("mouth_tip", Vector3(face + 2.0F * head_r, hy, 0.0F));
+    mesh->set_meta("rest_com_x", com);
     // Neck base on the trunk axis: the head and neck turn about it (equals the head pivot when neckless).
     mesh->set_meta("neck_root", Vector3(front, cy, 0.0F));
     mesh->set_meta("leg_count", leg_index);
@@ -720,7 +756,6 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     mesh->set_meta("developed_dims", developed_dims);
     mesh->set_meta("rest_x_bounds", rest_x_bounds);
     mesh->set_meta("armour_gene", armour_clamped);
-    mesh->set_meta("v2_mode", v2_mode);
 
     const std::int64_t buffer_bytes = v_count * 48 + i_count * 4;
     const double bake_ms =
@@ -736,6 +771,9 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     out["leg_pairs"] = leg_pairs;
     out["developed_dims"] = developed_dims;
     out["rest_x_bounds"] = rest_x_bounds;
+    out["mouth_tip"] = Vector3(face + 2.0F * head_r, hy, 0.0F);
+    out["neck_root"] = Vector3(front, cy, 0.0F);
+    out["rest_com_x"] = com;
     return out;
 }
 

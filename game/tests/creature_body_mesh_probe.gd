@@ -113,13 +113,12 @@ func _check_expressed_plan_meshes() -> void:
 		["legless_1seg", 1, [0], 0.0, 0.0, 0.0, 0.0, 400, 1200],
 		["ref_3seg_4leg", 3, [1, 0, 1], 0.14, 0.22, 0.5, 0.0, 1500, 2600],
 		["max_8seg_16leg", 8, [1, 1, 1, 1, 1, 1, 1, 1], 0.14, 0.22, 0.5, 0.0, 4200, 6200],
-		["v2_zero_armour_allocates_plates", 3, [1, 0, 1], 0.14, 0.22, 0.0, 0.021, 1500, 2600],
+		["zero_armour_has_no_plates", 3, [1, 0, 1], 0.14, 0.22, 0.0, 0.021, 1500, 2600],
 	]
 	for spec in cases:
 		var label: String = spec[0]
 		var row := _make_plan_row(spec[1], spec[2], spec[3], spec[4], spec[5], spec[6])
-		var v2_mode: bool = float(spec[6]) > 0.0
-		var res: Dictionary = baker.call("bake_plan", row, 0, v2_mode)
+		var res: Dictionary = baker.call("bake_plan", row, 0)
 		check(bool(res.get("ok", false)), "plan bake ok: %s" % label)
 		if not bool(res.get("ok", false)):
 			continue
@@ -131,6 +130,12 @@ func _check_expressed_plan_meshes() -> void:
 		var pivots: PackedVector3Array = mesh.get_meta("bone_pivots")
 		var feet: PackedVector3Array = mesh.get_meta("feet")
 		var tris := idxs.size() / 3
+		var skin: PackedByteArray = arrays[Mesh.ARRAY_CUSTOM1]
+		var plate_vertices := 0
+		for i in verts.size():
+			if skin[4 * i + 3] == 6:
+				plate_vertices += 1
+		check((plate_vertices > 0) == (float(spec[5]) > 1e-4), "%s dorsal scutes only with armour (%d plate vertices)" % [label, plate_vertices])
 		check(tris >= int(spec[7]) and tris <= int(spec[8]), "%s tris=%d outside [%d, %d]" % [label, tris, int(spec[7]), int(spec[8])])
 		check(pivots.size() == 35 and feet.size() == 16, "%s rig array sizes" % label)
 		var neck_root: Vector3 = mesh.get_meta("neck_root", Vector3.INF)
@@ -185,7 +190,7 @@ func _check_expressed_plan_meshes() -> void:
 	# Invalid mismatch between leg_pairs and active flags must reject cleanly (fallback to compatibility).
 	var bad_row := _make_plan_row(3, [1, 0, 1], 0.14, 0.22, 0.5, 0.0)
 	bad_row[34] = 3.0
-	var bad_res: Dictionary = baker.call("bake_plan", bad_row, 0, false)
+	var bad_res: Dictionary = baker.call("bake_plan", bad_row, 0)
 	check(not bool(bad_res.get("ok", false)), "mismatched leg_pairs rejected")
 
 	# Live round-trip against EvolutionSimNode.get_visual_truth_snapshot() and CreatureRenderer plan buckets.
@@ -200,7 +205,7 @@ func _check_expressed_plan_meshes() -> void:
 	var gids: PackedInt64Array = motion.genome_ids
 	var rows: PackedFloat32Array = motion.state
 	var stride := int(motion.stride)
-	check(stride == 84, "live stride == 84")
+	check(stride == 88, "live stride == 88")
 	var behaviour_ok := true
 	for i in ids.size():
 		var b := i * stride
@@ -251,7 +256,7 @@ func _check_expressed_plan_meshes() -> void:
 		check(first_plan.trait_texels == 4, "plan buckets carry four trait texels")
 		check(is_equal_approx(first_plan.traits[t + 15], rows[83]), "behaviour texel carries the yaw rate")
 	# Verify world reset clears plan buckets and unregisters CanopyGI materials.
-	var empty_reset := {"snapshot_seq": 0, "sim_time": 0.0, "stride": 84, "ids": PackedInt64Array(), "genome_ids": PackedInt64Array(), "state": PackedFloat32Array()}
+	var empty_reset := {"snapshot_seq": 0, "sim_time": 0.0, "stride": 88, "ids": PackedInt64Array(), "genome_ids": PackedInt64Array(), "state": PackedFloat32Array()}
 	renderer.apply_motion_state(empty_reset)
 	check(renderer._plan_buckets.size() == 0 and gi._materials.size() == 0 and renderer._resident_plan_bytes == 0, "reset clears plan cache and unregisters GI materials")
 	print("[PLAN_ROUNDTRIP] matched=%d live_plan_buckets=%d live_visible=%d/%d reset_cleanup=PASS" % [matched_plans, plan_bucket_count, plan_visible, ids.size()])

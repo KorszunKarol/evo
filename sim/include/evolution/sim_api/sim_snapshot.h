@@ -149,6 +149,9 @@ struct CreatureVisualTraits {
     /// Genome generation metadata; runtime lineage depth may differ for asexual offspring.
     std::uint32_t generation{0};
     /// Evolvable body plan (documentation/simulation/body_plan.md); immutable per genome_id.
+    /// For a BiomechanicsV2 plan (soma_scale > 0) these fields are the developed unit-soma geometry
+    /// in metres (1 kg, no brood): segment girth is the trunk diameter, leg_thickness the leg
+    /// diameter, hip/neck/tail the developed lengths. Otherwise they are the raw genes.
     std::uint8_t segment_count{1};
     std::uint8_t leg_pairs{0};
     float hip_height{0.0F};
@@ -157,6 +160,14 @@ struct CreatureVisualTraits {
     float armour{0.0F};
     float mouth{0.5F};
     std::array<BodySegmentVisual, 8> segments{};
+    /// Live expression of the unit-soma plan (zero soma_scale for legacy rows): isotropic scale
+    /// cbrt(soma kg), radial trunk dilation by brood, dermal sleeve depth as a share of the dilated
+    /// trunk radius, and where the rest-mesh origin (the scaled unit-soma centre of mass) sits
+    /// forward of the live centre of mass, in metres; only brood moves it off zero.
+    float soma_scale{0.0F};
+    float brood_wide{1.0F};
+    float shell_sleeve{0.0F};
+    float origin_offset_m{0.0F};
 };
 
 /// FloraV3 render contract: 44 binary32 = eleven RGBA32F texels.
