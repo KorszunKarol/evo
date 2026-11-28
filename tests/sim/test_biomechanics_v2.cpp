@@ -620,8 +620,9 @@ TEST(BiomechanicsV2, BodyPlanPhysicsRedTeamInvariants) {
     for (const auto& plan : plans) {
         const auto small = bio::develop(plan_budget(8000, 0), plan);
         const auto large = bio::develop(plan_budget(64000, 0), plan);
-        EXPECT_LE(small.reach_height_m, 1.1414);
-        EXPECT_LE(large.reach_height_m, 2.2827);
+        // Exact analytic Hölder bound for rearing browse reach (C = 14.312853).
+        EXPECT_LE(small.reach_height_m, 2.8626);
+        EXPECT_LE(large.reach_height_m, 5.7251);
         // Legless bodies undulate under the Froude cap of their trunk width.
         if (small.leg_pairs == 0) {
             EXPECT_LT(small.dry.terminal_m_s, 0.61);

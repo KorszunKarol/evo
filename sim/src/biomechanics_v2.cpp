@@ -199,34 +199,39 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     g.tail_diameter_m = dt_ * s;
     g.head_radius_m = head * s;
     g.length_m = (L + .8 * neck + 2 * head + tail) * s;
-    g.reach_height_m = g.hip_m + .5 * width + .6 * g.neck_m;
-    g.head_top_m = g.reach_height_m + g.head_radius_m;
+    // Standing head top reflects the resting walking posture; browse reach adds vertical neck
+    // extension and (for legged plans) forebody rearing supported by the hind legs.
+    const double rest_mouth_m = g.hip_m + .5 * width + .6 * g.neck_m;
+    const double rear_lift_m = pairs > 0 ? std::min(.9 * g.trunk_length_m, 2.0 * g.hip_m) : 0.0;
+    g.reach_height_m = g.hip_m + .5 * width + rear_lift_m + g.neck_m + 2.0 * g.head_radius_m;
+    g.head_top_m = rest_mouth_m + g.head_radius_m;
     g.reach_forward_m = (neck_x + 2 * head - com) * s;
     g.inertia_kg_m2 = density * s * s * s * s * s * second;
     g.shell_volume_fraction = z;
     g.shell_m = shell_m;
     g.mouth = plan.mouth;
 
-    // Funded muscle drives limbs and axial undulation from one transmission budget.
-    const double axial = .16 * v_trunk + vt;
+    // Funded muscle drives limbs and axial undulation from one continuous transmission budget.
+    const double axial = .03 * v_trunk + vt;
     const double p = v_legs / (v_legs + axial);
     const double e = L / d_max;
     const double land = .10 + .90 * p;
     const double swim = (.10 + .90 * (1 - p)) * (.35 + .65 * e / (1 + e)) * (.50 + .50 * vt / (vt + .04 * v_trunk));
     const double front = pi / 4 * width * width, neck_proj = .6 * neck * dn * s * s;
     const double x2 = x * x, armour = plan.armour * f[shell];
+    const double clearance_ratio = width > 0.0 ? g.hip_m / width : 0.0;
     g.leg_drag_kg_m = 425 * append;
     g.arm_m = .12 * x + .5 * g.hip_m;
     g.dry.drag_kg_m = .018 * x2 * (1 + 2 * armour) + .60 * (front + append + neck_proj) +
-                      .25 * (m + b) / (1 + 20 * g.hip_m / x);
+                      .25 * (m + b) / (1 + 100 * clearance_ratio * clearance_ratio);
     g.wet.drag_kg_m = .30 * x2 + 500 * (.22 * front + .85 * append + .60 * neck_proj);
     g.dry.power_W = 36 * f[muscle] * m * land;
     g.wet.power_W = 36 * f[muscle] * m * swim;
-    // Muscular ground traction is separate from the kinematic Froude stride speed ceiling,
+    // Muscular ground traction is separate from the kinematic gallop Froude speed ceiling,
     // so grounded animals retain real push/steering traction while staying capped by stride length.
     g.dry.force_N = std::min(48 * f[muscle] * x2 * land, .85 * gravity * (m + b));
     g.wet.force_N = 48 * f[muscle] * x2 * swim;
-    g.dry_froude_m_s = std::sqrt(gravity * (4 * g.hip_m + .08 * width));
+    g.dry_froude_m_s = std::sqrt(gravity * (12 * g.hip_m + .08 * width));
     g.dry.terminal_m_s = std::min(terminal_speed(g.dry.force_N, g.dry.power_W, g.dry.drag_kg_m), g.dry_froude_m_s);
     g.wet.terminal_m_s = terminal_speed(g.wet.force_N, g.wet.power_W, g.wet.drag_kg_m);
     return g;

@@ -87,6 +87,15 @@ void MotorSystem::tick(SimulationContext &context) {
         load.force_N = load.immersion * body.geometry.wet.force_N;
         load.power_W = load.immersion * body.geometry.wet.power_W;
       }
+      // Archimedes buoyancy: body density equals water (1000 kg/m^3), so submerged volume offsets
+      // gravity up to the waterline and damps vertical heave instead of pinning swimmers to sloped lakebeds.
+      if (immersion > 0.0) {
+        const double eq_sub = std::max(0.02, body.geometry.hip_m + 0.85 * body.geometry.trunk_width_m);
+        const double sub_ratio = std::clamp(immersion / eq_sub, 0.0, 1.35);
+        const double buoyant_N = body.shape.kg * 9.81 * sub_ratio;
+        const double heave_damp_N = -body.shape.kg * 6.0 * std::clamp(immersion / eq_sub, 0.0, 1.0) * velocity.y;
+        kinematics.accumulated_force.y += buoyant_N + heave_damp_N;
+      }
     }
     const bool reacts = body.has_plan ? load.force_N > 0.0 : grounded;
     const double force = load.force_N;
