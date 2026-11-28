@@ -510,22 +510,25 @@ func _carcass_renderer() -> void:
 		"state": row.call(1.0, 1000.0) + row.call(5.0, 8000.0)}
 	carcasses.apply_state(state)
 	var multimesh := carcasses.instance.multimesh
-	var first := multimesh.get_instance_transform(0)
+	# Headless Dummy renderer keeps MultiMesh.buffer intact while get_instance_transform returns identity.
+	var scale_y := func(idx: int) -> float: return multimesh.buffer[idx * 16 + 5]
+	var origin_y := func(idx: int) -> float: return multimesh.buffer[idx * 16 + 7]
+	var custom_r := func(idx: int) -> float: return multimesh.buffer[idx * 16 + 12]
+	var custom_g := func(idx: int) -> float: return multimesh.buffer[idx * 16 + 13]
 	check(multimesh.visible_instance_count == 2, "one instance per carcass")
-	check(is_equal_approx(first.basis.get_scale().y, 0.06) and is_equal_approx(first.origin.y, 2.0), "body scaled by radius_m and seated on sampled ground")
-	var fresh := multimesh.get_instance_custom_data(1)
-	check(fresh.r > multimesh.get_instance_custom_data(0).r and is_equal_approx(fresh.g, 1.0), "younger body is fresher, untouched body is whole")
+	check(is_equal_approx(scale_y.call(0), 0.06) and is_equal_approx(origin_y.call(0), 2.0), "body scaled by radius_m and seated on sampled ground")
+	check(custom_r.call(1) > custom_r.call(0) and is_equal_approx(custom_g.call(1), 1.0), "younger body is fresher, untouched body is whole")
 	state = state.duplicate()
 	state.tick_count = 601
 	state.state = row.call(1.0, 125.0) + row.call(5.0, 8000.0)
 	carcasses.apply_state(state)
-	check(is_equal_approx(multimesh.get_instance_transform(0).basis.get_scale().y, 0.06), "a bite does not pop the body size")
+	check(is_equal_approx(scale_y.call(0), 0.06), "a bite does not pop the body size")
 	carcasses.advance(0.1)
-	var bitten := multimesh.get_instance_transform(0).basis.get_scale().y
+	var bitten: float = scale_y.call(0)
 	check(bitten > 0.03 and bitten < 0.06, "scale eases toward the shrunken radius (%.4f)" % bitten)
 	carcasses.advance(5.0)
-	check(is_equal_approx(multimesh.get_instance_transform(0).basis.get_scale().y, 0.03), "scale settles on the new radius")
-	check(is_equal_approx(multimesh.get_instance_custom_data(0).g, 0.125), "remaining fraction follows grams eaten")
+	check(is_equal_approx(scale_y.call(0), 0.03), "scale settles on the new radius")
+	check(is_equal_approx(custom_g.call(0), 0.125), "remaining fraction follows grams eaten")
 	state = state.duplicate()
 	state.tick_count = 602
 	state.ids = PackedInt64Array([7])
