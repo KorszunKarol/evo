@@ -422,6 +422,9 @@ target_link_libraries(niche_survey PRIVATE sim_core)
 add_executable(morphology_evolution tools/ecology/morphology_evolution.cpp)
 target_link_libraries(morphology_evolution PRIVATE sim_core)
 
+add_executable(kill_recovery_probe tools/ecology/kill_recovery_probe.cpp)
+target_link_libraries(kill_recovery_probe PRIVATE sim_core)
+
 # Compiler warnings
 target_compile_options(sim_runtime PRIVATE
     ${PROJECT_WARNING_FLAGS}
