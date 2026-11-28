@@ -458,13 +458,15 @@ TEST(BrainAffinity, CurlSwitchOffCompilesZeroCurlAndKeepsRngStream) {
     EXPECT_EQ(on_genes.out_rx, off_genes.out_rx);
 }
 
-// The founder may wire only its reach senses and the raw optical pools; every other external
-// cue (cover, scent, wind) starts with zero edges.
 bool FounderMayWire(std::uint16_t src, bool carnivore) {
     using sim::InputPort;
     const auto port = static_cast<InputPort>(src);
-    if (src < sim::kRawOpticalInputStart) return true;  // interoception, contact, reach
-    if (src < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size()) return true;
+    if (src < static_cast<std::uint16_t>(InputPort::FoodInReach)) return true;  // interoception and contact
+    if (port == InputPort::FoodInReach) return !carnivore;
+    if (src >= sim::kRawOpticalInputStart && src < sim::kRawOpticalInputStart + sim::kRawOpticalInputNames.size()) {
+        constexpr std::size_t kChangeLeft = sim::kRawOpticalInputStart + 8;
+        return carnivore || (src != kChangeLeft && src != kChangeLeft + 1);
+    }
     return carnivore && port == InputPort::PreyInReach;
 }
 
@@ -509,6 +511,7 @@ std::array<float, sim::kBilateralOutputCount> SettledOutputs(const CompiledAffin
 TEST(BrainAffinity, FounderReflexesFollowDiet) {
     constexpr auto kAttack = static_cast<std::size_t>(sim::OutputPort::Attack);
     constexpr auto kTurn = static_cast<std::size_t>(sim::OutputPort::Turn);
+    constexpr std::size_t kChangeLeft = sim::kRawOpticalInputStart + 8;
     Pcg32 rng(7ULL);
     for (int f = 0; f < 16; ++f) {
         const auto carnivore = CompileAffinityBrain(CreateFounderAffinityBrain(rng, false, true));
@@ -522,6 +525,11 @@ TEST(BrainAffinity, FounderReflexesFollowDiet) {
         EXPECT_GT(SettledOutputs(carnivore, prey_close)[kAttack], 0.0f) << "founder " << f;
         EXPECT_LE(SettledOutputs(herbivore, prey_close)[kAttack], 0.0f) << "founder " << f;
 
+        auto motion_left = idle;
+        motion_left[kChangeLeft] = 1.0f;
+        EXPECT_EQ(SettledOutputs(herbivore, motion_left)[kTurn], 0.0f);
+        EXPECT_GT(SettledOutputs(carnivore, motion_left)[kTurn], 0.0f);
+
         // Optical salience in the left hemifield turns either diet left (+), the right one right.
         auto light_left = idle;
         auto light_right = idle;
@@ -533,6 +541,29 @@ TEST(BrainAffinity, FounderReflexesFollowDiet) {
             EXPECT_GT(SettledOutputs(*brain, light_left)[kTurn], 0.0f) << "founder " << f;
             EXPECT_LT(SettledOutputs(*brain, light_right)[kTurn], 0.0f) << "founder " << f;
         }
+    }
+}
+
+TEST(BrainAffinity, FounderBrakesOnIntakeInsteadOfFoodContact) {
+    constexpr auto kBrake = static_cast<std::size_t>(sim::OutputPort::Brake);
+    constexpr auto kEat = static_cast<std::size_t>(sim::OutputPort::Eat);
+    constexpr auto kThrust = static_cast<std::size_t>(sim::OutputPort::Thrust);
+    for (const bool carnivore : {false, true}) {
+        Pcg32 rng(42ULL);
+        const auto brain = CompileAffinityBrain(CreateFounderAffinityBrain(rng, false, carnivore));
+        const auto reach = carnivore ? sim::InputPort::PreyInReach : sim::InputPort::FoodInReach;
+        std::array<float, sim::kBilateralInputCount> inputs{};
+        inputs[static_cast<std::size_t>(sim::InputPort::Energy)] = 1.0f;
+        inputs[static_cast<std::size_t>(reach)] = 1.0f;
+        const auto touching = SettledOutputs(brain, inputs);
+        EXPECT_EQ(std::max(0.0f, touching[kBrake]), 0.0f);
+        EXPECT_GT(touching[kEat], 0.0f);
+
+        inputs[static_cast<std::size_t>(sim::InputPort::IntakeTrace)] = 1.0f;
+        const auto ingesting = SettledOutputs(brain, inputs);
+        EXPECT_GT(ingesting[kBrake], 0.0f);
+        EXPECT_GT(ingesting[kEat], 0.0f);
+        EXPECT_LT(ingesting[kThrust], touching[kThrust]);
     }
 }
 

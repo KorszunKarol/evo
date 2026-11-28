@@ -5,20 +5,27 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "evolution/sim/biomechanics_runtime.h"
+#include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/carcass_system.h"
+#include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/lifecycle.h"
 #include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/compaction_grid.h"
+#include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/scent_field.h"
@@ -215,6 +222,145 @@ TEST(CanonicalStack, RawOpticsSeesAndTouchesFallenFruitPackets) {
     ASSERT_EQ(two.previous_ray_count, 2U);
     EXPECT_EQ(two.retina[0], two.retina[1]);
     EXPECT_GT(two.retina[0][0], bare[0] + 0.01);
+}
+
+TEST(CanonicalStack, AffinitySensesWaterReachAndBilateralCanopyShade) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    const Terrain terrain(TerrainConfig{.width_cells = 8, .height_cells = 8, .octaves = 1, .base_frequency = 1.0});
+    world.set_water_map(std::make_unique<WaterMap>(WaterConfig{.width_cells = 8, .height_cells = 8}, terrain));
+    ASSERT_EQ(world.water_map()->depth(4.0, 4.0), 0.0);
+    ASSERT_GT(world.water_map()->depth(4.0, 2.5), 0.0);
+
+    auto grid = land(8, 8);
+    grid.irradiance[grid.cell_at(4.0, 4.0)] = 0.5f;
+    grid.irradiance[grid.cell_at(4.0, 5.5)] = 0.125f;
+    grid.irradiance[grid.cell_at(4.0, 2.5)] = 0.75f;
+    registry.ctx().insert_or_assign(FloraV3View{&grid});
+
+    // Read water and centre shade directly, and read the lateral pair as its sum and difference.
+    genome::GenomeT probe;
+    probe.affinity = std::make_unique<genome::AffinityBrainT>();
+    auto& g = *probe.affinity;
+    constexpr std::size_t kDim = 8;
+    constexpr std::size_t kHiddenCount = 2;
+    g.affinity_dim = kDim;
+    g.hidden_pairs = kHiddenCount / 2;
+    g.theta = 0.5f;
+    g.in_tx.resize(kBilateralInputCount * kDim);
+    g.out_rx.resize(kBilateralOutputCount * kDim);
+    const auto wire = [&](InputPort input, OutputPort output, std::size_t channel) {
+        g.in_tx[static_cast<std::size_t>(input) * kDim + channel] = 1.0f;
+        g.out_rx[static_cast<std::size_t>(output) * kDim + channel] = 1.0f;
+    };
+    wire(InputPort::WaterInReach, OutputPort::Brake, 0);
+    wire(InputPort::UnderCover, OutputPort::Signal1, 1);
+    wire(InputPort::CoverCanopyL, OutputPort::Signal2, 2);
+    wire(InputPort::CoverCanopyL, OutputPort::Turn, 4);
+    genetics::EnforceAffinitySymmetry(g);
+
+    genetics::GenomeStorage storage;
+    const auto actor = registry.create();
+    registry.emplace<GenomeHandleComponent>(actor, storage.insert(std::move(probe)));
+    registry.emplace<TransformComponent>(actor, TransformComponent{Vec3{4.0, 0.0, 4.0}});
+    registry.emplace<HeadingComponent>(actor);
+    registry.emplace<BrainComponent>(actor);
+    registry.emplace<AffinityBrainStateComponent>(actor);
+    registry.emplace<LifecycleComponent>(actor);
+    registry.emplace<KinematicsComponent>(actor);
+    registry.emplace<MetabolismComponent>(actor);
+
+    BrainInferenceSystem brain(storage, {});
+    const auto sample = [&] {
+        auto& state = registry.get<AffinityBrainStateComponent>(actor);
+        state = {};
+        RuntimeAiState ai;
+        SimulationContext ctx(registry, 0.1, 0.0, 0, FramePhase::Decide, nullptr, &world, &ai);
+        ctx.prepare_caches();
+        ctx.begin_ai_tick();
+        brain.tick(ctx);
+        return state.x;
+    };
+    const auto expected = [](float cue) {
+        return DeterministicOneMinusExpNeg(1.0f) * DeterministicTanh(0.5f * cue);
+    };
+    constexpr auto kBrake = kHiddenCount + static_cast<std::size_t>(OutputPort::Brake);
+    constexpr auto kSignal1 = kHiddenCount + static_cast<std::size_t>(OutputPort::Signal1);
+    constexpr auto kSignal2 = kHiddenCount + static_cast<std::size_t>(OutputPort::Signal2);
+    constexpr auto kTurn = kHiddenCount + static_cast<std::size_t>(OutputPort::Turn);
+    const auto first = sample();
+    EXPECT_FLOAT_EQ(first[kBrake], expected(1.0f));
+    EXPECT_FLOAT_EQ(first[kSignal1], expected(0.5f));
+    EXPECT_FLOAT_EQ(first[kSignal2], expected(0.875f + 0.25f));
+    EXPECT_FLOAT_EQ(first[kTurn], expected(0.875f - 0.25f));
+
+    registry.get<HeadingComponent>(actor).forward.x = -1.0;
+    const auto reflected = sample();
+    EXPECT_EQ(reflected[kBrake], first[kBrake]);
+    EXPECT_EQ(reflected[kSignal1], first[kSignal1]);
+    EXPECT_EQ(reflected[kSignal2], first[kSignal2]);
+    EXPECT_EQ(reflected[kTurn], -first[kTurn]);
+
+    registry.emplace<DrinkIntent>(actor).reach = 0.25;
+    EXPECT_EQ(sample()[kBrake], 0.0f);
+    registry.get<TransformComponent>(actor).position.z = 2.5;
+    EXPECT_FLOAT_EQ(sample()[kBrake], expected(1.0f));
+}
+
+TEST(CanonicalStack, LivingFoliageAndRipeFruitEmitPlantScentWithoutLedgerChanges) {
+    StackMicrocosm m;
+    auto& registry = m.fixture.app().registry();
+    registry.remove<KinematicsComponent>(m.actor);  // Keep the booked body but isolate plant emissions.
+    auto& leafy = m.grid.plants[8];
+    leafy.id = 3;
+    leafy.roots = 20;
+    leafy.leaf[0] = 40;
+    leafy.leaf[1] = 20;
+    auto& fruiting = m.grid.plants[12];
+    fruiting.id = 4;
+    fruiting.roots = 20;
+    fruiting.embryo = flora::kEmbryoLots;
+    fruiting.flesh = 10;
+    m.grid.open_ledger();
+
+    ScentConfig config{};
+    config.enabled = true;
+    config.air_enabled = true;
+    config.air_cell_m = 1.0;
+    constexpr double kDt = 1.0 / 60.0;
+    constexpr std::uint64_t kAirStepTicks = 6;
+    config.air_step_s = kAirStepTicks * kDt;
+    const double amount_per_g = 0.05 * config.air_emission_per_kg_s * 0.001 * config.air_step_s;
+    StateDigest baseline{};
+    for (const bool replay : {false, true}) {
+        ScentSystem scent(config, 3.0, 3.0, kDt, 42);
+        scent.publish(registry);
+        const auto& air = *registry.ctx().get<ScentFieldsView>().air;
+        auto first = m.context(0);
+        scent.tick(first);
+        EXPECT_DOUBLE_EQ(air.cell_amount(AirChannel::Plant, 1, 1), 60.0 * amount_per_g);
+        EXPECT_DOUBLE_EQ(air.cell_amount(AirChannel::Plant, 0, 2), 20.0 * amount_per_g);
+        EXPECT_DOUBLE_EQ(air.emitted(AirChannel::Plant), 80.0 * amount_per_g);
+        EXPECT_EQ(air.emitted(AirChannel::Meat), 0.0);
+
+        auto between = m.context(1);
+        scent.tick(between);
+        EXPECT_DOUBLE_EQ(air.emitted(AirChannel::Plant), 80.0 * amount_per_g);
+        auto next = m.context(kAirStepTicks);
+        scent.tick(next);
+        EXPECT_DOUBLE_EQ(air.emitted(AirChannel::Plant), 160.0 * amount_per_g);
+        EXPECT_NEAR(air.emitted(AirChannel::Plant),
+                    air.stock(AirChannel::Plant) + air.lost(AirChannel::Plant) + air.outflow(AirChannel::Plant), 1e-12);
+        m.expect_closed();
+
+        StateDigestBuilder digest;
+        air.append_state_digest(digest);
+        if (replay) {
+            EXPECT_EQ(digest.finish(), baseline);
+        } else {
+            baseline = digest.finish();
+        }
+    }
 }
 
 // The full stack on the product island, replayed at 1 and 4 workers. Midway, the herbivore that

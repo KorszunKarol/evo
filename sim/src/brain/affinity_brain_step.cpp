@@ -27,6 +27,7 @@
 
 #include "evolution/sim/environment/ecological_memory.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/species_index_system.h"
 #include "evolution/sim/telemetry_system.h"
 #include "evolution/sim/temporal_bucketer.h"
@@ -46,6 +47,8 @@ namespace {
 struct AffinitySenseContext {
     const entt::registry& registry;
     const Terrain* terrain;
+    const WaterMap* water;
+    const flora_v3::World* flora;
     const ScentFieldsView* scent;
     std::uint64_t tick;
 };
@@ -172,6 +175,18 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
     in[static_cast<std::size_t>(InputPort::ContactL)] = contact_l;
     in[static_cast<std::size_t>(InputPort::ContactR)] = contact_r;
 
+    const auto& pos = transform.position;
+    if (const auto* water = sense.water) {
+        const auto* drink = registry.try_get<DrinkIntent>(entity);
+        const double reach = drink != nullptr ? drink->reach : 1.5;
+        const bool reachable = water->is_water(pos.x, pos.z) ||
+            (reach > 0.0 && (water->is_water(pos.x + reach, pos.z) ||
+                             water->is_water(pos.x - reach, pos.z) ||
+                             water->is_water(pos.x, pos.z + reach) ||
+                             water->is_water(pos.x, pos.z - reach)));
+        in[static_cast<std::size_t>(InputPort::WaterInReach)] = reachable ? 1.0f : 0.0f;
+    }
+
     if (const auto* optics = registry.try_get<RawOpticsComponent>(entity)) {
         in[static_cast<std::size_t>(InputPort::FoodInReach)] = optics->plant_touch ? 1.0f : 0.0f;
         in[static_cast<std::size_t>(InputPort::PreyInReach)] = optics->animal_touch ? 1.0f : 0.0f;
@@ -180,6 +195,18 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
             in[kRawOpticalInputStart + 2 * band] = scale * optics->pools[0][band];
             in[kRawOpticalInputStart + 2 * band + 1] = scale * optics->pools[1][band];
         }
+    }
+
+    if (const auto* flora = sense.flora; flora != nullptr && flora->width > 0 && flora->depth > 0) {
+        const auto canopy_shade_at = [&](double x, double z) {
+            return std::clamp(1.0f - flora->irradiance[flora->cell_at(x, z)], 0.0f, 1.0f);
+        };
+        constexpr double kCanopyReach = 1.5;
+        in[static_cast<std::size_t>(InputPort::UnderCover)] = canopy_shade_at(pos.x, pos.z);
+        in[static_cast<std::size_t>(InputPort::CoverCanopyL)] =
+            canopy_shade_at(pos.x + lx * kCanopyReach, pos.z + lz * kCanopyReach);
+        in[static_cast<std::size_t>(InputPort::CoverCanopyR)] =
+            canopy_shade_at(pos.x - lx * kCanopyReach, pos.z - lz * kCanopyReach);
     }
 
     // 6 bilateral scent receptor groups + egocentric wind (ports 27..40)
@@ -242,9 +269,12 @@ void BrainInferenceSystem::step_affinity_cohort(SimulationContext& context, doub
 
     // Each slot depends only on its own entity, so any chunking gives identical results.
     const auto neural_begin = std::chrono::steady_clock::now();
+    const auto* flora_view = registry.ctx().find<FloraV3View>();
     const AffinitySenseContext sense{
         .registry = std::as_const(registry),
         .terrain = context.world().terrain(),
+        .water = context.world().water_map(),
+        .flora = flora_view != nullptr ? flora_view->world : nullptr,
         .scent = scent_view,
         .tick = context.tick_count(),
     };

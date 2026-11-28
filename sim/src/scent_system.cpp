@@ -14,6 +14,7 @@
 #include "evolution/sim/scent_sensing.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/environment/environment.h"
+#include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/simulation_world.h"
 #include "evolution/sim/state_digest.h"
@@ -64,13 +65,15 @@ void ScentSystem::tick(SimulationContext& context) {
     const double dt = context.fixed_dt();
     const auto* water = context.world().water_map();
     const auto* terrain = context.world().terrain();
+    const bool step_air = config_.air_enabled && tick % air_step_ticks_ == 0;
+    const double air_dt = static_cast<double>(air_step_ticks_) * dt;
     // Air: move what is already airborne, then add this tick's emissions.
-    if (config_.air_enabled && tick % air_step_ticks_ == 0) {
+    if (step_air) {
         wind_.advance_to(context.simulation_time());
         if (config_.intermittent_wind) {
-            air_.step_two_mode(static_cast<double>(air_step_ticks_) * dt, context.simulation_time());
+            air_.step_two_mode(air_dt, context.simulation_time());
         } else {
-            air_.step(static_cast<double>(air_step_ticks_) * dt, wind_.ux(), wind_.uz());
+            air_.step(air_dt, wind_.ux(), wind_.uz());
         }
     }
     // Emitters in ascending stable id, so overlapping deposits sum in one fixed order.
@@ -172,6 +175,24 @@ void ScentSystem::tick(SimulationContext& context) {
             for (const Carcass& c : (*carcasses)->carcasses) {
                 air_.deposit(AirChannel::Meat, c.position.x, c.position.z,
                              config_.air_emission_per_kg_s * c.energy / (*carcasses)->config.energy_per_kg * dt);
+            }
+        }
+    }
+    if (step_air) {
+        if (const auto* flora_view = registry.ctx().find<FloraV3View>();
+            flora_view != nullptr && flora_view->world != nullptr) {
+            const auto& flora = *flora_view->world;
+            // Scent is a tracer. Foliage and attached ripe fruit remain in the FloraV3 ledger.
+            const double emission_per_g = 0.05 * config_.air_emission_per_kg_s * 0.001 * air_dt;
+            for (std::size_t seat = 0; seat < flora.plants.size(); ++seat) {
+                const auto& plant = flora.plants[seat];
+                if (plant.id == 0) continue;
+                const int ripe_flesh = plant.embryo > 0 ? plant.flesh : 0;
+                const double scent_g = flora_v3::leaf_lots(plant) + 2.0 * ripe_flesh;
+                if (scent_g <= 0.0) continue;
+                const auto anchor = static_cast<int>(seat);
+                air_.deposit(AirChannel::Plant, flora.anchor_x(anchor), flora.anchor_z(anchor),
+                             emission_per_g * scent_g);
             }
         }
     }
