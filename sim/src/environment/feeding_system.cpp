@@ -60,10 +60,11 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
     auto& metabolism = registry.get<MetabolismComponent>(entity);
     const auto& intent = registry.get<FeedingIntent>(entity);
     const auto& pos = registry.get<TransformComponent>(entity).position;
-    // Standing head lift: a body reaches about 1.6 body lengths up (0.30 m at 0.3 kg, 0.55 m at
-    // 1.85 kg, 0.77 m at 5 kg), so shrub bands are browsed while tree crowns stay out of reach.
-    const double reach = body != nullptr ? 1.6 * bio::visual(body->budget, body->shape).length_m
-                                         : registry.get<MorphologyComponent>(entity).height;
+    // Standing mouth height. A planned body browses up to its funded mouth landmark (hip, half
+    // trunk and the neck's rise); budget-only bodies lift the head about 1.6 body lengths.
+    const double reach = body == nullptr ? registry.get<MorphologyComponent>(entity).height
+                         : body->has_plan ? body->geometry.reach_height_m
+                                          : 1.6 * bio::visual(body->budget, body->shape).length_m;
     const bool gut_free = gut->count < GutSeedComponent::kCapacity;
     const int cell = grid.cell_at(pos.x, pos.z);
     const int ix = cell % grid.width;
@@ -234,6 +235,17 @@ void feed_biomechanics(SimulationContext& context) {
     const auto* table = world.creature_frame_table();
     if (table == nullptr) return;
     const double dt = context.fixed_dt();
+    // The strike query must cover reach plus the widest target the exact test below accepts.
+    double max_target_radius = -1.0;
+    const auto target_radius = [&] {
+        if (max_target_radius < 0.0) {
+            max_target_radius = 0.0;
+            for (const auto& [other, target] : std::as_const(registry).storage<BiomechanicsV2>()->each()) {
+                max_target_radius = std::max(max_target_radius, target.shape.width * 0.5);
+            }
+        }
+        return max_target_radius;
+    };
     for (const auto entity : table->entity) {
         auto* body = registry.try_get<BiomechanicsV2>(entity);
         if (body == nullptr) continue;
@@ -253,7 +265,7 @@ void feed_biomechanics(SimulationContext& context) {
             entt::entity victim = entt::null;
             double nearest = std::numeric_limits<double>::infinity();
             std::uint64_t target_id = 0;
-            creatures->for_each_in_radius(registry, position, intent.reach + 0.25,
+            creatures->for_each_in_radius(registry, position, intent.reach + target_radius(),
                 [&](entt::entity other, double distance_sq) {
                     if (other == entity) return;
                     const auto* target = registry.try_get<BiomechanicsV2>(other);

@@ -128,6 +128,16 @@ void append_state_digest(StateDigestBuilder& writer, const EvolutionTuning& reco
     if (flora_v3) writer.fields(flora_v3);
 }
 
+DIGEST_FIELDS(genetics::SegmentGenes, length, girth, legs, leg_length, leg_thickness)
+DIGEST_FIELDS(genetics::BodyPlanGenes, segments, segment_count, neck_length, tail_length, armour, mouth)
+DIGEST_FIELDS(biomechanics_v2::SegmentGeometry,
+    x_m, length_m, diameter_m, leg_length_m, leg_diameter_m, knee_offset_m, shell_depth_m, legs)
+DIGEST_FIELDS(biomechanics_v2::MotorEndpoint, force_N, power_W, drag_kg_m, terminal_m_s)
+DIGEST_FIELDS(biomechanics_v2::PlanGeometry,
+    segments, segment_count, leg_pairs, trunk_length_m, trunk_width_m, hip_m, com_x_m, length_m,
+    head_top_m, reach_height_m, reach_forward_m, head_radius_m, neck_m, neck_diameter_m, tail_m,
+    tail_diameter_m, arm_m, inertia_kg_m2, leg_drag_kg_m, shell_volume_fraction, shell_m, mouth, dry, wet)
+
 void append_state_digest(StateDigestBuilder& writer, const BiomechanicsV2& body) {
     const auto& budget = body.budget;
     const auto& shape = body.shape;
@@ -138,6 +148,8 @@ void append_state_digest(StateDigestBuilder& writer, const BiomechanicsV2& body)
                   shape.terminal, body.yaw_rate, body.mouth_carry_g, body.mouth_lock, body.wound_uJ,
                   body.birth_g, body.food_g, body.plant_lock, body.strike_lock, body.plant_carry_g,
                   body.strike_carry_g, body.heat_uJ, body.kinetic_uJ, body.optical_ops);
+    // Field-wise, so struct padding never enters; budget-only bodies keep their old fingerprint.
+    if (body.has_plan) writer.fields(body.has_plan, body.plan, body.geometry);
 }
 
 DIGEST_FIELDS(ImmunityComponent, receptors, investment)

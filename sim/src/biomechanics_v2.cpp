@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace evolution::sim::biomechanics_v2 {
 Genome reference_genome() { return {1.85, {.30, .08, .16, .08, .23, .15}, .75}; }
@@ -83,9 +84,203 @@ Shape express(const BodyBudgetV2& body, bool uncoupled) {
             std::min(v, std::sqrt(force / drag))};
 }
 
+namespace {
+constexpr double pi = 3.141592653589793;
+constexpr double gravity = 9.81;
+constexpr double density = 1000.0;  // kg/m^3, every primitive
+
+double cylinder(double diameter, double length) { return pi / 4 * diameter * diameter * length; }
+
+// Positive root of D v^2 (v + holding speed) = P, capped where drag balances the force.
+double terminal_speed(double force, double power, double drag) {
+    if (power <= 0.0 || drag <= 0.0) return 0.0;
+    const double p = power / drag;
+    double v = std::min(std::cbrt(p), std::sqrt(p / .25));
+    for (int i = 0; i < 5; ++i) v -= (v * v * (v + .25) - p) / (v * (3 * v + .5));
+    return std::min(v, std::sqrt(force / drag));
+}
+}  // namespace
+
+PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept {
+    PlanGeometry g{};
+    if (body.grams <= 0) return g;
+    const auto& f = body.allocation.f;
+    const double m = body.grams * .001, b = std::max(0, body.brood_g) * .001, x = std::cbrt(m);
+    const int n = std::clamp<int>(plan.segment_count, 1, 8);
+
+    // Reference frame: gene lengths as proportions, primitives in segment order.
+    std::array<double, 8> l{}, d{}, leg{}, dia{}, trunk{}, legs{};
+    std::array<bool, 8> feet{};
+    double v_trunk = 0, v_legs = 0, L = 0, d_max = 0, min_leg = std::numeric_limits<double>::infinity();
+    int pairs = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto& gene = plan.segments[i];
+        l[i] = gene.length;
+        d[i] = gene.girth;
+        feet[i] = gene.legs;
+        if (feet[i]) {
+            leg[i] = gene.leg_length;
+            dia[i] = std::max<double>(gene.leg_thickness, leg[i] / 12);
+            min_leg = std::min(min_leg, leg[i]);
+            ++pairs;
+        }
+        trunk[i] = cylinder(d[i], l[i]);
+        legs[i] = 2 * cylinder(dia[i], leg[i]);
+        v_trunk += trunk[i];
+        v_legs += legs[i];
+        L += l[i];
+        d_max = std::max(d_max, d[i]);
+    }
+    const double neck = plan.neck_length, tail = plan.tail_length, d0 = d[0];
+    const double dn = std::max(.40 * d0, neck / 8), dt_ = std::max(.32 * d0, tail / 12), head = .35 * d0;
+    const double vn = cylinder(dn, neck), vt = cylinder(dt_, tail), vh = 4 * pi / 3 * head * head * head;
+    const double s = std::cbrt(m / (density * (v_trunk + v_legs + vn + vt + vh)));
+    // Central brood dilates only the trunk, from its soma-funded volume.
+    const double wide = std::sqrt(1 + b / (density * v_trunk * s * s * s));
+    const double hip = pairs > 0 ? .9 * min_leg : 0.0;
+
+    // Centres and second moments about each primitive's own vertical axis (reference units).
+    // Folded legs: two equal sagittal links, knee forward by half the horizontal span.
+    std::array<double, 8> ux{}, bend{}, diam{};
+    double mass_sum = 0, moment = 0, front_face = L;
+    for (int i = 0; i < n; ++i) {
+        ux[i] = front_face - .5 * l[i];
+        front_face -= l[i];
+        diam[i] = d[i] * wide;
+        bend[i] = .5 * std::sqrt(std::max(0.0, leg[i] * leg[i] - hip * hip));
+        const double m_trunk = trunk[i] * wide * wide;
+        mass_sum += m_trunk + legs[i];
+        moment += m_trunk * ux[i] + legs[i] * (ux[i] + .5 * bend[i]);
+    }
+    const double neck_x = L + .8 * neck;
+    const double c_neck = L + .4 * neck, c_tail = -.5 * tail, c_head = neck_x + head;
+    mass_sum += vn + vt + vh;
+    moment += vn * c_neck + vt * c_tail + vh * c_head;
+    const double com = moment / mass_sum;
+    const auto sq = [](double v) { return v * v; };
+    double second = vn * ((sq(.8 * neck) / 12 + (2 - .8 * .8) * dn * dn / 16) + sq(c_neck - com)) +
+                    vt * ((tail * tail / 12 + dt_ * dt_ / 16) + sq(c_tail - com)) +
+                    vh * (.4 * head * head + sq(c_head - com));
+    for (int i = 0; i < n; ++i) {
+        const double along = leg[i] > 0 ? 2 * bend[i] / leg[i] : 0.0;
+        second += trunk[i] * wide * wide * ((l[i] * l[i] / 12 + diam[i] * diam[i] / 16) + sq(ux[i] - com));
+        second += legs[i] * ((sq(diam[i] / 2) + bend[i] * bend[i] / 12 + (2 - along * along) * dia[i] * dia[i] / 16) +
+                             sq(ux[i] + .5 * bend[i] - com));
+    }
+
+    // Coaxial dermal sleeves of existing shell tissue; brood dilutes the soma share.
+    const double z = std::clamp(plan.armour * f[shell] * m / (m + b), 0.0, 1.0);
+    const double sleeve = z / (1 + std::sqrt(1 - z));
+    double width = 0, shell_m = std::numeric_limits<double>::infinity(), append = 0;
+    for (int i = 0; i < n; ++i) {
+        auto& seg = g.segments[i];
+        seg.x_m = ux[i] * s;
+        seg.length_m = l[i] * s;
+        seg.diameter_m = diam[i] * s;
+        seg.legs = feet[i];
+        seg.leg_length_m = leg[i] * s;
+        seg.leg_diameter_m = dia[i] * s;
+        seg.knee_offset_m = bend[i] * s;
+        seg.shell_depth_m = .5 * seg.diameter_m * sleeve;
+        width = std::max(width, seg.diameter_m);
+        shell_m = std::min(shell_m, seg.shell_depth_m);
+        append += 2 * leg[i] * dia[i];
+    }
+    append *= s * s;
+    g.segment_count = static_cast<std::uint8_t>(n);
+    g.leg_pairs = static_cast<std::uint8_t>(pairs);
+    g.trunk_length_m = L * s;
+    g.trunk_width_m = width;
+    g.hip_m = hip * s;
+    g.com_x_m = com * s;
+    g.neck_m = neck * s;
+    g.neck_diameter_m = dn * s;
+    g.tail_m = tail * s;
+    g.tail_diameter_m = dt_ * s;
+    g.head_radius_m = head * s;
+    g.length_m = (L + .8 * neck + 2 * head + tail) * s;
+    g.reach_height_m = g.hip_m + .5 * width + .6 * g.neck_m;
+    g.head_top_m = g.reach_height_m + g.head_radius_m;
+    g.reach_forward_m = (neck_x + 2 * head - com) * s;
+    g.inertia_kg_m2 = density * s * s * s * s * s * second;
+    g.shell_volume_fraction = z;
+    g.shell_m = shell_m;
+    g.mouth = plan.mouth;
+
+    // Funded muscle drives limbs and axial undulation from one transmission budget.
+    const double axial = .16 * v_trunk + vt;
+    const double p = v_legs / (v_legs + axial);
+    const double e = L / d_max;
+    const double land = .10 + .90 * p;
+    const double swim = (.10 + .90 * (1 - p)) * (.35 + .65 * e / (1 + e)) * (.50 + .50 * vt / (vt + .04 * v_trunk));
+    const double front = pi / 4 * width * width, neck_proj = .6 * neck * dn * s * s;
+    const double x2 = x * x, armour = plan.armour * f[shell];
+    g.leg_drag_kg_m = 425 * append;
+    g.arm_m = .12 * x + .5 * g.hip_m;
+    g.dry.drag_kg_m = .018 * x2 * (1 + 2 * armour) + .60 * (front + append + neck_proj) +
+                      .25 * (m + b) / (1 + 20 * g.hip_m / x);
+    g.wet.drag_kg_m = .30 * x2 + 500 * (.22 * front + .85 * append + .60 * neck_proj);
+    g.dry.power_W = 36 * f[muscle] * m * land;
+    g.wet.power_W = 36 * f[muscle] * m * swim;
+    // The Froude stride limit enters as the thrust drag can balance at that speed.
+    g.dry.force_N = std::min({48 * f[muscle] * x2 * land, .85 * gravity * (m + b),
+                              g.dry.drag_kg_m * gravity * (4 * g.hip_m + .08 * width)});
+    g.wet.force_N = 48 * f[muscle] * x2 * swim;
+    for (auto* end : {&g.dry, &g.wet}) end->terminal_m_s = terminal_speed(end->force_N, end->power_W, end->drag_kg_m);
+    return g;
+}
+
+Shape express(const BodyBudgetV2& body, const PlanGeometry& g) noexcept {
+    if (body.grams <= 0) return {};
+    const auto& f = body.allocation.f;
+    const double soma = body.grams * 0.001, mass = (body.grams + body.brood_g) * 0.001;
+    const double x = std::cbrt(soma), x2 = x * x;
+    return {mass,
+            x,
+            g.trunk_width_m,
+            g.arm_m,
+            g.inertia_kg_m2,
+            g.dry.drag_kg_m,
+            g.dry.force_N,
+            g.dry.power_W,
+            6 * std::pow(soma, .75) * (1 + f[eye] + .4 * f[gut]) + 3 * body.brood_g * .001,
+            // A long neck lengthens the jaw lever against the trunk's bracing.
+            1000 * f[jaw] * x / (1 + g.neck_m / (g.trunk_width_m + .12 * x)),
+            g.shell_m,
+            72 * f[jaw] * x2 * g.mouth,
+            72 * f[gut] * soma,
+            .0004 * f[eye] * x2,
+            g.dry.terminal_m_s};
+}
+
+MediumLoad medium(const PlanGeometry& g, double immersion_depth_m, double planar_speed_m_s) noexcept {
+    const double depth = std::max(0.0, immersion_depth_m), H = g.hip_m, T = g.tail_m;
+    // Water above the hip floats the trunk over one trunk diameter; a wader pays the
+    // submerged share of its leg area before that.
+    const double u = g.trunk_width_m > 0 ? std::clamp((depth - H) / g.trunk_width_m, 0.0, 1.0) : 0.0;
+    const double k = H > 0 ? std::min(1.0, depth / H) : 0.0;
+    const double drag = (1 - u) * (g.dry.drag_kg_m + k * g.leg_drag_kg_m) + u * g.wet.drag_kg_m;
+    return {(1 - u) * g.dry.force_N + u * g.wet.force_N,
+            (1 - u) * g.dry.power_W + u * g.wet.power_W,
+            drag,
+            drag * g.arm_m * g.arm_m * g.arm_m + u * g.wet.drag_kg_m * T * T * T / 12,
+            u * g.wet.drag_kg_m * T * T * std::abs(planar_speed_m_s) / 4,
+            u};
+}
+
+BodyVisualV2 visual(const BodyBudgetV2& b, const Shape& s, const PlanGeometry& g) {
+    auto out = visual(b, s);
+    if (b.grams <= 0) return out;
+    out.length_m = g.length_m;
+    out.width_m = g.trunk_width_m;
+    double legs = 0;
+    for (const auto& seg : g.segments) legs += seg.legs ? seg.leg_diameter_m : 0.0;
+    out.limb_radius_m = g.leg_pairs > 0 ? .5 * legs / g.leg_pairs : 0.0;
+    return out;
+}
+
 BodyVisualV2 visual(const BodyBudgetV2& b, const Shape& s) {
     if (b.grams <= 0) return {};
-    constexpr double pi = 3.141592653589793;
     const auto& f = b.allocation.f;
     const double soma = .001 * b.grams, outer = std::cbrt(s.kg);
     return {.28 * outer,
@@ -113,6 +308,10 @@ Count kinetic(const Shape& s, const Motion& m) {
 }
 
 Work step(const Shape& s, Motion& m, LocomotionWrenchV2 w, Count available) {
+    return step(s, {s.force, s.power, s.drag, s.drag * std::pow(s.arm, 3), 0.0, 0.0}, m, w, available);
+}
+
+Work step(const Shape& s, const MediumLoad& load, Motion& m, LocomotionWrenchV2 w, Count available) {
     if (s.kg <= 0.0 || s.arm <= 0.0) return {};
     const Count before = kinetic(s, m);
     const double norm = std::hypot(w.forward, w.lateral) + std::abs(w.yaw) / s.arm;
@@ -123,18 +322,19 @@ Work step(const Shape& s, Motion& m, LocomotionWrenchV2 w, Count available) {
     const double linear =
         dt * (std::max(0., fx * m.vx + fy * m.vy) + std::max(0., w.yaw * m.omega) + .25 * norm);
     const double quad = .5 * dt * dt * ((fx * fx + fy * fy) / s.kg + w.yaw * w.yaw / s.inertia);
-    const double budget = std::min(s.power * dt, available * efficiency / per_joule);
-    double scale = norm > 0 ? std::min(1., s.force / norm) : 0;
+    const double budget = std::min(load.power_W * dt, available * efficiency / per_joule);
+    double scale = norm > 0 ? std::min(1., load.force_N / norm) : 0;
     if (scale * (linear + quad * scale) > budget) {
         scale = budget > 0 ? 2 * budget / (linear + std::sqrt(linear * linear + 4 * quad * budget)) : 0;
     }
     m.vx += fx * scale * dt / s.kg;
     m.vy += fy * scale * dt / s.kg;
     m.omega += w.yaw * scale * dt / s.inertia;
-    const double drag = 1 + s.drag * std::hypot(m.vx, m.vy) * dt / s.kg;
+    // Semi-implicit reciprocal damping: finite and sign-preserving at any coefficient.
+    const double drag = 1 + load.drag_kg_m * std::hypot(m.vx, m.vy) * dt / s.kg;
     m.vx /= drag;
     m.vy /= drag;
-    m.omega /= 1 + s.drag * std::pow(s.arm, 3) * std::abs(m.omega) * dt / s.inertia;
+    m.omega /= 1 + (load.yaw_quadratic_kg_m2 * std::abs(m.omega) + load.yaw_linear_kg_m2_s) * dt / s.inertia;
     m.x += dt * m.vx;
     m.y += dt * m.vy;
     m.heading = std::remainder(m.heading + dt * m.omega, 6.283185307179586);

@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "evolution/genetics/body_plan_genes.h"
+
 namespace evolution::sim::biomechanics_v2 {
 using Count = std::int64_t;
 constexpr double dt = 1.0 / 60.0;
@@ -56,11 +58,44 @@ Count uj(double joules);
 
 Shape express(const BodyBudgetV2& body, bool uncoupled = false);
 
+// Funded body-plan geometry (analysis/bodyplan_physics). Lengths in metres; x runs forward
+// from the rear trunk face, heights from the substrate. Inactive segment slots stay zero.
+struct SegmentGeometry {
+    double x_m{}, length_m{}, diameter_m{};
+    double leg_length_m{}, leg_diameter_m{}, knee_offset_m{}, shell_depth_m{};
+    bool legs{};
+};
+struct MotorEndpoint {
+    double force_N{}, power_W{}, drag_kg_m{}, terminal_m_s{};
+};
+struct PlanGeometry {
+    std::array<SegmentGeometry, 8> segments{};
+    std::uint8_t segment_count{}, leg_pairs{};
+    double trunk_length_m{}, trunk_width_m{}, hip_m{}, com_x_m{};
+    double length_m{}, head_top_m{}, reach_height_m{}, reach_forward_m{};
+    double head_radius_m{}, neck_m{}, neck_diameter_m{}, tail_m{}, tail_diameter_m{};
+    double arm_m{}, inertia_kg_m2{}, leg_drag_kg_m{}, shell_volume_fraction{};
+    double shell_m{};  // weakest trunk sleeve: the single contact-assay surface
+    double mouth{};    // sanitized mouth gene: gape opening share
+    MotorEndpoint dry{}, wet{};
+};
+// The load of one medium mix at the body's immersion depth above its support plane.
+struct MediumLoad {
+    double force_N, power_W, drag_kg_m;
+    double yaw_quadratic_kg_m2, yaw_linear_kg_m2_s;
+    double immersion;  // floated trunk fraction u in [0, 1]
+};
+// Volume-normalised development of a sanitized plan at the funded soma and brood.
+PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept;
+Shape express(const BodyBudgetV2& body, const PlanGeometry& geometry) noexcept;
+MediumLoad medium(const PlanGeometry& geometry, double immersion_depth_m, double planar_speed_m_s) noexcept;
+
 struct BodyVisualV2 {
     double length_m, width_m, shell_m, limb_radius_m, mouth_diameter_m, eye_diameter_m;
     double reserve_volume_m3, brood_volume_m3;
 };
 BodyVisualV2 visual(const BodyBudgetV2& b, const Shape& s);
+BodyVisualV2 visual(const BodyBudgetV2& b, const Shape& s, const PlanGeometry& geometry);
 struct SensorGrantV2 {
     int rays;
     std::uint32_t network_ops;
@@ -79,6 +114,8 @@ struct Work {
     Count debit, heat;
 };
 Work step(const Shape& s, Motion& m, LocomotionWrenchV2 w, Count available);
+// The same paid impulse with the force, power and damping of the medium the body is in.
+Work step(const Shape& s, const MediumLoad& load, Motion& m, LocomotionWrenchV2 w, Count available);
 // For a material with line resistance Y (N/m), only excess jaw load cuts.
 double jaw_cut_rate(const Shape& s, double resistance) noexcept;
 // One held bolus occupies the funded gut until a matching catalyst site takes it, so an
@@ -105,6 +142,11 @@ namespace evolution::sim {
 struct BiomechanicsV2 {
     biomechanics_v2::BodyBudgetV2 budget{};
     biomechanics_v2::Shape shape{};
+    // Sanitized physical plan (the reference plan in neutral controls), re-developed on every
+    // soma or brood change. Without a plan the body expresses the budget-only law.
+    genetics::BodyPlanGenes plan{};
+    biomechanics_v2::PlanGeometry geometry{};
+    bool has_plan{false};
     double yaw_rate{0.0};
     double mouth_carry_g{0.0};
     std::uint64_t mouth_lock{0};

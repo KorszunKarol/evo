@@ -297,8 +297,8 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
 
     const auto* body_genes = genome->body();
     const double mass_density = body_genes != nullptr ? static_cast<double>(body_genes->mass_density()) : 600.0;
-    const DerivedMorphology own_body =
-        DevelopBody(body_genes != nullptr ? PlanGenes(*body_genes) : ReferenceBodyPlan(), mass_density);
+    const BodyPlanGenes own_plan = body_genes != nullptr ? PlanGenes(*body_genes) : ReferenceBodyPlan();
+    const DerivedMorphology own_body = DevelopBody(own_plan, mass_density);
     const bool morphology_neutral =
         world != nullptr && world->evolution_tuning() != nullptr && world->evolution_tuning()->morphology_neutral;
     // Neutral control: the plan is inherited and reported but acts through the reference body.
@@ -527,6 +527,9 @@ PhenotypeBuildResult PhenotypeBuilder::build(GenomeId id,
             sim::biomechanics_v2::capacity(body.birth_g, allocation) * std::clamp(start_frac, 0.0, 1.0));
         metabolism.max_age = sim::biomechanics_v2::lifespan(metabolism.max_age, allocation.adult_kg);
         kinematics.linear_damping = 0.0;
+        // The neutral control keeps the inherited plan in the genome but builds the reference body.
+        body.plan = morphology_neutral ? ReferenceBodyPlan() : own_plan;
+        body.has_plan = true;
         sim::refresh_biomechanics(registry, entity, body,
                                   tuning != nullptr ? tuning->basal_rate_scale : sim::EvolutionTuning{}.basal_rate_scale);
     }

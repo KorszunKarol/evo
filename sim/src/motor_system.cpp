@@ -47,6 +47,7 @@ void MotorSystem::tick(SimulationContext &context) {
   auto& locomotion_states = registry.storage<LocomotionStateComponent>();
   const auto& colliders = std::as_const(registry).storage<ColliderComponent>();
   const auto* terrain = world.terrain();
+  const auto* water = std::as_const(world).water_map();
   const auto& committed_decisions = std::as_const(decisions);
   const auto total_charge = [&] {
     bio::Count sum = 0;
@@ -71,10 +72,25 @@ void MotorSystem::tick(SimulationContext &context) {
     const auto& velocity = kinematics.linear_velocity;
     const auto& forward = heading.forward;
     const double speed = std::hypot(velocity.x, velocity.z);
-    const double braking_force = speed > 0.0 ? body.shape.force * brake / speed : 0.0;
     const double ground = terrain != nullptr ? terrain->height(position.x, position.z) : 0.0;
-    const double clearance = SupportClearance(colliders->get(entity));
-    const bool grounded = position.y - clearance - ground <= kGroundContactTolerance;
+    const double above_bed = position.y - SupportClearance(colliders->get(entity)) - ground;
+    const bool grounded = above_bed <= kGroundContactTolerance;
+    // A planned body meets the medium at its support plane: feet push on the ground only in
+    // contact, and only the water that reaches the body pushes back on it.
+    auto load = bio::MediumLoad{body.shape.force, body.shape.power, body.shape.drag,
+                                body.shape.drag * std::pow(body.shape.arm, 3), 0.0, 0.0};
+    if (body.has_plan) {
+      const double immersion =
+          water != nullptr ? std::max(0.0, water->depth(position.x, position.z) - std::max(0.0, above_bed)) : 0.0;
+      load = bio::medium(body.geometry, immersion, speed);
+      if (!grounded) {
+        load.force_N = load.immersion * body.geometry.wet.force_N;
+        load.power_W = load.immersion * body.geometry.wet.power_W;
+      }
+    }
+    const bool reacts = body.has_plan ? load.force_N > 0.0 : grounded;
+    const double force = load.force_N;
+    const double braking_force = speed > 0.0 ? force * brake / speed : 0.0;
     bio::Motion motion{position.x, position.z, velocity.x, velocity.z,
                        std::atan2(forward.z, forward.x), body.yaw_rate};
     // Neuromuscular yaw-rate & foot-traction control: map turn (-1..1) to a grip-limited
@@ -82,20 +98,21 @@ void MotorSystem::tick(SimulationContext &context) {
     // (which spun low-inertia bodies to >40 rad/s and exhausted power in rotational heat).
     const double v_fwd = velocity.x * forward.x + velocity.z * forward.z;
     const double v_lat = velocity.z * forward.x - velocity.x * forward.z;
-    const double max_yaw_rate = std::min(3.5, 0.85 * 9.81 / std::max(speed, 1.0));
+    const double grip = body.has_plan ? force / body.shape.kg : 0.85 * 9.81;
+    const double max_yaw_rate = std::min(3.5, grip / std::max(speed, 1.0));
     const double omega_target = (1.0 - brake) * turn * max_yaw_rate;
     const double yaw_demand = std::clamp(
         body.shape.inertia * (omega_target - body.yaw_rate) / 0.10,
-        -body.shape.force * body.shape.arm, body.shape.force * body.shape.arm);
+        -force * body.shape.arm, force * body.shape.arm);
     const double lat_demand = std::clamp(
         -body.shape.kg * v_lat / 0.15 - braking_force * v_lat,
-        -0.6 * body.shape.force, 0.6 * body.shape.force);
+        -0.6 * force, 0.6 * force);
     const bio::LocomotionWrenchV2 demand{
-        body.shape.force * thrust - braking_force * v_fwd,
+        force * thrust - braking_force * v_fwd,
         lat_demand,
         yaw_demand,
     };
-    const auto work = bio::step(body.shape, motion, grounded ? demand : bio::LocomotionWrenchV2{},
+    const auto work = bio::step(body.shape, load, motion, reacts ? demand : bio::LocomotionWrenchV2{},
                                 body.budget.charge_uJ);
     // Physics owns world position and consumes this impulse before collision resolution.
     kinematics.linear_velocity.x = motion.vx;

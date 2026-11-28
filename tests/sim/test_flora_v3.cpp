@@ -727,31 +727,44 @@ TEST(FloraV3, MouthBrowsesThroughBodyLedgerAndCarriesFundedEmbryo) {
 }
 
 
-// Standing head lift (1.6 body lengths) reaches shrub fruit that the body width never did; the
-// crown fruit of a tall tree stays out of reach on the branch.
+// The funded mouth landmark sets the browse band: a long-legged, long-necked 2.5 kg plan reaches
+// shrub fruit at 0.55 m that a short plan of the same mass does not; the crown fruit of a tall
+// tree stays out of reach on the branch.
 TEST(FloraV3, PhysicalReachEatsShrubFruitNotTreeCrownFruit) {
-    MouthFixture m(2500);
-    auto& registry = m.fixture.app().registry();
-    const auto& body = registry.get<BiomechanicsV2>(m.actor);
-    const auto vis = bio::visual(body.budget, body.shape);
-    auto& shrub = m.grid.plants[8];
-    shrub.id = 6;
-    shrub.wood = 10;
-    shrub.roots = 40;
-    shrub.flesh = 8;
-    shrub.embryo = flora::kEmbryoLots;
-    m.grid.publish(nullptr);
-    const float fruit_height = m.grid.morphology[8].fruit_height;
-    ASSERT_EQ(fruit_height, flora::kLevels[2]);
-    EXPECT_LT(vis.width_m, fruit_height);
-    EXPECT_GE(1.6 * vis.length_m, fruit_height);
-    m.grid.open_ledger();
-    m.feed(1200);
-    const auto& gut = registry.get<GutSeedComponent>(m.actor);
-    ASSERT_EQ(gut.count, 1);
-    EXPECT_EQ(shrub.flesh + shrub.embryo, 0);
-    EXPECT_EQ(m.grid.totals().swallowed, 1);
-    m.expect_closed();
+    const auto plan = [](std::uint8_t segments, float leg, float neck) {
+        genetics::BodyPlanGenes p{};
+        p.segment_count = segments;
+        p.segments.fill({0.30f, 0.15f, true, leg, 0.10f});
+        p.neck_length = neck;
+        p.tail_length = 0.1f;
+        p.armour = 0.3f;
+        p.mouth = 0.6f;
+        return p;
+    };
+    for (const bool tall : {true, false}) {
+        MouthFixture m(2500);
+        auto& registry = m.fixture.app().registry();
+        auto& body = registry.get<BiomechanicsV2>(m.actor);
+        body.plan = tall ? plan(1, 1.2f, 0.8f) : plan(2, 0.3f, 0.1f);
+        refresh_biomechanics(registry, m.actor, body, 1.0);
+        auto& shrub = m.grid.plants[8];
+        shrub.id = 6;
+        shrub.wood = 10;
+        shrub.roots = 40;
+        shrub.flesh = 8;
+        shrub.embryo = flora::kEmbryoLots;
+        m.grid.publish(nullptr);
+        const float fruit_height = m.grid.morphology[8].fruit_height;
+        ASSERT_EQ(fruit_height, flora::kLevels[2]);
+        EXPECT_EQ(body.geometry.reach_height_m >= fruit_height, tall);
+        m.grid.open_ledger();
+        m.feed(1200);
+        const auto& gut = registry.get<GutSeedComponent>(m.actor);
+        ASSERT_EQ(gut.count, tall ? 1 : 0);
+        EXPECT_EQ(shrub.flesh + shrub.embryo, tall ? 0 : 8 + flora::kEmbryoLots);
+        EXPECT_EQ(m.grid.totals().swallowed, tall ? 1 : 0);
+        m.expect_closed();
+    }
 
     // A 5 m crown fruit: nothing is eaten from the branch.
     MouthFixture t(5000);

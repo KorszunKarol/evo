@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <numeric>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -12,16 +15,22 @@
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/components/locomotion.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/creature_death_settlement.h"
 #include "evolution/sim/derived_state_refresh_system.h"
+#include "evolution/sim/environment/environment.h"
 #include "evolution/sim/environment/feeding_system.h"
 #include "evolution/sim/environment/flora_v3.h"
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/frame_command_buffer.h"
+#include "evolution/sim/motor_system.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scenario_resolution.h"
 #include "evolution/sim/simulation_context.h"
 #include "evolution/sim/state_digest.h"
+#include "evolution/sim/telemetry_system.h"
 #include "test_fixtures.h"
 
 namespace evolution::sim {
@@ -187,6 +196,8 @@ entt::entity spawn_reference_adult(test::SimulationFixture& fixture, const Vec3&
     auto& registry = fixture.app().registry();
     const auto entity = fixture.spawn_herbivore(at, fixture.storage().create_random(19));
     auto& body = registry.get<BiomechanicsV2>(entity);
+    // These assays pin the budget-only law's exact contact numbers.
+    body.has_plan = false;
     body.budget.grams = 1850;
     body.budget.brood_g = 0;
     body.food_g = 0;
@@ -506,6 +517,536 @@ TEST(BiomechanicsV2, ProductViewer1800TickReplay) {
         else
             EXPECT_EQ(digest, baseline);
     }
+}
+
+// Body plans from analysis/bodyplan_physics: the founder, a legless crawler, a tall browser, an
+// elongated tailed swimmer and the all-max plan. Every slot carries the same segment genes.
+genetics::BodyPlanGenes plan_of(int segments, float neck, float tail, float armour, float mouth,
+                                genetics::SegmentGenes segment) {
+    genetics::BodyPlanGenes plan{};
+    plan.segment_count = static_cast<std::uint8_t>(segments);
+    plan.segments.fill(segment);
+    plan.neck_length = neck;
+    plan.tail_length = tail;
+    plan.armour = armour;
+    plan.mouth = mouth;
+    return plan;
+}
+const genetics::BodyPlanGenes kPlanFounder = plan_of(2, .42f, .32f, .65f, .78f, {.29f, .21f, true, .48f, .07f});
+const genetics::BodyPlanGenes kPlanLegless = plan_of(3, .10f, .90f, .65f, .78f, {.40f, .20f, false, .48f, .07f});
+const genetics::BodyPlanGenes kPlanTall = plan_of(1, .80f, .10f, .30f, .60f, {.30f, .15f, true, 1.2f, .10f});
+const genetics::BodyPlanGenes kPlanEel = plan_of(8, .20f, .90f, .30f, .60f, {.30f, .12f, false, .04f, .015f});
+const genetics::BodyPlanGenes kPlanAllMax = plan_of(8, .80f, .90f, 1.0f, 1.0f, {.60f, .60f, true, 1.2f, .15f});
+const std::array<const genetics::BodyPlanGenes*, 5> kPlans{&kPlanFounder, &kPlanLegless, &kPlanTall, &kPlanEel,
+                                                           &kPlanAllMax};
+
+bio::BodyBudgetV2 plan_budget(int grams, int brood_g, const bio::Genome& genome = reference_with(0.75)) {
+    return {grams, bio::capacity(grams, genome), brood_g, genome};
+}
+
+// Sum of the funded primitives: trunk and leg cylinders, neck, tail and the spherical head.
+double plan_volume(const bio::PlanGeometry& g) {
+    constexpr double quarter_pi = 3.141592653589793 / 4;
+    double volume = quarter_pi * g.neck_diameter_m * g.neck_diameter_m * g.neck_m +
+                    quarter_pi * g.tail_diameter_m * g.tail_diameter_m * g.tail_m +
+                    4 * quarter_pi / 3 * 4 * g.head_radius_m * g.head_radius_m * g.head_radius_m;
+    for (const auto& s : g.segments) {
+        volume += quarter_pi * s.diameter_m * s.diameter_m * s.length_m +
+                  2 * quarter_pi * s.leg_diameter_m * s.leg_diameter_m * s.leg_length_m;
+    }
+    return volume;
+}
+
+bool finite_geometry(const bio::PlanGeometry& g, const bio::Shape& s) {
+    for (const double v : {g.trunk_length_m, g.trunk_width_m, g.hip_m, g.com_x_m, g.length_m, g.head_top_m,
+                           g.reach_height_m, g.reach_forward_m, g.arm_m, g.inertia_kg_m2, g.leg_drag_kg_m, g.shell_m,
+                           g.dry.force_N, g.dry.power_W, g.dry.drag_kg_m, g.dry.terminal_m_s, g.wet.force_N,
+                           g.wet.power_W, g.wet.drag_kg_m, g.wet.terminal_m_s, s.line_load, s.gape_g_s, s.shell_m}) {
+        if (!std::isfinite(v) || v < 0.0) return false;
+    }
+    return g.trunk_width_m > 0.0 && g.arm_m > 0.0 && g.inertia_kg_m2 > 0.0 && s.kg > 0.0;
+}
+
+// Speed after 15 s of full paid thrust in one medium, stepped at 1/60 s from rest.
+double paced_speed(const bio::BodyBudgetV2& budget, const bio::PlanGeometry& g, double depth) {
+    const auto shape = bio::express(budget, g);
+    bio::Motion motion;
+    auto charge = budget.charge_uJ;
+    for (int tick = 0; tick < 900; ++tick) {
+        const auto load = bio::medium(g, depth, std::hypot(motion.vx, motion.vy));
+        const auto before = bio::kinetic(shape, motion);
+        const auto work = bio::step(shape, load, motion, {load.force_N, 0.0, 0.0}, charge);
+        EXPECT_GE(work.heat, 0);
+        EXPECT_EQ(work.debit + before, work.heat + bio::kinetic(shape, motion));
+        charge -= work.debit;
+    }
+    return std::hypot(motion.vx, motion.vy);
+}
+
+TEST(BiomechanicsV2, BodyPlanPhysicsRedTeamInvariants) {
+    // One body volume: soma and attached brood fill the funded primitives exactly.
+    for (const auto* plan : kPlans) {
+        for (const auto& [grams, brood] : {std::pair{1, 0}, std::pair{8000, 0}, std::pair{8000, 3000},
+                                           std::pair{64000, 16000}}) {
+            const auto g = bio::develop(plan_budget(grams, brood), *plan);
+            EXPECT_NEAR(plan_volume(g), (grams + brood) * 1e-6, (grams + brood) * 1e-6 * 1e-12);
+        }
+    }
+
+    // No infinite pole: the Hölder bound on mouth height holds for every sanitized plan.
+    std::mt19937 rng(20261128);
+    const auto uniform = [&](float lo, float hi) {
+        return lo + (hi - lo) * static_cast<float>(static_cast<double>(rng()) / 4294967296.0);
+    };
+    std::vector<genetics::BodyPlanGenes> plans(kPlans.size());
+    std::transform(kPlans.begin(), kPlans.end(), plans.begin(), [](const auto* plan) { return *plan; });
+    plans.push_back(plan_of(1, .80f, 0.0f, 0.0f, .5f, {.06f, .06f, true, 1.2f, .015f}));  // thin-trunk pole
+    for (int i = 0; i < 4096; ++i) {
+        genetics::BodyPlanGenes plan{};
+        plan.segment_count = static_cast<std::uint8_t>(1 + rng() % 8);
+        for (auto& s : plan.segments) {
+            s.length = uniform(.06f, .60f);
+            s.girth = uniform(.06f, .60f);
+            s.legs = rng() % 3 != 0;
+            s.leg_length = uniform(.04f, 1.2f);
+            s.leg_thickness = uniform(.015f, .15f);
+        }
+        plan.neck_length = uniform(0.0f, .8f);
+        plan.tail_length = uniform(0.0f, .9f);
+        plan.armour = uniform(0.0f, 1.0f);
+        plan.mouth = uniform(.1f, 1.0f);
+        plans.push_back(plan);
+    }
+    for (const auto& plan : plans) {
+        const auto small = bio::develop(plan_budget(8000, 0), plan);
+        const auto large = bio::develop(plan_budget(64000, 0), plan);
+        EXPECT_LE(small.reach_height_m, 1.1414);
+        EXPECT_LE(large.reach_height_m, 2.2827);
+        // Legless bodies undulate under the Froude cap of their trunk width.
+        if (small.leg_pairs == 0) {
+            EXPECT_LT(small.dry.terminal_m_s, 0.61);
+        }
+        // Without armour no dermal sleeve forms.
+        if (plan.armour == 0.0f) {
+            EXPECT_EQ(bio::surface_resistance(bio::express(plan_budget(8000, 0), small)), 65.0);
+        }
+    }
+
+    // Same tissues, different plans: the tailed swimmer wins in deep water, the legged browser on land.
+    const auto at8 = plan_budget(8000, 0);
+    const auto founder = bio::develop(at8, kPlanFounder);
+    const auto eel = bio::develop(at8, kPlanEel);
+    const auto legless = bio::develop(at8, kPlanLegless);
+    const auto tall = bio::develop(at8, kPlanTall);
+    EXPECT_GT(paced_speed(at8, eel, 10.0), 2.0 * paced_speed(at8, founder, 10.0));
+    EXPECT_GT(paced_speed(at8, legless, 10.0), 2.0 * paced_speed(at8, tall, 10.0));
+    EXPECT_GT(paced_speed(at8, founder, 0.0), 5.0 * paced_speed(at8, legless, 0.0));
+    EXPECT_GT(paced_speed(at8, tall, 0.0), 5.0 * paced_speed(at8, eel, 0.0));
+    EXPECT_LE(paced_speed(at8, founder, 0.0), founder.dry.terminal_m_s * 1.01);
+    EXPECT_LE(paced_speed(at8, eel, 10.0), eel.wet.terminal_m_s * 1.01);
+    // The medium mixes continuously and reproduces each endpoint exactly.
+    const auto dry = bio::medium(founder, 0.0, 1.0), deep = bio::medium(founder, 10.0, 1.0);
+    EXPECT_EQ(dry.drag_kg_m, founder.dry.drag_kg_m);
+    EXPECT_EQ(dry.force_N, founder.dry.force_N);
+    EXPECT_EQ(deep.drag_kg_m, founder.wet.drag_kg_m);
+    EXPECT_EQ(deep.power_W, founder.wet.power_W);
+    double last_drag = dry.drag_kg_m;
+    for (int i = 1; i <= 400; ++i) {
+        const auto wading = bio::medium(founder, i * 0.0025, 1.0);
+        EXPECT_GE(wading.drag_kg_m, last_drag) << "depth " << i * 0.0025;
+        EXPECT_GE(wading.yaw_quadratic_kg_m2, 0.0);
+        EXPECT_GE(wading.yaw_linear_kg_m2_s, 0.0);
+        last_drag = wading.drag_kg_m;
+    }
+
+    // Shell tissue without armour genes, or armour genes without shell tissue, is soft skin.
+    auto shell_free = reference_with(0.75, {.38, 0.0, .16, .08, .23, .15});
+    for (const auto* plan : kPlans) {
+        const auto budget = plan_budget(8000, 0, shell_free);
+        EXPECT_EQ(bio::surface_resistance(bio::express(budget, bio::develop(budget, *plan))), 65.0);
+    }
+
+    // Boundary sentinels: 1 g, 64 kg with brood, no muscle, no shell and mixed brood stay finite,
+    // pay at rest, coast to heat and never move without muscle.
+    const auto no_muscle = reference_with(0.75, {0.0, .20, .20, .10, .35, .15});
+    const std::array<bio::BodyBudgetV2, 5> sentinels{plan_budget(1, 0), plan_budget(64000, 16000),
+                                                     plan_budget(8000, 0, no_muscle),
+                                                     plan_budget(8000, 0, shell_free), plan_budget(8000, 2000)};
+    std::uint32_t lcg = 12345;
+    const auto next = [&] {
+        lcg = lcg * 1664525u + 1013904223u;
+        return static_cast<double>(lcg >> 8) / 16777216.0 * 2.0 - 1.0;
+    };
+    for (const auto& budget : sentinels) {
+        for (const auto* plan : kPlans) {
+            const auto g = bio::develop(budget, *plan);
+            const auto shape = bio::express(budget, g);
+            ASSERT_TRUE(finite_geometry(g, shape));
+            for (const bio::Count charge : {budget.charge_uJ, bio::Count{0}}) {
+                bio::Motion motion{.vx = 0.5, .vy = -0.25, .omega = 0.3};
+                auto available = charge;
+                for (int tick = 0; tick < 180; ++tick) {
+                    const double depth = (tick % 60) * 0.02;
+                    const auto load = bio::medium(g, depth, std::hypot(motion.vx, motion.vy));
+                    const bio::LocomotionWrenchV2 wrench{next() * load.force_N, next() * load.force_N,
+                                                         next() * load.force_N * shape.arm};
+                    const auto before = bio::kinetic(shape, motion);
+                    const auto work = bio::step(shape, load, motion, wrench, available);
+                    ASSERT_GE(work.heat, 0);
+                    ASSERT_LE(work.debit, available);
+                    ASSERT_EQ(work.debit + before, work.heat + bio::kinetic(shape, motion));
+                    ASSERT_TRUE(std::isfinite(motion.vx) && std::isfinite(motion.vy) && std::isfinite(motion.omega));
+                    available -= work.debit;
+                }
+                if (charge == 0) {
+                    EXPECT_EQ(available, 0);
+                }
+            }
+            if (budget.allocation.f[bio::muscle] == 0.0) {
+                bio::Motion rest;
+                const auto load = bio::medium(g, 0.0, 0.0);
+                const auto work = bio::step(shape, load, rest, {100.0, 100.0, 100.0}, budget.charge_uJ);
+                EXPECT_EQ(work.debit, 0);
+                EXPECT_EQ(rest.vx, 0.0);
+                EXPECT_EQ(rest.omega, 0.0);
+            }
+        }
+    }
+}
+
+// A funded woody plant with all foliage in one band.
+flora_v3::Plant plan_tree(flora_v3::Id id, int leaves, int band) {
+    flora_v3::Plant p{};
+    p.id = id;
+    p.lineage = id;
+    p.wood = 20000;
+    p.roots = 1200;
+    p.leaf[band] = leaves;
+    p.reserve = 20;
+    return p;
+}
+
+struct PlanLane {
+    entt::entity entity{entt::null};
+    const genetics::BodyPlanGenes* plan{nullptr};
+    int medium{0};  // 0 dry, 1 wading, 2 floating trunk, 3 deep
+    int replica{0};
+    double depth_m{0.0};
+};
+
+struct PlanAcceptanceRun {
+    std::vector<std::vector<NamedStateDigest>> digests;
+    std::vector<StateDigest> flora;
+    int forage_g{0};
+    int drained_g{0};
+    bio::Count heat_uJ{0};
+    bool operator==(const PlanAcceptanceRun&) const = default;
+};
+
+// 60 simulated seconds through the phenotype, motor, feeding and death paths. Lanes hold fixed
+// positions (physics is not run), so each body meets one medium while its velocity integrates.
+PlanAcceptanceRun run_plan_acceptance(std::uint32_t workers) {
+    constexpr bio::Count kBuildCost = bio::tissue_energy * 5 / 4;
+    SimulationConfig config{};
+    config.jobs.worker_count = workers;
+    SimulationApp app(config);
+    genetics::GenomeStorage genomes;
+    auto& registry = app.registry();
+    auto& world = app.world();
+    auto tuning = std::make_unique<EvolutionTuning>();
+    tuning->flora_v3 = true;
+    world.set_evolution_tuning(std::move(tuning));
+    world.set_terrain(std::make_unique<Terrain>(TerrainConfig{
+        .width_cells = 64, .height_cells = 64, .elevation_scale = 8.0, .seed = 11, .octaves = 2,
+        .base_frequency = 0.02}));
+    const auto& terrain = *world.terrain();
+    world.set_water_map(std::make_unique<WaterMap>(
+        WaterConfig{.width_cells = 64, .height_cells = 64, .water_level_percentile = 0.5}, terrain));
+    const auto& water = *world.water_map();
+
+    const auto spawn = [&](const genetics::BodyPlanGenes& plan, const bio::BodyBudgetV2& budget) {
+        const auto entity = world.create_entity();
+        EXPECT_TRUE(genetics::PhenotypeBuilder::build(genomes.create_random(entt::to_integral(entity) + 1), registry,
+                                                      entity, genomes, &world).ok);
+        auto& body = registry.get<BiomechanicsV2>(entity);
+        body.plan = plan;
+        body.budget = budget;
+        refresh_biomechanics(registry, entity, body, 1.0);
+        return entity;
+    };
+    const auto place = [&](entt::entity entity, double x, double z, double lift = 0.0) {
+        const auto& collider = registry.get<ColliderComponent>(entity);
+        registry.get<TransformComponent>(entity).position = {
+            x, terrain.height(x, z) + collider.sphere.radius - collider.offset.y + lift, z};
+    };
+
+    // One map scan finds, for every plan and medium, the sample nearest its target depth; the
+    // replicas of a lane share its spot.
+    std::vector<PlanLane> lanes;
+    for (const auto* plan : kPlans) {
+        const auto g = bio::develop(plan_budget(8000, 0), *plan);
+        const std::array<double, 4> targets{0.0, g.hip_m > 0.0 ? 0.5 * g.hip_m : 0.25 * g.trunk_width_m,
+                                            g.hip_m + 0.5 * g.trunk_width_m, g.hip_m + 2.0 * g.trunk_width_m};
+        for (int medium = 0; medium < 4; ++medium) {
+            for (int replica = 0; replica < 5; ++replica) {
+                lanes.push_back({spawn(*plan, plan_budget(8000, 0)), plan, medium, replica, targets[medium]});
+            }
+        }
+    }
+    {
+        std::vector<std::array<double, 3>> best(lanes.size(), {std::numeric_limits<double>::infinity(), 0.0, 0.0});
+        for (int iz = 20; iz < 1260; ++iz) {
+            for (int ix = 20; ix < 1260; ++ix) {
+                const double x = ix * 0.05, z = iz * 0.05, depth = water.depth(x, z);
+                for (std::size_t i = 0; i < lanes.size(); i += 5) {
+                    const double miss = std::abs(depth - lanes[i].depth_m) + (lanes[i].medium == 0 && depth > 0.0);
+                    if (miss < best[i][0]) best[i] = {miss, x, z};
+                }
+            }
+        }
+        for (std::size_t i = 0; i < lanes.size(); ++i) {
+            const auto& spot = best[i - lanes[i].replica];
+            const double x = spot[1], z = spot[2];
+            place(lanes[i].entity, x, z);
+            const auto& body = registry.get<BiomechanicsV2>(lanes[i].entity);
+            const double depth = water.depth(x, z);
+            const double u = bio::medium(body.geometry, depth, 0.0).immersion;
+            lanes[i].depth_m = depth;
+            switch (lanes[i].medium) {
+                case 0: EXPECT_EQ(depth, 0.0); break;
+                case 1: EXPECT_GT(depth, 0.0); EXPECT_LT(u, 1.0); break;
+                case 2: EXPECT_GT(u, 0.0); EXPECT_LT(u, 1.0); break;
+                default: EXPECT_EQ(u, 1.0); break;
+            }
+        }
+    }
+    const auto dry_spot = [&] {
+        for (int i = 0; i < static_cast<int>(lanes.size()); ++i) {
+            if (lanes[i].medium == 0) return registry.get<TransformComponent>(lanes[i].entity).position;
+        }
+        return Vec3{};
+    }();
+    const auto deep_spot = registry.get<TransformComponent>(lanes[3 * 5].entity).position;
+
+    // Sentinels: 1 g, 64 kg with brood, no muscle, no shell (the carcass eater), an airborne body
+    // and a deep coaster with no charge.
+    const auto no_muscle = reference_with(0.75, {0.0, .20, .20, .10, .35, .15});
+    const auto shell_free = reference_with(0.75, {.38, 0.0, .16, .08, .23, .15});
+    const auto tiny = spawn(kPlanFounder, plan_budget(1, 0));
+    const auto giant = spawn(kPlanTall, plan_budget(64000, 16000));
+    const auto limp = spawn(kPlanFounder, plan_budget(8000, 0, no_muscle));
+    const auto eater = spawn(kPlanEel, plan_budget(8000, 0, shell_free));
+    const auto airborne = spawn(kPlanFounder, plan_budget(8000, 0));
+    auto coaster_budget = plan_budget(8000, 0);
+    coaster_budget.charge_uJ = 0;
+    const auto coaster = spawn(kPlanFounder, coaster_budget);
+    for (const auto entity : {tiny, giant, limp, eater}) place(entity, dry_spot.x, dry_spot.z);
+    place(airborne, dry_spot.x, dry_spot.z, 1.0);
+    place(coaster, deep_spot.x, deep_spot.z);
+    {
+        auto& body = registry.get<BiomechanicsV2>(coaster);
+        auto& velocity = registry.get<KinematicsComponent>(coaster).linear_velocity;
+        velocity.x = 1.0;
+        body.kinetic_uJ = bio::kinetic(body.shape, {.vx = 1.0});
+    }
+
+    // FloraV3 crowns along one row: an 8 kg founder below 1.2 m foliage, the 64 kg tall witness
+    // at it, and three founders whose mouth is one double below, exactly on and above 0.55 m.
+    auto grid = flora_v3::World{};
+    grid.reset(64, 64, 1.0, 1729, {});
+    for (auto& c : grid.cells) c.rain = 900;
+    const std::array<int, 5> bands{3, 3, 2, 2, 2};
+    std::array<int, 5> seats{};
+    for (int i = 0; i < 5; ++i) {
+        seats[i] = flora_v3::kSlots * (56 * grid.width + 8 + 12 * i);
+        grid.plants[seats[i]] = plan_tree(static_cast<flora_v3::Id>(i + 1), 40, bands[i]);
+    }
+    grid.publish(nullptr);
+    grid.open_ledger();
+    registry.ctx().insert_or_assign(FloraV3View{&grid});
+    std::array<entt::entity, 5> browsers{};
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_EQ(grid.morphology[seats[i]].browse_floor, flora_v3::kLevels[bands[i]]);
+        auto budget = i == 1 ? plan_budget(64000, 0) : plan_budget(8000, 0);
+        budget.charge_uJ /= 2;
+        browsers[i] = spawn(i == 1 ? kPlanTall : kPlanFounder, budget);
+        place(browsers[i], grid.anchor_x(seats[i]), grid.anchor_z(seats[i]));
+    }
+    const double band = flora_v3::kLevels[2];
+    registry.get<BiomechanicsV2>(browsers[2]).geometry.reach_height_m = std::nextafter(band, 0.0);
+    registry.get<BiomechanicsV2>(browsers[3]).geometry.reach_height_m = band;
+    registry.get<BiomechanicsV2>(browsers[4]).geometry.reach_height_m = std::nextafter(band, 2.0);
+
+    // Replica 0 carries gut food for a brood it builds while turning.
+    for (const auto& lane : lanes) {
+        if (lane.replica == 0) registry.get<BiomechanicsV2>(lane.entity).food_g = 2000;
+    }
+    CarcassSystem carcasses;
+    carcasses.publish(registry);
+    auto& field = *registry.ctx().get<CarcassField*>();
+    field.initialize_v2(registry);
+    EXPECT_GE(registry.view<BiomechanicsV2>().size(), 96U);
+
+    // The motor's dry founder lane against the same coefficients stepped directly.
+    const auto twin_entity = lanes[2].entity;
+    const auto twin_shape = registry.get<BiomechanicsV2>(twin_entity).shape;
+    const auto twin_geometry = registry.get<BiomechanicsV2>(twin_entity).geometry;
+    bio::Motion twin;
+    auto twin_charge = registry.get<BiomechanicsV2>(twin_entity).budget.charge_uJ;
+
+    const auto airborne_charge = registry.get<BiomechanicsV2>(airborne).budget.charge_uJ;
+    const auto coaster_heat = registry.get<BiomechanicsV2>(coaster).heat_uJ;
+    const auto coaster_kinetic = registry.get<BiomechanicsV2>(coaster).kinetic_uJ;
+    std::vector<bio::Count> heat(lanes.size() + 6, 0);
+    std::vector<entt::entity> tracked;
+    for (const auto& lane : lanes) tracked.push_back(lane.entity);
+    for (const auto entity : {tiny, giant, limp, eater, airborne, coaster}) tracked.push_back(entity);
+
+    PlanAcceptanceRun run;
+    DerivedStateRefreshSystem refresh;
+    MotorSystem motor;
+    FeedingSystem feeding;
+    for (std::size_t tick = 0; tick < 3600 && !::testing::Test::HasFailure(); ++tick) {
+        FrameCommandBuffer commands;
+        SimulationContext context(registry, bio::dt, tick * bio::dt, tick, FramePhase::ResolveEcology, &commands,
+                                  &world, nullptr, &app.jobs());
+        refresh.tick(context);
+        // Thrust, paid yaw and coast, twice; then thrust until the kills.
+        const std::size_t phase = tick % 900;
+        const bool coast = tick < 1800 && phase >= 700;
+        const double throttle = tick >= 1800 ? 1.0 : phase < 450 ? 1.0 : 0.3;
+        const double turn = tick < 1800 && phase >= 450 ? 1.0 : 0.0;
+        for (const auto entity : tracked) {
+            if (!registry.valid(entity)) continue;
+            auto& decision = context.decisions().get_or_create(entity);
+            decision.valid = !coast;
+            decision.throttle = throttle;
+            decision.turn = turn;
+            decision.brake = 0.0;
+        }
+        for (const auto entity : browsers) {
+            auto& decision = context.decisions().get_or_create(entity);
+            decision.valid = true;
+            decision.eat = true;
+        }
+        motor.tick(context);
+        feeding.tick(context);
+
+        if (tick < 450) {
+            const auto load = bio::medium(twin_geometry, 0.0, std::hypot(twin.vx, twin.vy));
+            twin_charge -= bio::step(twin_shape, load, twin, {load.force_N, 0.0, 0.0}, twin_charge).debit;
+            EXPECT_EQ(registry.get<KinematicsComponent>(twin_entity).linear_velocity.x, twin.vx);
+            EXPECT_EQ(registry.get<BiomechanicsV2>(twin_entity).budget.charge_uJ, twin_charge);
+        }
+        if (tick == 449) {
+            std::array<std::array<double, 4>, 5> speed{};
+            for (const auto& lane : lanes) {
+                const auto& v = registry.get<KinematicsComponent>(lane.entity).linear_velocity;
+                const auto& g = registry.get<BiomechanicsV2>(lane.entity).geometry;
+                const double s = std::hypot(v.x, v.z);
+                const auto index = std::find(kPlans.begin(), kPlans.end(), lane.plan) - kPlans.begin();
+                speed[index][lane.medium] = s;
+                if (lane.medium == 0) {
+                    EXPECT_LE(s, 1.01 * g.dry.terminal_m_s);
+                    if (g.leg_pairs == 0) {
+                        EXPECT_LT(s, 0.61);
+                    }
+                } else if (lane.medium == 3) {
+                    EXPECT_LE(s, 1.01 * g.wet.terminal_m_s);
+                }
+            }
+            EXPECT_GT(speed[0][0], 5.0 * speed[1][0]);  // founder over legless on land
+            EXPECT_GT(speed[2][0], 5.0 * speed[3][0]);  // tall over eel on land
+            EXPECT_GT(speed[3][3], 2.0 * speed[0][3]);  // eel over founder in deep water
+            EXPECT_GT(speed[1][3], 2.0 * speed[2][3]);  // legless over tall in deep water
+        }
+        if (tick == 1400) {
+            // A funded brood built while rotating: the joined material starts at rest.
+            for (const auto& lane : lanes) {
+                if (lane.replica != 0) continue;
+                auto& body = registry.get<BiomechanicsV2>(lane.entity);
+                const auto kinetic = body.kinetic_uJ, before = body.heat_uJ;
+                const double yaw = body.yaw_rate;
+                constexpr int build = 2000;
+                body.food_g -= build;
+                body.budget.charge_uJ -= build * kBuildCost;
+                body.budget.brood_g += build;
+                body.heat_uJ += build * (kBuildCost - bio::tissue_energy);
+                refresh_biomechanics(registry, lane.entity, body, 1.0);
+                EXPECT_LE(body.kinetic_uJ, kinetic);
+                EXPECT_LE(std::abs(body.yaw_rate), std::abs(yaw));
+                EXPECT_EQ(body.heat_uJ - before, build * (kBuildCost - bio::tissue_energy) + kinetic - body.kinetic_uJ);
+                EXPECT_NEAR(plan_volume(body.geometry), (8000 + build) * 1e-6, 1e-15);
+            }
+        }
+        if (tick == 2700) {
+            for (const auto& lane : lanes) {
+                if (lane.replica == 1 && lane.medium == 0) {
+                    defer_creature_death_settlement(context, lane.entity, DeathCause::PREDATION);
+                }
+            }
+        }
+        if (tick > 2700) {
+            // Drain carcasses in unequal portions into the shell-free eater.
+            for (auto& corpse : field.carcasses) {
+                if (corpse.pool.grams == 0) continue;
+                const auto portion = bio::take(corpse.pool, 1 + static_cast<int>((tick * 37) % 211));
+                run.drained_g += portion.grams;
+                accept_food(registry.get<BiomechanicsV2>(eater), portion);
+                if (corpse.pool.grams == 0) {
+                    EXPECT_EQ(corpse.pool.energy_uJ, 0);
+                }
+                break;
+            }
+        }
+        commands.apply(registry);
+
+        const auto balance = field.balance(registry);
+        EXPECT_EQ(balance.grams, 0) << "tick " << tick;
+        EXPECT_EQ(balance.energy_uJ, 0) << "tick " << tick;
+        EXPECT_EQ(grid.residual(), flora_v3::Inventory{});
+        EXPECT_EQ(field.forage_g, grid.exported[flora_v3::kC] / 4);
+        EXPECT_EQ(field.forage_uJ, grid.exported[flora_v3::kEnergy] * (bio::plant_energy / 4));
+        for (std::size_t i = 0; i < tracked.size(); ++i) {
+            if (!registry.valid(tracked[i])) continue;
+            const auto& body = registry.get<BiomechanicsV2>(tracked[i]);
+            const auto& v = registry.get<KinematicsComponent>(tracked[i]).linear_velocity;
+            EXPECT_GE(body.heat_uJ, heat[i]) << "body " << i << " tick " << tick;
+            EXPECT_TRUE(std::isfinite(v.x) && std::isfinite(v.z) && std::isfinite(body.yaw_rate));
+            heat[i] = body.heat_uJ;
+        }
+        const auto& still = registry.get<KinematicsComponent>(airborne).linear_velocity;
+        EXPECT_EQ(still.x, 0.0);
+        EXPECT_EQ(still.z, 0.0);
+        EXPECT_EQ(registry.get<BiomechanicsV2>(airborne).budget.charge_uJ, airborne_charge);
+        EXPECT_EQ(registry.get<KinematicsComponent>(limp).linear_velocity.x, 0.0);
+        const auto& drifting = registry.get<BiomechanicsV2>(coaster);
+        EXPECT_EQ(drifting.budget.charge_uJ, 0);
+        EXPECT_EQ(drifting.heat_uJ - coaster_heat, coaster_kinetic - drifting.kinetic_uJ);
+        if (tick % 600 == 599) {
+            run.digests.push_back(digest_registry_state(registry));
+            StateDigestBuilder flora;
+            grid.append_state_digest(flora);
+            run.flora.push_back(flora.finish());
+        }
+    }
+    // The tall 64 kg mouth reaches 1.2 m foliage the 8 kg founder cannot; the gate is exact.
+    EXPECT_EQ(registry.get<BiomechanicsV2>(browsers[0]).food_g, 0);
+    EXPECT_GT(registry.get<BiomechanicsV2>(browsers[1]).food_g, 0);
+    EXPECT_EQ(registry.get<BiomechanicsV2>(browsers[2]).food_g, 0);
+    EXPECT_GT(registry.get<BiomechanicsV2>(browsers[3]).food_g, 0);
+    EXPECT_GT(registry.get<BiomechanicsV2>(browsers[4]).food_g, 0);
+    EXPECT_GT(run.drained_g, 8000);
+    run.forage_g = field.forage_g;
+    for (const auto [entity, body] : registry.view<const BiomechanicsV2>().each()) run.heat_uJ += body.heat_uJ;
+    return run;
+}
+
+TEST(BiomechanicsV2, BodyPlan60sMultiMediumAndFloraAcceptance) {
+    const auto serial = run_plan_acceptance(1);
+    ASSERT_FALSE(::testing::Test::HasFailure());
+    EXPECT_EQ(serial.digests.size(), 6U);
+    EXPECT_EQ(run_plan_acceptance(4), serial);
 }
 
 }  // namespace

@@ -12,30 +12,11 @@
 #include <cstdint>
 #include <memory>
 
+#include "evolution/genetics/body_plan_genes.h"
 #include "evolution/genetics/rng.h"
 #include "genome_generated.h"
 
 namespace evolution::genetics {
-
-inline constexpr std::size_t kMaxBodySegments = 8;
-
-struct SegmentGenes {
-    float length{0.25f};
-    float girth{0.28f};
-    bool legs{true};
-    float leg_length{0.35f};
-    float leg_thickness{0.06f};
-};
-
-/// Flat, fixed-size copy of BodyPlan used by development and mutation.
-struct BodyPlanGenes {
-    std::array<SegmentGenes, kMaxBodySegments> segments{};
-    std::uint8_t segment_count{2};
-    float neck_length{0.15f};
-    float tail_length{0.15f};
-    float armour{0.1f};
-    float mouth{0.5f};
-};
 
 /// Phenotype developed from a body plan. Lengths in world metres, mass in kg.
 struct DerivedMorphology {

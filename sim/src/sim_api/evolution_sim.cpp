@@ -639,7 +639,9 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
                 instance.attack_activity = 1.0F;
             }
             instance.turn_rate = static_cast<float>(std::clamp(body->yaw_rate, -3.5, 3.5));
-            const auto geometry = sim::biomechanics_v2::visual(body->budget, body->shape);
+            const auto geometry = body->has_plan
+                ? sim::biomechanics_v2::visual(body->budget, body->shape, body->geometry)
+                : sim::biomechanics_v2::visual(body->budget, body->shape);
             auto& traits = instance.visual_traits;
             traits.shell_thickness_m = static_cast<float>(geometry.shell_m);
             traits.limb_radius_m = static_cast<float>(geometry.limb_radius_m);

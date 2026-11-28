@@ -23,17 +23,20 @@ void project_charge(const BiomechanicsV2& body, MetabolismComponent& metabolism)
 void refresh_biomechanics(entt::registry& registry, entt::entity entity, BiomechanicsV2& body,
                           double basal_scale) {
     const auto previous = body.shape;
-    body.shape = bio::express(body.budget);
+    if (body.has_plan) {
+        body.geometry = bio::develop(body.budget, body.plan);
+        body.shape = bio::express(body.budget, body.geometry);
+    } else {
+        body.shape = bio::express(body.budget);
+    }
     auto& kinematics = registry.get<KinematicsComponent>(entity);
-    if (previous.kg > 0.0 && body.shape.kg != previous.kg) {
-        const double inertia_ratio = previous.inertia / body.shape.inertia;
-        const double mass_ratio = previous.kg / body.shape.kg;
-        // Incoming material starts at rest. Outgoing material leaves at the body's speed.
-        if (mass_ratio < 1.0) {
-            kinematics.linear_velocity.x *= mass_ratio;
-            kinematics.linear_velocity.z *= mass_ratio;
-            body.yaw_rate *= inertia_ratio;
-        }
+    if (previous.kg > 0.0 && (body.shape.kg != previous.kg || body.shape.inertia != previous.inertia)) {
+        // Incoming material starts at rest; outgoing material leaves at the body's speed. Each
+        // factor is inelastic on its own, so the kinetic change is a nonnegative heat.
+        const double mass_ratio = std::min(1.0, previous.kg / body.shape.kg);
+        kinematics.linear_velocity.x *= mass_ratio;
+        kinematics.linear_velocity.z *= mass_ratio;
+        body.yaw_rate *= std::min(1.0, previous.inertia / body.shape.inertia);
         const auto kinetic = bio::kinetic(
             body.shape,
             {.vx = kinematics.linear_velocity.x, .vy = kinematics.linear_velocity.z, .omega = body.yaw_rate});
@@ -41,24 +44,40 @@ void refresh_biomechanics(entt::registry& registry, entt::entity entity, Biomech
         body.kinetic_uJ = kinetic;
     }
     kinematics.inverse_mass = 1.0 / body.shape.kg;
-    const double length = .28 * std::cbrt(body.shape.kg);
     if (auto* lifecycle = registry.try_get<LifecycleComponent>(entity)) {
         lifecycle->size_scale = 1.0;
     }
     auto& collider = registry.get<ColliderComponent>(entity);
+    auto& morphology = registry.get<MorphologyComponent>(entity);
+    auto& feeding = registry.get<FeedingIntent>(entity);
     collider.type = ShapeType::Sphere;
     collider.sphere.radius = body.shape.width * .5;
-    collider.offset = {};
-    auto& morphology = registry.get<MorphologyComponent>(entity);
-    morphology.length = length;
-    morphology.width = body.shape.width;
-    morphology.height = body.shape.width;
+    if (body.has_plan) {
+        const auto& geometry = body.geometry;
+        // The trunk-sized support sphere sits on the ground while the origin stays on the trunk
+        // centreline: support clearance (radius - offset.y) is the hip plus half the trunk.
+        collider.offset = {0.0, -geometry.hip_m, 0.0};
+        morphology.length = geometry.length_m;
+        morphology.width = geometry.trunk_width_m;
+        morphology.height = geometry.head_top_m;
+        morphology.trunk_length = geometry.trunk_length_m;
+        morphology.max_girth = geometry.trunk_width_m;
+        morphology.hip_height = geometry.hip_m;
+        morphology.neck_length = geometry.neck_m;
+        morphology.tail_length = geometry.tail_m;
+        feeding.reach = geometry.reach_forward_m;
+    } else {
+        const double length = .28 * std::cbrt(body.shape.kg);
+        collider.offset = {};
+        morphology.length = length;
+        morphology.width = body.shape.width;
+        morphology.height = body.shape.width;
+        feeding.reach = length * .5;
+    }
     auto& metabolism = registry.get<MetabolismComponent>(entity);
     metabolism.max_energy = bio::energy_units(bio::capacity(body.budget.grams, body.budget.allocation));
     metabolism.basal_rate = body.shape.basal * basal_scale / 1000.0;
     project_charge(body, metabolism);
-    auto& feeding = registry.get<FeedingIntent>(entity);
-    feeding.reach = length * .5;
     if (auto* locomotion = registry.try_get<LocomotionTraitsComponent>(entity)) {
         locomotion->max_speed = body.shape.terminal;
     }
