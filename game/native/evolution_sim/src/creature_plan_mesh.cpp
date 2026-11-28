@@ -54,7 +54,7 @@ struct Ring {
 
 struct SweepPart {
     RegionId region{kRegionTrunk};
-    int sides{12};
+    int sides{16};
     std::uint8_t bone0{0};
     std::uint8_t bone1{0};
     float knee_y{0.0F};
@@ -143,7 +143,6 @@ void append_part(const SweepPart& part,
             local_axial[static_cast<std::size_t>(idx)] = a;
         }
     }
-    // End caps: start cap at n_rings * sides, end cap at n_rings * sides + 1.
     const int cap0 = n_rings * sides;
     const int cap1 = n_rings * sides + 1;
     local_pos[static_cast<std::size_t>(cap0)] = Vector3(part.rings.front().axial, part.rings.front().c1, part.rings.front().c2);
@@ -154,8 +153,6 @@ void append_part(const SweepPart& part,
     local_world[static_cast<std::size_t>(cap1)] = sweep_to_world(part, part.rings.back().axial, part.rings.back().c1, part.rings.back().c2);
     local_axial[static_cast<std::size_t>(cap1)] = part.rings.back().axial;
 
-    // Build CCW local triangles (same topology as mesh_proto.py), accumulate area-weighted smooth normals,
-    // and emit Godot CW front-face indices (k, j, i).
     std::vector<std::array<int, 3>> tris;
     tris.reserve(static_cast<std::size_t>(2 * n_rings * sides));
     for (int r = 0; r + 1 < n_rings; ++r) {
@@ -189,7 +186,6 @@ void append_part(const SweepPart& part,
         normals[static_cast<std::size_t>(t[2])] += fn;
     }
 
-    // Verify outward orientation via signed volume; flip normal/winding if inverted (leg axis swap preserves handedness).
     double signed_vol = 0.0;
     for (const auto& t : tris) {
         const Vector3& p0 = local_world[static_cast<std::size_t>(t[0])];
@@ -200,8 +196,8 @@ void append_part(const SweepPart& part,
     const bool flip = signed_vol < 0.0;
 
     float knee_blend_width = 0.02F;
-    if (part.is_leg && part.rings.size() >= 3) {
-        knee_blend_width = std::max(1e-4F, 2.0F * part.rings[2].r1);
+    if (part.is_leg && part.rings.size() >= 4) {
+        knee_blend_width = std::max(1e-4F, 2.0F * part.rings[3].r1);
     }
 
     for (int i = 0; i < local_v_count; ++i) {
@@ -224,7 +220,6 @@ void append_part(const SweepPart& part,
             upper_w = static_cast<std::uint8_t>(std::lround(w * 255.0F));
         }
 
-        // Anatomical cavity visibility for realistic occlusion in recesses (sockets, jaw cleft, plate underside).
         float cavity = 1.0F;
         if (part.region == kRegionJaw) {
             cavity = n.y > 0.2F ? 0.58F : 0.90F;
@@ -254,7 +249,6 @@ void append_part(const SweepPart& part,
 
     for (const auto& t : tris) {
         if (!flip) {
-            // Godot uses clockwise front-face winding.
             out_idx.push_back(base_v + t[2]);
             out_idx.push_back(base_v + t[1]);
             out_idx.push_back(base_v + t[0]);
@@ -362,11 +356,17 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     const bool has_plates = armour_clamped > 1e-4F || v2_mode;
     const int plate_count = has_plates ? seg_count : 0;
 
-    // Exact vertex & triangle reservation matching mesh_proto.py.
+    // Pre-reserve exact vertex & triangle counts for zero reallocations.
+    const int trunk_rings = 2 * seg_count + 5;
     const std::size_t est_v = static_cast<std::size_t>(
-        262 + 16 * seg_count + 104 * leg_pairs + 26 * plate_count + (has_neck ? 26 : 0) + (has_tail ? 38 : 0));
-    const std::size_t est_i = static_cast<std::size_t>(
-        3 * (504 + 32 * seg_count + 200 * leg_pairs + 48 * plate_count + (has_neck ? 48 : 0) + (has_tail ? 72 : 0)));
+        (trunk_rings * 20 + 2) +
+        (has_neck ? 4 * 16 + 2 : 0) +
+        (has_tail ? 5 * 14 + 2 : 0) +
+        (6 * 20 + 2) +
+        (4 * 16 + 2) +
+        2 * (7 * 16 + 2) +
+        plate_count * (5 * 12 + 2) +
+        2 * leg_pairs * (7 * 12 + 2));
 
     std::vector<Vector3> pos;
     std::vector<Vector3> nrm;
@@ -379,93 +379,132 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     anchor.reserve(est_v * 3);
     skin.reserve(est_v * 4);
     ref_cavity.reserve(est_v * 2);
-    indices.reserve(est_i);
+    indices.reserve(est_v * 6);
 
-    // 1. Trunk (rear -> front).
+    // 1. Sculpted organic trunk (rear -> front) with rounded haunch/shoulder bevels and gentle inter-segment waists.
     {
         SweepPart trunk;
         trunk.region = kRegionTrunk;
-        trunk.sides = 16;
+        trunk.sides = 20;
         trunk.bone0 = 0;
         trunk.bone1 = 0;
         trunk.ref_len = max_girth * 0.5F;
-        trunk.rings.reserve(static_cast<std::size_t>(seg_count + 2));
-        trunk.rings.push_back({rear, cy, 0.0F, 0.30F * rear_girth, 0.30F * rear_girth});
+        trunk.rings.reserve(static_cast<std::size_t>(trunk_rings));
+
+        const auto add_trunk_ring = [&](float x, float r_base, float arch) {
+            trunk.rings.push_back({x, cy + arch, 0.0F, r_base * 1.03F, r_base * 0.94F});
+        };
+
+        const float r_rear_mid = 0.50F * rear_girth;
+        const float rear_mid_x = mid[static_cast<std::size_t>(seg_count - 1)];
+        // Rounded rump cap -> haunch shoulder.
+        add_trunk_ring(rear, 0.16F * rear_girth, -0.02F * rear_girth);
+        add_trunk_ring(rear + 0.28F * (rear_mid_x - rear), 0.37F * rear_girth, 0.0F);
+        add_trunk_ring(rear + 0.65F * (rear_mid_x - rear), 0.47F * rear_girth, 0.015F * rear_girth);
+
         for (int i = seg_count - 1; i >= 0; --i) {
-            const float g = segs[static_cast<std::size_t>(i)].girth;
-            trunk.rings.push_back({mid[static_cast<std::size_t>(i)], cy, 0.0F, g * 0.5F, g * 0.5F});
+            const float gi = segs[static_cast<std::size_t>(i)].girth;
+            const float xi = mid[static_cast<std::size_t>(i)];
+            add_trunk_ring(xi, 0.50F * gi, 0.025F * gi);
+            if (i > 0) {
+                const float g_next = segs[static_cast<std::size_t>(i - 1)].girth;
+                const float x_next = mid[static_cast<std::size_t>(i - 1)];
+                const float g_avg = 0.5F * (gi + g_next);
+                // Smooth organic inter-segment bridge/waist.
+                add_trunk_ring(0.5F * (xi + x_next), 0.455F * g_avg, 0.012F * g_avg);
+            }
         }
-        trunk.rings.push_back({front, cy, 0.0F, 0.32F * front_girth, 0.32F * front_girth});
+
+        const float front_mid_x = mid[0];
+        // Rounded chest/shoulder -> anterior collar.
+        add_trunk_ring(front_mid_x + 0.35F * (front - front_mid_x), 0.47F * front_girth, 0.018F * front_girth);
+        add_trunk_ring(front_mid_x + 0.72F * (front - front_mid_x), 0.38F * front_girth, 0.005F * front_girth);
+        add_trunk_ring(front, 0.22F * front_girth, 0.0F);
+        (void)r_rear_mid;
         append_part(trunk, pos, nrm, anchor, skin, ref_cavity, indices);
     }
 
-    // 2. Neck (optional).
+    // 2. Sculpted neck (optional, 4 smooth rings x 16 sides).
     if (has_neck) {
         SweepPart neck_part;
         neck_part.region = kRegionNeck;
-        neck_part.sides = 12;
+        neck_part.sides = 16;
         neck_part.bone0 = 1;
         neck_part.bone1 = 1;
         neck_part.ref_len = 0.8F * head_r;
-        neck_part.rings = {
-            {front - 0.25F * head_r, cy, 0.0F, 0.8F * head_r, 0.8F * head_r},
-            {face + 0.25F * head_r, hy, 0.0F, 0.7F * head_r, 0.7F * head_r},
-        };
+        const float x0 = front - 0.25F * head_r;
+        const float x1 = face + 0.25F * head_r;
+        for (int k = 0; k < 4; ++k) {
+            const float t = static_cast<float>(k) / 3.0F;
+            const float st = t * t * (3.0F - 2.0F * t);
+            const float x = x0 + (x1 - x0) * t;
+            const float y = cy + (hy - cy) * st;
+            const float rad = (0.82F - 0.13F * st) * head_r;
+            neck_part.rings.push_back({x, y, 0.0F, rad * 1.04F, rad * 0.94F});
+        }
         append_part(neck_part, pos, nrm, anchor, skin, ref_cavity, indices);
     }
 
-    // 3. Tail (optional).
+    // 3. Sculpted tail (optional, 5 smooth rings x 14 sides).
     if (has_tail) {
         SweepPart tail_part;
         tail_part.region = kRegionTail;
-        tail_part.sides = 12;
+        tail_part.sides = 14;
         tail_part.bone0 = 2;
         tail_part.bone1 = 2;
         tail_part.ref_len = 0.28F * rear_girth;
+        const float tip_y = cy - 0.20F * std::min(tail, cy);
         tail_part.rings = {
-            {rear - 0.6F * tail, cy - 0.20F * std::min(tail, cy), 0.0F, 0.012F * head_r, 0.012F * head_r},
-            {rear - 0.3F * tail, cy, 0.0F, 0.18F * head_r, 0.17F * head_r},
+            {rear - 0.60F * tail, tip_y, 0.0F, 0.018F * head_r, 0.018F * head_r},
+            {rear - 0.45F * tail, cy - 0.09F * std::min(tail, cy), 0.0F, 0.11F * head_r, 0.10F * head_r},
+            {rear - 0.30F * tail, cy - 0.02F * std::min(tail, cy), 0.0F, 0.19F * head_r, 0.18F * head_r},
+            {rear - 0.12F * tail, cy, 0.0F, 0.24F * rear_girth, 0.22F * rear_girth},
             {rear + 0.06F * rear_len, cy, 0.0F, 0.28F * rear_girth, 0.25F * rear_girth},
         };
         append_part(tail_part, pos, nrm, anchor, skin, ref_cavity, indices);
     }
 
-    // 4. Head (upper cranium & snout).
+    // 4. Sculpted head (upper cranium, brow & snout; 6 smooth rings x 20 sides).
     {
         SweepPart head;
         head.region = kRegionHead;
-        head.sides = 16;
+        head.sides = 20;
         head.bone0 = 1;
         head.bone1 = 1;
         head.ref_len = head_r;
+        const float snout_w = (0.28F + 0.30F * mouth_clamped) * head_r;
         head.rings = {
             {face - 0.08F * head_r, hy, 0.0F, 0.31F * head_r, 0.50F * head_r},
+            {face + 0.26F * head_r, hy + 0.02F * head_r, 0.0F, 0.72F * head_r, 0.88F * head_r},
             {face + 0.62F * head_r, hy, 0.0F, 0.85F * head_r, head_r},
             {face + 1.15F * head_r, hy + 0.12F * head_r, 0.0F, 0.57F * head_r, 0.83F * head_r},
-            {face + 2.00F * head_r, hy + 0.18F * head_r, 0.0F, 0.16F * head_r, (0.28F + 0.30F * mouth_clamped) * head_r},
+            {face + 1.62F * head_r, hy + 0.16F * head_r, 0.0F, 0.33F * head_r, 0.5F * (0.83F * head_r + snout_w)},
+            {face + 2.00F * head_r, hy + 0.18F * head_r, 0.0F, 0.16F * head_r, snout_w},
         };
         append_part(head, pos, nrm, anchor, skin, ref_cavity, indices);
     }
 
-    // 5. Lower jaw (preserving the analytical ~9 mm cleft behind the snout).
+    // 5. Sculpted lower jaw (preserving the analytical ~9 mm jaw cleft; 4 rings x 16 sides).
     {
         SweepPart jaw;
         jaw.region = kRegionJaw;
-        jaw.sides = 12;
+        jaw.sides = 16;
         jaw.bone0 = 1;
         jaw.bone1 = 1;
         jaw.fixed_anchor = true;
         jaw.anchor_point = Vector3(face + 0.63F * head_r, hy - 0.42F * head_r, 0.0F);
         jaw.ref_len = 0.78F * head_r;
+        const float mid_w = (0.34F + 0.30F * mouth_clamped) * head_r;
         jaw.rings = {
             {face + 0.63F * head_r, hy - 0.42F * head_r, 0.0F, 0.32F * head_r, 0.78F * head_r},
-            {face + 1.55F * head_r, hy - 0.37F * head_r, 0.0F, 0.15F * head_r, (0.34F + 0.30F * mouth_clamped) * head_r},
+            {face + 1.09F * head_r, hy - 0.40F * head_r, 0.0F, 0.23F * head_r, 0.5F * (0.78F * head_r + mid_w)},
+            {face + 1.55F * head_r, hy - 0.37F * head_r, 0.0F, 0.15F * head_r, mid_w},
             {face + 1.96F * head_r, hy - 0.32F * head_r, 0.0F, 0.10F * head_r, 0.38F * head_r},
         };
         append_part(jaw, pos, nrm, anchor, skin, ref_cavity, indices);
     }
 
-    // 6. Bilateral eyes seated against the head.
+    // 6. Bilateral smooth glossy eyes (7 rings x 16 sides).
     for (float sign : {-1.0F, 1.0F}) {
         const float ex = face + 0.85F * head_r;
         const float ey = hy + 0.30F * head_r;
@@ -473,23 +512,28 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         const float er = 0.20F * head_r;
         SweepPart eye;
         eye.region = kRegionEye;
-        eye.sides = 12;
+        eye.sides = 16;
         eye.bone0 = 1;
         eye.bone1 = 1;
         eye.fixed_anchor = true;
         eye.anchor_point = Vector3(ex, ey, ez);
         eye.ref_len = er;
-        eye.rings = {
-            {ex - 0.98F * er, ey, ez, 0.200F * er, 0.200F * er},
-            {ex - 0.70F * er, ey, ez, 0.714F * er, 0.714F * er},
-            {ex, ey, ez, er, er},
-            {ex + 0.70F * er, ey, ez, 0.714F * er, 0.714F * er},
-            {ex + 0.98F * er, ey, ez, 0.200F * er, 0.200F * er},
-        };
+        static constexpr std::array<std::pair<float, float>, 7> kSphereProfile{{
+            {-0.96F, 0.280F},
+            {-0.75F, 0.661F},
+            {-0.40F, 0.917F},
+            {0.00F, 1.000F},
+            {0.40F, 0.917F},
+            {0.75F, 0.661F},
+            {0.96F, 0.280F},
+        }};
+        for (const auto& [u, v] : kSphereProfile) {
+            eye.rings.push_back({ex + u * er, ey, ez, v * er, v * er});
+        }
         append_part(eye, pos, nrm, anchor, skin, ref_cavity, indices);
     }
 
-    // 7 & 8. Segment-local overlapping armour scutes & mirrored leg pairs.
+    // 7 & 8. Sculpted overlapping dorsal armour scutes (5 rings x 12 sides) & mirrored legs (7 rings x 12 sides).
     std::array<Vector3, kMaxPivots> bone_pivots{};
     std::array<Vector3, kMaxFeet> feet{};
     bone_pivots[0] = Vector3(0.0F, cy, 0.0F);
@@ -505,17 +549,18 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             const float crown_h = (0.08F + 0.04F * armour_clamped) * seg.girth;
             SweepPart plate;
             plate.region = kRegionPlate;
-            plate.sides = 8;
+            plate.sides = 12;
             plate.bone0 = 0;
             plate.bone1 = 0;
             plate.fixed_anchor = true;
-            // Dorsal trunk skin anchor directly beneath the scute crown so V2 shell thickness lifts cleanly.
             plate.anchor_point = Vector3(x, cy + 0.42F * seg.girth, 0.0F);
             plate.ref_len = crown_h;
             plate.rings = {
-                {x - 0.46F * seg.length, cy + 0.36F * seg.girth, 0.0F, 0.06F * seg.girth, 0.22F * seg.girth},
-                {x - 0.10F * seg.length, cy + 0.42F * seg.girth, 0.0F, crown_h, 0.32F * seg.girth},
-                {x + 0.43F * seg.length, cy + 0.38F * seg.girth, 0.0F, 0.05F * seg.girth, 0.26F * seg.girth},
+                {x - 0.46F * seg.length, cy + 0.36F * seg.girth, 0.0F, 0.035F * seg.girth, 0.16F * seg.girth},
+                {x - 0.28F * seg.length, cy + 0.40F * seg.girth, 0.0F, 0.85F * crown_h, 0.27F * seg.girth},
+                {x - 0.08F * seg.length, cy + 0.425F * seg.girth, 0.0F, crown_h, 0.32F * seg.girth},
+                {x + 0.18F * seg.length, cy + 0.405F * seg.girth, 0.0F, 0.78F * crown_h, 0.29F * seg.girth},
+                {x + 0.43F * seg.length, cy + 0.375F * seg.girth, 0.0F, 0.035F * seg.girth, 0.19F * seg.girth},
             };
             append_part(plate, pos, nrm, anchor, skin, ref_cavity, indices);
         }
@@ -543,7 +588,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
 
             SweepPart leg;
             leg.region = kRegionLeg;
-            leg.sides = 10;
+            leg.sides = 12;
             leg.bone0 = static_cast<std::uint8_t>(3 + 2 * leg_index);
             leg.bone1 = static_cast<std::uint8_t>(4 + 2 * leg_index);
             leg.knee_y = knee_y;
@@ -552,18 +597,19 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             leg.ref_len = radius;
             leg.is_leg = true;
             leg.rings = {
-                {foot_y, -x, foot_z, radius * 0.95F, radius * 0.68F},
-                {foot_y + 0.10F * drop, -x, foot_z, radius * 0.62F, radius * 0.60F},
-                {knee_y, -x - bend, mid_z, radius * 0.70F, radius * 0.73F},
-                {root_y - 0.19F * drop, -x - 0.4F * bend, 0.8F * z + 0.2F * foot_z, radius, radius},
-                {cy - 0.24F * seg.girth, -x, z, radius, radius},
+                {foot_y, -x, foot_z, radius * 0.95F, radius * 0.70F},
+                {foot_y + 0.09F * drop, -x, foot_z, radius * 0.62F, radius * 0.60F},
+                {foot_y + 0.29F * drop, -x - 0.52F * bend, 0.25F * z + 0.75F * foot_z, radius * 0.66F, radius * 0.66F},
+                {knee_y, -x - bend, mid_z, radius * 0.72F, radius * 0.74F},
+                {root_y - 0.31F * drop, -x - 0.65F * bend, 0.68F * z + 0.32F * foot_z, radius * 0.88F, radius * 0.88F},
+                {root_y - 0.14F * drop, -x - 0.25F * bend, 0.86F * z + 0.14F * foot_z, radius * 1.02F, radius * 1.00F},
+                {cy - 0.22F * seg.girth, -x, z, radius * 1.05F, radius * 1.02F},
             };
             append_part(leg, pos, nrm, anchor, skin, ref_cavity, indices);
             ++leg_index;
         }
     }
 
-    // Compute exact rest bounds for RawOptics stripe normalization and conservative culling AABB.
     Vector3 min_p(std::numeric_limits<float>::infinity(),
                   std::numeric_limits<float>::infinity(),
                   std::numeric_limits<float>::infinity());
@@ -585,9 +631,9 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     godot::PackedVector3Array g_pos;
     godot::PackedVector3Array g_nrm;
     godot::PackedColorArray g_col;
-    godot::PackedFloat32Array g_custom0;  // RGB_FLOAT: anchor xyz (12 bytes/vtx)
-    godot::PackedByteArray g_custom1;     // RGBA8_UNORM: bone0, bone1, upper_w, region (4 bytes/vtx)
-    godot::PackedFloat32Array g_custom2;  // RG_FLOAT: ref_len, cavity (8 bytes/vtx)
+    godot::PackedFloat32Array g_custom0;
+    godot::PackedByteArray g_custom1;
+    godot::PackedFloat32Array g_custom2;
     godot::PackedInt32Array g_idx;
 
     g_pos.resize(v_count);
@@ -654,7 +700,6 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     const Vector3 developed_dims(dev_length, dev_height, dev_width);
     const Vector2 rest_x_bounds(min_p.x, max_p.x);
 
-    // Conservative culling bound covering live envelope growth (up to 3x), V2 organs, and gait swing.
     const Vector3 half_ext = (max_p - min_p) * 0.5F;
     const Vector3 pad = Vector3(std::max(0.35F, half_ext.x * 2.5F),
                                 std::max(0.35F, half_ext.y * 2.5F),
