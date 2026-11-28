@@ -1,0 +1,21 @@
+# Locked evaluation protocol
+
+Seed 17 is the only calibration habitat. It supported 24 generations in the baseline. Its carnivore-ancestry fraction reached 47/47. The six held-out seeds are 103, 211, 307, 401, 503 and 601. Fix all arms and acceptance criteria before looking at them.
+
+All four arms start with the Phase 1 assumption. Both diets have zero scent prior. The only added receptor reports whether the mouth just maintained an ingestive purchase, 1 or 0, and starts with zero ligand. The mutation proposal substitutes input-coordinate gate .035 and Gaussian SD .70 for .14 and .35. It preserves attempted pre-clamp mutation variance, leaves the .04 decay in place and supplies no directional or feeding prior.
+
+Each final genome pool supplies 48 animals for a fresh common garden. Use the same initial positions, directions, resources and nursery draws within a seed. Measure successful funded offspring at the end of one lifetime. Count a candidate as a behavioral improvement only if it beats the baseline in at least five of six gardens with a strictly positive mean difference. Require the corresponding lesion to reduce offspring in at least five gardens as well. For the tail, use direction blindness and subtract the same intact-minus-blind founder effect to exclude a surviving founder reflex. For the combined arm require both tests. Six seeds are descriptive, and these decision rules carry no familywise significance claim.
+
+Secondary observations are energy taken, deaths by attack, attack intent against solitary corpses and against live contacts, fraction of visits ending depleted, path efficiency, wall and movement time. Probe counterfactual intake, pain, optical change and bilateral scent. Contrast with own-founder substitutions, freeze and spin, and removal of plasticity or developmental curl. A direct edge in a final animal certifies developmental discovery only. Directional advantage and improved offspring in unselected habitat are separate tests. Preserve failed predictions and report all six seeds.
+
+## Phase 1 baseline correction, before the final evaluation
+
+Production commit 64f52ecdb33432f5904638c3f93cbb164550b203 landed after the initial six-seed evaluation. The preliminary arena had implemented the requested Phase 1 assumption with a provisional 1.15 Brake receptor and +1.30 IntakeTrace ligand. Discard the interim effectiveness comparison. Remove the override and use the exact committed founder in every main arm, retaining the 24-generation horizon, calibration seed 17, sampling, hypotheses and decision rules. Use a second, untouched six-seed set 1009, 1201, 1429, 1601, 1801 and 2011. Include two diagnostic controls, all ligand decay removed and an identically mutable 43rd port held at zero throughout life. Neither participates in the original acceptance test.
+
+## Mouth scheduling correction before the definitive comparison
+
+The exact Phase 1 feeding source also gave surviving strike and plant locks precedence over acquiring new carrion. The intermediate arena omitted this veto and resolved simultaneous live strike and browse in the reverse order. Carry the veto for one tick, clear the strike on a kill, and service an available carcass, then live strike, then browse. Keep all parameters and original decision criteria. Add 10000 to the previous six seeds to reserve unexamined habitats after this correction. The definitive seeds are 11009, 11201, 11429, 11601, 11801 and 12011. Report the exploratory 60-second intake-trace lesions and rare-mutant introductions separately. They do not change the acceptance criteria.
+
+## Additional population-size sensitivity
+
+The 35%-rooted landscape allowed bottlenecks, including one lineage census of one. The nursery has 64 unreserved sites. A uniform birth with two candidate eggs per adult fills about 50 sites at N=48. To increase the fraction of adults that can fund two eggs, predefine a 75%-rooted patch landscape in training and the common garden. All other physics, nursery, mutation, founder and decision criteria are identical. Calibrate on seed 17 and evaluate all four arms on six previously unexamined seeds, the definitive sparse-habitat seeds plus 20000. Population sizes are outcomes. Count and report any crossings below 30.
