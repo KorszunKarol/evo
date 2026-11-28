@@ -14,12 +14,10 @@ class CreaturePlanMeshBaker : public godot::RefCounted {
     GDCLASS(CreaturePlanMeshBaker, godot::RefCounted)
 
 public:
-    /// Bakes one creature plan from a stride>=80 packed motion buffer starting at `offset`.
-    /// When `v2_mode` is true, dorsal armour scute templates are allocated even for zero plan
-    /// armour so the vertex shader can lift/collapse shells from live BiomechanicsV2 metres.
-    [[nodiscard]] godot::Dictionary bake_plan(const godot::PackedFloat32Array& rows,
-                                              int offset = 0,
-                                              bool v2_mode = false) const;
+    /// Bakes one creature plan from a stride>=80 packed motion buffer starting at `offset`, with
+    /// the biomechanics_v2::develop() layout at zero brood: origin at the centre of mass, folded
+    /// legs, and dorsal scutes only for a plan with armour.
+    [[nodiscard]] godot::Dictionary bake_plan(const godot::PackedFloat32Array& rows, int offset = 0) const;
 
 protected:
     static void _bind_methods();

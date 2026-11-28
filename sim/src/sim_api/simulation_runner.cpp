@@ -382,6 +382,10 @@ std::uint64_t SimulationRunner::hash_creature_render_state(const CreatureRenderI
         mix_float(hash, segment.leg_thickness);
         mix(hash, segment.legs);
     }
+    mix_float(hash, creature.visual_traits.soma_scale);
+    mix_float(hash, creature.visual_traits.brood_wide);
+    mix_float(hash, creature.visual_traits.shell_sleeve);
+    mix_float(hash, creature.visual_traits.origin_offset_m);
     return hash;
 }
 

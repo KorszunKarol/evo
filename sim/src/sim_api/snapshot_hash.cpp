@@ -101,6 +101,12 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
         mix_float(hash, segment.leg_thickness);
         mix(hash, segment.legs);
     }
+    if (traits.soma_scale != 0.0F) {
+        mix_float(hash, traits.soma_scale);
+        mix_float(hash, traits.brood_wide);
+        mix_float(hash, traits.shell_sleeve);
+        mix_float(hash, traits.origin_offset_m);
+    }
 }
 
 void mix_field(std::uint64_t& hash, const std::vector<float>& values) noexcept {

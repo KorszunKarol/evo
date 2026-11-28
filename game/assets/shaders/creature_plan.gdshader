@@ -14,7 +14,13 @@ shader_type spatial;
 // instance_traits (RGBA32F, 4 texels per INSTANCE_ID):
 //   texel 0 = BiomechanicsV2 metres (shell_thickness_m, limb_radius_m, mouth_diameter_m, eye_diameter_m)
 //   texel 1 = RawOpticsV1 decoded genes (p, g, a, active_flag)
-//   texel 2 = envelope scale xyz (current_dims / developed_dims for V2, uniform growth for non-V2), v2_flag
+//   texel 2 = expressed plan (w = 2): soma_scale, brood_wide, shell_sleeve; the mesh is the unit-soma
+//             developed body (1 kg, no brood) and the live body is it scaled isotropically by
+//             soma_scale, with trunk and scutes dilated radially by brood_wide about the trunk axis
+//             (feet stay on Y = 0, so the axis and everything above it rise by the extra radius)
+//             and scutes shell_sleeve of the dilated trunk radius deep.
+//             Otherwise envelope scale xyz (current_dims / developed_dims for V2, uniform growth
+//             for non-V2), v2_flag
 //   texel 3 = observed behaviour (bite 0..1, attack 0..1, courtship 0..1, yaw rate rad/s;
 //             positive yaw turns +X toward +Z)
 
@@ -134,18 +140,53 @@ void vertex() {
 	// Stable per-creature offset from heritable traits, so slot reordering never jumps the phase.
 	float idle_phase = TAU * fract(INSTANCE_CUSTOM.z * 13.73 + INSTANCE_CUSTOM.w * 5.31);
 
-	bool v2 = body_v2.y > 0.0 && env_packed.w > 0.5;
-	vec3 env_scale = max(env_packed.xyz, vec3(0.05));
+	bool expressed = env_packed.w > 1.5;
+	bool v2 = expressed || (body_v2.y > 0.0 && env_packed.w > 0.5);
+	vec3 env_scale = expressed ? vec3(max(env_packed.x, 1e-3)) : max(env_packed.xyz, vec3(0.05));
 	has_shell = v2 ? smoothstep(0.0, 0.0015, body_v2.x) : smoothstep(0.0, 0.05, armour_gene);
 
 	rest_point = VERTEX;
 	rest_normal = normalize(NORMAL);
 
+	// Live brood in rest (unit-soma) metres: the trunk dilates about its axis while the hip stays put.
+	vec3 rest_v = VERTEX;
+	vec3 rest_anchor = anchor;
+	vec3 rest_n = rest_normal;
+	vec3 lift = vec3(0.0);
+	if (expressed) {
+		float wide = max(env_packed.y, 1.0);
+		float sleeve = max(env_packed.z, 0.0);
+		float axis_y = bone_pivots[0].y;
+		lift.y = (wide - 1.0) * 0.5 * developed_dims.z;
+		if (region_id == 0 || region_id == 6) {
+			rest_anchor = vec3(anchor.x, axis_y + lift.y + (anchor.y - axis_y) * wide, anchor.z * wide);
+		}
+		if (region_id == 0) {
+			rest_v = vec3(VERTEX.x, axis_y + lift.y + (VERTEX.y - axis_y) * wide, VERTEX.z * wide);
+			rest_n = normalize(vec3(rest_normal.x, rest_normal.y / wide, rest_normal.z / wide));
+		} else if (region_id == 6) {
+			// Scute anchored on the dorsal skin, one segment radius above the axis: its height above
+			// the skin is the sleeve depth; no sleeve collapses it to the anchor.
+			float depth = (anchor.y - axis_y) * wide * sleeve;
+			if (sleeve <= 1e-5) {
+				rest_v = rest_anchor;
+			} else {
+				float h_scale = depth / ref_len;
+				vec3 rel = VERTEX - anchor;
+				rest_v = rest_anchor + vec3(rel.x, rel.y * h_scale, rel.z * wide);
+				rest_n = normalize(vec3(rest_normal.x, rest_normal.y / h_scale, rest_normal.z / wide));
+			}
+		} else if (region_id != 7) {
+			rest_v += lift;
+			rest_anchor += lift;
+		}
+	}
+
 	// Fit torso/attachment centres to the live envelope, then apply world-metre V2 organ offsets
 	// once without double-scaling by envelope.
-	vec3 anchor_fit = anchor * env_scale;
-	vec3 v = VERTEX * env_scale;
-	vec3 n = normalize(NORMAL / env_scale);
+	vec3 anchor_fit = rest_anchor * env_scale;
+	vec3 v = rest_v * env_scale;
+	vec3 n = expressed ? rest_n : normalize(NORMAL / env_scale);
 
 	if (v2) {
 		if (region_id == 5) {
@@ -168,7 +209,7 @@ void vertex() {
 				v = anchor_fit + opened;
 				n = normalize(rotate_z(vec3(rest_normal.x / env_scale.x, rest_normal.y / env_scale.y, rest_normal.z / z_scale), -gape_rad));
 			}
-		} else if (region_id == 6) {
+		} else if (region_id == 6 && !expressed) {
 			// Armour scute: zero shell collapses inside trunk; positive shell places crown body_v2.x metres proud.
 			if (body_v2.x <= 1e-5) {
 				v = anchor_fit - vec3(0.0, 0.02, 0.0);
@@ -178,8 +219,9 @@ void vertex() {
 				v = anchor_fit + vec3(rel.x * env_scale.x, rel.y * h_scale, rel.z * env_scale.z);
 				n = normalize(vec3(rest_normal.x / env_scale.x, rest_normal.y / h_scale, rest_normal.z / env_scale.z));
 			}
-		} else if (region_id == 7) {
+		} else if (region_id == 7 && !expressed) {
 			// Leg: drive radial thickness from world-metre limb_radius_m, preserving segment taper.
+			// An expressed mesh already carries each segment's developed leg diameter.
 			vec3 rel = VERTEX - anchor;
 			float r_scale = clamp(body_v2.y / ref_len, 0.35, 3.0);
 			v = anchor_fit + vec3(rel.x * r_scale, rel.y * env_scale.y, rel.z * r_scale);
@@ -193,7 +235,7 @@ void vertex() {
 		float u = clamp((rest_point.x - rest_x_bounds.x) / max(rest_x_bounds.y - rest_x_bounds.x, 1e-4), 0.0, 1.0);
 		float chest = smoothstep(0.15, 0.55, u) * (1.0 - smoothstep(0.85, 1.0, u));
 		float swell = 0.015 * chest * (0.5 + 0.5 * sin(TIME * TAU * 0.6 + idle_phase));
-		vec3 axis = vec3(anchor_fit.x, bone_pivots[0].y * env_scale.y, 0.0);
+		vec3 axis = vec3(anchor_fit.x, (bone_pivots[0].y + lift.y) * env_scale.y, 0.0);
 		if (region_id == 0) {
 			v = anchor_fit + (v - anchor_fit) * (1.0 + swell);
 		} else {
@@ -211,7 +253,7 @@ void vertex() {
 		// Neck, head, jaw and eyes turn about the neck base: the neck bends progressively along its
 		// rings and the head follows its tip. The head leads turns, dips while grazing and lifts
 		// while presenting to a mate.
-		vec3 root = neck_root * env_scale;
+		vec3 root = (neck_root + lift) * env_scale;
 		float face_x = max(bone_pivots[1].x * env_scale.x, root.x + 1e-4);
 		float w = region_id == 1 ? smoothstep(root.x, face_x, anchor_fit.x) : 1.0;
 		float nod = smoothstep(0.1, 0.4, bite) * 0.14 * (0.5 + 0.5 * sin(TIME * 5.0 + idle_phase));
@@ -222,7 +264,7 @@ void vertex() {
 		n = rotate_y(rotate_z(n, pitch), yaw);
 	} else if (bone0 == 2) {
 		// Tail: counter-swings the gait and trails the arc of a turn; the tip moves most.
-		vec3 base = bone_pivots[2] * env_scale;
+		vec3 base = (bone_pivots[2] + lift) * env_scale;
 		float reach = max(base.x - rest_x_bounds.x * env_scale.x, 1e-4);
 		float w = clamp((base.x - anchor_fit.x) / reach, 0.0, 1.0);
 		float swing = -sin(INSTANCE_CUSTOM.x) * INSTANCE_CUSTOM.y * 0.20;

@@ -649,6 +649,31 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             traits.eye_diameter_m = static_cast<float>(geometry.eye_diameter_m);
             traits.reserve_volume_m3 = static_cast<float>(geometry.reserve_volume_m3);
             traits.brood_volume_m3 = static_cast<float>(geometry.brood_volume_m3);
+            if (body->has_plan) {
+                // The expressed plan replaces the raw genes: a viewer bakes the unit-soma body once
+                // per genome and applies growth, brood and shell per instance.
+                const auto split = sim::biomechanics_v2::unit_soma(body->budget, body->plan);
+                const auto& unit = split.unit;
+                traits.segment_count = unit.segment_count;
+                traits.leg_pairs = unit.leg_pairs;
+                traits.hip_height = static_cast<float>(unit.hip_m);
+                traits.neck_length = static_cast<float>(unit.neck_m);
+                traits.tail_length = static_cast<float>(unit.tail_m);
+                traits.armour = body->plan.armour;
+                traits.mouth = body->plan.mouth;
+                traits.segments = {};
+                for (std::size_t i = 0; i < unit.segment_count; ++i) {
+                    const auto& segment = unit.segments[i];
+                    traits.segments[i] = BodySegmentVisual{
+                        static_cast<float>(segment.length_m), static_cast<float>(segment.diameter_m),
+                        static_cast<float>(segment.leg_length_m), static_cast<float>(segment.leg_diameter_m),
+                        static_cast<std::uint8_t>(segment.legs ? 1 : 0)};
+                }
+                traits.soma_scale = static_cast<float>(split.soma_scale);
+                traits.brood_wide = static_cast<float>(split.brood_wide);
+                traits.shell_sleeve = static_cast<float>(split.shell_sleeve);
+                traits.origin_offset_m = static_cast<float>(unit.com_x_m * split.soma_scale - body->geometry.com_x_m);
+            }
         }
         instance.visual_traits.diet_visual_class = static_cast<std::uint8_t>(instance.diet);
         instance.visual_traits.species_visual_class = static_cast<std::uint8_t>(instance.species_id % 16);

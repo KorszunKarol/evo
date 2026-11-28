@@ -480,9 +480,11 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
 godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot& world,
                                                    std::uint64_t sequence, int max_instances) {
     // Appended dimensions preserve the field offsets consumed by the GDScript renderer.
-    // Offsets 0..32: legacy motion, V2 metres, RawOptics coat; 33..79: expressed PlanGenes;
-    // 80..83: observed behaviour (bite, attack, courtship in [0, 1]; yaw rate in rad/s).
-    static constexpr int kCreatureMotionStride = 84;
+    // Offsets 0..32: legacy motion, V2 metres, RawOptics coat; 33..79: body plan (unit-soma
+    // metres for a BiomechanicsV2 plan, raw genes otherwise); 80..83: observed behaviour (bite,
+    // attack, courtship in [0, 1]; yaw rate in rad/s); 84..87: plan expression (soma_scale,
+    // brood_wide, shell_sleeve, origin_offset_m; soma_scale 0 on legacy rows).
+    static constexpr int kCreatureMotionStride = 88;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
     godot::PackedInt64Array genome_ids;
@@ -566,6 +568,10 @@ godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot&
         row[81] = creature.attack_activity;
         row[82] = creature.courtship_activity;
         row[83] = creature.turn_rate;
+        row[84] = creature.visual_traits.soma_scale;
+        row[85] = creature.visual_traits.brood_wide;
+        row[86] = creature.visual_traits.shell_sleeve;
+        row[87] = creature.visual_traits.origin_offset_m;
     }
     out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
     out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
@@ -637,6 +643,10 @@ godot::Dictionary EvolutionSimNode::truth_reference(const sim_api::WorldSnapshot
         row["tail_length"] = visual.tail_length;
         row["armour"] = visual.armour;
         row["mouth"] = visual.mouth;
+        row["soma_scale"] = visual.soma_scale;
+        row["brood_wide"] = visual.brood_wide;
+        row["shell_sleeve"] = visual.shell_sleeve;
+        row["origin_offset_m"] = visual.origin_offset_m;
         godot::Array segments;
         for (const auto& segment : visual.segments) {
             godot::Dictionary part;
