@@ -246,10 +246,11 @@ Shape express(const BodyBudgetV2& body, const PlanGeometry& g) noexcept {
             g.dry.force_N,
             g.dry.power_W,
             6 * std::pow(soma, .75) * (1 + f[eye] + .4 * f[gut]) + 3 * body.brood_g * .001,
-            // A long neck lengthens the jaw lever against the trunk's bracing.
-            1000 * f[jaw] * x / (1 + g.neck_m / (g.trunk_width_m + .12 * x)),
+            // A long neck lengthens the jaw lever against trunk bracing; a wider mouth opens
+            // gape around the 0.5 reference opening while spreading bite force across a wider edge.
+            1000 * f[jaw] * x / ((0.5 + g.mouth) * (1 + g.neck_m / (g.trunk_width_m + .12 * x))),
             g.shell_m,
-            72 * f[jaw] * x2 * g.mouth,
+            72 * f[jaw] * x2 * (2.0 * g.mouth),
             72 * f[gut] * soma,
             .0004 * f[eye] * x2,
             g.dry.terminal_m_s};
