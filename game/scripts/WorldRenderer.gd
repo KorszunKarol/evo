@@ -7,6 +7,7 @@ const PlantRendererScript := preload("res://scripts/PlantRenderer.gd")
 const CreatureRendererScript := preload("res://scripts/CreatureRenderer.gd")
 const AmbientDressingScript := preload("res://scripts/look/AmbientDressing.gd")
 const ScentOverlayScript := preload("res://scripts/ScentOverlay.gd")
+const CarcassRendererScript := preload("res://scripts/CarcassRenderer.gd")
 ## Terrain splat weights per sim BiomeId (Plains, Forest, Wetland, Alpine).
 const BIOME_WEIGHTS: Array[Color] = [Color(0, 0, 0, 1), Color(1, 0, 0, 1), Color(0, 1, 0, 1), Color(0, 0, 1, 1)]
 ## FloraV3 landscape fields -> diorama_terrain.gdshader `landscape_<field>` samplers.
@@ -15,6 +16,7 @@ const LANDSCAPE_SCALARS: Array[String] = ["humus", "soil_moisture", "compaction_
 
 var plant_renderer: PlantRendererScript
 var creature_renderer: CreatureRendererScript
+var carcass_renderer: CarcassRendererScript
 var dressing_renderer: AmbientDressingScript
 var terrain_instance: MeshInstance3D
 var water_instance: MeshInstance3D
@@ -71,13 +73,16 @@ func setup() -> void:
 	creature_renderer.max_visible = MAX_VISIBLE_CREATURES
 	creature_renderer.setup()
 	add_child(creature_renderer)
+	carcass_renderer = CarcassRendererScript.new()
+	carcass_renderer.setup(sample_height)
+	add_child(carcass_renderer)
 	dressing_renderer = AmbientDressingScript.new()
 	dressing_renderer.name = "DioramaAmbientDressing"
 	add_child(dressing_renderer)
 	scent_overlay = ScentOverlayScript.new()
 	scent_overlay.name = "ScentOverlay"
 	add_child(scent_overlay)
-	scent_overlay.setup(_terrain_material, sample_height)
+	scent_overlay.setup(_terrain_material)
 
 
 ## Collects all active ShaderMaterials that include canopy_gi.gdshaderinc.
@@ -93,6 +98,8 @@ func collect_gi_materials() -> Array[ShaderMaterial]:
 		for bucket in creature_renderer.buckets:
 			if bucket.material is ShaderMaterial:
 				mats.append(bucket.material)
+	if carcass_renderer != null and carcass_renderer.material != null:
+		mats.append(carcass_renderer.material)
 	return mats
 
 
@@ -170,6 +177,10 @@ func apply_dynamic_buffers(creature_state: Dictionary) -> void:
 		viewCamera.frame_world(focus, minf(float(terrainWidth) * terrainCell, 46.0))
 		focused = true
 		print("[WORLD_VISIBLE] terrain=%dx%d cell=%.2f focus=%s" % [terrainWidth, terrainHeight, terrainCell, focus])
+
+## get_carcass_state(): carcass rows, drawn as fallen bodies.
+func apply_carcass_state(state: Dictionary) -> void:
+	carcass_renderer.apply_state(state)
 
 ## get_flora_v3_trait_state(): FloraV3 plant rows plus the living landscape fields.
 func apply_flora_state(state: Dictionary) -> void:

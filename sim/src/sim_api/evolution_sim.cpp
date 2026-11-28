@@ -28,6 +28,7 @@
 #include "evolution/sim/environment/environment_colors.h"
 #include "evolution/sim/environment/soil_volume.h"
 #include "evolution/sim/hot/creature_frame_table.h"
+#include "evolution/sim/action_observation.h"
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/scenario.h"
@@ -114,6 +115,14 @@ void fill_flora_v3(const sim::flora_v3::World& flora, const sim::Terrain* terrai
         return fallback;
     }
     return std::clamp(value / max_value, 0.0, 1.0);
+}
+
+/// 1 on the tick of an observed act, fading linearly to 0 kActivityFadeTicks later.
+[[nodiscard]] float recent_activity(std::uint64_t act_tick, std::uint64_t now) noexcept {
+    if (act_tick == sim::kNoObservedTick || act_tick > now || now - act_tick >= kActivityFadeTicks) {
+        return 0.0F;
+    }
+    return 1.0F - static_cast<float>(now - act_tick) / static_cast<float>(kActivityFadeTicks);
 }
 
 [[nodiscard]] double distance_sq_xz(const sim::Vec3& a, const sim::Vec3& b) noexcept {
@@ -314,7 +323,7 @@ std::uint64_t EvolutionSim::tick_count() const noexcept {
 
 namespace {
 
-/// Pure reads of the scent fields and carcass list; the overlay never changes simulation state.
+/// Pure reads of the scent fields; the overlay never changes simulation state.
 void fill_scent_overlay(const entt::registry& registry, WorldSnapshot& snapshot) {
     if (const auto* fields = registry.ctx().find<sim::ScentFieldsView>()) {
         auto& out = snapshot.scent;
@@ -376,11 +385,26 @@ void fill_scent_overlay(const entt::registry& registry, WorldSnapshot& snapshot)
             out.wind_z = static_cast<float>(fields->wind->uz());
         }
     }
-    if (const auto* const* carcasses = registry.ctx().find<sim::CarcassField*>(); carcasses != nullptr && *carcasses != nullptr) {
-        snapshot.carcasses.reserve((*carcasses)->carcasses.size());
-        for (const auto& carcass : (*carcasses)->carcasses) {
-            snapshot.carcasses.push_back({carcass.position, static_cast<float>(carcass.energy)});
-        }
+}
+
+/// Read-only copy of the carcass field. CarcassSystem appends with increasing ids and erases in
+/// place, so the list is already in ascending id order (its mouth locks rely on that too).
+void fill_carcasses(const entt::registry& registry, WorldSnapshot& snapshot) {
+    const auto* const* field = registry.ctx().find<sim::CarcassField*>();
+    if (field == nullptr || *field == nullptr) {
+        return;
+    }
+    snapshot.carcasses.reserve((*field)->carcasses.size());
+    for (const auto& carcass : (*field)->carcasses) {
+        const double grams = static_cast<double>(carcass.pool.grams);
+        snapshot.carcasses.push_back({
+            .id = carcass.id,
+            .position = carcass.position,
+            .grams = static_cast<float>(grams),
+            .energy = static_cast<float>(carcass.energy),
+            .radius_m = static_cast<float>(0.06 * std::cbrt(grams * 0.001)),
+            .born_tick = carcass.born_tick,
+        });
     }
 }
 
@@ -472,6 +496,7 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
     if (config.include_scent) {
         fill_scent_overlay(registry, snapshot);
     }
+    fill_carcasses(registry, snapshot);
 
     const auto* species_index = world.species_index_system();
 
@@ -591,7 +616,24 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             }
             instance.visual_traits.stripe_contrast = static_cast<float>(optics->genome.stripe_contrast);
         }
+        const std::uint64_t now = snapshot.tick_count;
+        if (const auto* observed = registry.try_get<sim::ActionObservationComponent>(entity)) {
+            instance.bite_activity = recent_activity(observed->last_feed_tick, now);
+            instance.attack_activity = recent_activity(observed->last_attack_tick, now);
+        }
+        // Presenting: mutually courting partners in optical contact (ReproductionSystem).
+        if (const auto* optics = registry.try_get<sim::RawOpticsComponent>(entity);
+            optics != nullptr && optics->partner != entt::null && optics->last_presentation_frame > 0) {
+            instance.courtship_activity = recent_activity(optics->last_presentation_frame, now);
+        }
         if (const auto* body = registry.try_get<sim::BiomechanicsV2>(entity)) {
+            if (body->mouth_lock != 0 || body->plant_lock != 0) {
+                instance.bite_activity = 1.0F;
+            }
+            if (body->strike_lock != 0) {
+                instance.attack_activity = 1.0F;
+            }
+            instance.turn_rate = static_cast<float>(std::clamp(body->yaw_rate, -3.5, 3.5));
             const auto geometry = sim::biomechanics_v2::visual(body->budget, body->shape);
             auto& traits = instance.visual_traits;
             traits.shell_thickness_m = static_cast<float>(geometry.shell_m);

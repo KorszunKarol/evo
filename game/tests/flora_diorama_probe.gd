@@ -9,6 +9,7 @@ extends SceneTree
 ## greens the bark.
 
 const Pages := preload("res://scripts/FloraTraitPages.gd")
+const Carcasses := preload("res://scripts/CarcassRenderer.gd")
 const Form := FloraDioramaRenderer.Form
 
 var failures := 0
@@ -35,6 +36,7 @@ func run() -> void:
 	_native_packer()
 	_woody_reach()
 	_creature_fallback()
+	_carcass_renderer()
 	_shaders()
 	_world_default_look()
 	if DisplayServer.get_name() != "headless":
@@ -472,6 +474,68 @@ func _creature_fallback() -> void:
 	check(not FileAccess.get_file_as_string("res://scripts/CreatureBodyMesh.gd").contains("CreatureSdfBaker.new"), "CreatureBodyMesh compiles without the native baker class")
 	print("[CREATURE_FALLBACK] placeholder=PASS baker by name=PASS")
 
+## Carcass rows: one instance per body, scaled by radius_m, shrinking smoothly as grams go;
+## the procedural body is a closed mesh wound clockwise from outside (Godot front faces).
+func _carcass_renderer() -> void:
+	var mesh := Carcasses.build_mesh()
+	var arrays: Array = mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var edges := {}
+	var signed_volume := 0.0
+	var min_y := INF
+	for v in verts:
+		min_y = minf(min_y, v.y)
+	for i in range(0, idxs.size(), 3):
+		var a := verts[idxs[i]]; var b := verts[idxs[i + 1]]; var c := verts[idxs[i + 2]]
+		signed_volume += a.dot((b - a).cross(c - a)) / 6.0
+		for e in [[idxs[i], idxs[i + 1]], [idxs[i + 1], idxs[i + 2]], [idxs[i + 2], idxs[i]]]:
+			var key := Vector2i(mini(e[0], e[1]), maxi(e[0], e[1]))
+			edges[key] = int(edges.get(key, 0)) + 1
+	var open_edges := 0
+	for count in edges.values():
+		if int(count) != 2:
+			open_edges += 1
+	check(open_edges == 0, "carcass body is closed (%d open edges)" % open_edges)
+	# Clockwise from outside makes the signed volume negative; its size is the unit body's.
+	check(signed_volume < -1.5 and signed_volume > -5.0, "carcass body winds clockwise with unit-radius volume (%.3f)" % signed_volume)
+	check(min_y > -0.1 and min_y < 0.05, "carcass belly rests on the ground plane (min_y=%.3f)" % min_y)
+
+	var carcasses := Carcasses.new()
+	carcasses.setup(func(_x: float, _z: float) -> float: return 2.0)
+	root.add_child(carcasses)
+	var row := func(x: float, grams: float) -> PackedFloat32Array:
+		return PackedFloat32Array([x, 3.0, 4.0, 0.06 * pow(grams * 0.001, 1.0 / 3.0), grams, grams * 0.2])
+	var state := {"ids": PackedInt64Array([3, 7]), "born_ticks": PackedInt64Array([0, 540]), "stride": 6, "tick_count": 600,
+		"state": row.call(1.0, 1000.0) + row.call(5.0, 8000.0)}
+	carcasses.apply_state(state)
+	var multimesh := carcasses.instance.multimesh
+	var first := multimesh.get_instance_transform(0)
+	check(multimesh.visible_instance_count == 2, "one instance per carcass")
+	check(is_equal_approx(first.basis.get_scale().y, 0.06) and is_equal_approx(first.origin.y, 2.0), "body scaled by radius_m and seated on sampled ground")
+	var fresh := multimesh.get_instance_custom_data(1)
+	check(fresh.r > multimesh.get_instance_custom_data(0).r and is_equal_approx(fresh.g, 1.0), "younger body is fresher, untouched body is whole")
+	state = state.duplicate()
+	state.tick_count = 601
+	state.state = row.call(1.0, 125.0) + row.call(5.0, 8000.0)
+	carcasses.apply_state(state)
+	check(is_equal_approx(multimesh.get_instance_transform(0).basis.get_scale().y, 0.06), "a bite does not pop the body size")
+	carcasses.advance(0.1)
+	var bitten := multimesh.get_instance_transform(0).basis.get_scale().y
+	check(bitten > 0.03 and bitten < 0.06, "scale eases toward the shrunken radius (%.4f)" % bitten)
+	carcasses.advance(5.0)
+	check(is_equal_approx(multimesh.get_instance_transform(0).basis.get_scale().y, 0.03), "scale settles on the new radius")
+	check(is_equal_approx(multimesh.get_instance_custom_data(0).g, 0.125), "remaining fraction follows grams eaten")
+	state = state.duplicate()
+	state.tick_count = 602
+	state.ids = PackedInt64Array([7])
+	state.born_ticks = PackedInt64Array([540])
+	state.state = row.call(5.0, 8000.0)
+	carcasses.apply_state(state)
+	check(multimesh.visible_instance_count == 1 and carcasses.bodies.size() == 1, "consumed carcass leaves the scene")
+	carcasses.free()
+	print("[CARCASS_RENDERER] mesh=closed clockwise instances=PASS shrink=PASS removal=PASS")
+
 func _renderer() -> void:
 	var flora := FloraDioramaRenderer.new()
 	flora.setup()
@@ -534,7 +598,8 @@ func _shaders() -> void:
 		"res://assets/shaders/diorama_cloud_sky.gdshader": "star_tex",
 		"res://assets/shaders/living_meadow.gdshader": "height_map",
 		"res://assets/shaders/creature_coat.gdshader": "instance_traits",
-		"res://assets/shaders/creature_plan.gdshader": "bone_pivots",
+		"res://assets/shaders/creature_plan.gdshader": "neck_root",
+		"res://assets/shaders/carcass.gdshader": "canopy_gi_active",
 	}
 	for path: String in expected:
 		var names: Array[String] = []
@@ -546,7 +611,7 @@ func _shaders() -> void:
 		for uniform: Dictionary in (load(path) as Shader).get_shader_uniform_list():
 			names.append(uniform.name)
 		check("flora_texels" in names and "kit_far_fade" in names, "%s decodes flora rows and has distance LOD" % path)
-	print("[DIORAMA_SHADERS] bark foliage terrain pond sky meadow coat=PASS")
+	print("[DIORAMA_SHADERS] bark foliage terrain pond sky meadow coat plan carcass=PASS")
 
 ## The product world is unconditionally the Diorama look: diorama terrain, pond
 ## water, ambient dressing and kit plants.
@@ -561,6 +626,8 @@ func _world_default_look() -> void:
 		"default water is diorama_pond (got %s)" % water_path)
 	check(world.dressing_renderer.name == "DioramaAmbientDressing", "default dressing is AmbientDressing (got %s)" % world.dressing_renderer.name)
 	check(world.plant_renderer.flora is FloraDioramaRenderer, "default plants are Diorama kits")
+	check(world.carcass_renderer is Carcasses and world.carcass_renderer.material in world.collect_gi_materials(),
+		"world draws carcasses and registers their material for CanopyGI")
 	world.free()
 	print("[DIORAMA_DEFAULT] terrain=PASS water=pond dressing=PASS plants=PASS")
 

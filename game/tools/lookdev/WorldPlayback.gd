@@ -69,6 +69,9 @@ func get_flora_v3_trait_state(_max: int) -> Dictionary:
 func get_scent_overlay() -> Dictionary:
 	return world.get("scent", {})
 
+func get_carcass_state(_max: int = 4096) -> Dictionary:
+	return world.get("carcasses", {})
+
 func get_creature_motion_state(_max: int) -> Dictionary:
 	return world["creatures"]
 

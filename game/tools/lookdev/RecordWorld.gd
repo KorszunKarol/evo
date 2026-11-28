@@ -43,6 +43,7 @@ func _record() -> void:
 		"biomes": sim.call("get_static_biomes"),
 		"creatures": sim.call("get_creature_motion_state", 12000), "flora": _main.call("_flora_state"),
 		"scent": sim.call("get_scent_overlay"),
+		"carcasses": sim.call("get_carcass_state") if sim.has_method("get_carcass_state") else {},
 		"hud": sim.call("get_current_render_hud"), "soil": soil, "pose": pose}
 	var path := OS.get_environment("EVOL_LOOK_RECORD")
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())

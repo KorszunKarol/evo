@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <thread>
 #include <unordered_set>
@@ -247,6 +248,41 @@ TEST(SimApi, ScentOverlayIsFilledAndReadingItChangesNothing) {
     EvolutionSim plain(config);
     plain.tick_n(10);
     EXPECT_TRUE(plain.build_world_snapshot(overlay).scent.plant_trail.empty());
+}
+
+TEST(SimApi, SnapshotCarriesCarcassesAndObservedBehaviour) {
+    SimConfig config{};
+    config.scenario_name = "profile";
+    config.serial_jobs = true;
+    config.telemetry_enabled = false;
+    EvolutionSim sim(config);
+    const SnapshotConfig lean{.include_terrain = false, .include_water = false, .include_biomes = false};
+    bool v2_bodies = false;
+    bool turned = false;
+    for (int step = 0; step < 30; ++step) {
+        sim.tick_n(20);
+        const WorldSnapshot snapshot = sim.build_world_snapshot(lean);
+        for (const auto& creature : snapshot.creatures) {
+            for (const float activity : {creature.bite_activity, creature.attack_activity, creature.courtship_activity}) {
+                EXPECT_GE(activity, 0.0F);
+                EXPECT_LE(activity, 1.0F);
+            }
+            EXPECT_LE(std::abs(creature.turn_rate), 3.5F);
+            v2_bodies = v2_bodies || creature.visual_traits.limb_radius_m > 0.0F;
+            turned = turned || creature.turn_rate != 0.0F;
+        }
+        for (std::size_t i = 0; i < snapshot.carcasses.size(); ++i) {
+            const auto& carcass = snapshot.carcasses[i];
+            if (i > 0) {
+                EXPECT_LT(snapshot.carcasses[i - 1].id, carcass.id);
+            }
+            EXPECT_GE(carcass.grams, 0.0F);
+            EXPECT_FLOAT_EQ(carcass.radius_m, static_cast<float>(0.06 * std::cbrt(carcass.grams * 0.001)));
+            EXPECT_LE(carcass.born_tick, snapshot.tick_count);
+        }
+    }
+    // BiomechanicsV2 bodies publish their yaw rate; wandering animals turn.
+    EXPECT_EQ(turned, v2_bodies);
 }
 
 TEST(SimApi, HudDaylightMatchesPlantLightClock) {

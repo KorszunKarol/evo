@@ -133,6 +133,9 @@ func _check_expressed_plan_meshes() -> void:
 		var tris := idxs.size() / 3
 		check(tris >= int(spec[7]) and tris <= int(spec[8]), "%s tris=%d outside [%d, %d]" % [label, tris, int(spec[7]), int(spec[8])])
 		check(pivots.size() == 35 and feet.size() == 16, "%s rig array sizes" % label)
+		var neck_root: Vector3 = mesh.get_meta("neck_root", Vector3.INF)
+		var head_pivot: Vector3 = mesh.get_meta("head_pivot")
+		check(neck_root.is_finite() and neck_root.x <= head_pivot.x + 1e-5 and neck_root.y <= head_pivot.y + 1e-5, "%s neck_root sits behind and below the head pivot" % label)
 		var min_y := INF
 		var bad_v := 0
 		for i in verts.size():
@@ -196,12 +199,20 @@ func _check_expressed_plan_meshes() -> void:
 	var ids: PackedInt64Array = motion.ids
 	var gids: PackedInt64Array = motion.genome_ids
 	var rows: PackedFloat32Array = motion.state
-	check(int(motion.stride) == 80, "live stride == 80")
+	var stride := int(motion.stride)
+	check(stride == 84, "live stride == 84")
+	var behaviour_ok := true
+	for i in ids.size():
+		var b := i * stride
+		for k in 3:
+			behaviour_ok = behaviour_ok and rows[b + 80 + k] >= 0.0 and rows[b + 80 + k] <= 1.0
+		behaviour_ok = behaviour_ok and absf(rows[b + 83]) <= 3.5
+	check(behaviour_ok, "behaviour offsets 80..82 in [0, 1] and yaw rate within 3.5 rad/s")
 	check(gids.size() == ids.size() and ids.size() == truth.creatures.size() and ids.size() > 0, "live motion & truth counts match")
 	var matched_plans := 0
 	for i in mini(ids.size(), 12):
 		var c: Dictionary = truth.creatures[i]
-		var base := i * 80
+		var base := i * stride
 		check(ids[i] == int(c.id), "round-trip stable id %d" % i)
 		check(gids[i] == int(c.genome_id), "round-trip genome_id %d" % i)
 		check(int(roundf(rows[base + 33])) == int(c.segment_count), "round-trip segment_count %d" % i)
@@ -234,8 +245,13 @@ func _check_expressed_plan_meshes() -> void:
 		plan_visible += renderer.buckets[b_idx].instance.multimesh.visible_instance_count
 	check(plan_bucket_count > 0 and plan_visible == ids.size(), "live creatures routed to plan buckets (%d buckets, %d/%d visible)" % [plan_bucket_count, plan_visible, ids.size()])
 	check(gi._materials.size() == plan_bucket_count, "CanopyGiDirector registered all plan materials (%d/%d)" % [gi._materials.size(), plan_bucket_count])
+	var first_plan: Variant = renderer.buckets[renderer.slots[ids[0]].x] if renderer.slots.has(ids[0]) else null
+	if first_plan != null and first_plan.is_plan:
+		var t: int = renderer.slots[ids[0]].y * 16
+		check(first_plan.trait_texels == 4, "plan buckets carry four trait texels")
+		check(is_equal_approx(first_plan.traits[t + 15], rows[83]), "behaviour texel carries the yaw rate")
 	# Verify world reset clears plan buckets and unregisters CanopyGI materials.
-	var empty_reset := {"snapshot_seq": 0, "sim_time": 0.0, "stride": 80, "ids": PackedInt64Array(), "genome_ids": PackedInt64Array(), "state": PackedFloat32Array()}
+	var empty_reset := {"snapshot_seq": 0, "sim_time": 0.0, "stride": 84, "ids": PackedInt64Array(), "genome_ids": PackedInt64Array(), "state": PackedFloat32Array()}
 	renderer.apply_motion_state(empty_reset)
 	check(renderer._plan_buckets.size() == 0 and gi._materials.size() == 0 and renderer._resident_plan_bytes == 0, "reset clears plan cache and unregisters GI materials")
 	print("[PLAN_ROUNDTRIP] matched=%d live_plan_buckets=%d live_visible=%d/%d reset_cleanup=PASS" % [matched_plans, plan_bucket_count, plan_visible, ids.size()])

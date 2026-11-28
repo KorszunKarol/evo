@@ -9,12 +9,16 @@ const LEGACY_SHADER := preload("res://assets/shaders/creature_coat.gdshader")
 const PLAN_BAKER_CLASS := &"CreaturePlanMeshBaker"
 const BUFFER_STRIDE := 20
 const PLAN_STRIDE_MIN := 80
+## Rows from 84 floats on carry observed behaviour at 80..83 (bite, attack, courtship, yaw rate).
+const BEHAVIOUR_STRIDE_MIN := 84
+## Per-snapshot easing of the behaviour texel, so a lock starting or ending never pops the pose.
+const BEHAVIOUR_EASE := 0.5
 ## Legacy per-instance trait texels (2 RGBA32F texels, 256-slot row width).
 const TRAIT_TEXELS := 2
 const TRAIT_ROW_INSTANCES := 256
-## Expressed-plan per-instance trait texels (3 RGBA32F texels: body_v2, optics, envelope).
+## Expressed-plan per-instance trait texels (4 RGBA32F texels: body_v2, optics, envelope, behaviour).
 ## Small row width avoids wasting memory on singleton genome buckets.
-const PLAN_TRAIT_TEXELS := 3
+const PLAN_TRAIT_TEXELS := 4
 const PLAN_TRAIT_ROW_INSTANCES := 16
 const PLAN_CACHE_MAX_BYTES := 32 * 1024 * 1024
 const PLAN_CACHE_MAX_ENTRIES := 512
@@ -41,6 +45,7 @@ class Track:
 	var body_v2 := Vector4.ZERO
 	var optics := Vector4.ZERO
 	var envelope_scale := Vector4(1.0, 1.0, 1.0, 0.0)
+	var behaviour := Vector4.ZERO
 	var bucket_index := 0
 	var seen_seq := -1
 
@@ -197,6 +202,7 @@ func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, genome_id: int, v
 	material.set_shader_parameter("leg_pairs", int(mesh.get_meta("leg_pairs", 0)))
 	material.set_shader_parameter("bone_pivots", mesh.get_meta("bone_pivots"))
 	material.set_shader_parameter("feet", mesh.get_meta("feet"))
+	material.set_shader_parameter("neck_root", mesh.get_meta("neck_root", mesh.get_meta("head_pivot", Vector3.ZERO)))
 	material.set_shader_parameter("developed_dims", bucket.developed_dims)
 	material.set_shader_parameter("rest_x_bounds", mesh.get_meta("rest_x_bounds", Vector2(-0.3, 0.3)))
 	material.set_shader_parameter("armour_gene", float(mesh.get_meta("armour_gene", 0.0)))
@@ -287,12 +293,18 @@ func apply_motion_state(state: Dictionary) -> void:
 		var feet := Vector3(rows[base], rows[base + 1], rows[base + 2])
 		var yaw := atan2(rows[base + 4], rows[base + 3])
 		var track: Track = tracks.get(ids[i])
+		var behaviour := Vector4.ZERO
+		if stride >= BEHAVIOUR_STRIDE_MIN:
+			behaviour = Vector4(rows[base + 80], rows[base + 81], rows[base + 82], rows[base + 83])
 		if track == null:
 			track = Track.new()
 			track.pos = feet
 			track.target_pos = feet
 			track.yaw = yaw
+			track.behaviour = behaviour
 			tracks[ids[i]] = track
+		# Snap once close, so a settled creature republishes identical trait bits and skips the upload.
+		track.behaviour = behaviour if track.behaviour.distance_to(behaviour) < 0.002 else track.behaviour.lerp(behaviour, BEHAVIOUR_EASE)
 		track.dims = Vector3(rows[base + 12], rows[base + 13], rows[base + 14])
 		track.growth = clampf(rows[base + 7], 0.35, 3.0)
 		var teleport: bool = track.pos.distance_to(feet) > maxf(Tuning.TELEPORT_MIN_METRES, track.dims.x * Tuning.TELEPORT_BODY_LENGTHS)
@@ -361,6 +373,10 @@ func apply_motion_state(state: Dictionary) -> void:
 			bucket.traits[t + 9] = track.envelope_scale.y
 			bucket.traits[t + 10] = track.envelope_scale.z
 			bucket.traits[t + 11] = track.envelope_scale.w
+			bucket.traits[t + 12] = track.behaviour.x
+			bucket.traits[t + 13] = track.behaviour.y
+			bucket.traits[t + 14] = track.behaviour.z
+			bucket.traits[t + 15] = track.behaviour.w
 		bucket.count += 1
 	for bucket in buckets:
 		if bucket.count > 0:

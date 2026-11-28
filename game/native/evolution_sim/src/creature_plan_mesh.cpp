@@ -712,6 +712,8 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     mesh->set_meta("bone_pivots", g_pivots);
     mesh->set_meta("feet", g_feet);
     mesh->set_meta("head_pivot", Vector3(face, hy, 0.0F));
+    // Neck base on the trunk axis: the head and neck turn about it (equals the head pivot when neckless).
+    mesh->set_meta("neck_root", Vector3(front, cy, 0.0F));
     mesh->set_meta("leg_count", leg_index);
     mesh->set_meta("leg_pairs", leg_pairs);
     mesh->set_meta("segment_count", seg_count);

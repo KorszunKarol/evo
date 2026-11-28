@@ -21,7 +21,7 @@ struct SnapshotConfig {
     bool include_biomes{true};
     /// Soil columns are live but slow; the runner refreshes them every few ticks.
     bool include_soil{false};
-    /// Scent fields, wind and carcasses for the overlay; refreshed with the soil.
+    /// Scent fields and wind for the overlay; refreshed with the soil.
     bool include_scent{false};
     /// FloraV3 landscape fields for terrain splatting (empty when it is off).
     bool include_landscape{true};
@@ -89,9 +89,15 @@ struct LandscapeFieldSnapshot {
     std::vector<float> soil_linear_rgb{};   ///< Humus-darkened linear soil reflectance, 3 per cell.
 };
 
-struct CarcassVisual {
+/// One BiomechanicsV2 carcass as it lies, read-only. `radius_m` is the sphere-equivalent
+/// radius CarcassSystem adds to a mouth's reach: 0.06 m * cbrt(kg).
+struct CarcassSnapshot {
+    std::uint64_t id{0};
     sim::Vec3 position{};
+    float grams{0.0F};
     float energy{0.0F};
+    float radius_m{0.0F};
+    std::uint64_t born_tick{0};
 };
 
 struct BiomeSnapshot {
@@ -171,7 +177,17 @@ struct CreatureRenderInstance {
     float ground_clearance{0.0F}; ///< Physics origin to lower support point, in metres.
     float infection_load{0.0F};
     float immune_investment{0.0F};
+    /// Observed behaviour for animation, each in [0, 1]: biting plants or carcasses, striking
+    /// prey, presenting to a mate. Bite and attack hold at 1 while a mouth or strike is locked
+    /// on; each fades over kActivityFadeTicks after the last committed act.
+    float bite_activity{0.0F};
+    float attack_activity{0.0F};
+    float courtship_activity{0.0F};
+    /// BiomechanicsV2 yaw rate in rad/s (positive turns heading +x toward +z), clamped to +-3.5.
+    float turn_rate{0.0F};
 };
+
+inline constexpr std::uint64_t kActivityFadeTicks = 18;
 
 /// Flora V3 render ids never collide with ECS stable ids.
 inline constexpr sim::EntityStableId kFloraV3IdBit = sim::EntityStableId{1} << 61U;
@@ -214,7 +230,7 @@ struct WorldSnapshot {
     BiomeSnapshot biomes{};
     SoilSnapshot soil{};
     ScentSnapshot scent{};
-    std::vector<CarcassVisual> carcasses{};  ///< filled with include_scent (EVOL_CARCASSES)
+    std::vector<CarcassSnapshot> carcasses{};  ///< BiomechanicsV2 carcasses, ascending id
     /// EVOL_FLORA_V3 plants (kFloraV3IdBit set).
     std::vector<FloraV3PlantRow> flora_v3_plants{};
     LandscapeFieldSnapshot landscape{};

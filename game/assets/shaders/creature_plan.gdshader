@@ -11,15 +11,18 @@ shader_type spatial;
 //   CUSTOM1  = RGBA8 UNORM -> bone0, bone1, upper_weight, region_id (0=trunk,1=neck,2=tail,3=head,4=jaw,5=eye,6=plate,7=leg)
 //   CUSTOM2  = RG float -> ref_len (metres), cavity_vis (0..1 anatomical recess occlusion)
 // INSTANCE_CUSTOM = (phase_rad, stride_amount 0..1, density_D, brain_B*0.999 + 2*diet)
-// instance_traits (RGBA32F, 3 texels per INSTANCE_ID):
+// instance_traits (RGBA32F, 4 texels per INSTANCE_ID):
 //   texel 0 = BiomechanicsV2 metres (shell_thickness_m, limb_radius_m, mouth_diameter_m, eye_diameter_m)
 //   texel 1 = RawOpticsV1 decoded genes (p, g, a, active_flag)
 //   texel 2 = envelope scale xyz (current_dims / developed_dims for V2, uniform growth for non-V2), v2_flag
+//   texel 3 = observed behaviour (bite 0..1, attack 0..1, courtship 0..1, yaw rate rad/s;
+//             positive yaw turns +X toward +Z)
 
 uniform int leg_count = 0;
 uniform int leg_pairs = 0;
 uniform vec3 bone_pivots[35];
 uniform vec3 feet[16];
+uniform vec3 neck_root = vec3(0.3, 0.4, 0.0);
 uniform vec3 developed_dims = vec3(0.6, 0.5, 0.25);
 uniform vec2 rest_x_bounds = vec2(-0.3, 0.3);
 uniform float armour_gene = 0.0;
@@ -42,6 +45,13 @@ vec3 rotate_z(vec3 p, float angle) {
 	float c = cos(angle);
 	float s = sin(angle);
 	return vec3(c * p.x - s * p.y, s * p.x + c * p.y, p.z);
+}
+
+// Positive angle turns +X toward +Z (the sim's yaw convention).
+vec3 rotate_y(vec3 p, float angle) {
+	float c = cos(angle);
+	float s = sin(angle);
+	return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
 }
 
 void pose_bone(int bone, vec3 point, vec3 normal, vec3 env_scale, float phase, float amount,
@@ -112,10 +122,17 @@ void vertex() {
 	cavity_vis = clamp(CUSTOM2.y, 0.0, 1.0);
 
 	int row_w = max(trait_row_instances, 1);
-	ivec2 tex_base = ivec2((INSTANCE_ID % row_w) * 3, INSTANCE_ID / row_w);
+	ivec2 tex_base = ivec2((INSTANCE_ID % row_w) * 4, INSTANCE_ID / row_w);
 	vec4 body_v2 = texelFetch(instance_traits, tex_base, 0);
 	raw_optics = texelFetch(instance_traits, tex_base + ivec2(1, 0), 0);
 	vec4 env_packed = texelFetch(instance_traits, tex_base + ivec2(2, 0), 0);
+	vec4 behaviour = texelFetch(instance_traits, tex_base + ivec2(3, 0), 0);
+	float bite = clamp(behaviour.x, 0.0, 1.0);
+	float strike = clamp(behaviour.y, 0.0, 1.0);
+	float courtship = clamp(behaviour.z, 0.0, 1.0);
+	float turn_rate = clamp(behaviour.w, -3.5, 3.5);
+	// Stable per-creature offset from heritable traits, so slot reordering never jumps the phase.
+	float idle_phase = TAU * fract(INSTANCE_CUSTOM.z * 13.73 + INSTANCE_CUSTOM.w * 5.31);
 
 	bool v2 = body_v2.y > 0.0 && env_packed.w > 0.5;
 	vec3 env_scale = max(env_packed.xyz, vec3(0.05));
@@ -168,6 +185,52 @@ void vertex() {
 			v = anchor_fit + vec3(rel.x * r_scale, rel.y * env_scale.y, rel.z * r_scale);
 			n = normalize(vec3(rest_normal.x / r_scale, rest_normal.y / env_scale.y, rest_normal.z / r_scale));
 		}
+	}
+
+	// Behaviour poses in posed metres; positions and normals rotate together.
+	if (region_id == 0 || region_id == 6) {
+		// Breathing: ~0.6 Hz, 1.5% radial swell about the trunk axis, strongest over the chest.
+		float u = clamp((rest_point.x - rest_x_bounds.x) / max(rest_x_bounds.y - rest_x_bounds.x, 1e-4), 0.0, 1.0);
+		float chest = smoothstep(0.15, 0.55, u) * (1.0 - smoothstep(0.85, 1.0, u));
+		float swell = 0.015 * chest * (0.5 + 0.5 * sin(TIME * TAU * 0.6 + idle_phase));
+		vec3 axis = vec3(anchor_fit.x, bone_pivots[0].y * env_scale.y, 0.0);
+		if (region_id == 0) {
+			v = anchor_fit + (v - anchor_fit) * (1.0 + swell);
+		} else {
+			v += (anchor_fit - axis) * swell;
+		}
+	}
+	if (region_id == 4) {
+		// Jaw: a steady chew while biting; a strike holds a wide gape that snaps shut.
+		float chew = max(0.5 + 0.5 * sin(TIME * 14.0 + INSTANCE_CUSTOM.x), 0.0);
+		float gape = max(bite * 0.16 * chew, strike * 0.46 * pow(chew, 0.3));
+		v = anchor_fit + rotate_z(v - anchor_fit, -gape);
+		n = rotate_z(n, -gape);
+	}
+	if (bone0 == 1) {
+		// Neck, head, jaw and eyes turn about the neck base: the neck bends progressively along its
+		// rings and the head follows its tip. The head leads turns, dips while grazing and lifts
+		// while presenting to a mate.
+		vec3 root = neck_root * env_scale;
+		float face_x = max(bone_pivots[1].x * env_scale.x, root.x + 1e-4);
+		float w = region_id == 1 ? smoothstep(root.x, face_x, anchor_fit.x) : 1.0;
+		float nod = smoothstep(0.1, 0.4, bite) * 0.14 * (0.5 + 0.5 * sin(TIME * 5.0 + idle_phase));
+		float tilt = smoothstep(0.1, 0.4, courtship) * 0.22;
+		float pitch = (tilt - nod) * w;
+		float yaw = clamp(0.12 * turn_rate, -0.42, 0.42) * w;
+		v = root + rotate_y(rotate_z(v - root, pitch), yaw);
+		n = rotate_y(rotate_z(n, pitch), yaw);
+	} else if (bone0 == 2) {
+		// Tail: counter-swings the gait and trails the arc of a turn; the tip moves most.
+		vec3 base = bone_pivots[2] * env_scale;
+		float reach = max(base.x - rest_x_bounds.x * env_scale.x, 1e-4);
+		float w = clamp((base.x - anchor_fit.x) / reach, 0.0, 1.0);
+		float swing = -sin(INSTANCE_CUSTOM.x) * INSTANCE_CUSTOM.y * 0.20;
+		float trail = clamp(-0.10 * turn_rate, -0.35, 0.35);
+		float idle = 0.04 * sin(TIME * 1.3 + idle_phase);
+		float yaw = (swing + trail + idle) * w;
+		v = base + rotate_y(v - base, yaw);
+		n = rotate_y(n, yaw);
 	}
 
 	// Procedural gait IK in posed world metres (feet remain on Y >= 0).

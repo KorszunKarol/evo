@@ -57,6 +57,10 @@ void mix_creature(std::uint64_t& hash, const CreatureRenderInstance& creature) n
     mix(hash, creature.species_id);
     mix(hash, static_cast<std::uint64_t>(creature.diet));
     mix_float(hash, creature.ground_clearance);
+    mix_float(hash, creature.bite_activity);
+    mix_float(hash, creature.attack_activity);
+    mix_float(hash, creature.courtship_activity);
+    mix_float(hash, creature.turn_rate);
     mix(hash, creature.visual_traits.body_family);
     mix_float(hash, creature.visual_traits.size);
     mix(hash, creature.visual_traits.limb_count_hint);
@@ -151,6 +155,18 @@ std::uint64_t hash_render_snapshot(const RenderSnapshot& snapshot,
     mix(hash, snapshot.world.creatures.size());
     for (const auto& creature : snapshot.world.creatures) {
         mix_creature(hash, creature);
+    }
+
+    // Carcasses: absent from the hash while none lie in the world.
+    if (!snapshot.world.carcasses.empty()) {
+        mix(hash, snapshot.world.carcasses.size());
+        for (const auto& carcass : snapshot.world.carcasses) {
+            mix(hash, carcass.id);
+            mix_vec3(hash, carcass.position);
+            mix_float(hash, carcass.grams);
+            mix_float(hash, carcass.energy);
+            mix(hash, carcass.born_tick);
+        }
     }
 
     mix(hash, snapshot.world.overlays.size());

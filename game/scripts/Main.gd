@@ -173,6 +173,8 @@ func _consume_latest_snapshot() -> void:
 		var soil: Dictionary = sim_controller.call("get_soil_section")
 		world_renderer.island_section.apply_soil(soil)
 	world_renderer.scent_overlay.apply(sim_controller.call("get_scent_overlay"))
+	if sim_controller.has_method("get_carcass_state"):
+		world_renderer.apply_carcass_state(sim_controller.call("get_carcass_state"))
 	var hud: Dictionary = sim_controller.call("get_current_render_hud")
 	look.apply_hud(hud)
 	look.set_world_floor(float(world_renderer.get("skirtTop")))

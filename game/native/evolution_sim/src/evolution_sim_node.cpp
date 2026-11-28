@@ -112,6 +112,8 @@ void EvolutionSimNode::_bind_methods() {
                                 &EvolutionSimNode::get_current_render_hud);
     godot::ClassDB::bind_method(D_METHOD("get_soil_section"), &EvolutionSimNode::get_soil_section);
     godot::ClassDB::bind_method(D_METHOD("get_scent_overlay"), &EvolutionSimNode::get_scent_overlay);
+    godot::ClassDB::bind_method(D_METHOD("get_carcass_state", "max_instances"),
+                                &EvolutionSimNode::get_carcass_state, DEFVAL(4096));
     godot::ClassDB::bind_method(D_METHOD("get_static_terrain"), &EvolutionSimNode::get_static_terrain);
     godot::ClassDB::bind_method(D_METHOD("get_static_water"), &EvolutionSimNode::get_static_water);
     godot::ClassDB::bind_method(D_METHOD("get_static_biomes"), &EvolutionSimNode::get_static_biomes);
@@ -465,8 +467,9 @@ godot::Dictionary EvolutionSimNode::get_creature_motion_state(int max_instances)
 godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot& world,
                                                    std::uint64_t sequence, int max_instances) {
     // Appended dimensions preserve the field offsets consumed by the GDScript renderer.
-    // Offsets 0..32: legacy motion, V2 metres, RawOptics coat; 33..79: expressed PlanGenes.
-    static constexpr int kCreatureMotionStride = 80;
+    // Offsets 0..32: legacy motion, V2 metres, RawOptics coat; 33..79: expressed PlanGenes;
+    // 80..83: observed behaviour (bite, attack, courtship in [0, 1]; yaw rate in rad/s).
+    static constexpr int kCreatureMotionStride = 84;
     godot::Dictionary out;
     godot::PackedInt64Array ids;
     godot::PackedInt64Array genome_ids;
@@ -546,6 +549,10 @@ godot::Dictionary EvolutionSimNode::pack_creatures(const sim_api::WorldSnapshot&
                 block[4] = 0.0F;
             }
         }
+        row[80] = creature.bite_activity;
+        row[81] = creature.attack_activity;
+        row[82] = creature.courtship_activity;
+        row[83] = creature.turn_rate;
     }
     out["snapshot_seq"] = static_cast<std::int64_t>(sequence);
     out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
@@ -816,7 +823,7 @@ godot::Dictionary EvolutionSimNode::get_scent_overlay() const {
     }
     const auto& world = current_frame_.current->world;
     const auto& scent = world.scent;
-    if (scent.plant_trail.empty() && scent.air_plant.empty() && world.carcasses.empty()) {
+    if (scent.plant_trail.empty() && scent.air_plant.empty()) {
         return out;
     }
     out["tick"] = static_cast<std::int64_t>(current_frame_.current->header.tick);
@@ -829,19 +836,47 @@ godot::Dictionary EvolutionSimNode::get_scent_overlay() const {
     out["air_cell_size"] = scent.air_cell_size;
     out["air_rg8"] = to_rg8(scent.air_plant, scent.air_meat);
     out["wind"] = godot::Vector2(scent.wind_x, scent.wind_z);
-    godot::PackedVector3Array positions;
-    godot::PackedFloat32Array energy;
-    positions.resize(static_cast<std::int64_t>(world.carcasses.size()));
-    energy.resize(static_cast<std::int64_t>(world.carcasses.size()));
-    for (std::size_t i = 0; i < world.carcasses.size(); ++i) {
-        const auto& c = world.carcasses[i];
-        positions.set(static_cast<std::int64_t>(i), godot::Vector3(static_cast<float>(c.position.x),
-                                                                   static_cast<float>(c.position.y),
-                                                                   static_cast<float>(c.position.z)));
-        energy.set(static_cast<std::int64_t>(i), c.energy);
+    return out;
+}
+
+godot::Dictionary EvolutionSimNode::get_carcass_state(int max_instances) const {
+    sim_api::WorldSnapshot synchronous;
+    if (!current_frame_.current && sim_) {
+        synchronous = sim_->build_world_snapshot(sim_api::SnapshotConfig{
+            .max_plants = 0, .max_creatures = 0,
+            .include_terrain = false, .include_water = false, .include_biomes = false,
+            .include_soil = false, .include_scent = false, .include_landscape = false});
     }
-    out["carcass_positions"] = positions;
-    out["carcass_energy"] = energy;
+    const auto& world = current_frame_.current ? current_frame_.current->world : synchronous;
+    static constexpr int kCarcassStride = 6;
+    const int count = std::min<int>(std::max(0, max_instances), static_cast<int>(world.carcasses.size()));
+    godot::PackedInt64Array ids;
+    godot::PackedInt64Array born_ticks;
+    godot::PackedFloat32Array state;
+    ids.resize(count);
+    born_ticks.resize(count);
+    state.resize(count * kCarcassStride);
+    auto* id_writer = ids.ptrw();
+    auto* born_writer = born_ticks.ptrw();
+    float* writer = state.ptrw();
+    for (int i = 0; i < count; ++i) {
+        const auto& carcass = world.carcasses[static_cast<std::size_t>(i)];
+        id_writer[i] = static_cast<std::int64_t>(carcass.id);
+        born_writer[i] = static_cast<std::int64_t>(carcass.born_tick);
+        float* row = writer + i * kCarcassStride;
+        row[0] = static_cast<float>(carcass.position.x);
+        row[1] = static_cast<float>(carcass.position.y);
+        row[2] = static_cast<float>(carcass.position.z);
+        row[3] = carcass.radius_m;
+        row[4] = carcass.grams;
+        row[5] = carcass.energy;
+    }
+    godot::Dictionary out;
+    out["ids"] = ids;
+    out["born_ticks"] = born_ticks;
+    out["state"] = state;
+    out["stride"] = kCarcassStride;
+    out["tick_count"] = static_cast<std::int64_t>(world.tick_count);
     return out;
 }
 

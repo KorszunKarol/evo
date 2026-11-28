@@ -1,47 +1,23 @@
 class_name ScentOverlay
 extends Node3D
 ## Scent overlay (key O): ground trails and airborne odour tint the terrain, a compass shows the
-## regional wind relative to the camera. Carcasses are drawn whenever they exist. Values arrive
-## as receptor responses in [0, 1] (sim_snapshot.h ScentSnapshot), so untinted ground is ground a
-## creature cannot smell.
-
-const CARCASS_ENERGY_PER_KG := 140.0
-const MAX_CARCASSES := 2048
+## regional wind relative to the camera. Values arrive as receptor responses in [0, 1]
+## (sim_snapshot.h ScentSnapshot), so untinted ground is ground a creature cannot smell.
+## Carcasses are drawn by CarcassRenderer.
 
 var terrain_material: ShaderMaterial
-var height_sampler: Callable
 var shown := false
 
 var _trail_image: Image
 var _air_image: Image
 var _trail_texture: ImageTexture
 var _air_texture: ImageTexture
-var _carcasses: MultiMeshInstance3D
 var _hud: Control
 var _wind := Vector2.ZERO
 var _has_scent := false
 
-func setup(material: ShaderMaterial, sampler: Callable) -> void:
+func setup(material: ShaderMaterial) -> void:
 	terrain_material = material
-	height_sampler = sampler
-	_carcasses = MultiMeshInstance3D.new()
-	_carcasses.name = "Carcasses"
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.5
-	mesh.height = 0.5
-	mesh.radial_segments = 10
-	mesh.rings = 5
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.42, 0.12, 0.1)
-	mat.roughness = 0.8
-	mesh.material = mat
-	var multimesh := MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.mesh = mesh
-	multimesh.instance_count = MAX_CARCASSES
-	multimesh.visible_instance_count = 0
-	_carcasses.multimesh = multimesh
-	add_child(_carcasses)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	_hud = WindCompass.new()
@@ -57,7 +33,6 @@ func toggle() -> void:
 func apply(scent: Dictionary) -> void:
 	if scent.is_empty():
 		return
-	_apply_carcasses(scent.get("carcass_positions", PackedVector3Array()), scent.get("carcass_energy", PackedFloat32Array()))
 	_wind = scent.get("wind", Vector2.ZERO)
 	var width := int(scent.get("width", 0))
 	var depth := int(scent.get("depth", 0))
@@ -94,18 +69,6 @@ func _upload(texture: ImageTexture, image: Image) -> ImageTexture:
 		return ImageTexture.create_from_image(image)
 	texture.update(image)
 	return texture
-
-func _apply_carcasses(positions: PackedVector3Array, energy: PackedFloat32Array) -> void:
-	var multimesh := _carcasses.multimesh
-	var count := mini(positions.size(), MAX_CARCASSES)
-	for i in count:
-		# A mound whose volume follows the meat left: radius ~ cube root of kg.
-		var kg := maxf(0.05, energy[i] / CARCASS_ENERGY_PER_KG)
-		var s := clampf(pow(kg, 1.0 / 3.0) * 0.6, 0.12, 1.4)
-		var p := positions[i]
-		var ground: float = height_sampler.call(p.x, p.z)
-		multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(s, s * 0.45, s)), Vector3(p.x, ground + s * 0.08, p.z)))
-	multimesh.visible_instance_count = count
 
 class WindCompass:
 	extends Control

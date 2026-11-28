@@ -66,6 +66,9 @@ public:
     [[nodiscard]] godot::Dictionary get_current_render_hud() const;
     [[nodiscard]] godot::Dictionary get_soil_section() const;
     [[nodiscard]] godot::Dictionary get_scent_overlay() const;
+    /// BiomechanicsV2 carcasses in ascending id: "ids", "born_ticks", and "state" rows of "stride" 6 floats
+    /// [x, y, z, radius_m, grams, energy] (y is the body centre where the animal died).
+    [[nodiscard]] godot::Dictionary get_carcass_state(int max_instances = 4096) const;
     [[nodiscard]] godot::Dictionary get_static_terrain();
     [[nodiscard]] godot::Dictionary get_static_water();
     [[nodiscard]] godot::Dictionary get_static_biomes();
