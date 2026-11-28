@@ -26,6 +26,12 @@ public:
 
     void set_paused(bool paused) noexcept;
     void request_step() noexcept;
+    /// Wall-clock pacing multiplier on target_sim_ticks_per_second, clamped to
+    /// [kMinTimeScale, kMaxTimeScale]. The fixed dt never changes, so results stay deterministic.
+    void set_time_scale(double scale) noexcept;
+    [[nodiscard]] double time_scale() const noexcept;
+    static constexpr double kMinTimeScale = 0.25;
+    static constexpr double kMaxTimeScale = 8.0;
     [[nodiscard]] RuntimeStats stats() const;
 
     /// Choose the entity whose inspection the sim thread refreshes with every published snapshot
@@ -59,6 +65,7 @@ private:
 
     std::atomic<bool> running_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<double> time_scale_{1.0};
     std::atomic<std::uint32_t> requested_steps_{0};
     std::atomic<std::uint64_t> tick_count_{0};
     std::atomic<std::uint64_t> skipped_snapshots_{0};

@@ -25,6 +25,14 @@ void ProductRuntime::step_one_tick() {
     runner_.request_step();
 }
 
+void ProductRuntime::set_time_scale(double scale) noexcept {
+    runner_.set_time_scale(scale);
+}
+
+double ProductRuntime::time_scale() const noexcept {
+    return runner_.time_scale();
+}
+
 std::uint64_t ProductRuntime::submit_command(ProductCommand command) {
     return commands_.push(command);
 }

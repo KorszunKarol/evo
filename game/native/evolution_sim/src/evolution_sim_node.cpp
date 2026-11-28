@@ -120,6 +120,8 @@ void EvolutionSimNode::_bind_methods() {
     godot::ClassDB::bind_method(D_METHOD("get_runtime_stats"), &EvolutionSimNode::get_runtime_stats);
     godot::ClassDB::bind_method(D_METHOD("set_paused", "paused"), &EvolutionSimNode::set_paused);
     godot::ClassDB::bind_method(D_METHOD("is_paused"), &EvolutionSimNode::is_paused);
+    godot::ClassDB::bind_method(D_METHOD("set_time_scale", "scale"), &EvolutionSimNode::set_time_scale);
+    godot::ClassDB::bind_method(D_METHOD("get_time_scale"), &EvolutionSimNode::get_time_scale);
     godot::ClassDB::bind_method(D_METHOD("get_sim_time"), &EvolutionSimNode::get_sim_time);
     godot::ClassDB::bind_method(D_METHOD("get_tick_count"), &EvolutionSimNode::get_tick_count);
 
@@ -216,6 +218,16 @@ void EvolutionSimNode::set_paused(bool paused) noexcept {
     }
 }
 
+void EvolutionSimNode::set_time_scale(double scale) noexcept {
+    if (!std::isfinite(scale)) {
+        return;
+    }
+    time_scale_ = std::clamp(scale, sim_api::SimulationRunner::kMinTimeScale, sim_api::SimulationRunner::kMaxTimeScale);
+    if (runtime_) {
+        runtime_->set_time_scale(time_scale_);
+    }
+}
+
 godot::Dictionary EvolutionSimNode::start_product_runtime() {
     stop_product_runtime();
     sim_.reset();
@@ -231,6 +243,7 @@ godot::Dictionary EvolutionSimNode::start_product_runtime() {
     policy.sleep_to_realtime = true;
 
     runtime_ = std::make_unique<sim_api::ProductRuntime>();
+    runtime_->set_time_scale(time_scale_);
     return result_to_dict(runtime_->start(config_, policy));
 }
 
@@ -959,6 +972,7 @@ godot::Dictionary EvolutionSimNode::get_runtime_stats() const {
     const auto stats = runtime_->stats();
     out["running"] = stats.running;
     out["paused"] = stats.paused;
+    out["time_scale"] = runtime_->time_scale();
     out["tick_count"] = static_cast<std::int64_t>(stats.tick_count);
     out["published_snapshots"] = static_cast<std::int64_t>(stats.published_snapshots);
     out["skipped_snapshots"] = static_cast<std::int64_t>(stats.skipped_snapshots);

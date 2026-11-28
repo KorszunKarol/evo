@@ -17,6 +17,9 @@ public:
 
     void set_paused(bool paused);
     void step_one_tick();
+    /// Fixed ticks per wall-clock second relative to the policy rate, clamped to [0.25, 8].
+    void set_time_scale(double scale) noexcept;
+    [[nodiscard]] double time_scale() const noexcept;
 
     [[nodiscard]] std::uint64_t submit_command(ProductCommand command);
     [[nodiscard]] bool acquire_render_frame(RenderFrameView& out, double presentation_time_s = -1.0) const;

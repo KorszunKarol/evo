@@ -1,7 +1,20 @@
 extends EvolutionSimNode
 
+## Player speed presets: fixed ticks per wall second relative to the product rate. Speed only
+## paces wall-clock time; the fixed 1/60 s tick never changes.
+const SPEED_PRESETS: Array[float] = [0.5, 1.0, 2.0, 4.0, 8.0]
+const DEFAULT_SPEED_INDEX := 1
+
 var paused: bool = false
 var _applied_paused: bool = false
+var speed_index: int = DEFAULT_SPEED_INDEX
+
+func set_speed_index(index: int) -> void:
+	speed_index = clampi(index, 0, SPEED_PRESETS.size() - 1)
+	set_time_scale(SPEED_PRESETS[speed_index])
+
+func speed_multiplier() -> float:
+	return SPEED_PRESETS[speed_index]
 
 func reset_product_sim() -> void:
 	_validate_extension_package()

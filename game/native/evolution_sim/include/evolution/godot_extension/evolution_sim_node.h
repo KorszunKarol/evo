@@ -37,6 +37,10 @@ public:
     void tick_once();
     void set_paused(bool paused) noexcept;
     [[nodiscard]] bool is_paused() const noexcept { return paused_; }
+    /// Product runtime pacing multiplier (fixed ticks per wall second), clamped to [0.25, 8];
+    /// kept across runtime restarts.
+    void set_time_scale(double scale) noexcept;
+    [[nodiscard]] double get_time_scale() const noexcept { return time_scale_; }
     [[nodiscard]] godot::Dictionary start_product_runtime();
     void stop_product_runtime();
     [[nodiscard]] bool poll_render_snapshot();
@@ -127,6 +131,7 @@ private:
     mutable FloraDioramaPack diorama_pack_{};
     sim_api::SimConfig config_{};
     bool paused_{false};
+    double time_scale_{1.0};
 };
 
 }  // namespace evolution::godot_extension

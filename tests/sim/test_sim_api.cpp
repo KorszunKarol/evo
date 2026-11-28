@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -457,6 +458,19 @@ TEST(ProductRuntime, PublishesSnapshotsWhileTickingAsynchronously) {
     runtime.stop();
     EXPECT_GT(observed_tick, 0U);
     EXPECT_GE(runtime.stats().published_snapshots, 1U);
+}
+
+TEST(ProductRuntime, TimeScaleIsClampedAndIgnoresNonFinite) {
+    ProductRuntime runtime;
+    EXPECT_DOUBLE_EQ(runtime.time_scale(), 1.0);
+    runtime.set_time_scale(4.0);
+    EXPECT_DOUBLE_EQ(runtime.time_scale(), 4.0);
+    runtime.set_time_scale(100.0);
+    EXPECT_DOUBLE_EQ(runtime.time_scale(), 8.0);
+    runtime.set_time_scale(0.0);
+    EXPECT_DOUBLE_EQ(runtime.time_scale(), 0.25);
+    runtime.set_time_scale(std::numeric_limits<double>::quiet_NaN());
+    EXPECT_DOUBLE_EQ(runtime.time_scale(), 0.25);
 }
 
 TEST(ProductRuntime, PauseAndStepAreDeterministicAtRuntimeBoundary) {

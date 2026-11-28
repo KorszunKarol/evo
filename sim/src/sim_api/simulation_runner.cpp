@@ -12,6 +12,10 @@ namespace evolution::sim_api {
 
 namespace {
 
+/// A realtime deficit beyond this (pause, slow ticks, a speed drop) is dropped, not replayed
+/// as a burst of back-to-back ticks.
+constexpr std::chrono::milliseconds kMaxPacingLag{250};
+
 void normalize_policy(ProductTimePolicy& policy) {
     if (!std::isfinite(policy.target_sim_ticks_per_second) || policy.target_sim_ticks_per_second <= 0.0) {
         policy.target_sim_ticks_per_second = 60.0;
@@ -93,6 +97,16 @@ void SimulationRunner::set_paused(bool paused) noexcept {
 
 void SimulationRunner::request_step() noexcept {
     requested_steps_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void SimulationRunner::set_time_scale(double scale) noexcept {
+    if (std::isfinite(scale)) {
+        time_scale_.store(std::clamp(scale, kMinTimeScale, kMaxTimeScale), std::memory_order_release);
+    }
+}
+
+double SimulationRunner::time_scale() const noexcept {
+    return time_scale_.load(std::memory_order_acquire);
 }
 
 void SimulationRunner::set_inspected_entity(StableId id) noexcept {
@@ -182,15 +196,27 @@ void SimulationRunner::thread_main(SimConfig config) {
             std::this_thread::sleep_until(next_tick_time);
             continue;
         }
+        if (now - next_tick_time > kMaxPacingLag) {
+            next_tick_time = now;
+        }
 
+        // The catch-up cap scales with speed so a fast speed keeps its rate between control checks.
+        // Only the last tick of a due batch is published: the viewer shows the latest frame anyway.
+        const double scale = time_scale_.load(std::memory_order_acquire);
+        const auto tick_interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(1.0 / (policy.target_sim_ticks_per_second * scale)));
+        const auto max_ticks = static_cast<std::uint32_t>(
+            std::ceil(static_cast<double>(policy.max_catchup_ticks_per_loop) * std::max(1.0, scale)));
         std::uint32_t ticks_run = 0;
-        while (running_.load(std::memory_order_acquire) && ticks_run < policy.max_catchup_ticks_per_loop &&
-               std::chrono::steady_clock::now() >= next_tick_time) {
+        bool more_due = true;
+        while (running_.load(std::memory_order_acquire) && more_due) {
             run_one_tick();
-            maybe_publish_snapshot();
-            next_tick_time += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                std::chrono::duration<double>(1.0 / policy.target_sim_ticks_per_second));
+            next_tick_time += tick_interval;
             ++ticks_run;
+            more_due = ticks_run < max_ticks && std::chrono::steady_clock::now() >= next_tick_time;
+            if (!more_due) {
+                maybe_publish_snapshot();
+            }
         }
     }
 
