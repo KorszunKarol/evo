@@ -143,9 +143,17 @@ Work step(const Shape& s, Motion& m, LocomotionWrenchV2 w, Count available) {
     return {debit, debit + before - kinetic(s, m)};
 }
 
+double jaw_cut_rate(const Shape& s, double resistance) noexcept {
+    if (s.line_load <= resistance) return 0.0;
+    return s.gape_g_s * (1.0 - resistance / s.line_load);
+}
+
 double oral_rate(const Shape& s, const Genome& g, double resistance, bool plant) {
-    const double cut = s.line_load > resistance ? 1 - resistance / s.line_load : 0;
-    return std::min(s.gape_g_s * cut, s.gut_g_s * (plant ? g.fibre : 1 - g.fibre));
+    const double full = std::min(jaw_cut_rate(s, resistance), s.gut_g_s);
+    const double share = plant ? g.fibre : 1.0 - g.fibre;
+    if (full <= 0.0 || share <= 0.0) return 0.0;
+    const double matched = s.gut_g_s * share;
+    return full * (matched / (matched + full * (1.0 - share)));
 }
 
 double surface_resistance(const Shape& shape) { return 65.0 + 50000.0 * shape.shell_m; }

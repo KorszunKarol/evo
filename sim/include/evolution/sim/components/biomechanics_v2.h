@@ -80,7 +80,9 @@ struct Work {
 };
 Work step(const Shape& s, Motion& m, LocomotionWrenchV2 w, Count available);
 // For a material with line resistance Y (N/m), only excess jaw load cuts.
-// The two catalysts share one funded gut. q is wet-equivalent g/s in this assay.
+double jaw_cut_rate(const Shape& s, double resistance) noexcept;
+// One held bolus occupies the funded gut until a matching catalyst site takes it, so an
+// unmatched share delays the cut flow. q is wet-equivalent g/s in this assay.
 double oral_rate(const Shape& s, const Genome& g, double resistance, bool plant);
 // Skin and shell have the same resistance law for browse and animal contact.
 double surface_resistance(const Shape& shape);

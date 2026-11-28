@@ -134,6 +134,14 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
     const double rate = body != nullptr
         ? bio::oral_rate(body->shape, body->budget.allocation, fruit ? flora::kPulpResistance : leaf_y, true)
         : intent.rate / bio::energy_units(bio::plant_energy);
+    // A mouth that cannot process this material releases it, so a corpse can take the mouth.
+    if (body != nullptr && rate <= 0.0) {
+        gut->browse_lock = 0;
+        gut->browse_carry = 0.0;
+        body->plant_lock = 0;
+        body->plant_carry_g = 0.0;
+        return false;
+    }
     const flora::Id lock = best_fallen ? flora::kHandleTag | fallen.id : plant.id;
     if (lock != gut->browse_lock) {
         gut->browse_lock = lock;
@@ -237,7 +245,6 @@ void feed_biomechanics(SimulationContext& context) {
         const auto* decision = context.decisions().try_get(entity);
         const bool strike = decision != nullptr && decision->valid && decision->attack;
         const auto& shape = body->shape;
-        const auto& allocation = body->budget.allocation;
 
         if (strike && creatures != nullptr && body->budget.charge_uJ > 0) {
             entt::entity victim = entt::null;
@@ -261,7 +268,7 @@ void feed_biomechanics(SimulationContext& context) {
                 auto& target = registry.get<BiomechanicsV2>(victim);
                 const double resistance = bio::surface_resistance(target.shape);
                 const int grams = mouth_service(target_id, body->strike_lock, body->strike_carry_g,
-                    bio::oral_rate(shape, allocation, resistance, false) * dt);
+                    bio::jaw_cut_rate(shape, resistance) * dt);
                 const auto work = bio::cutting_work(grams, resistance);
                 const auto debit = work * 4;
                 if (debit > 0 && debit <= body->budget.charge_uJ) {

@@ -184,6 +184,11 @@ void CarcassSystem::tick(SimulationContext& context) {
             continue;
         }
         const auto rate = bio::oral_rate(body->shape, body->budget.allocation, target->pool.surface_N_m, false);
+        if (rate <= 0.0) {
+            body->mouth_lock = 0;
+            body->mouth_carry_g = 0.0;
+            continue;
+        }
         const int grams = std::min(target->pool.grams,
             mouth_service(target->id, body->mouth_lock, body->mouth_carry_g, rate * context.fixed_dt()));
         const auto debit = 4 * bio::cutting_work(grams, target->pool.surface_N_m);

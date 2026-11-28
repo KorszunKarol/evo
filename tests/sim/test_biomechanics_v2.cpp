@@ -1,16 +1,28 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <numeric>
+#include <utility>
+#include <vector>
 
 #include "evolution/genetics/genome_storage.h"
 #include "evolution/genetics/phenotype_builder.h"
 #include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/carcass_system.h"
+#include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
+#include "evolution/sim/derived_state_refresh_system.h"
+#include "evolution/sim/environment/feeding_system.h"
+#include "evolution/sim/environment/flora_v3.h"
 #include "evolution/sim/evolution_tuning.h"
+#include "evolution/sim/flora_v3_system.h"
+#include "evolution/sim/frame_command_buffer.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scenario_resolution.h"
+#include "evolution/sim/simulation_context.h"
 #include "evolution/sim/state_digest.h"
+#include "test_fixtures.h"
 
 namespace evolution::sim {
 namespace {
@@ -80,8 +92,11 @@ TEST(BiomechanicsV2, ResistsAbrasionAndRecyclesSerialCarcassBitesExactly) {
     const auto plated = bio::express({64000, 0, 0, armored});
     const bio::Genome jaws{64.0, {.15, .10, .10, .08, .42, .15}, .25};
     const auto skull = bio::express({64000, 0, 0, jaws});
-    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(soft), false), 345.600, .001);
-    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(plated), false), 71.136, .001);
+    EXPECT_DOUBLE_EQ(skull.gut_g_s, 460.8);
+    EXPECT_NEAR(bio::jaw_cut_rate(skull, bio::surface_resistance(soft)), 454.752, .001);
+    EXPECT_NEAR(bio::jaw_cut_rate(skull, bio::surface_resistance(plated)), 71.136, .001);
+    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(soft), false), 342.18680, .00001);
+    EXPECT_NEAR(bio::oral_rate(skull, jaws, bio::surface_resistance(plated), false), 67.65461, .00001);
     const auto work = bio::cutting_work(4, 230.0);
     EXPECT_GT(bio::contact_wound(work, 230.0, bio::surface_resistance(soft)), 0);
     EXPECT_EQ(bio::contact_wound(work, 230.0, bio::surface_resistance(plated)), 0);
@@ -101,6 +116,262 @@ TEST(BiomechanicsV2, ResistsAbrasionAndRecyclesSerialCarcassBitesExactly) {
     EXPECT_EQ(pool.energy_uJ, 0);
     EXPECT_EQ(settled_g, 2347);
     EXPECT_EQ(settled_uJ, 123456789);
+}
+
+// The 1.85 kg reference adult: jaw load 282.348 N/m, gape 24.956 g/s, gut 21.312 g/s, skin 123.925 N/m.
+bio::Genome reference_with(double fibre, std::array<double, bio::tissues> f = bio::reference_genome().f) {
+    auto g = bio::reference_genome();
+    g.f = f;
+    bio::allocate(g.f);
+    g.fibre = fibre;
+    return g;
+}
+
+constexpr std::array<double, bio::tissues> kGutToShell{.30, .24, 0.0, .08, .23, .15};
+constexpr std::array<double, bio::tissues> kArmored{.09, .57, .09, .045, .12, .085};
+
+TEST(BiomechanicsV2, HeldBolusOralRateTradeOffAndJawCutIndependence) {
+    const auto g = reference_with(0.75);
+    const auto s = bio::express({1850, 0, 0, g});
+    const double meat_y = bio::surface_resistance(s);
+    const double leaf_y = 74.0;
+    EXPECT_NEAR(meat_y, 123.925, .001);
+    EXPECT_NEAR(s.gut_g_s, 21.312, 1e-6);
+    const double meat_cut = bio::jaw_cut_rate(s, meat_y);
+    const double leaf_cut = bio::jaw_cut_rate(s, leaf_y);
+    EXPECT_NEAR(meat_cut, 14.002611, 1e-6);
+    EXPECT_NEAR(leaf_cut, 18.415333, 1e-6);
+    const auto oral = [&](double fibre, double y, bool plant) {
+        return bio::oral_rate(s, reference_with(fibre), y, plant);
+    };
+
+    // A pure specialist's bolus always meets its catalyst: the old jaw-limited rate, bit for bit.
+    EXPECT_EQ(oral(0.0, meat_y, false), meat_cut);
+    EXPECT_EQ(oral(1.0, leaf_y, true), leaf_cut);
+    EXPECT_EQ(oral(0.0, leaf_y, true), 0.0);
+    EXPECT_EQ(oral(1.0, meat_y, false), 0.0);
+
+    // A mixed gut holds each unmatched bolus, so it falls below the old min(J, G a) envelope.
+    EXPECT_NEAR(oral(0.25, meat_y, false), 11.48687, 5e-6);
+    EXPECT_NEAR(oral(0.25, leaf_y, true), 5.12641, 5e-6);
+    EXPECT_LT(oral(0.25, meat_y, false), std::min(meat_cut, s.gut_g_s * 0.75));
+    EXPECT_LT(oral(0.25, leaf_y, true), std::min(leaf_cut, s.gut_g_s * 0.25));
+    EXPECT_GT(oral(0.0, meat_y, false), oral(0.01, meat_y, false));
+    EXPECT_GT(oral(0.01, meat_y, false), oral(0.25, meat_y, false));
+    EXPECT_GT(oral(0.01, leaf_y, true), 0.0);
+
+    // Load at or below the material's line resistance cuts nothing.
+    EXPECT_EQ(bio::jaw_cut_rate(s, s.line_load), 0.0);
+    EXPECT_EQ(bio::jaw_cut_rate(s, 2.0 * s.line_load), 0.0);
+    EXPECT_EQ(oral(0.0, s.line_load, false), 0.0);
+
+    // Without a gut the jaw still cuts at the same rate, but nothing is received.
+    const auto hollow_g = reference_with(0.0, kGutToShell);
+    const auto hollow = bio::express({1850, 0, 0, hollow_g});
+    EXPECT_EQ(hollow.gut_g_s, 0.0);
+    EXPECT_EQ(bio::jaw_cut_rate(hollow, meat_y), meat_cut);
+    EXPECT_EQ(bio::oral_rate(hollow, hollow_g, meat_y, false), 0.0);
+
+    // Without a jaw nothing is cut, whatever the gut.
+    const auto gummy_g = reference_with(0.5, {.38, .08, .16, .08, 0.0, .30});
+    const auto gummy = bio::express({1850, 0, 0, gummy_g});
+    EXPECT_GT(gummy.gut_g_s, 0.0);
+    EXPECT_EQ(bio::jaw_cut_rate(gummy, 38.0), 0.0);
+    EXPECT_EQ(bio::oral_rate(gummy, gummy_g, 38.0, true), 0.0);
+    EXPECT_EQ(bio::oral_rate(gummy, gummy_g, meat_y, false), 0.0);
+}
+
+// A reference adult through the phenotype path: 1,850 g funded soma, no brood or gut food,
+// 70% funded charge, intact health, not eating.
+entt::entity spawn_reference_adult(test::SimulationFixture& fixture, const Vec3& at, const bio::Genome& genome) {
+    auto& registry = fixture.app().registry();
+    const auto entity = fixture.spawn_herbivore(at, fixture.storage().create_random(19));
+    auto& body = registry.get<BiomechanicsV2>(entity);
+    body.budget.grams = 1850;
+    body.budget.brood_g = 0;
+    body.food_g = 0;
+    body.budget.allocation = genome;
+    body.budget.charge_uJ = bio::capacity(1850, genome) * 7 / 10;
+    refresh_biomechanics(registry, entity, body, 1.0);
+    auto& health = registry.get<HealthComponent>(entity);
+    health.health = health.max_health;
+    registry.get<FeedingIntent>(entity).request_eat = false;
+    return entity;
+}
+
+struct StrikeTrace {
+    std::vector<double> victim_health;
+    std::vector<bio::Count> killer_charge;
+    int death_tick{-1};
+    bio::Count debit_uJ{0};
+    bio::Count heat_uJ{0};
+    int killer_food_g{0};
+    int corpse_g{0};
+    bool operator==(const StrikeTrace&) const = default;
+};
+
+// The killer requests an attack every tick and never eats; the victim stands at rest within reach.
+StrikeTrace strike_until_death(const bio::Genome& killer_genome) {
+    test::SimulationFixture fixture;
+    auto& app = fixture.app();
+    auto& registry = app.registry();
+    app.world().initialize_spatial_indexes(2.0);
+    const auto killer = spawn_reference_adult(fixture, {1.5, 0.0, 1.5}, killer_genome);
+    const auto victim = spawn_reference_adult(fixture, {1.6, 0.0, 1.5}, reference_with(0.75));
+    CarcassSystem carcasses;
+    carcasses.publish(registry);
+    auto& field = *registry.ctx().get<CarcassField*>();
+    field.initialize_v2(registry);
+    DerivedStateRefreshSystem refresh;
+    FeedingSystem feeding;
+    const auto& body = registry.get<BiomechanicsV2>(killer);
+    const auto charge = body.budget.charge_uJ;
+    const auto heat = body.heat_uJ;
+
+    StrikeTrace trace;
+    for (int tick = 0; tick < 1400 && trace.death_tick < 0; ++tick) {
+        FrameCommandBuffer commands;
+        SimulationContext context(registry, bio::dt, tick * bio::dt, static_cast<std::size_t>(tick),
+                                  FramePhase::ResolveEcology, &commands, &app.world());
+        refresh.tick(context);
+        auto& decision = context.decisions().get_or_create(killer);
+        decision.valid = true;
+        decision.attack = true;
+        feeding.tick(context);
+        commands.apply(registry);
+        trace.killer_charge.push_back(body.budget.charge_uJ);
+        if (registry.valid(victim)) {
+            trace.victim_health.push_back(registry.get<HealthComponent>(victim).health);
+        } else {
+            trace.death_tick = tick;
+        }
+        EXPECT_EQ(field.balance(registry).grams, 0);
+        EXPECT_EQ(field.balance(registry).energy_uJ, 0);
+    }
+    trace.debit_uJ = charge - body.budget.charge_uJ;
+    trace.heat_uJ = body.heat_uJ - heat;
+    trace.killer_food_g = body.food_g;
+    trace.corpse_g = field.carcasses.empty() ? 0 : field.carcasses.front().pool.grams;
+    EXPECT_TRUE(std::is_sorted(trace.killer_charge.rbegin(), trace.killer_charge.rend()));
+    return trace;
+}
+
+// One mouth over a soft low herb on FloraV3 land, lying on the corpse of a 1.85 kg body.
+struct CorpseBesideLeaves {
+    test::SimulationFixture fixture;
+    flora_v3::World grid;
+    CarcassSystem carcasses;
+    DerivedStateRefreshSystem refresh;
+    FeedingSystem feeding;
+    CarcassField* field{nullptr};
+    entt::entity actor{entt::null};
+    static constexpr flora_v3::Id kHerb = 3;
+
+    CorpseBesideLeaves(const bio::Genome& mouth, const bio::Genome& carcass) {
+        auto& registry = fixture.app().registry();
+        auto tuning = std::make_unique<EvolutionTuning>();
+        tuning->flora_v3 = true;
+        fixture.app().world().set_evolution_tuning(std::move(tuning));
+        const Vec3 at{1.5, 0.0, 1.5};
+        actor = spawn_reference_adult(fixture, at, mouth);
+        registry.get<FeedingIntent>(actor).request_eat = true;
+        const auto donor = spawn_reference_adult(fixture, at, carcass);
+        grid.reset(3, 3, 1.0, 1729, {});
+        for (auto& c : grid.cells) c.rain = 900;
+        auto& herb = grid.plants[8];
+        herb.id = kHerb;
+        herb.roots = 20;
+        herb.leaf[0] = 30;
+        grid.publish(nullptr);
+        grid.open_ledger();
+        registry.ctx().insert_or_assign(FloraV3View{&grid});
+        carcasses.publish(registry);
+        field = registry.ctx().get<CarcassField*>();
+        field->initialize_v2(registry);
+        field->add_v2(at, registry.get<BiomechanicsV2>(donor), 0, 0.0, false);
+        registry.destroy(donor);
+        expect_closed();
+    }
+    BiomechanicsV2& body() { return fixture.app().registry().get<BiomechanicsV2>(actor); }
+    GutSeedComponent& gut() { return fixture.app().registry().get<GutSeedComponent>(actor); }
+    const Carcass& corpse() const { return field->carcasses.front(); }
+    int herb_leaves() const { return flora_v3::leaf_lots(grid.plants[8]); }
+    void tick(std::size_t tick) {
+        auto& registry = fixture.app().registry();
+        FrameCommandBuffer commands;
+        SimulationContext context(registry, bio::dt, tick * bio::dt, tick, FramePhase::ResolveEcology, &commands,
+                                  &fixture.app().world());
+        refresh.tick(context);
+        feeding.tick(context);
+        carcasses.tick(context);
+        commands.apply(registry);
+        expect_closed();
+    }
+    void expect_closed() {
+        const auto& registry = fixture.app().registry();
+        EXPECT_EQ(field->balance(registry).grams, 0);
+        EXPECT_EQ(field->balance(registry).energy_uJ, 0);
+        EXPECT_EQ(grid.residual(), flora_v3::Inventory{});
+        EXPECT_EQ(field->forage_g, grid.exported[flora_v3::kC] / 4);
+        EXPECT_EQ(field->forage_uJ, grid.exported[flora_v3::kEnergy] * (bio::plant_energy / 4));
+    }
+};
+
+TEST(BiomechanicsV2, StrikesAreFibreIndependentAndZeroRateLocksReleaseMouth) {
+    // The wound is paid cutting, not digestion: every gut chemistry, and no gut at all, kills the
+    // reference victim on the 1,303rd serviced tick for the same 251.154 J, and eats nothing.
+    const auto reference = strike_until_death(reference_with(0.0));
+    EXPECT_EQ(reference.death_tick, 1302);
+    EXPECT_EQ(reference.debit_uJ, 251153856);
+    EXPECT_EQ(reference.heat_uJ, reference.debit_uJ);
+    EXPECT_EQ(reference.killer_food_g, 0);
+    EXPECT_EQ(reference.corpse_g, 1850);
+    for (const double fibre : {0.25, 0.5, 0.75, 1.0}) {
+        EXPECT_EQ(strike_until_death(reference_with(fibre)), reference) << "fibre " << fibre;
+    }
+    EXPECT_EQ(strike_until_death(reference_with(0.0, kGutToShell)), reference);
+
+    // A meat mouth over leaves it cannot digest drops its stale browse lock and takes the corpse
+    // on the same tick; its fractional corpse service then accrues to whole grams.
+    {
+        CorpseBesideLeaves m(reference_with(0.0), reference_with(0.75));
+        m.gut().browse_lock = CorpseBesideLeaves::kHerb;
+        m.gut().browse_carry = 0.5;
+        m.body().plant_lock = CorpseBesideLeaves::kHerb;
+        m.body().plant_carry_g = 0.5;
+        m.tick(1);
+        EXPECT_EQ(m.gut().browse_lock, 0U);
+        EXPECT_EQ(m.gut().browse_carry, 0.0);
+        EXPECT_EQ(m.body().plant_lock, 0U);
+        EXPECT_EQ(m.body().plant_carry_g, 0.0);
+        EXPECT_EQ(m.body().mouth_lock, m.corpse().id);
+        EXPECT_GT(m.body().mouth_carry_g, 0.0);
+        for (std::size_t tick = 2; tick <= 60; ++tick) m.tick(tick);
+        EXPECT_EQ(m.body().food_g, 14);
+        EXPECT_EQ(m.corpse().pool.grams, 1850 - 14);
+        EXPECT_EQ(m.herb_leaves(), 30);
+        EXPECT_EQ(m.grid.exported, flora_v3::Inventory{});
+    }
+
+    // Mirror: a corpse the mouth cannot take (no meat catalyst, or skin too hard for its jaw)
+    // releases a stale corpse lock, and the mouth browses the leaves from the next tick.
+    for (const auto& [mouth, corpse] : {std::pair{reference_with(1.0), reference_with(0.75)},
+                                        std::pair{reference_with(0.75), reference_with(0.75, kArmored)}}) {
+        CorpseBesideLeaves m(mouth, corpse);
+        m.body().mouth_lock = m.corpse().id;
+        m.body().mouth_carry_g = 0.5;
+        m.tick(1);
+        EXPECT_EQ(m.body().mouth_lock, 0U);
+        EXPECT_EQ(m.body().mouth_carry_g, 0.0);
+        m.tick(2);
+        EXPECT_EQ(m.body().plant_lock, CorpseBesideLeaves::kHerb);
+        EXPECT_GT(m.gut().browse_carry, 0.0);
+        for (std::size_t tick = 3; tick <= 240; ++tick) m.tick(tick);
+        EXPECT_LT(m.herb_leaves(), 30);
+        EXPECT_EQ(m.body().mouth_lock, 0U);
+        EXPECT_EQ(m.corpse().pool.grams, 1850);
+        EXPECT_GT(m.field->forage_g, 0);
+    }
 }
 
 TEST(BiomechanicsV2, TransfersBroodAndChargeThenSettlesDeathWithoutResidual) {
