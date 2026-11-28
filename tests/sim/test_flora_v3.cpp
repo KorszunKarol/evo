@@ -731,10 +731,10 @@ TEST(FloraV3, MouthBrowsesThroughBodyLedgerAndCarriesFundedEmbryo) {
 // shrub fruit at 0.55 m that a short plan of the same mass does not; the crown fruit of a tall
 // tree stays out of reach on the branch.
 TEST(FloraV3, PhysicalReachEatsShrubFruitNotTreeCrownFruit) {
-    const auto plan = [](std::uint8_t segments, float leg, float neck) {
+    const auto plan = [](std::uint8_t segments, float girth, float leg, float leg_t, float neck) {
         genetics::BodyPlanGenes p{};
         p.segment_count = segments;
-        p.segments.fill({0.30f, 0.15f, true, leg, 0.10f});
+        p.segments.fill({0.30f, girth, true, leg, leg_t});
         p.neck_length = neck;
         p.tail_length = 0.1f;
         p.armour = 0.3f;
@@ -745,7 +745,7 @@ TEST(FloraV3, PhysicalReachEatsShrubFruitNotTreeCrownFruit) {
         MouthFixture m(2500);
         auto& registry = m.fixture.app().registry();
         auto& body = registry.get<BiomechanicsV2>(m.actor);
-        body.plan = tall ? plan(1, 1.2f, 0.8f) : plan(2, 0.3f, 0.1f);
+        body.plan = tall ? plan(1, 0.15f, 1.2f, 0.10f, 0.8f) : plan(2, 0.35f, 0.10f, 0.05f, 0.0f);
         refresh_biomechanics(registry, m.actor, body, 1.0);
         auto& shrub = m.grid.plants[8];
         shrub.id = 6;
