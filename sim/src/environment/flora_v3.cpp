@@ -128,14 +128,18 @@ Genome genome(Id key, const Genome* parent) noexcept {
             mutate(5, p.dissection), mutate(6, p.pulp), mutate(7, p.prickle)};
 }
 
-Footprint shape(const Plant& p, double cell_m) noexcept {
+Footprint shape(const Plant& p, double cell_m, double water_depth) noexcept {
     Footprint f{};
     if (p.id == 0) return f;
     f.lma = effective_lma(p.g);
     const double area = static_cast<double>(sum(p.leaf)) / f.lma;
     for (int b = 0; b < kBands; ++b) f.area[b] = 1024 * p.leaf[b] / f.lma;
     f.stems = p.wood != 0 ? 1 + p.g.branching / 64 : 0;
-    const double herb = 0.05 + 0.43 * area / (0.7 + area);
+    // On dry land herbaceous stems buckle under gravity; in shallow water, buoyant support lets
+    // emergent reeds and macrophytes grow up through the water column to reach full sunlight.
+    const double buoyant_lift =
+        water_depth > 0.0 ? std::min(water_depth, kMaxAquaticRootDepth) * area / (0.15 + area) : 0.0;
+    const double herb = 0.05 + 0.43 * area / (0.7 + area) + buoyant_lift;
     f.height = herb;
     if (p.wood != 0) {
         const double structural = std::cbrt(0.7 * p.wood / (22.0 * f.stems));
@@ -278,7 +282,9 @@ int World::cell_at(double x, double z) const noexcept {
 void World::illuminate(Q sky, bool credit, JobSystem* jobs) {
     const int n = static_cast<int>(cells.size());
     const int seats = static_cast<int>(plants.size());
-    for_each(jobs, plants.size(), [&](std::size_t s) { shapes[s] = shape(plants[s], cell_m); });
+    for_each(jobs, plants.size(), [&](std::size_t s) {
+        shapes[s] = shape(plants[s], cell_m, cells[s / kSlots].water_depth);
+    });
     // Frozen shape/count, then a stable CSR prefix and fill in seat and offset order.
     std::fill(offsets.begin(), offsets.end(), 0);
     for (int s = 0; s < seats; ++s) {
@@ -317,8 +323,16 @@ void World::illuminate(Q sky, bool credit, JobSystem* jobs) {
         }
         Layers hits{};
         Q down = sky;
+        const double water_depth = cells[i].water_depth;
         for (int b = kBands - 1; b >= 0; --b) {
-            hits[b] = static_cast<int>(down * totals[b] / (unit_area + totals[b]));
+            // Beer-Lambert underwater attenuation: submerged bands receive attenuated photons while
+            // water-absorbed photons stay in `down` -> ground_light -> cell heat (exact conservation).
+            Q avail = down;
+            if (water_depth > 0.0 && static_cast<double>(kLevels[b]) < water_depth) {
+                const double sub = water_depth - static_cast<double>(kLevels[b]);
+                avail = static_cast<Q>(std::floor(static_cast<double>(down) * std::exp(-0.90 * sub)));
+            }
+            hits[b] = static_cast<int>(avail * totals[b] / (unit_area + totals[b]));
             down -= hits[b];
         }
         if (!credit) {
@@ -391,6 +405,12 @@ void World::local(int i) {
         pay_turnover(p.roots, p.root_carry, 16, c);
         pay_turnover(p.wood, p.wood_carry, 5, c);
         pay_turnover(p.thorn, p.thorn_carry, 10, c);
+        // Permanently submerged anoxic sediment turns over woody stems/roots while herbaceous
+        // emergent reeds and macrophytes (wood == 0) tolerate waterlogged beds.
+        if (c.water_depth > 0.15 && p.wood > 0) {
+            pay_turnover(p.wood, p.wood_carry, 250, c);
+            pay_turnover(p.roots, p.root_carry, 60, c);
+        }
         if (p.damage != 0) {
             retire(p.reserve, std::min(p.reserve, 4), c);
             --p.damage;
@@ -425,7 +445,9 @@ void World::local(int i) {
         }
         const double basal = p.g.basal / 255.0;
         const int spend = std::max(0, p.reserve - reserve_floor);
-        const int wood = static_cast<int>(spend * wood_share(p.g));
+        // Anoxic submerged beds (> 0.15 m) inhibit terrestrial secondary lignification, so
+        // shallow lagoons favor emergent herbaceous reeds and macrophytes rather than lake trees.
+        const int wood = c.water_depth > 0.15 ? 0 : static_cast<int>(spend * wood_share(p.g));
         const int roots = static_cast<int>(spend * (0.12 + 0.18 * basal));
         const int thorn = spend * std::max(0, int(p.g.prickle) - 160) / 2800;
         const int leaves = p.damage != 0 ? 0 : spend - wood - roots - thorn;
@@ -563,7 +585,7 @@ BiteQuote World::quote(const BiteRequest& request) const noexcept {
     }
     const Plant& p = plants[request.seat];
     if (p.id == 0 || p.id != request.plant_id) return q;
-    const Footprint f = shape(p, cell_m);
+    const Footprint f = shape(p, cell_m, cells[request.seat / kSlots].water_depth);
     // A reachable ripe fruit engages the mouth: its pulp is eaten bite by bite, the embryo is
     // swallowed with the last pulp, and no leaf is cut meanwhile. With a full gut or packet slot
     // the fruit stays on the plant and the leaves are served.
@@ -606,7 +628,7 @@ BiteQuote World::commit(const BiteRequest& request, Id* handle) noexcept {
         return q;
     }
     Plant& p = plants[seat];
-    const Footprint f = shape(p, cell_m);
+    const Footprint f = shape(p, cell_m, cells[cell].water_depth);
     const float old_floor = express(p, f, 0.0).browse_floor;
     int left = q.leaf;
     for (int b = 0; b < kBands && left > 0 && kLevels[std::min(b, f.top_band)] <= request.reach; ++b) {
@@ -632,7 +654,7 @@ BiteQuote World::commit(const BiteRequest& request, Id* handle) noexcept {
     Metrics& stats = counts[cell];
     stats.bites += q.grams();
     stats.swallowed += q.embryo != 0 ? 1 : 0;
-    morphology[seat] = express(p, shape(p, cell_m), moisture(cells[cell]));
+    morphology[seat] = express(p, shape(p, cell_m, cells[cell].water_depth), moisture(cells[cell]));
     if (morphology[seat].browse_floor > old_floor) ++stats.browse_raises;
     return q;
 }
@@ -735,7 +757,7 @@ void World::append_state_digest(StateDigestBuilder& digest) const {
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const Cell& c = cells[i];
         digest.fields(c.air_c, c.mineral, c.water, c.vapour, c.litter, c.heat, c.rain, c.compaction, c.wetness,
-                      c.open_water, ground_light[i], irradiance[i]);
+                      c.water_depth, c.open_water, ground_light[i], irradiance[i]);
         const Metrics& m = counts[i];
         digest.fields(m.deaths, m.fruits, m.bites, m.browse_raises, m.swallowed, m.fallen, m.fallen_swallowed);
     }

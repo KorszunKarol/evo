@@ -29,6 +29,8 @@ using Id = std::uint64_t;
 inline constexpr int kBands = 7, kMaxRadius = 4, kSlots = 2;
 inline constexpr std::array<float, kBands> kLevels{0.05F, 0.20F, 0.55F, 1.2F, 2.7F, 5.0F, 8.0F};
 inline constexpr int kEmbryoLots = 32, kRipeRounds = 5, kMaturityRounds = 14;
+/// Maximum standing water depth (metres) where emergent/aquatic flora can root; deeper cells are open_water.
+inline constexpr double kMaxAquaticRootDepth = 0.90;
 /// Rounds an uneaten fleshy fruit lies intact on the ground (at kLevels[0]) before its pulp rots.
 inline constexpr int kFallenRounds = 4;
 /// Animal-ledger nitrogen in one lot: the mouth books grams / 32, so one N quantum is 1/32.
@@ -70,7 +72,8 @@ struct Cell {
     int rain{0};             ///< Wet-season recharge demand per round.
     double compaction{0.0};  ///< Trail seal s in [0, 1] at the last commit.
     double wetness{0.0};     ///< Moisture index v in [0, 1] (valley rank and biome) that sets `rain`.
-    bool open_water{false};  ///< Unrootable; crowns may still shade it.
+    double water_depth{0.0}; ///< Standing water depth in metres (0 on dry land; <= kMaxAquaticRootDepth is rootable littoral).
+    bool open_water{false};  ///< Unrootable deep water (> kMaxAquaticRootDepth); crowns may still shade it.
 };
 /// Normalized soil moisture for presentation (moss finish, splat): water / (water + opening).
 [[nodiscard]] double moisture(const Cell& c) noexcept;
@@ -81,7 +84,7 @@ struct Footprint {
     double height{0.0}, radius{0.0};
     Layers area{};
 };
-[[nodiscard]] Footprint shape(const Plant& p, double cell_m) noexcept;
+[[nodiscard]] Footprint shape(const Plant& p, double cell_m, double water_depth = 0.0) noexcept;
 /// Pure snapshot projection of a committed plant, its footprint and the anchor's moisture.
 [[nodiscard]] PlantMorphologyV3 express(const Plant& p, const Footprint& f, double wetness) noexcept;
 /// Oral line resistance in N/m of the plant's leaf material: 38 + 72x + 192d.

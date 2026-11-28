@@ -12,11 +12,13 @@
 #include "evolution/sim/carcass_system.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/physics.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/ecology.h"
+#include "evolution/sim/components/physics.h"
 #include "evolution/sim/derived_state_refresh_system.h"
 #include "evolution/sim/environment/canopy_gi.h"
 #include "evolution/sim/environment/feeding_system.h"
@@ -1000,6 +1002,100 @@ TEST(FloraV3, SnapshotRowsMatchLedgerAndObserversChangeNothing) {
     }
     EXPECT_FALSE(finals[0].empty());
     EXPECT_EQ(finals[0], finals[1]);
+}
+
+// Shallow littoral cells (0 < water_depth <= kMaxAquaticRootDepth) grow buoyant emergent reeds
+// with exact (0,0,0,0) CNWE conservation under Beer-Lambert attenuation and anoxic wood turnover,
+// while deeper water stays unrootable and a buoyant legless swimmer floating at the waterline
+// browses emergent reed foliage and records aquatic_energy.
+TEST(FloraV3, ShallowWaterGrowsEmergentReedsConservesCNWEAndSwimmerBrowsesThem) {
+    // 1. Mixed dry / shallow-water / deep-water strip over 40 rounds: exact CNWE conservation,
+    // emergent reed height above waterline, and woody turnover in anoxic submerged sediment.
+    flora::World w;
+    w.reset(6, 1, 1.0, 4242, {});
+    for (int x = 0; x < 6; ++x) {
+        auto& c = w.cells[x];
+        c.wetness = 1.0;
+        c.rain = 2468;
+        if (x >= 2 && x <= 3) c.water_depth = 0.65;
+        if (x >= 4) {
+            c.water_depth = 1.60;
+            c.open_water = true;
+        }
+    }
+    // Cell 2: herbaceous reed genome (cambium=0 -> wood=0); Cell 3: woody genome (cambium=240).
+    flora::Plant reed{};
+    reed.id = 1;
+    reed.lineage = 1;
+    reed.g = flora::Genome{.lma = 40, .cambium = 0, .branching = 0, .basal = 220, .dissection = 0, .pulp = 0, .prickle = 0};
+    reed.leaf[0] = 24;
+    reed.roots = 20;
+    reed.reserve = 12;
+    w.plants[2 * flora::kSlots] = reed;
+
+    flora::Plant woody{};
+    woody.id = 2;
+    woody.lineage = 2;
+    woody.g = flora::Genome{.lma = 120, .cambium = 240, .branching = 128, .basal = 30, .dissection = 0, .pulp = 0, .prickle = 0};
+    woody.leaf[0] = 24;
+    woody.wood = 80;
+    woody.roots = 20;
+    woody.reserve = 12;
+    w.plants[3 * flora::kSlots] = woody;
+
+    w.publish(nullptr);
+    w.open_ledger();
+    for (int r = 0; r < 40; ++r) {
+        w.update(1.0, nullptr);
+        ASSERT_TRUE(w.balanced()) << "round=" << r;
+        const auto res = w.residual();
+        EXPECT_EQ(res, (flora::Inventory{0, 0, 0, 0}));
+    }
+    const auto& final_reed = w.plants[2 * flora::kSlots];
+    const auto& final_woody = w.plants[3 * flora::kSlots];
+    EXPECT_GT(flora::living(final_reed), 80);
+    EXPECT_GT(w.morphology[2 * flora::kSlots].height, 0.65F);  // emerges above the 0.65 m waterline
+    EXPECT_LT(final_woody.wood, 80);  // anoxic submerged sediment erodes woody stems
+    EXPECT_EQ(w.plants[4 * flora::kSlots].id, 0U);  // deep open_water stays unrootable
+    EXPECT_EQ(w.plants[5 * flora::kSlots].id, 0U);
+
+    // 2. Buoyant legless swimmer floating at 0.65 m waterline browses an emergent 0.55 m reed leaf
+    // that it could never reach on dry land (base reach < 0.15 m), recording aquatic_energy > 0.
+    MouthFixture m(1850);
+    auto& registry = m.fixture.app().registry();
+    auto& body = registry.get<BiomechanicsV2>(m.actor);
+    genetics::BodyPlanGenes eel{};
+    eel.segment_count = 6;
+    eel.segments.fill({0.25f, 0.14f, false, 0.0f, 0.0f});
+    eel.neck_length = 0.0f;
+    eel.tail_length = 0.7f;
+    eel.armour = 0.0f;
+    eel.mouth = 0.6f;
+    body.plan = eel;
+    refresh_biomechanics(registry, m.actor, body, 1.0);
+    ASSERT_LT(body.geometry.reach_height_m, 0.20);
+
+    // Put emergent reed in cell 4 (anchor 1.5, 1.5) with 0.65 m water depth and leaves at 0.55 m.
+    m.grid.cells[4].water_depth = 0.65;
+    flora::Plant emergent{};
+    emergent.id = 9;
+    emergent.lineage = 9;
+    emergent.g = reed.g;
+    emergent.leaf[2] = 60;  // Band 2 = 0.55 m (waterline emergent foliage)
+    emergent.roots = 30;
+    emergent.reserve = 10;
+    m.grid.plants[8] = emergent;
+    m.grid.publish(nullptr);
+    ASSERT_EQ(m.grid.morphology[8].browse_floor, flora::kLevels[2]);
+    m.grid.open_ledger();
+
+    // Float the swimmer at the 0.65 m waterline (support plane ~0.55 m above bed at y=0).
+    const auto& col = registry.get<ColliderComponent>(m.actor);
+    registry.get<TransformComponent>(m.actor).position = {1.5, 0.55 + col.sphere.radius - col.offset.y, 1.5};
+    m.feed(600);
+    EXPECT_GT(body.food_g, 0);
+    EXPECT_GT(registry.get<EcologySignatureComponent>(m.actor).aquatic_energy, 0.0);
+    m.expect_closed();
 }
 
 }  // namespace flora_v3_fixture

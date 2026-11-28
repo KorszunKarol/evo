@@ -61,14 +61,16 @@ FloraV3System::FloraV3System(const flora_v3::Config& config, const SimulationWor
             const double z = (iz + 0.5) * cell;
             const int i = iz * width + ix;
             flora_v3::Cell& c = world_.cells[static_cast<std::size_t>(i)];
-            c.open_water = water != nullptr && water->depth(x, z) > 0.0;
+            const double wd = water != nullptr ? std::max(0.0, water->depth(x, z)) : 0.0;
+            c.water_depth = wd;
+            c.open_water = wd > flora_v3::kMaxAquaticRootDepth;
             const double forcing = biomes != nullptr ? biome_wetness(biomes->sample(x, z)) : 0.4;
             const auto above = land.end() - std::upper_bound(land.begin(), land.end(), ground(ix, iz));
             const double valley = std::min(1.0, static_cast<double>(above) / ranks);
             // The upper ~40% of land falls in the dry-season-limited regime (v < 0.27, rain < 200)
             // and the lowest fifth of forest and wetland in the tall-woodland regime (v > 0.75,
-            // rain > 1400); measured on a rain strip of the round equations (see the tests).
-            c.wetness = std::clamp(1.25 * valley - 0.25 + 0.6 * (forcing - 0.75), 0.0, 1.0);
+            // rain > 1400); shallow littoral beds (0 < depth <= kMaxAquaticRootDepth) stay saturated.
+            c.wetness = wd > 0.0 ? 1.0 : std::clamp(1.25 * valley - 0.25 + 0.6 * (forcing - 0.75), 0.0, 1.0);
             std::uint64_t h = (seed ^ (0x5eedULL + static_cast<std::uint64_t>(i))) * 0xbf58476d1ce4e5b9ULL;
             h = (h ^ (h >> 31)) * 0x94d049bb133111ebULL;
             const double jitter = static_cast<double>((h ^ (h >> 29)) >> 11) * 0x1p-53;

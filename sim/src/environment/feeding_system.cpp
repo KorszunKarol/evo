@@ -9,6 +9,8 @@
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/optics.h"
+#include "evolution/sim/components/physics.h"
+#include "evolution/sim/environment/environment.h"
 #include "../perception/raw_optics_geometry.h"
 #include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/flora_v3_system.h"
@@ -60,11 +62,27 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
     auto& metabolism = registry.get<MetabolismComponent>(entity);
     const auto& intent = registry.get<FeedingIntent>(entity);
     const auto& pos = registry.get<TransformComponent>(entity).position;
-    // Standing mouth height. A planned body browses up to its funded mouth landmark (hip, half
-    // trunk and the neck's rise); budget-only bodies lift the head about 1.6 body lengths.
-    const double reach = body == nullptr ? registry.get<MorphologyComponent>(entity).height
+    // Standing mouth height. A planned body browses up to its funded mouth landmark; on submerged
+    // littoral beds, a buoyant swimmer floating above the lakebed browses emergent reeds at its
+    // waterline elevation (strictly clamped to the cell's standing water depth: zero hillside exploit).
+    const double base_reach = body == nullptr ? registry.get<MorphologyComponent>(entity).height
                          : body->has_plan ? body->geometry.reach_height_m
                                           : 1.6 * bio::visual(body->budget, body->shape).length_m;
+    const auto* collider = registry.try_get<ColliderComponent>(entity);
+    const double support_clearance = collider != nullptr
+        ? (collider->type == ShapeType::Aabb ? collider->aabb.half_extents.y
+           : collider->type == ShapeType::CapsuleY ? collider->capsule.half_height + collider->capsule.radius
+           : collider->sphere.radius) - collider->offset.y
+        : 0.0;
+    const auto* terrain = context.world().terrain();
+    const auto* water = std::as_const(context.world()).water_map();
+    const auto seat_reach = [&](int seat) {
+        const double wd = grid.cells[seat / flora::kSlots].water_depth;
+        if (wd <= 0.0) return base_reach;
+        const double bed = terrain != nullptr ? terrain->height(grid.anchor_x(seat), grid.anchor_z(seat)) : 0.0;
+        const double float_lift = std::clamp(pos.y - support_clearance - bed, 0.0, wd);
+        return base_reach + float_lift;
+    };
     const bool gut_free = gut->count < GutSeedComponent::kCapacity;
     const int cell = grid.cell_at(pos.x, pos.z);
     const int ix = cell % grid.width;
@@ -85,8 +103,9 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
         const auto& plant = grid.plants[seat];
         if (plant.id == 0) return;
         const auto& shape = grid.morphology[seat];
-        const bool leaves = shape.leaf_area > 0.0F && shape.browse_floor <= reach;
-        const bool fruit = shape.ripe_count > 0.0F && shape.fruit_height <= reach && gut_free;
+        const double r = seat_reach(seat);
+        const bool leaves = shape.leaf_area > 0.0F && shape.browse_floor <= r;
+        const bool fruit = shape.ripe_count > 0.0F && shape.fruit_height <= r && gut_free;
         if (!leaves && !fruit) return;
         const double distance = std::hypot(pos.x - grid.anchor_x(seat), pos.z - grid.anchor_z(seat));
         if (distance > intent.reach + shape.crown_radius) return;
@@ -100,7 +119,7 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
         }
     }
     // Fruit lands at most one cell from its source seat.
-    if (gut_free && reach >= flora::kLevels[0]) {
+    if (gut_free && base_reach >= flora::kLevels[0]) {
         const int span = static_cast<int>(std::ceil(intent.reach / grid.cell_m)) + 1;
         for (int z = std::max(0, iz - span); z <= std::min(grid.depth - 1, iz + span); ++z) {
             for (int x = std::max(0, ix - span); x <= std::min(grid.width - 1, ix + span); ++x) {
@@ -127,6 +146,7 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
     const auto& plant = grid.plants[best];
     const auto& shape = grid.morphology[best];
     const auto& fallen = grid.packets[best];
+    const double reach = best_fallen ? base_reach : seat_reach(best);
     // The same line resistance sets the oral rate and the cutting work. A reachable ripe fruit
     // engages the mouth (World::quote), so its service accrues at the pulp resistance.
     const double leaf_y = best_fallen ? flora::kPulpResistance : flora::leaf_resistance(plant);
@@ -221,6 +241,14 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
     if (auto* ecology_signature = registry.try_get<EcologySignatureComponent>(entity)) {
         if (!best_fallen && plant.wood == 0) ecology_signature->grass_energy += gain;
         if (!best_fallen && leaf_y >= 100.0) ecology_signature->hard_plant_energy += gain;
+        if (!best_fallen) {
+            const double plant_wd = grid.cells[best / flora::kSlots].water_depth;
+            if (plant_wd > 0.0) {
+                ecology_signature->aquatic_energy += gain;
+            } else if (water != nullptr && water->shore_distance(pos.x, pos.z) <= 3.0) {
+                ecology_signature->shoreline_energy += gain;
+            }
+        }
         ++ecology_signature->feeding_events;
     }
     return true;
