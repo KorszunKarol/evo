@@ -77,6 +77,7 @@ struct PlanGeometry {
     double arm_m{}, inertia_kg_m2{}, leg_drag_kg_m{}, shell_volume_fraction{};
     double shell_m{};  // weakest trunk sleeve: the single contact-assay surface
     double mouth{};    // sanitized mouth gene: gape opening share
+    double dry_froude_m_s{};  // kinematic dry stride ceiling sqrt(g * (4*hip + 0.08*width))
     MotorEndpoint dry{}, wet{};
 };
 // The load of one medium mix at the body's immersion depth above its support plane.
@@ -84,6 +85,7 @@ struct MediumLoad {
     double force_N, power_W, drag_kg_m;
     double yaw_quadratic_kg_m2, yaw_linear_kg_m2_s;
     double immersion;  // floated trunk fraction u in [0, 1]
+    double froude_limit_m_s{0.0};  // dry/wading stride speed cap (0 = uncapped in deep water)
 };
 // Volume-normalised development of a sanitized plan at the funded soma and brood.
 PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept;

@@ -222,11 +222,13 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     g.wet.drag_kg_m = .30 * x2 + 500 * (.22 * front + .85 * append + .60 * neck_proj);
     g.dry.power_W = 36 * f[muscle] * m * land;
     g.wet.power_W = 36 * f[muscle] * m * swim;
-    // The Froude stride limit enters as the thrust drag can balance at that speed.
-    g.dry.force_N = std::min({48 * f[muscle] * x2 * land, .85 * gravity * (m + b),
-                              g.dry.drag_kg_m * gravity * (4 * g.hip_m + .08 * width)});
+    // Muscular ground traction is separate from the kinematic Froude stride speed ceiling,
+    // so grounded animals retain real push/steering traction while staying capped by stride length.
+    g.dry.force_N = std::min(48 * f[muscle] * x2 * land, .85 * gravity * (m + b));
     g.wet.force_N = 48 * f[muscle] * x2 * swim;
-    for (auto* end : {&g.dry, &g.wet}) end->terminal_m_s = terminal_speed(end->force_N, end->power_W, end->drag_kg_m);
+    g.dry_froude_m_s = std::sqrt(gravity * (4 * g.hip_m + .08 * width));
+    g.dry.terminal_m_s = std::min(terminal_speed(g.dry.force_N, g.dry.power_W, g.dry.drag_kg_m), g.dry_froude_m_s);
+    g.wet.terminal_m_s = terminal_speed(g.wet.force_N, g.wet.power_W, g.wet.drag_kg_m);
     return g;
 }
 
@@ -265,7 +267,8 @@ MediumLoad medium(const PlanGeometry& g, double immersion_depth_m, double planar
             drag,
             drag * g.arm_m * g.arm_m * g.arm_m + u * g.wet.drag_kg_m * T * T * T / 12,
             u * g.wet.drag_kg_m * T * T * std::abs(planar_speed_m_s) / 4,
-            u};
+            u,
+            (u < 1.0 && g.dry_froude_m_s > 0.0) ? g.dry_froude_m_s / (1.0 - u) : 0.0};
 }
 
 BodyVisualV2 visual(const BodyBudgetV2& b, const Shape& s, const PlanGeometry& g) {
@@ -334,6 +337,14 @@ Work step(const Shape& s, const MediumLoad& load, Motion& m, LocomotionWrenchV2 
     const double drag = 1 + load.drag_kg_m * std::hypot(m.vx, m.vy) * dt / s.kg;
     m.vx /= drag;
     m.vy /= drag;
+    if (load.froude_limit_m_s > 0.0) {
+        const double speed_after = std::hypot(m.vx, m.vy);
+        if (speed_after > load.froude_limit_m_s) {
+            const double cap = load.froude_limit_m_s / speed_after;
+            m.vx *= cap;
+            m.vy *= cap;
+        }
+    }
     m.omega /= 1 + (load.yaw_quadratic_kg_m2 * std::abs(m.omega) + load.yaw_linear_kg_m2_s) * dt / s.inertia;
     m.x += dt * m.vx;
     m.y += dt * m.vy;

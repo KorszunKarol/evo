@@ -136,7 +136,8 @@ DIGEST_FIELDS(biomechanics_v2::MotorEndpoint, force_N, power_W, drag_kg_m, termi
 DIGEST_FIELDS(biomechanics_v2::PlanGeometry,
     segments, segment_count, leg_pairs, trunk_length_m, trunk_width_m, hip_m, com_x_m, length_m,
     head_top_m, reach_height_m, reach_forward_m, head_radius_m, neck_m, neck_diameter_m, tail_m,
-    tail_diameter_m, arm_m, inertia_kg_m2, leg_drag_kg_m, shell_volume_fraction, shell_m, mouth, dry, wet)
+    tail_diameter_m, arm_m, inertia_kg_m2, leg_drag_kg_m, shell_volume_fraction, shell_m, mouth,
+    dry_froude_m_s, dry, wet)
 
 void append_state_digest(StateDigestBuilder& writer, const BiomechanicsV2& body) {
     const auto& budget = body.budget;
