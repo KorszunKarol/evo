@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -47,10 +48,41 @@ FloraV3System::FloraV3System(const flora_v3::Config& config, const SimulationWor
     std::vector<double> land;
     land.reserve(world_.cells.size());
     const auto ground = [&](int ix, int iz) { return terrain != nullptr ? terrain->height((ix + 0.5) * cell, (iz + 0.5) * cell) : 0.0; };
+    std::vector<double> standing(world_.cells.size(), 0.0);
+    // Chamfer distance (metres) from each cell centre to the nearest dry cell centre. WaterMap's
+    // shore distance is zero everywhere in water, so it cannot tell a sheltered cove from open sea.
+    constexpr double kFar = std::numeric_limits<double>::max() / 4;
+    std::vector<double> to_land(world_.cells.size(), kFar);
     for (int iz = 0; iz < depth; ++iz) {
         for (int ix = 0; ix < width; ++ix) {
-            const bool wet = water != nullptr && water->depth((ix + 0.5) * cell, (iz + 0.5) * cell) > 0.0;
-            if (!wet) land.push_back(ground(ix, iz));
+            const std::size_t i = static_cast<std::size_t>(iz) * width + ix;
+            standing[i] = water != nullptr ? std::max(0.0, water->depth((ix + 0.5) * cell, (iz + 0.5) * cell)) : 0.0;
+            if (standing[i] > 0.0) continue;
+            land.push_back(ground(ix, iz));
+            to_land[i] = 0.0;
+        }
+    }
+    const double diagonal = std::sqrt(2.0) * cell;
+    const auto relax = [&](int ix, int iz, int dx, int dz) {
+        const int nx = ix + dx, nz = iz + dz;
+        if (nx < 0 || nx >= width || nz < 0 || nz >= depth) return;
+        double& d = to_land[static_cast<std::size_t>(iz) * width + ix];
+        d = std::min(d, to_land[static_cast<std::size_t>(nz) * width + nx] + (dx != 0 && dz != 0 ? diagonal : cell));
+    };
+    for (int iz = 0; iz < depth; ++iz) {
+        for (int ix = 0; ix < width; ++ix) {
+            relax(ix, iz, -1, 0);
+            relax(ix, iz, -1, -1);
+            relax(ix, iz, 0, -1);
+            relax(ix, iz, 1, -1);
+        }
+    }
+    for (int iz = depth - 1; iz >= 0; --iz) {
+        for (int ix = width - 1; ix >= 0; --ix) {
+            relax(ix, iz, 1, 0);
+            relax(ix, iz, 1, 1);
+            relax(ix, iz, 0, 1);
+            relax(ix, iz, -1, 1);
         }
     }
     std::sort(land.begin(), land.end());
@@ -61,15 +93,19 @@ FloraV3System::FloraV3System(const flora_v3::Config& config, const SimulationWor
             const double z = (iz + 0.5) * cell;
             const int i = iz * width + ix;
             flora_v3::Cell& c = world_.cells[static_cast<std::size_t>(i)];
-            const double wd = water != nullptr ? std::max(0.0, water->depth(x, z)) : 0.0;
+            const double wd = standing[static_cast<std::size_t>(i)];
             c.water_depth = wd;
-            c.open_water = wd > flora_v3::kMaxAquaticRootDepth;
+            // Littoral beds root emergent reeds; deeper water near shore is a sheltered cove of
+            // floating mats; deeper or exposed water stays open.
+            const bool cove = wd <= flora_v3::kMaxFloatingMatDepth &&
+                              to_land[static_cast<std::size_t>(i)] <= flora_v3::kCoveShoreReach;
+            c.open_water = wd > flora_v3::kMaxAquaticRootDepth && !cove;
             const double forcing = biomes != nullptr ? biome_wetness(biomes->sample(x, z)) : 0.4;
             const auto above = land.end() - std::upper_bound(land.begin(), land.end(), ground(ix, iz));
             const double valley = std::min(1.0, static_cast<double>(above) / ranks);
             // The upper ~40% of land falls in the dry-season-limited regime (v < 0.27, rain < 200)
             // and the lowest fifth of forest and wetland in the tall-woodland regime (v > 0.75,
-            // rain > 1400); shallow littoral beds (0 < depth <= kMaxAquaticRootDepth) stay saturated.
+            // rain > 1400); littoral beds and cove mats (water_depth > 0) stay saturated.
             c.wetness = wd > 0.0 ? 1.0 : std::clamp(1.25 * valley - 0.25 + 0.6 * (forcing - 0.75), 0.0, 1.0);
             std::uint64_t h = (seed ^ (0x5eedULL + static_cast<std::uint64_t>(i))) * 0xbf58476d1ce4e5b9ULL;
             h = (h ^ (h >> 31)) * 0x94d049bb133111ebULL;

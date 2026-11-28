@@ -1,6 +1,6 @@
 /**
  * @file brain_contract.h
- * @brief Stable 42-input / 8-output bilateral sensor-actuator contract and deterministic math.
+ * @brief Stable 45-input / 8-output bilateral sensor-actuator contract and deterministic math.
  */
 
 #pragma once
@@ -12,7 +12,7 @@
 
 namespace evolution::sim {
 
-inline constexpr std::uint16_t kBilateralInputCount = 42;
+inline constexpr std::uint16_t kBilateralInputCount = 45;
 inline constexpr std::uint16_t kBilateralOutputCount = 8;
 
 /// Ports 12..23 carry the RawOpticsV1 retina pools (red, green, blue, contrast, change, extent
@@ -84,6 +84,12 @@ enum class InputPort : std::uint8_t {
 
     // Predation reach (1 midline symmetric): 1 when the pursued or nearest seen herbivore is at contact.
     PreyInReach = 41,
+
+    // Water depth 2 m ahead along the boundary whiskers (1 L/R pair), saturating at 1 m.
+    WaterDepthL = 42,
+    WaterDepthR = 43,
+    // Floated trunk fraction in the water column (1 midline symmetric), as the motor medium sees it.
+    Immersion = 44,
 };
 
 /// Stable output port IDs.
@@ -147,6 +153,9 @@ inline constexpr std::array<PortMirror, kBilateralInputCount> kInputMirror{{
     {39, +1.0f, 0},  // 39 WindForward
     {40, -1.0f, 0},  // 40 WindLateral (antisymmetric!)
     {41, +1.0f, 0},  // 41 PreyInReach
+    {43, +1.0f, -1}, // 42 WaterDepthL
+    {42, +1.0f, +1}, // 43 WaterDepthR
+    {44, +1.0f, 0},  // 44 Immersion
 }};
 
 inline constexpr std::array<PortMirror, kBilateralOutputCount> kOutputMirror{{
@@ -171,6 +180,7 @@ inline constexpr std::array<std::string_view, kBilateralInputCount> kInputPortNa
     "scent_a_plant_l", "scent_a_plant_r", "scent_a_meat_l", "scent_a_meat_r",
     "scent_a_sig1_l", "scent_a_sig1_r", "scent_a_sig2_l", "scent_a_sig2_r",
     "wind_fwd", "wind_lat", "prey_in_reach",
+    "water_depth_l", "water_depth_r", "immersion",
 }};
 
 inline constexpr std::array<std::string_view, kBilateralOutputCount> kOutputPortNames{{

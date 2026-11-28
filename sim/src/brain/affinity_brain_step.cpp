@@ -8,6 +8,7 @@
 #include "evolution/sim/components/locomotion.h"
 #include "evolution/sim/components/perception.h"
 #include "evolution/sim/components/optics.h"
+#include "evolution/sim/components/physics.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/reproduction.h"
 #include "evolution/sim/carcass_system.h"
@@ -177,6 +178,33 @@ void GatherAffinityInputs(const AffinitySenseContext& sense,
 
     const auto& pos = transform.position;
     if (const auto* water = sense.water) {
+        // Depth whiskers on the boundary-whisker geometry (2 m ahead, +-0.6 rad), saturating at 1 m.
+        constexpr double kWhiskerLen = 2.0;
+        constexpr double c6 = 0.8253356149096783;
+        constexpr double s6 = 0.5646424733950354;
+        const double wlx = pos.x + (fx * c6 + lx * s6) * kWhiskerLen;
+        const double wlz = pos.z + (fz * c6 + lz * s6) * kWhiskerLen;
+        const double wrx = pos.x + (fx * c6 - lx * s6) * kWhiskerLen;
+        const double wrz = pos.z + (fz * c6 - lz * s6) * kWhiskerLen;
+        in[static_cast<std::size_t>(InputPort::WaterDepthL)] =
+            static_cast<float>(std::clamp(water->depth(wlx, wlz), 0.0, 1.0));
+        in[static_cast<std::size_t>(InputPort::WaterDepthR)] =
+            static_cast<float>(std::clamp(water->depth(wrx, wrz), 0.0, 1.0));
+        // Felt immersion: the water above the support plane, through the same medium law the
+        // motor applies (MotorSystem::tick), so the sense reports the load the body actually meets.
+        const auto* body = registry.try_get<BiomechanicsV2>(entity);
+        const auto* collider = registry.try_get<ColliderComponent>(entity);
+        if (body != nullptr && body->has_plan && collider != nullptr) {
+            const double clearance = (collider->type == ShapeType::Aabb ? collider->aabb.half_extents.y
+                                      : collider->type == ShapeType::CapsuleY
+                                          ? collider->capsule.half_height + collider->capsule.radius
+                                          : collider->sphere.radius) - collider->offset.y;
+            const double bed = sense.terrain != nullptr ? sense.terrain->height(pos.x, pos.z) : 0.0;
+            const double above_bed = std::max(0.0, pos.y - clearance - bed);
+            const double immersion = std::max(0.0, water->depth(pos.x, pos.z) - above_bed);
+            in[static_cast<std::size_t>(InputPort::Immersion)] =
+                static_cast<float>(biomechanics_v2::medium(body->geometry, immersion, 0.0).immersion);
+        }
         const auto* drink = registry.try_get<DrinkIntent>(entity);
         const double reach = drink != nullptr ? drink->reach : 1.5;
         const bool reachable = water->is_water(pos.x, pos.z) ||

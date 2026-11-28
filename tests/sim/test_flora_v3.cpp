@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <numbers>
+#include <numeric>
 #include <vector>
 
 #include "evolution/sim/biomechanics_runtime.h"
@@ -595,7 +597,8 @@ TEST(FloraV3, RainGradientOpensDryGroundAndGrowsWetWoodland) {
 }
 
 // product_viewer: the moisture index ranks land by height, so uplands sit in the dry-season-
-// limited regime and the lowest forest and wetland in the tall-woodland regime.
+// limited regime and the lowest forest and wetland in the tall-woodland regime. Littoral beds and
+// cove mats are saturated water cells outside that ranking, so the regimes are measured on dry land.
 TEST(FloraV3, ProductViewerRainSpansUplandMeadowToValleyWoodland) {
     ScenarioRequest request{.scenario_name = "product_viewer"};
     request.raw_overrides.push_back({"EVOL_FLORA_V3", "1", "test"});
@@ -605,8 +608,14 @@ TEST(FloraV3, ProductViewerRainSpansUplandMeadowToValleyWoodland) {
     setup_scenario(app, genomes, scenario);
     const auto& grid = *app.registry().ctx().get<FloraV3View>().world;
     std::size_t land = 0, dry = 0, wet = 0;
+    std::size_t littoral = 0, cove = 0;
     for (const auto& c : grid.cells) {
         if (c.open_water) continue;
+        if (c.water_depth > 0.0) {
+            EXPECT_EQ(c.wetness, 1.0);
+            ++(flora::floating_mat(c) ? cove : littoral);
+            continue;
+        }
         ++land;
         EXPECT_GE(c.wetness, 0.0);
         EXPECT_LE(c.wetness, 1.0);
@@ -622,6 +631,17 @@ TEST(FloraV3, ProductViewerRainSpansUplandMeadowToValleyWoodland) {
     EXPECT_GT(dry_share, 0.30);
     EXPECT_LT(dry_share, 0.55);
     EXPECT_GT(wet_share, 0.15);
+    EXPECT_GT(littoral, 0U);
+    // Coves only form near shore and never deeper than kMaxFloatingMatDepth.
+    for (const auto& c : grid.cells) {
+        if (flora::floating_mat(c)) {
+            EXPECT_LE(c.water_depth, flora::kMaxFloatingMatDepth);
+        }
+        if (c.water_depth > flora::kMaxFloatingMatDepth) {
+            EXPECT_TRUE(c.open_water);
+        }
+    }
+    std::printf("[flora-v3] product_viewer land=%zu littoral=%zu cove=%zu\n", land, littoral, cove);
 }
 
 struct MouthFixture {
@@ -1094,6 +1114,207 @@ TEST(FloraV3, ShallowWaterGrowsEmergentReedsConservesCNWEAndSwimmerBrowsesThem) 
     registry.get<TransformComponent>(m.actor).position = {1.5, 0.55 + col.sphere.radius - col.offset.y, 1.5};
     m.feed(600);
     EXPECT_GT(body.food_g, 0);
+    EXPECT_GT(registry.get<EcologySignatureComponent>(m.actor).aquatic_energy, 0.0);
+    m.expect_closed();
+}
+
+namespace cove {
+
+constexpr double kCoveDepth = 1.60;
+const flora::Genome kSoft{.lma = 20, .cambium = 40, .branching = 0, .basal = 200, .dissection = 0, .pulp = 0, .prickle = 0};
+const flora::Genome kWoody{.lma = 200, .cambium = 240, .branching = 128, .basal = 30, .dissection = 0, .pulp = 0, .prickle = 0};
+
+int surface_band(double depth) {
+    int b = 0;
+    while (b + 1 < flora::kBands && flora::kLevels[b + 1] <= depth) ++b;
+    return b;
+}
+
+/// Cell 0 dry, 1 littoral (0.65 m), 2..9 cove (1.60 m), 10..11 exposed open water (3 m).
+flora::World strip() {
+    flora::World w;
+    w.reset(12, 1, 1.0, 9191, {});
+    for (int x = 0; x < 12; ++x) {
+        auto& c = w.cells[x];
+        c.wetness = 1.0;
+        c.rain = 2468;
+        c.water_depth = x == 0 ? 0.0 : x == 1 ? 0.65 : x < 10 ? kCoveDepth : 3.0;
+        c.open_water = x >= 10;
+    }
+    return w;
+}
+
+flora::Plant plant(flora::Id id, const flora::Genome& g, int band) {
+    flora::Plant p{};
+    p.id = id;
+    p.lineage = id;
+    p.g = g;
+    p.leaf[band] = 24;
+    p.roots = 20;
+    p.reserve = 12;
+    return p;
+}
+
+}  // namespace cove
+
+// Nearshore coves (kMaxAquaticRootDepth < depth <= kMaxFloatingMatDepth) hold rootless floating
+// mats: foliage rides the surface in full light, only soft unlignified genomes settle there (the
+// rest drown into litter), wood never forms, and the C/N/W/E ledger closes exactly every round.
+TEST(FloraV3, CoveFloatingMatsAdmitOnlySoftUnlignifiedPlantsAndConserveCNWE) {
+    using namespace cove;
+    const int top = surface_band(kCoveDepth);
+    ASSERT_EQ(top, 3);
+    ASSERT_TRUE(flora::floats(kSoft));
+    ASSERT_FALSE(flora::floats(kWoody));
+    {
+        auto w = strip();
+        EXPECT_FALSE(flora::floating_mat(w.cells[0]));
+        EXPECT_FALSE(flora::floating_mat(w.cells[1]));
+        EXPECT_TRUE(flora::floating_mat(w.cells[2]));
+        EXPECT_FALSE(flora::floating_mat(w.cells[10]));
+    }
+
+    // 1. Light: a mat at the surface band catches exactly what the same herb catches on dry land;
+    // the same foliage held at the lakebed is attenuated by 1.55 m of water.
+    {
+        auto w = strip();
+        w.plants[0 * flora::kSlots] = plant(1, kSoft, 0);
+        w.plants[2 * flora::kSlots] = plant(2, kSoft, top);
+        w.plants[4 * flora::kSlots] = plant(3, kSoft, 0);
+        w.illuminate(2200, true, nullptr);
+        const auto caught = [&](int cell) {
+            const auto& l = w.photons[cell * flora::kSlots];
+            return std::accumulate(l.begin(), l.end(), 0);
+        };
+        EXPECT_GT(caught(0), 0);
+        EXPECT_EQ(caught(2), caught(0));
+        EXPECT_LT(caught(4), caught(0) / 2);
+        EXPECT_GT(w.shapes[2 * flora::kSlots].height, kCoveDepth);
+        EXPECT_LT(w.shapes[2 * flora::kSlots].height, flora::kLevels[top + 1]);
+        EXPECT_EQ(w.shapes[2 * flora::kSlots].top_band, top);
+    }
+
+    // 2. Settlement: a woody embryo drowns in the cove, a soft one unfurls at the surface, and a
+    // woody one still roots on dry land.
+    {
+        auto w = strip();
+        w.publish(nullptr);
+        const auto packet = [](flora::Id id, const flora::Genome& g, int destination) {
+            flora::Packet p{};
+            p.id = id;
+            p.lineage = id;
+            p.genome = g;
+            p.destination = destination;
+            p.lots = flora::kEmbryoLots;
+            p.generation = 1;
+            p.due = 0;
+            return p;
+        };
+        w.packets[0] = packet(11, kWoody, 4);
+        w.packets[2] = packet(12, kSoft, 5);
+        w.packets[4] = packet(13, kWoody, 0);
+        w.packets[6] = packet(14, kSoft, 10);
+        w.open_ledger();
+        const auto litter = w.cells[4].litter;
+        w.settle();
+        EXPECT_TRUE(w.balanced());
+        EXPECT_EQ(w.residual(), (flora::Inventory{0, 0, 0, 0}));
+        EXPECT_EQ(w.plants[4 * flora::kSlots].id, 0U);
+        EXPECT_EQ(w.cells[4].litter, litter + flora::kEmbryoLots);
+        const auto& mat = w.plants[5 * flora::kSlots];
+        ASSERT_EQ(mat.id, 12U);
+        EXPECT_EQ(mat.leaf[0], 0);
+        EXPECT_EQ(mat.leaf[top], 12);
+        EXPECT_EQ(w.plants[0].id, 13U);
+        EXPECT_EQ(w.plants[0].leaf[0], 12);
+        EXPECT_EQ(w.plants[10 * flora::kSlots].id, 0U);
+        EXPECT_EQ(w.settled.births, 2);
+        EXPECT_EQ(w.settled.drowned, 2);
+    }
+
+    // 3. Dynamics: 60 rounds of mats beside one grandfathered woody plant, exact ledger throughout.
+    auto w = strip();
+    constexpr flora::Id kWoodyId = 100;
+    for (int x = 2; x < 10; ++x) {
+        for (int k = 0; k < flora::kSlots; ++k) {
+            w.plants[x * flora::kSlots + k] = plant(1 + x * flora::kSlots + k, kSoft, top);
+        }
+    }
+    auto& woody = w.plants[2 * flora::kSlots + 1];
+    woody = plant(kWoodyId, kWoody, top);
+    woody.wood = 80;
+    w.publish(nullptr);
+    w.open_ledger();
+    for (int r = 0; r < 60; ++r) {
+        w.update(1.0, nullptr);
+        ASSERT_TRUE(w.balanced()) << "round=" << r;
+        ASSERT_EQ(w.residual(), (flora::Inventory{0, 0, 0, 0})) << "round=" << r;
+    }
+    int mats = 0;
+    for (int x = 2; x < 10; ++x) {
+        for (int k = 0; k < flora::kSlots; ++k) {
+            const int s = x * flora::kSlots + k;
+            const auto& p = w.plants[s];
+            if (p.id == 0) continue;
+            if (p.id == kWoodyId) {
+                EXPECT_LT(p.wood, 80);
+                continue;
+            }
+            ++mats;
+            EXPECT_TRUE(flora::floats(p.g)) << "seat=" << s;
+            EXPECT_EQ(p.wood, 0) << "seat=" << s;
+            EXPECT_GT(w.morphology[s].height, kCoveDepth) << "seat=" << s;
+            if (w.morphology[s].leaf_area > 0.0F) {
+                EXPECT_GE(w.morphology[s].browse_floor, flora::kLevels[top]) << "seat=" << s;
+            }
+        }
+    }
+    EXPECT_GT(mats, 0);
+    for (int x = 10; x < 12; ++x) {
+        for (int k = 0; k < flora::kSlots; ++k) EXPECT_EQ(w.plants[x * flora::kSlots + k].id, 0U);
+    }
+}
+
+// A buoyant swimmer floating at the cove surface browses a floating mat; the same body sunk on the
+// lakebed cannot reach it. What moves is booked exactly on both ledgers.
+TEST(FloraV3, BuoyantSwimmerBrowsesCoveMatThatASunkenBodyCannotReach) {
+    using namespace cove;
+    MouthFixture m(1850);
+    auto& registry = m.fixture.app().registry();
+    auto& body = registry.get<BiomechanicsV2>(m.actor);
+    genetics::BodyPlanGenes eel{};
+    eel.segment_count = 6;
+    eel.segments.fill({0.25f, 0.14f, false, 0.0f, 0.0f});
+    eel.neck_length = 0.0f;
+    eel.tail_length = 0.7f;
+    eel.armour = 0.0f;
+    eel.mouth = 0.6f;
+    body.plan = eel;
+    refresh_biomechanics(registry, m.actor, body, 1.0);
+    ASSERT_LT(body.geometry.reach_height_m, 0.20);
+
+    m.grid.cells[4].water_depth = kCoveDepth;
+    ASSERT_TRUE(flora::floating_mat(m.grid.cells[4]));
+    flora::Plant mat = plant(9, kSoft, surface_band(kCoveDepth));
+    mat.leaf[surface_band(kCoveDepth)] = 60;
+    mat.roots = 30;
+    m.grid.plants[8] = mat;
+    m.grid.publish(nullptr);
+    ASSERT_EQ(m.grid.morphology[8].browse_floor, flora::kLevels[3]);
+    ASSERT_GT(m.grid.morphology[8].height, static_cast<float>(kCoveDepth));
+    m.grid.open_ledger();
+
+    const auto& col = registry.get<ColliderComponent>(m.actor);
+    auto& position = registry.get<TransformComponent>(m.actor).position;
+    position = {1.5, col.sphere.radius - col.offset.y, 1.5};  // support plane on the bed
+    const int food = body.food_g;
+    m.feed(300);
+    EXPECT_EQ(body.food_g, food);
+    EXPECT_EQ(m.grid.exported, (flora::Inventory{}));
+
+    position = {1.5, 1.5 + col.sphere.radius - col.offset.y, 1.5};  // floating 1.5 m above the bed
+    m.feed(600);
+    EXPECT_GT(body.food_g, food);
     EXPECT_GT(registry.get<EcologySignatureComponent>(m.actor).aquatic_energy, 0.0);
     m.expect_closed();
 }

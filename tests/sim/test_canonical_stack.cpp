@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "evolution/genetics/body_plan.h"
 #include "evolution/sim/biomechanics_runtime.h"
 #include "evolution/sim/brain_inference_system.h"
 #include "evolution/sim/carcass_system.h"
@@ -305,6 +306,105 @@ TEST(CanonicalStack, AffinitySensesWaterReachAndBilateralCanopyShade) {
     EXPECT_EQ(sample()[kBrake], 0.0f);
     registry.get<TransformComponent>(actor).position.z = 2.5;
     EXPECT_FLOAT_EQ(sample()[kBrake], expected(1.0f));
+}
+
+// Depth whiskers read the standing water 2 m ahead at +-0.6 rad as a bilateral pair saturating at
+// 1 m, read here as their sum and difference; a body without a plan feels no immersion.
+TEST(CanonicalStack, AffinitySensesBilateralWaterDepthWhiskers) {
+    entt::registry registry;
+    SimulationWorld world(registry);
+    const Terrain terrain(TerrainConfig{.width_cells = 8, .height_cells = 8, .octaves = 1, .base_frequency = 1.0});
+    world.set_water_map(std::make_unique<WaterMap>(WaterConfig{.width_cells = 8, .height_cells = 8}, terrain));
+    const WaterMap& water = *world.water_map();
+
+    // Heading +x: the left normal is +z. Same arithmetic as the gather, so the samples match exactly.
+    constexpr double c6 = 0.8253356149096783;
+    constexpr double s6 = 0.5646424733950354;
+    const auto whiskers = [&](double x, double z) {
+        const double fx = 1.0, fz = 0.0, lx = -fz, lz = fx;
+        const double wl = std::clamp(water.depth(x + (fx * c6 + lx * s6) * 2.0, z + (fz * c6 + lz * s6) * 2.0), 0.0, 1.0);
+        const double wr = std::clamp(water.depth(x + (fx * c6 - lx * s6) * 2.0, z + (fz * c6 - lz * s6) * 2.0), 0.0, 1.0);
+        return std::pair{static_cast<float>(wl), static_cast<float>(wr)};
+    };
+    // A shoreline spot where one whisker is over deeper water than the other.
+    double px = 0.0, pz = 0.0;
+    bool found = false;
+    for (int iz = 6; iz <= 26 && !found; ++iz) {
+        for (int ix = 2; ix <= 18 && !found; ++ix) {
+            const auto [l, r] = whiskers(0.25 * ix, 0.25 * iz);
+            if (std::abs(l - r) > 0.05f) {
+                px = 0.25 * ix;
+                pz = 0.25 * iz;
+                found = true;
+            }
+        }
+    }
+    ASSERT_TRUE(found) << "no shoreline with unequal whisker depths";
+    const auto [left, right] = whiskers(px, pz);
+
+    genome::GenomeT probe;
+    probe.affinity = std::make_unique<genome::AffinityBrainT>();
+    auto& g = *probe.affinity;
+    constexpr std::size_t kDim = 8;
+    constexpr std::size_t kHiddenCount = 2;
+    g.affinity_dim = kDim;
+    g.hidden_pairs = kHiddenCount / 2;
+    g.theta = 0.5f;
+    g.in_tx.resize(kBilateralInputCount * kDim);
+    g.out_rx.resize(kBilateralOutputCount * kDim);
+    const auto wire = [&](InputPort input, OutputPort output, std::size_t channel) {
+        g.in_tx[static_cast<std::size_t>(input) * kDim + channel] = 1.0f;
+        g.out_rx[static_cast<std::size_t>(output) * kDim + channel] = 1.0f;
+    };
+    wire(InputPort::WaterDepthL, OutputPort::Signal2, 2);
+    wire(InputPort::WaterDepthL, OutputPort::Turn, 4);
+    wire(InputPort::Immersion, OutputPort::Signal1, 1);
+    genetics::EnforceAffinitySymmetry(g);
+
+    genetics::GenomeStorage storage;
+    const auto actor = registry.create();
+    registry.emplace<GenomeHandleComponent>(actor, storage.insert(std::move(probe)));
+    registry.emplace<TransformComponent>(actor, TransformComponent{Vec3{px, 0.0, pz}});
+    registry.emplace<HeadingComponent>(actor);
+    registry.emplace<BrainComponent>(actor);
+    registry.emplace<AffinityBrainStateComponent>(actor);
+    registry.emplace<LifecycleComponent>(actor);
+    registry.emplace<KinematicsComponent>(actor);
+    registry.emplace<MetabolismComponent>(actor);
+
+    BrainInferenceSystem brain(storage, {});
+    RuntimeAiState ai;
+    SimulationContext ctx(registry, 0.1, 0.0, 0, FramePhase::Decide, nullptr, &world, &ai);
+    ctx.prepare_caches();
+    ctx.begin_ai_tick();
+    brain.tick(ctx);
+    const auto& x = registry.get<AffinityBrainStateComponent>(actor).x;
+    const auto expected = [](float cue) {
+        return DeterministicOneMinusExpNeg(1.0f) * DeterministicTanh(0.5f * cue);
+    };
+    EXPECT_FLOAT_EQ(x[kHiddenCount + static_cast<std::size_t>(OutputPort::Signal2)], expected(left + right));
+    EXPECT_FLOAT_EQ(x[kHiddenCount + static_cast<std::size_t>(OutputPort::Turn)], expected(left - right));
+    EXPECT_EQ(x[kHiddenCount + static_cast<std::size_t>(OutputPort::Signal1)], 0.0f);
+}
+
+// The immersion sense reports the motor's medium law: 0 on dry ground, monotone in depth, and the
+// fully floated trunk (1) once the water clears hip and trunk.
+TEST(CanonicalStack, ImmersionSenseFollowsTheMotorMediumLaw) {
+    bio::Genome allocation{1.0, {.38, .06, .16, .08, .17, .15}, .75};
+    bio::allocate(allocation.f);
+    const bio::BodyBudgetV2 budget{8000, bio::capacity(8000, allocation), 0, allocation};
+    for (const auto& plan : {genetics::ReferenceBodyPlan(), genetics::LegacyBodyPlan(genome::ShapeType::CapsuleY, 0.2f, 0.5f, 0.0f)}) {
+        const auto geometry = bio::develop(budget, plan);
+        EXPECT_EQ(bio::medium(geometry, 0.0, 0.0).immersion, 0.0);
+        double last = 0.0;
+        for (int k = 0; k <= 60; ++k) {
+            const double u = bio::medium(geometry, 0.05 * k, 0.0).immersion;
+            EXPECT_GE(u, last);
+            EXPECT_LE(u, 1.0);
+            last = u;
+        }
+        EXPECT_EQ(bio::medium(geometry, geometry.hip_m + 2.0 * geometry.trunk_width_m, 0.0).immersion, 1.0);
+    }
 }
 
 TEST(CanonicalStack, LivingFoliageAndRipeFruitEmitPlantScentWithoutLedgerChanges) {

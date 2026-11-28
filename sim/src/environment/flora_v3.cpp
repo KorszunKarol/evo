@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <numeric>
+#include <utility>
 
 #include "evolution/sim/environment/canopy_optics.h"
 #include "evolution/sim/environment/environment_colors.h"
@@ -81,6 +82,15 @@ Plant seedling(Id id, Id lineage, const Genome& g, int generation) noexcept {
     return p;
 }
 
+/// Lowest band a plant rooted in `c` holds leaves in: a floating mat unfurls at the water surface.
+int sprout_band(const Cell& c) noexcept { return floating_mat(c) ? band_at(c.water_depth) : 0; }
+
+Plant seedling_in(const Cell& c, Id id, Id lineage, const Genome& g, int generation) noexcept {
+    Plant p = seedling(id, lineage, g, generation);
+    std::swap(p.leaf[0], p.leaf[sprout_band(c)]);
+    return p;
+}
+
 void retire(int& store, int amount, Cell& c) noexcept {
     store -= amount;
     c.litter += amount;
@@ -137,9 +147,11 @@ Footprint shape(const Plant& p, double cell_m, double water_depth) noexcept {
     f.stems = p.wood != 0 ? 1 + p.g.branching / 64 : 0;
     // On dry land herbaceous stems buckle under gravity; in shallow water, buoyant support lets
     // emergent reeds and macrophytes grow up through the water column to reach full sunlight.
+    // Beyond rooting depth a rootless mat rides the surface, its rosette standing a little above it.
     const double buoyant_lift =
         water_depth > 0.0 ? std::min(water_depth, kMaxAquaticRootDepth) * area / (0.15 + area) : 0.0;
-    const double herb = 0.05 + 0.43 * area / (0.7 + area) + buoyant_lift;
+    const double herb = water_depth > kMaxAquaticRootDepth ? water_depth + 0.05 + 0.15 * area / (0.5 + area)
+                                                           : 0.05 + 0.43 * area / (0.7 + area) + buoyant_lift;
     f.height = herb;
     if (p.wood != 0) {
         const double structural = std::cbrt(0.7 * p.wood / (22.0 * f.stems));
@@ -255,10 +267,12 @@ void World::reset(int width_cells, int depth_cells, double cell_size_m, Id seed_
 
 void World::seed_founders() {
     for (std::size_t seat = 0; seat < plants.size(); ++seat) {
-        if (cells[seat / kSlots].open_water ||
-            static_cast<double>(draw(key, 0, seat, 31) % 100) >= 100.0 * config.founder_fraction) continue;
+        const Cell& c = cells[seat / kSlots];
+        if (c.open_water || static_cast<double>(draw(key, 0, seat, 31) % 100) >= 100.0 * config.founder_fraction) continue;
         const Id id = seat + 1;
-        plants[seat] = seedling(id, id, genome(draw(key, 0, id, 32)), 0);
+        const Genome g = genome(draw(key, 0, id, 32));
+        if (floating_mat(c) && !floats(g)) continue;
+        plants[seat] = seedling_in(c, id, id, g, 0);
     }
     publish(nullptr);
     open_ledger();
@@ -324,11 +338,13 @@ void World::illuminate(Q sky, bool credit, JobSystem* jobs) {
         Layers hits{};
         Q down = sky;
         const double water_depth = cells[i].water_depth;
+        // A floating mat's surface band lies at the waterline, so only the bands below it are submerged.
+        const int surface = floating_mat(cells[i]) ? band_at(water_depth) : kBands;
         for (int b = kBands - 1; b >= 0; --b) {
             // Beer-Lambert underwater attenuation: submerged bands receive attenuated photons while
             // water-absorbed photons stay in `down` -> ground_light -> cell heat (exact conservation).
             Q avail = down;
-            if (water_depth > 0.0 && static_cast<double>(kLevels[b]) < water_depth) {
+            if (b < surface && water_depth > 0.0 && static_cast<double>(kLevels[b]) < water_depth) {
                 const double sub = water_depth - static_cast<double>(kLevels[b]);
                 avail = static_cast<Q>(std::floor(static_cast<double>(down) * std::exp(-0.90 * sub)));
             }
@@ -405,8 +421,8 @@ void World::local(int i) {
         pay_turnover(p.roots, p.root_carry, 16, c);
         pay_turnover(p.wood, p.wood_carry, 5, c);
         pay_turnover(p.thorn, p.thorn_carry, 10, c);
-        // Permanently submerged anoxic sediment turns over woody stems/roots while herbaceous
-        // emergent reeds and macrophytes (wood == 0) tolerate waterlogged beds.
+        // Permanently submerged anoxic sediment, and the water column under a floating mat, turn over
+        // woody stems/roots while herbaceous emergent reeds and macrophytes (wood == 0) tolerate them.
         if (c.water_depth > 0.15 && p.wood > 0) {
             pay_turnover(p.wood, p.wood_carry, 250, c);
             pay_turnover(p.roots, p.root_carry, 60, c);
@@ -459,7 +475,7 @@ void World::local(int i) {
         // A stripped plant resprouts from funded roots: three root lots make two leaf lots.
         if (sum(p.leaf) == 0 && p.roots >= 3 && p.damage == 0) {
             p.roots -= 3;
-            p.leaf[0] += 2;
+            p.leaf[sprout_band(c)] += 2;
             c.litter += 1;
         }
         // Upkeep is paid even at zero growth; thorns and an embryo cannot keep a plant alive.
@@ -468,7 +484,9 @@ void World::local(int i) {
         retire(p.reserve, available, c);
         if (available < upkeep) retire(p.roots, std::min(p.roots, upkeep - available), c);
         ++p.age;
-        if ((sum(p.leaf) == 0 && p.roots == 0 && p.reserve == 0) || draw(key, t, s, 27) % 190 == 0) {
+        // Wave and current exposure tears floating mats apart more often than rooted plants.
+        const Id hazard = floating_mat(c) ? 120 : 190;
+        if ((sum(p.leaf) == 0 && p.roots == 0 && p.reserve == 0) || draw(key, t, s, 27) % hazard == 0) {
             c.litter += living(p);
             p = Plant{};
             ++stats.deaths;
@@ -485,10 +503,12 @@ void World::settle() {
         Cell& c = cells[dest];
         c.litter += pack.pulp;
         bool born = false;
-        for (int k = 0; k < kSlots && !c.open_water && c.water >= 8; ++k) {
+        // A woody or leathery seedling sinks in a cove instead of floating.
+        const bool drowns = c.open_water || (floating_mat(c) && !floats(pack.genome));
+        for (int k = 0; k < kSlots && !drowns && c.water >= 8; ++k) {
             Plant& place = plants[kSlots * dest + k];
             if (place.id != 0) continue;
-            place = seedling(pack.id, pack.lineage, pack.genome, pack.generation);
+            place = seedling_in(c, pack.id, pack.lineage, pack.genome, pack.generation);
             ++settled.births;
             settled.carried_births += pack.carried ? 1 : 0;
             settled.fruit_births += pack.fleshed ? 1 : 0;
@@ -498,7 +518,7 @@ void World::settle() {
         }
         if (!born) {
             c.litter += pack.lots;
-            ++(c.open_water ? settled.drowned : settled.failed);
+            ++(drowns ? settled.drowned : settled.failed);
         }
         pack = {};
     }

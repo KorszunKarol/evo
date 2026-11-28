@@ -577,6 +577,87 @@ TEST(BrainAffinity, SmallerContractGenomeGrowsZeroGenesForNewPorts) {
     EXPECT_EQ(g.in_tx.size(), static_cast<std::size_t>(sim::kBilateralInputCount) * g.affinity_dim);
 }
 
+// The water senses append at 42..44: a mirrored L/R depth pair and a midline immersion port.
+// Founders leave them unwired, evolved wiring keeps exact bilateral symmetry, and a 45-port genome
+// round-trips through its FlatBuffer.
+TEST(BrainAffinity, WaterDepthAndImmersionPortsAreMirroredAndFounderSilent) {
+    using P = sim::InputPort;
+    constexpr auto kL = static_cast<std::size_t>(P::WaterDepthL);
+    constexpr auto kR = static_cast<std::size_t>(P::WaterDepthR);
+    constexpr auto kI = static_cast<std::size_t>(P::Immersion);
+    static_assert(sim::kBilateralInputCount == 45);
+    static_assert(kL == 42 && kR == 43 && kI == 44);
+    EXPECT_EQ(sim::kInputMirror[kL].mate, kR);
+    EXPECT_EQ(sim::kInputMirror[kL].side, -1);
+    EXPECT_EQ(sim::kInputMirror[kR].mate, kL);
+    EXPECT_EQ(sim::kInputMirror[kR].side, +1);
+    EXPECT_EQ(sim::kInputMirror[kI].mate, kI);
+    EXPECT_EQ(sim::kInputMirror[kI].side, 0);
+    for (const std::size_t port : {kL, kR, kI}) EXPECT_EQ(sim::kInputMirror[port].sign, +1.0f);
+    EXPECT_EQ(sim::kInputPortNames[kL], "water_depth_l");
+    EXPECT_EQ(sim::kInputPortNames[kR], "water_depth_r");
+    EXPECT_EQ(sim::kInputPortNames[kI], "immersion");
+    for (std::size_t i = 0; i < sim::kBilateralInputCount; ++i) {
+        const auto m = sim::kInputMirror[i];
+        EXPECT_EQ(sim::kInputMirror[m.mate].mate, i) << "port " << i;
+        EXPECT_EQ(sim::kInputMirror[m.mate].sign, m.sign) << "port " << i;
+        EXPECT_EQ(sim::kInputMirror[m.mate].side, -m.side) << "port " << i;
+        EXPECT_FALSE(sim::kInputPortNames[i].empty()) << "port " << i;
+    }
+
+    Pcg32 rng(2026ULL);
+    for (int f = 0; f < 16; ++f) {
+        const auto founder = CreateFounderAffinityBrain(rng, f % 3 == 0, f % 2 == 1);
+        ASSERT_EQ(founder.input_count, sim::kBilateralInputCount);
+        const std::size_t dim = founder.affinity_dim;
+        for (const std::size_t port : {kL, kR, kI}) {
+            for (std::size_t c = 0; c < dim; ++c) EXPECT_EQ(founder.in_tx[port * dim + c], 0.0f);
+        }
+        for (const auto& edge : CompileAffinityBrain(founder).edges) {
+            EXPECT_TRUE(edge.src < kL || edge.src > kI) << "founder wired water port " << edge.src;
+        }
+    }
+
+    std::array<float, sim::kBilateralInputCount> x{};
+    x[static_cast<std::size_t>(P::Energy)] = 0.5f;
+    x[static_cast<std::size_t>(P::Hydration)] = 0.8f;
+    x[kL] = 0.9f;
+    x[kR] = 0.1f;
+    x[kI] = 0.6f;
+    const auto xm = ReflectInputs(x);
+    ASSERT_EQ(xm[kL], 0.1f);
+    ASSERT_EQ(xm[kR], 0.9f);
+    ASSERT_EQ(xm[kI], 0.6f);
+    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+        Pcg32 r(seed * 7919ULL);
+        auto g = CreateFounderAffinityBrain(r, false);
+        for (int m = 0; m < 40; ++m) MutateAffinityBrain(g, 2.0, 1.0, r);
+        const std::size_t dim = g.affinity_dim;
+        for (std::size_t c = 0; c < dim; ++c) {
+            g.in_tx[kL * dim + c] = c % 2 == 0 ? 1.4f : -1.1f;
+            g.in_tx[kI * dim + c] = 1.2f;
+        }
+        EnforceAffinitySymmetry(g);
+        const auto compiled = CompileAffinityBrain(g);
+        AffinityBrainState s1{}, s2{};
+        std::array<float, sim::kBilateralOutputCount> o1{}, o2{};
+        for (int step = 0; step < 25; ++step) {
+            StepAffinityBrain(compiled, s1, x, 0.1f, o1);
+            StepAffinityBrain(compiled, s2, xm, 0.1f, o2);
+        }
+        for (std::size_t o = 0; o < sim::kBilateralOutputCount; ++o) {
+            EXPECT_NEAR(o2[o], o1[o] * sim::kOutputMirror[o].sign, 1e-5f) << "seed=" << seed << " out=" << o;
+        }
+
+        flatbuffers::FlatBufferBuilder fb;
+        fb.Finish(evolution::genome::AffinityBrain::Pack(fb, &g));
+        evolution::genome::AffinityBrainT back;
+        flatbuffers::GetRoot<evolution::genome::AffinityBrain>(fb.GetBufferPointer())->UnPackTo(&back);
+        EXPECT_EQ(back.input_count, sim::kBilateralInputCount);
+        EXPECT_EQ(back.in_tx, g.in_tx);
+    }
+}
+
 TEST(BrainAffinity, FirstOrderDtConvergence) {
     Pcg32 rng(99ULL);
     auto g = CreateFounderAffinityBrain(rng, false);

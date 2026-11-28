@@ -29,8 +29,12 @@ using Id = std::uint64_t;
 inline constexpr int kBands = 7, kMaxRadius = 4, kSlots = 2;
 inline constexpr std::array<float, kBands> kLevels{0.05F, 0.20F, 0.55F, 1.2F, 2.7F, 5.0F, 8.0F};
 inline constexpr int kEmbryoLots = 32, kRipeRounds = 5, kMaturityRounds = 14;
-/// Maximum standing water depth (metres) where emergent/aquatic flora can root; deeper cells are open_water.
+/// Maximum standing water depth (metres) where emergent/aquatic flora can root.
 inline constexpr double kMaxAquaticRootDepth = 0.90;
+/// Deepest sheltered cove water (metres) that holds rootless floating mats; deeper water is open_water.
+inline constexpr double kMaxFloatingMatDepth = 2.20;
+/// A cove lies within this distance (metres) of the nearest dry cell; farther deep water is exposed open_water.
+inline constexpr double kCoveShoreReach = 8.0;
 /// Rounds an uneaten fleshy fruit lies intact on the ground (at kLevels[0]) before its pulp rots.
 inline constexpr int kFallenRounds = 4;
 /// Animal-ledger nitrogen in one lot: the mouth books grams / 32, so one N quantum is 1/32.
@@ -73,8 +77,14 @@ struct Cell {
     double compaction{0.0};  ///< Trail seal s in [0, 1] at the last commit.
     double wetness{0.0};     ///< Moisture index v in [0, 1] (valley rank and biome) that sets `rain`.
     double water_depth{0.0}; ///< Standing water depth in metres (0 on dry land; <= kMaxAquaticRootDepth is rootable littoral).
-    bool open_water{false};  ///< Unrootable deep water (> kMaxAquaticRootDepth); crowns may still shade it.
+    bool open_water{false};  ///< Uncolonizable deep or exposed water; crowns may still shade it.
 };
+/// A sheltered cove deeper than reeds can root: only floating mats hold its seats.
+[[nodiscard]] constexpr bool floating_mat(const Cell& c) noexcept {
+    return !c.open_water && c.water_depth > kMaxAquaticRootDepth;
+}
+/// Only unlignified (no cambium share), soft-leafed (effective LMA < 120) genomes float as mats.
+[[nodiscard]] constexpr bool floats(const Genome& g) noexcept { return g.cambium <= 80 && effective_lma(g) < 120; }
 /// Normalized soil moisture for presentation (moss finish, splat): water / (water + opening).
 [[nodiscard]] double moisture(const Cell& c) noexcept;
 

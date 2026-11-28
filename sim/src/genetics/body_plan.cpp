@@ -348,6 +348,20 @@ void JitterFounderPlan(BodyPlanGenes& genes, Pcg32& rng) noexcept {
         auto& s = genes.segments[rng.next_u32() % genes.segment_count];
         s.legs = !s.legs;
     }
+    // Standing variation in serial homology: some founders carry reduced (front pair only) or lost
+    // leg pairs on a longer, slimmer trunk with a longer tail, so walking, wading and swimming
+    // forms all start in the population and selection decides between them. Stretching segments
+    // 1.3x while thinning them 0.85x keeps trunk volume, and so mass, within 6%.
+    if (rng.next_unit() < 0.15) {
+        const bool legless = rng.next_unit() < 0.5;
+        for (std::size_t i = 0; i < genes.segment_count; ++i) {
+            auto& s = genes.segments[i];
+            if (legless || i > 0) s.legs = false;
+            s.length *= 1.3f;
+            s.girth *= 0.85f;
+        }
+        genes.tail_length = std::max(genes.tail_length, static_cast<float>(0.5 * (1.0 + rng.next_unit()) * kMaxTail));
+    }
     SanitizeBodyPlan(genes);
 }
 
