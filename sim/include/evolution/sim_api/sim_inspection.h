@@ -27,9 +27,12 @@ struct EntityInspection {
     double health{0.0};
     double max_health{0.0};
     double age{0.0};
+    double max_age{0.0};
     std::uint64_t genome_id{0};
     std::uint32_t species_id{0};
     std::uint64_t lineage_id{0};
+    std::uint32_t generation{0};
+    std::uint32_t offspring_count{0};
     sim::DietType diet{sim::DietType::Herbivore};
     std::string name{};
 };

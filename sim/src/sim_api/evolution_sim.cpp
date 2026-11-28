@@ -194,6 +194,7 @@ struct EvolutionSim::Impl {
             out.energy = metabolism->energy;
             out.max_energy = metabolism->max_energy;
             out.age = metabolism->age;
+            out.max_age = metabolism->max_age;
         }
         if (const auto* health = registry.try_get<sim::HealthComponent>(entity)) {
             out.health = health->health;
@@ -207,6 +208,10 @@ struct EvolutionSim::Impl {
         }
         if (const auto* lineage = registry.try_get<sim::LineageComponent>(entity)) {
             out.lineage_id = lineage->lineage_id;
+            out.generation = lineage->generation;
+        }
+        if (const auto* fitness = registry.try_get<sim::FitnessComponent>(entity)) {
+            out.offspring_count = fitness->offspring_count;
         }
         if (const auto* diet = registry.try_get<sim::DietComponent>(entity)) {
             out.diet = diet->type;

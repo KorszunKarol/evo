@@ -1051,9 +1051,12 @@ namespace {
     out["health"] = inspection.health;
     out["max_health"] = inspection.max_health;
     out["age"] = inspection.age;
+    out["max_age"] = inspection.max_age;
     out["genome_id"] = static_cast<std::int64_t>(inspection.genome_id);
     out["species_id"] = static_cast<std::int32_t>(inspection.species_id);
     out["lineage_id"] = static_cast<std::int64_t>(inspection.lineage_id);
+    out["generation"] = static_cast<std::int64_t>(inspection.generation);
+    out["offspring_count"] = static_cast<std::int64_t>(inspection.offspring_count);
     out["diet"] = static_cast<int>(inspection.diet);
     out["name"] = godot::String(inspection.name.c_str());
     return out;
