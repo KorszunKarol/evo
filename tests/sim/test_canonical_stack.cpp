@@ -350,8 +350,8 @@ TEST(CanonicalStack, BiomechanicsV2DietSeparatesPlantAndMeatScent) {
     refresh.tick(ctx0);
     for (int t = 1; t <= 120; ++t) {
         auto ctx = m.context(static_cast<std::uint64_t>(t));
-        feeding.tick(ctx);
         m.carcasses.tick(ctx);
+        feeding.tick(ctx);
     }
 
     ASSERT_GT(registry.get<BiomechanicsV2>(m.actor).recent_plant_eu, 0.0);

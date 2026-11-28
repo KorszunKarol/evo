@@ -246,7 +246,10 @@ void feed_biomechanics(SimulationContext& context) {
         const bool strike = decision != nullptr && decision->valid && decision->attack;
         const auto& shape = body->shape;
 
-        if (strike && creatures != nullptr && body->budget.charge_uJ > 0) {
+        // One mouth: a carcass held this tick (CarcassSystem runs first) excludes a new strike,
+        // as it excludes browse below.
+        if (strike && !(intent.request_eat && body->mouth_lock != 0) && creatures != nullptr &&
+            body->budget.charge_uJ > 0) {
             entt::entity victim = entt::null;
             double nearest = std::numeric_limits<double>::infinity();
             std::uint64_t target_id = 0;
@@ -285,6 +288,10 @@ void feed_biomechanics(SimulationContext& context) {
                     apply_wound(target, victim_health, bio::contact_wound(work, shape.line_load, resistance));
                     if (victim_health.health <= 0.0) {
                         defer_creature_death_settlement(context, victim, DeathCause::PREDATION);
+                        // The live target is gone: release the jaw so the mouth is free for its
+                        // carcass next tick.
+                        body->strike_lock = 0;
+                        body->strike_carry_g = 0.0;
                     }
                 }
                 body->plant_lock = 0;

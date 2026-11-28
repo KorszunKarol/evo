@@ -302,8 +302,8 @@ struct CorpseBesideLeaves {
         SimulationContext context(registry, bio::dt, tick * bio::dt, tick, FramePhase::ResolveEcology, &commands,
                                   &fixture.app().world());
         refresh.tick(context);
-        feeding.tick(context);
         carcasses.tick(context);
+        feeding.tick(context);
         commands.apply(registry);
         expect_closed();
     }
@@ -331,8 +331,9 @@ TEST(BiomechanicsV2, StrikesAreFibreIndependentAndZeroRateLocksReleaseMouth) {
     }
     EXPECT_EQ(strike_until_death(reference_with(0.0, kGutToShell)), reference);
 
-    // A meat mouth over leaves it cannot digest drops its stale browse lock and takes the corpse
-    // on the same tick; its fractional corpse service then accrues to whole grams.
+    // A meat mouth over leaves it cannot digest drops its stale browse lock; holding a plant at the
+    // start of that tick kept the corpse from it, so it takes the corpse from the next. Its
+    // fractional corpse service then accrues to whole grams.
     {
         CorpseBesideLeaves m(reference_with(0.0), reference_with(0.75));
         m.gut().browse_lock = CorpseBesideLeaves::kHerb;
@@ -344,9 +345,11 @@ TEST(BiomechanicsV2, StrikesAreFibreIndependentAndZeroRateLocksReleaseMouth) {
         EXPECT_EQ(m.gut().browse_carry, 0.0);
         EXPECT_EQ(m.body().plant_lock, 0U);
         EXPECT_EQ(m.body().plant_carry_g, 0.0);
+        EXPECT_EQ(m.body().mouth_lock, 0U);
+        m.tick(2);
         EXPECT_EQ(m.body().mouth_lock, m.corpse().id);
         EXPECT_GT(m.body().mouth_carry_g, 0.0);
-        for (std::size_t tick = 2; tick <= 60; ++tick) m.tick(tick);
+        for (std::size_t tick = 3; tick <= 61; ++tick) m.tick(tick);
         EXPECT_EQ(m.body().food_g, 14);
         EXPECT_EQ(m.corpse().pool.grams, 1850 - 14);
         EXPECT_EQ(m.herb_leaves(), 30);
@@ -354,7 +357,7 @@ TEST(BiomechanicsV2, StrikesAreFibreIndependentAndZeroRateLocksReleaseMouth) {
     }
 
     // Mirror: a corpse the mouth cannot take (no meat catalyst, or skin too hard for its jaw)
-    // releases a stale corpse lock, and the mouth browses the leaves from the next tick.
+    // releases a stale corpse lock, and the mouth browses the leaves on the same tick.
     for (const auto& [mouth, corpse] : {std::pair{reference_with(1.0), reference_with(0.75)},
                                         std::pair{reference_with(0.75), reference_with(0.75, kArmored)}}) {
         CorpseBesideLeaves m(mouth, corpse);
@@ -363,15 +366,77 @@ TEST(BiomechanicsV2, StrikesAreFibreIndependentAndZeroRateLocksReleaseMouth) {
         m.tick(1);
         EXPECT_EQ(m.body().mouth_lock, 0U);
         EXPECT_EQ(m.body().mouth_carry_g, 0.0);
-        m.tick(2);
         EXPECT_EQ(m.body().plant_lock, CorpseBesideLeaves::kHerb);
         EXPECT_GT(m.gut().browse_carry, 0.0);
-        for (std::size_t tick = 3; tick <= 240; ++tick) m.tick(tick);
+        for (std::size_t tick = 2; tick <= 240; ++tick) m.tick(tick);
         EXPECT_LT(m.herb_leaves(), 30);
         EXPECT_EQ(m.body().mouth_lock, 0U);
         EXPECT_EQ(m.corpse().pool.grams, 1850);
         EXPECT_GT(m.field->forage_g, 0);
     }
+}
+
+// A killer that requests eat and attack strikes the nearer of two live bodies in its reach. The
+// kill releases its jaw on the kill tick; from the next tick its mouth holds the fresh carcass and
+// eats it, and the still-attacking killer never strikes the living neighbour. Systems run in the
+// product order: carcass, then feeding.
+TEST(BiomechanicsV2, KillTransitionsCleanlyToCarcassLockDespiteNearbyNeighbor) {
+    test::SimulationFixture fixture;
+    auto& app = fixture.app();
+    auto& registry = app.registry();
+    app.world().initialize_spatial_indexes(2.0);
+    const auto killer = spawn_reference_adult(fixture, {1.5, 0.0, 1.5}, reference_with(0.0));
+    const auto victim = spawn_reference_adult(fixture, {1.6, 0.0, 1.5}, reference_with(0.75));
+    const auto neighbour = spawn_reference_adult(fixture, {1.5, 0.0, 1.62}, reference_with(0.75));
+    registry.get<FeedingIntent>(killer).request_eat = true;
+    const double strike_reach =
+        registry.get<FeedingIntent>(killer).reach + registry.get<BiomechanicsV2>(neighbour).shape.width * 0.5;
+    ASSERT_LT(0.12, strike_reach) << "the neighbour must be inside strike reach";
+    CarcassSystem carcasses;
+    carcasses.publish(registry);
+    auto& field = *registry.ctx().get<CarcassField*>();
+    field.initialize_v2(registry);
+    DerivedStateRefreshSystem refresh;
+    FeedingSystem feeding;
+
+    // Destroying the victim compacts the component pools, so components are fetched afresh.
+    std::size_t kill_tick = 0;
+    std::uint64_t corpse_id = 0;
+    for (std::size_t tick = 1; tick < 1600 && (kill_tick == 0 || tick <= kill_tick + 120); ++tick) {
+        FrameCommandBuffer commands;
+        SimulationContext context(registry, bio::dt, tick * bio::dt, tick, FramePhase::ResolveEcology, &commands,
+                                  &app.world());
+        refresh.tick(context);
+        auto& decision = context.decisions().get_or_create(killer);
+        decision.valid = true;
+        decision.attack = true;
+        carcasses.tick(context);
+        feeding.tick(context);
+        const auto& body = registry.get<BiomechanicsV2>(killer);
+        if (kill_tick == 0 && registry.get<HealthComponent>(victim).health <= 0.0) {
+            kill_tick = tick;
+            EXPECT_EQ(body.strike_lock, 0U);
+            EXPECT_EQ(body.strike_carry_g, 0.0);
+            EXPECT_EQ(body.mouth_lock, 0U);
+        } else if (kill_tick != 0) {
+            ASSERT_EQ(field.carcasses.size(), 1U);
+            if (corpse_id == 0) corpse_id = field.carcasses.front().id;
+            EXPECT_EQ(body.mouth_lock, corpse_id) << "tick " << tick;
+            EXPECT_EQ(body.strike_lock, 0U) << "tick " << tick;
+        } else {
+            EXPECT_NE(body.strike_lock, 0U);
+        }
+        commands.apply(registry);
+        EXPECT_EQ(registry.valid(victim), kill_tick == 0);
+        const auto& neighbour_health = registry.get<HealthComponent>(neighbour);
+        EXPECT_EQ(neighbour_health.health, neighbour_health.max_health) << "tick " << tick;
+        EXPECT_EQ(field.balance(registry).grams, 0);
+        EXPECT_EQ(field.balance(registry).energy_uJ, 0);
+    }
+    ASSERT_GT(kill_tick, 0U);
+    ASSERT_EQ(field.carcasses.size(), 1U);
+    EXPECT_GT(registry.get<BiomechanicsV2>(killer).food_g, 0);
+    EXPECT_LT(field.carcasses.front().pool.grams, 1850);
 }
 
 TEST(BiomechanicsV2, TransfersBroodAndChargeThenSettlesDeathWithoutResidual) {

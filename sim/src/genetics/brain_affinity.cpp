@@ -474,14 +474,20 @@ evolution::genome::AffinityBrainT CreateFounderAffinityBrain(Pcg32& rng, bool se
 
     // Developed weight w = sign(t.r) * (|t.r| - theta), theta = 0.52, on the channels below.
     // Channels 0..3 are symmetric, 4..7 antisymmetric. Scent, wind and cover ports stay exactly 0.
-    // Ch 0: FoodInReach -> Eat (w = 1.22; Eat bias -0.25 -> on at reach).
+    // Ch 0: FoodInReach -> Eat (w = 1.22; Eat bias -0.25 -> on at reach) and Brake (w = 1.13; Brake
+    // bias -0.60 -> about 0.5 at reach), so a mouth at its food stops instead of coasting past it.
     set_in(is_carnivore ? sim::InputPort::PreyInReach : sim::InputPort::FoodInReach, 0, 1.32f);
     set_out(sim::OutputPort::Eat, 0, 1.32f);
+    set_out(sim::OutputPort::Brake, 0, 1.25f);
     // Ch 1: hunger -> cruise thrust. Energy -0.45 x 1.15 sits at threshold, so the interoceptive
-    // noise below decides whether a founder has it. Carnivores add PreyInReach (w = 0.23): close in.
+    // noise below decides whether a founder has it.
     set_in(sim::InputPort::Energy, 1, -0.45f);
     set_out(sim::OutputPort::Thrust, 1, 1.15f);
-    if (is_carnivore) set_in(sim::InputPort::PreyInReach, 1, 0.65f);
+    // IntakeTrace (rises while energy comes in, decays over ~2 s) holds the feeding posture:
+    // Eat w = 1.00, Brake w = 0.92 on ch 0, Thrust w = -0.80 on ch 1. Searching (trace 0) keeps
+    // full cruise.
+    set_in(sim::InputPort::IntakeTrace, 0, 1.15f);
+    set_in(sim::InputPort::IntakeTrace, 1, -1.15f);
     // Ch 2: ReproReady -> Courtship (w = 0.92, bias -0.35: courts once readiness exceeds 0.38).
     set_in(sim::InputPort::ReproReady, 2, 1.20f);
     set_out(sim::OutputPort::Courtship, 2, 1.20f);

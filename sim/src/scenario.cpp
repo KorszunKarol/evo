@@ -590,13 +590,17 @@ void setup_scenario(SimulationApp& app,
                                         .affinity_curl = scenario.reproduction.affinity_curl,
                                     }));
     app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<MotorSystem>());
-    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
+    // Carcass eating before strikes and browse: a mouth that holds a carcass keeps it, and a killer
+    // takes its fresh kill the tick after the strike before a neighbour or plant can take its mouth.
+    // CarcassSystem yields to a strike or browse lock held over from the previous tick;
+    // FeedingSystem yields to a carcass held this tick.
     {
         auto carcasses = std::make_unique<CarcassSystem>(scenario.carcasses);
         carcasses->publish(app.registry());
         app.registry().ctx().get<CarcassField*>()->initialize_v2(app.registry());
         app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::move(carcasses));
     }
+    app.scheduler().add_system(Scheduler::SystemStage::ResolveEcology, std::make_unique<FeedingSystem>());
     if (scenario.disease.enabled) {
         SystemTimingPolicy timing{};
         timing.mode = CadenceMode::FixedIntervalTicks;
