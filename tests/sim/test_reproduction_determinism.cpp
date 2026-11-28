@@ -1,14 +1,23 @@
 #include "test_fixtures.h"
+#include "evolution/sim/biomechanics_runtime.h"
+#include "evolution/sim/carcass_system.h"
+#include "evolution/sim/components/biomechanics_v2.h"
 #include "evolution/sim/components/brain.h"
 #include "evolution/sim/components/core.h"
 #include "evolution/sim/components/disease.h"
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/components/lifecycle.h"
+#include "evolution/sim/components/optics.h"
 #include "evolution/sim/components/physics.h"
 #include "evolution/sim/components/reproduction.h"
 
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <tuple>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "evolution/genetics/genome_ops.h"
@@ -370,3 +379,200 @@ TEST(ReproductionDeterminism, ReserveHorizonGeneInheritsFromAParentAndMutatesRef
     EXPECT_TRUE(changed);
 }
 
+
+namespace {
+
+// Two V2 parents and one newborn of the same genome. The child's birth mass is made odd so
+// the odd gram's payer is observable; parent_a is created first and has the lower stable id.
+struct BiparentalBirth {
+    SimulationApp app;
+    GenomeStorage genomes;
+    GenomeId genome{};
+    entt::entity parent_a{entt::null};
+    entt::entity parent_b{entt::null};
+    entt::entity child{entt::null};
+    CarcassField ledger;
+    int birth_g{0};
+
+    BiparentalBirth(int brood_a, int brood_b) {
+        app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>());
+        genome = genomes.create_random(19);
+        parent_a = build();
+        parent_b = build();
+        birth_g = body(parent_a).birth_g | 1;
+        for (const auto [parent, brood] : {std::pair{parent_a, brood_a}, std::pair{parent_b, brood_b}}) {
+            body(parent).budget.brood_g = brood;
+            nitrogen(parent) = 4.0;
+            refresh_biomechanics(app.registry(), parent, body(parent), 1.0);
+        }
+        ledger.initialize_v2(app.registry());
+        child = build();
+        auto& newborn = body(child);
+        newborn.budget.grams += birth_g - newborn.birth_g;
+        newborn.birth_g = birth_g;
+    }
+
+    entt::entity build() {
+        const auto entity = app.world().create_entity();
+        EXPECT_TRUE(PhenotypeBuilder::build(genome, app.registry(), entity, genomes, &app.world()).ok);
+        return entity;
+    }
+    BiomechanicsV2& body(entt::entity entity) { return app.registry().get<BiomechanicsV2>(entity); }
+    double& nitrogen(entt::entity entity) {
+        return app.registry().get<DigestionComponent>(entity).nitrogen_by_plant_species[0];
+    }
+    double total_nitrogen() { return nitrogen(parent_a) + nitrogen(parent_b) + nitrogen(child); }
+    bool fund(entt::entity first, entt::entity second, double joules_first = 1.0, double joules_second = 1.0) {
+        return fund_biomechanics_birth(app.registry(), app.world(), child, first, second, joules_first,
+                                       joules_second);
+    }
+};
+
+}  // namespace
+
+TEST(BiparentalBrood, HalfBroodParentsSplitTheNewbornAndTheLowerIdPaysTheOddGram) {
+    // Either argument order: the odd gram follows stable identity, not call order.
+    for (const bool a_first : {true, false}) {
+        BiparentalBirth probe(0, 0);
+        const int half = (probe.birth_g + 1) / 2;
+        BiparentalBirth birth(half, half);
+        ASSERT_EQ(birth.birth_g % 2, 1);
+        const auto charge_before =
+            birth.body(birth.parent_a).budget.charge_uJ + birth.body(birth.parent_b).budget.charge_uJ;
+        const double nitrogen_before = birth.total_nitrogen();
+
+        ASSERT_TRUE(a_first ? birth.fund(birth.parent_a, birth.parent_b)
+                            : birth.fund(birth.parent_b, birth.parent_a));
+
+        EXPECT_EQ(birth.body(birth.parent_a).budget.brood_g, 0) << "lower id pays ceil(B/2)";
+        EXPECT_EQ(birth.body(birth.parent_b).budget.brood_g, 1) << "higher id pays floor(B/2)";
+        const auto& newborn = birth.body(birth.child);
+        EXPECT_GT(newborn.budget.charge_uJ, 0);
+        EXPECT_EQ(birth.body(birth.parent_a).budget.charge_uJ + birth.body(birth.parent_b).budget.charge_uJ +
+                      newborn.budget.charge_uJ,
+                  charge_before);
+        EXPECT_GT(birth.nitrogen(birth.child), 0.0);
+        EXPECT_NEAR(birth.total_nitrogen(), nitrogen_before, 1e-12);
+        EXPECT_EQ(birth.ledger.balance(birth.app.registry()).grams, 0);
+        EXPECT_EQ(birth.ledger.balance(birth.app.registry()).energy_uJ, 0);
+    }
+}
+
+TEST(BiparentalBrood, EitherParentCoversItsPartnersShortfall) {
+    for (const bool a_short : {true, false}) {
+        BiparentalBirth probe(0, 0);
+        const int full = probe.birth_g;
+        const int short_brood = full / 4;
+        BiparentalBirth birth(a_short ? short_brood : full, a_short ? full : short_brood);
+        ASSERT_EQ(birth.birth_g, full);
+        const double nitrogen_before = birth.total_nitrogen();
+
+        ASSERT_TRUE(birth.fund(birth.parent_a, birth.parent_b));
+
+        const int short_after = 0;
+        const int full_after = short_brood;  // paid full - short_brood
+        EXPECT_EQ(birth.body(birth.parent_a).budget.brood_g, a_short ? short_after : full_after);
+        EXPECT_EQ(birth.body(birth.parent_b).budget.brood_g, a_short ? full_after : short_after);
+        EXPECT_NEAR(birth.total_nitrogen(), nitrogen_before, 1e-12);
+        EXPECT_EQ(birth.ledger.balance(birth.app.registry()).grams, 0);
+        EXPECT_EQ(birth.ledger.balance(birth.app.registry()).energy_uJ, 0);
+    }
+}
+
+TEST(BiparentalBrood, FailedFundingLeavesBothParentsUntouched) {
+    const auto expect_untouched = [](BiparentalBirth& birth, double joules) {
+        const auto a = birth.body(birth.parent_a).budget;
+        const auto b = birth.body(birth.parent_b).budget;
+        const double nitrogen_a = birth.nitrogen(birth.parent_a);
+        const double nitrogen_b = birth.nitrogen(birth.parent_b);
+        EXPECT_FALSE(birth.fund(birth.parent_a, birth.parent_b, joules, joules));
+        for (const auto& [parent, before, nitrogen] :
+             {std::tuple{birth.parent_a, a, nitrogen_a}, std::tuple{birth.parent_b, b, nitrogen_b}}) {
+            const auto& after = birth.body(parent).budget;
+            EXPECT_EQ(after.brood_g, before.brood_g);
+            EXPECT_EQ(after.grams, before.grams);
+            EXPECT_EQ(after.charge_uJ, before.charge_uJ);
+            EXPECT_EQ(birth.nitrogen(parent), nitrogen);
+        }
+    };
+    BiparentalBirth probe(0, 0);
+    const int half = probe.birth_g / 2;
+    BiparentalBirth one_gram_short(half, half);  // together B - 1 grams
+    expect_untouched(one_gram_short, 1.0);
+    BiparentalBirth no_charge(probe.birth_g, probe.birth_g);
+    expect_untouched(no_charge, 0.0);
+}
+
+TEST(BiparentalBrood, UnfundedBirthCommitsNoCooldownOrOffspringCount) {
+    // Optical courtship as in RawOptics.CourtshipUsesFourVisibleContactFramesAndFundedBirths: two
+    // light coats complete courtship on frame 3. With metabolism showing energy but no charge in
+    // the body, the deferred birth cannot be funded and neither parent may record it.
+    const auto run = [](bool charged) {
+        SimulationFixture fixture;
+        auto& world = fixture.app().world();
+        auto& registry = fixture.app().registry();
+        world.set_evolution_tuning(std::make_unique<EvolutionTuning>());
+        TerrainConfig terrain_config{};
+        terrain_config.width_cells = 5;
+        terrain_config.height_cells = 5;
+        terrain_config.cell_size = 0.25;
+        terrain_config.elevation_scale = 0.0;
+        auto terrain = std::make_unique<Terrain>(terrain_config);
+        auto& heights = const_cast<std::vector<double>&>(terrain->samples());
+        std::fill(heights.begin(), heights.end(), 0.0);
+        world.set_terrain(std::move(terrain));
+
+        const auto genome = fixture.storage().create_random(31);
+        const auto a = fixture.spawn_herbivore(Vec3{0.375, 0.0, 0.5}, genome);
+        const auto b = fixture.spawn_herbivore(Vec3{0.625, 0.0, 0.5}, genome);
+        for (const auto parent : {a, b}) {
+            registry.get<ReproductionComponent>(parent).reserve_horizon_s = 0.0;
+            registry.get<ReproductionComponent>(parent).cooldown = 30.0;
+            auto& optical = registry.get_or_emplace<RawOpticsComponent>(parent);
+            optical.ticket_seed = 400 + entt::to_integral(parent);
+            optical.courtship.tolerance = 2;
+            optical.genome.middle_albedo = (0.70 - 0.10) / 0.68;
+        }
+        ReproductionSystem reproduction(fixture.storage(), ReproConfig{}, 111);
+        reproduction.set_freeze_evolution(true);
+        for (std::uint64_t tick = 0; tick < 4; ++tick) {
+            for (const auto parent : {a, b}) {
+                auto& body = registry.get<BiomechanicsV2>(parent);
+                body.budget.grams = static_cast<int>(std::round(1000.0 * body.budget.allocation.adult_kg));
+                body.budget.brood_g = (body.birth_g + 1) / 2;
+                body.budget.charge_uJ = biomechanics_v2::capacity(body.budget.grams, body.budget.allocation);
+                project_charge(body, registry.get<MetabolismComponent>(parent));
+                if (!charged) body.budget.charge_uJ = 0;
+                registry.get<LifecycleComponent>(parent).reproduction_allowed = true;
+                registry.get<ReproductionComponent>(parent).timer = 0.0;
+            }
+            SimulationContext context(registry, 1.0 / 60.0, tick / 60.0, tick, FramePhase::ResolveEcology,
+                                      nullptr, &world);
+            context.decisions().get_or_create(a).courtship = true;
+            context.decisions().get_or_create(b).courtship = true;
+            reproduction.tick(context);
+        }
+        std::size_t children = 0;
+        for (auto entity : registry.view<GenomeHandleComponent>()) children += entity != a && entity != b;
+        const int brood_left =
+            registry.get<BiomechanicsV2>(a).budget.brood_g + registry.get<BiomechanicsV2>(b).budget.brood_g;
+        const int birth_g = registry.get<BiomechanicsV2>(a).birth_g;
+        for (const auto parent : {a, b}) {
+            const auto& repro = registry.get<ReproductionComponent>(parent);
+            const auto offspring = registry.get<FitnessComponent>(parent).offspring_count;
+            if (charged) {
+                EXPECT_DOUBLE_EQ(repro.timer, repro.cooldown);
+                EXPECT_EQ(offspring, 1U);
+                EXPECT_EQ(repro.successful_birth_sequence, 1U);
+            } else {
+                EXPECT_DOUBLE_EQ(repro.timer, 0.0);
+                EXPECT_EQ(offspring, 0U);
+                EXPECT_EQ(repro.successful_birth_sequence, 0U);
+            }
+        }
+        EXPECT_EQ(children, charged ? 1U : 0U);
+        EXPECT_EQ(brood_left, charged ? 2 * ((birth_g + 1) / 2) - birth_g : 2 * ((birth_g + 1) / 2));
+    };
+    run(true);
+    run(false);
+}

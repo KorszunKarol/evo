@@ -52,7 +52,6 @@ Prefer measurement over intuition, and a model over trial and error.
   commit, and screen the ecology.
 - Digest comparisons only between binaries from the same build tree (release and dev-fast
   digests always differ). Entity checkpoints: `EVOL_ENTITY_CHECKPOINT_PATH=<file>`.
-- Known pre-existing failure: `ReproductionDeterminism.RealizedChildIsFundedAtomicallyFromUsableParentalEnergy`.
 - Viewer or look work is verified in the live game (`tools/look/live_capture.py`), not only in
   headless probes.
 

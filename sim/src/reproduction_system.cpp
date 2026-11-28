@@ -164,8 +164,13 @@ struct ParentSeedState {
                                               bool require_brain_attributed_feeds,
                                               std::uint64_t current_tick) {
     const std::uint32_t required = std::max(repro.min_successful_feeds, system_min_successful_feeds);
+    // A BiomechanicsV2 parent can only court with adult soma and brood built from food it ate,
+    // so a recent meal proves nothing more: the window only blocked fed adults seeking a mate.
+    // The lifetime count still keeps founders, whose first brood is endowed, from breeding unfed.
     const std::uint32_t recent_required =
-        std::max(repro.min_recent_successful_feeds, system_min_recent_successful_feeds);
+        registry.all_of<BiomechanicsV2>(entity)
+            ? 0U
+            : std::max(repro.min_recent_successful_feeds, system_min_recent_successful_feeds);
     const std::uint32_t window_ticks =
         repro.successful_feed_window_ticks != 0 ? repro.successful_feed_window_ticks : system_feed_window_ticks;
     if (required == 0 && (recent_required == 0 || window_ticks == 0)) {
@@ -500,7 +505,6 @@ void ReproductionSystem::tick(SimulationContext& context) {
     std::uint64_t timer_ok_count = 0;
     std::uint64_t ready_count = 0;
     std::uint64_t attempt_count = 0;
-    std::uint64_t success_count = 0;
     std::uint64_t blocked_density_count = 0;
     std::uint64_t blocked_mate_count = 0;
     std::uint64_t blocked_energy_count = 0;
@@ -697,7 +701,7 @@ void ReproductionSystem::tick(SimulationContext& context) {
             if (!accepts) continue;
             ++attempt_count;
             switch (AttemptReproduction(context, entity, other, 0, context.simulation_time())) {
-                case ReproductionAttemptResult::Success: ++success_count; break;
+                case ReproductionAttemptResult::Success: break;  // counted when the birth commits
                 case ReproductionAttemptResult::BlockedEnergy: ++blocked_energy_count; break;
                 case ReproductionAttemptResult::Failed: ++blocked_mate_count; break;
             }
@@ -722,7 +726,6 @@ void ReproductionSystem::tick(SimulationContext& context) {
         counters->reproduction_timer_ok_total += timer_ok_count;
         counters->reproduction_ready_total += ready_count;
         counters->reproduction_attempts_total += attempt_count;
-        counters->reproduction_successes_total += success_count;
         counters->reproduction_blocked_density_total += blocked_density_count;
         counters->reproduction_blocked_mate_total += blocked_mate_count;
         counters->reproduction_blocked_energy_total += blocked_energy_count;
@@ -852,6 +855,13 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         child_genome = genetics::mutate(std::move(offspring), config_, mutation_seed);
     }
 
+    // Both parents' brood together must cover the newborn's soma.
+    const auto* body_a = registry.try_get<BiomechanicsV2>(parent_a);
+    const auto* body_b = registry.try_get<BiomechanicsV2>(parent_b);
+    if (body_a != nullptr && body_b != nullptr &&
+        body_a->budget.brood_g + body_b->budget.brood_g < genetics::BiomechanicsBirthGrams(child_genome)) {
+        return ReproductionAttemptResult::BlockedEnergy;
+    }
     const double child_max_energy_estimate = EstimateJuvenileMaxEnergy(child_genome);
     const ReproductionEnergyBudget budget_a =
         MakeReproductionEnergyBudget(tuning,
@@ -889,10 +899,8 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         SuccessfulFeedCount(parent_b_experience);
     const genetics::GenomeId child_id = storage_.insert(std::move(child_genome));
 
-    auto& repro_a_mut = view.get<ReproductionComponent>(parent_a);
-    auto& repro_b_mut = view.get<ReproductionComponent>(parent_b);
-    repro_a_mut.timer = repro_a_mut.cooldown;
-    repro_b_mut.timer = repro_b_mut.cooldown;
+    // Neither parent may join another pair this tick; cooldowns and counts change only if the
+    // deferred birth is funded.
     if (auto* readiness = registry.try_get<ReproductionReadinessComponent>(parent_a)) {
         readiness->ready = false;
         readiness->timer_ready = false;
@@ -902,14 +910,6 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
         readiness->ready = false;
         readiness->timer_ready = false;
         readiness->mate_signal_ready = false;
-    }
-
-    // Increment offspring count for parents
-    if (auto* fitness_a = registry.try_get<FitnessComponent>(parent_a)) {
-        fitness_a->offspring_count++;
-    }
-    if (auto* fitness_b = registry.try_get<FitnessComponent>(parent_b)) {
-        fitness_b->offspring_count++;
     }
     std::vector<float> traits_vec;
     if (const auto* genome_ptr = storage_.get(child_id)) {
@@ -1012,8 +1012,17 @@ ReproductionSystem::ReproductionAttemptResult ReproductionSystem::AttemptReprodu
                                    .birth_time = sim_time,
                                    .survival_credit_applied = false});
 
+            for (const entt::entity parent : {parent_a, parent_b}) {
+                if (auto* parent_reproduction = apply_registry.try_get<ReproductionComponent>(parent)) {
+                    parent_reproduction->timer = parent_reproduction->cooldown;
+                }
+                if (auto* fitness = apply_registry.try_get<FitnessComponent>(parent)) {
+                    ++fitness->offspring_count;
+                }
+            }
             if (counters != nullptr) {
                 ++counters->births_total;
+                ++counters->reproduction_successes_total;
             }
 
             SpawnEventData spawn_d;

@@ -67,7 +67,9 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
         }
 
         // Soma grows toward the age schedule, then brood toward one birth mass, both built from
-        // gut food and charge. Construction converts at 80% efficiency.
+        // gut food and charge. Construction converts at 80% efficiency. Two parents fund a newborn
+        // together, so half a birth mass of brood is enough to court; brood keeps growing to a
+        // full birth mass, which can cover a smaller partner's share.
         auto& budget = body.budget;
         const int adult = static_cast<int>(std::round(1000.0 * budget.allocation.adult_kg));
         const double maturity = bio::lifespan(FirstBreedingAge(*genome), budget.allocation.adult_kg);
@@ -93,7 +95,7 @@ void LifecycleUpdateSystem::tick(SimulationContext& context) {
         const auto* stage = life_stages != nullptr && lifecycle.stage_index < life_stages->size()
             ? life_stages->Get(lifecycle.stage_index) : nullptr;
         lifecycle.reproduction_allowed = (stage == nullptr || stage->reproduction_allowed()) &&
-            budget.grams >= adult && budget.brood_g >= body.birth_g;
+            budget.grams >= adult && budget.brood_g >= (body.birth_g + 1) / 2;
         if (reproduction != nullptr) {
             if (!lifecycle.reproduction_allowed) {
                 reproduction->timer = std::numeric_limits<double>::infinity();
