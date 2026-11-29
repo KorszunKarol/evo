@@ -15,6 +15,7 @@
 #include "evolution/sim/components/ecology.h"
 #include "evolution/sim/components/energy.h"
 #include "evolution/sim/energy_economy.h"
+#include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/frame_ai_state.h"
 #include "evolution/sim/scent_system.h"
@@ -146,6 +147,8 @@ void CarcassSystem::tick(SimulationContext& context) {
     rebuild_buckets();
     const auto* table = world.creature_frame_table();
     if (table == nullptr) return;
+    const auto* tuning = world.evolution_tuning();
+    const double basal_scale = tuning != nullptr ? tuning->basal_rate_scale : EvolutionTuning{}.basal_rate_scale;
     for (const auto entity : table->entity) {
         auto* body = registry.try_get<BiomechanicsV2>(entity);
         if (body == nullptr) continue;
@@ -205,7 +208,7 @@ void CarcassSystem::tick(SimulationContext& context) {
         const auto transfer = bio::take(target->pool, grams);
         const auto absorbed = accept_food(*body, transfer);
         target->energy = bio::energy_units(target->pool.energy_uJ);
-        project_charge(*body, metabolism);
+        refresh_biomechanics(registry, entity, *body, basal_scale);
         const double eaten_eu = bio::energy_units(transfer.energy_uJ);
         field_.eaten += eaten_eu;
         {

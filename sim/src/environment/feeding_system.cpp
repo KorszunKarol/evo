@@ -62,25 +62,25 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
     auto& metabolism = registry.get<MetabolismComponent>(entity);
     const auto& intent = registry.get<FeedingIntent>(entity);
     const auto& pos = registry.get<TransformComponent>(entity).position;
-    // Standing mouth height. A planned body browses up to its funded mouth landmark; on submerged
+    // Standing mouth height. A planned body browses up to its funded mouth landmark, rearing and
+    // jumping only while its feet meet the bed under it (the motor's support test); on submerged
     // littoral beds, a buoyant swimmer floating above the lakebed browses emergent reeds at its
     // waterline elevation (strictly clamped to the cell's standing water depth: zero hillside exploit).
-    const double base_reach = body == nullptr ? registry.get<MorphologyComponent>(entity).height
-                         : body->has_plan ? body->geometry.reach_height_m
-                                          : 1.6 * bio::visual(body->budget, body->shape).length_m;
     const auto* collider = registry.try_get<ColliderComponent>(entity);
-    const double support_clearance = collider != nullptr
-        ? (collider->type == ShapeType::Aabb ? collider->aabb.half_extents.y
-           : collider->type == ShapeType::CapsuleY ? collider->capsule.half_height + collider->capsule.radius
-           : collider->sphere.radius) - collider->offset.y
-        : 0.0;
+    const double clearance = collider != nullptr ? support_clearance(*collider) : 0.0;
     const auto* terrain = context.world().terrain();
     const auto* water = std::as_const(context.world()).water_map();
+    const double ground = terrain != nullptr ? terrain->height(pos.x, pos.z) : 0.0;
+    const bool grounded = pos.y - clearance - ground <= kGroundContactTolerance;
+    const double base_reach = body == nullptr ? registry.get<MorphologyComponent>(entity).height
+                         : body->has_plan ? (grounded ? body->geometry.reach_height_m
+                                                      : bio::standing_reach_m(body->geometry))
+                                          : 1.6 * bio::visual(body->budget, body->shape).length_m;
     const auto seat_reach = [&](int seat) {
         const double wd = grid.cells[seat / flora::kSlots].water_depth;
         if (wd <= 0.0) return base_reach;
         const double bed = terrain != nullptr ? terrain->height(grid.anchor_x(seat), grid.anchor_z(seat)) : 0.0;
-        const double float_lift = std::clamp(pos.y - support_clearance - bed, 0.0, wd);
+        const double float_lift = std::clamp(pos.y - clearance - bed, 0.0, wd);
         return base_reach + float_lift;
     };
     const bool gut_free = gut->count < GutSeedComponent::kCapacity;
@@ -210,7 +210,13 @@ bool browse_flora(SimulationContext& context, entt::entity entity, BiomechanicsV
         ledger.forage_g += grams;
         ledger.forage_uJ += energy;
         const auto absorbed = accept_food(*body, {grams, energy});
-        project_charge(*body, metabolism);
+        if (grams > 0) {
+            const auto* tuning = context.world().evolution_tuning();
+            refresh_biomechanics(registry, entity, *body,
+                                 tuning != nullptr ? tuning->basal_rate_scale : EvolutionTuning{}.basal_rate_scale);
+        } else {
+            project_charge(*body, metabolism);
+        }
         gain = bio::energy_units(absorbed);
         const double ingested_eu = bio::energy_units(energy);
         const auto* scent = registry.ctx().find<ScentFieldsView>();
@@ -356,7 +362,11 @@ void feed_biomechanics(SimulationContext& context) {
             }
             continue;
         }
-        if (flora_enabled && browse_flora(context, entity, body)) continue;
+        if (flora_enabled && browse_flora(context, entity, body)) {
+            // A meal widens the body: keep the cached strike query radius covering it.
+            if (max_target_radius >= 0.0) max_target_radius = std::max(max_target_radius, body->shape.width * 0.5);
+            continue;
+        }
         body->plant_lock = 0;
         body->plant_carry_g = 0.0;
     }

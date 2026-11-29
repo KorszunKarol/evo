@@ -24,10 +24,10 @@ void refresh_biomechanics(entt::registry& registry, entt::entity entity, Biomech
                           double basal_scale) {
     const auto previous = body.shape;
     if (body.has_plan) {
-        body.geometry = bio::develop(body.budget, body.plan);
-        body.shape = bio::express(body.budget, body.geometry);
+        body.geometry = bio::develop(body.budget, body.plan, body.food_g);
+        body.shape = bio::express(body.budget, body.geometry, body.food_g);
     } else {
-        body.shape = bio::express(body.budget);
+        body.shape = bio::express(body.budget, body.food_g);
     }
     auto& kinematics = registry.get<KinematicsComponent>(entity);
     if (previous.kg > 0.0 && (body.shape.kg != previous.kg || body.shape.inertia != previous.inertia)) {
@@ -83,7 +83,8 @@ void refresh_biomechanics(entt::registry& registry, entt::entity entity, Biomech
     }
     auto& health = registry.get<HealthComponent>(entity);
     const double damage = previous.kg > 0.0 ? health.max_health - health.health : 0.0;
-    health.max_health = 19.0 * body.shape.kg;
+    // Only tissue can be wounded and healed: retained food is carried mass, not structure.
+    health.max_health = 19.0 * ((body.budget.grams + body.budget.brood_g) * 0.001);
     health.health = std::max(0.0, health.max_health - damage);
 }
 
@@ -137,6 +138,16 @@ bool fund_biomechanics_birth(entt::registry& registry, SimulationWorld& world, e
     world.energy_economy().record_reproductive_investment(bio::energy_units(charge_a + charge_b));
     refresh_biomechanics(registry, child, newborn, basal_scale);
     return true;
+}
+
+double support_clearance(const ColliderComponent& collider) noexcept {
+    double half_height = collider.sphere.radius;
+    if (collider.type == ShapeType::Aabb) {
+        half_height = collider.aabb.half_extents.y;
+    } else if (collider.type == ShapeType::CapsuleY) {
+        half_height = collider.capsule.half_height + collider.capsule.radius;
+    }
+    return half_height - collider.offset.y;
 }
 
 bio::Count accept_food(BiomechanicsV2& body, bio::TissuePortion food) {
