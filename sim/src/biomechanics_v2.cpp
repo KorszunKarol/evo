@@ -46,14 +46,14 @@ Count portion(Count total, int grams, int part) {
 
 Count uj(double joules) { return std::llround(joules * per_joule); }
 
-Shape express(const BodyBudgetV2& body, bool uncoupled) {
+Shape express(const BodyBudgetV2& body, int food_g) {
     if (body.grams <= 0) return {};
     const auto& f = body.allocation.f;
-    const double soma = body.grams * 0.001, mass = (body.grams + body.brood_g) * 0.001;
+    const double soma = body.grams * 0.001, mass = (body.grams + body.brood_g + food_g) * 0.001;
     const double x = std::cbrt(soma), x2 = x * x;
-    // A carried embryo is central ballast. The experiment gives it its own volume.
+    // A carried embryo and retained food are central ballast with their own volume.
     const double outer = std::cbrt(mass), width = .12 * outer;
-    const double limb = uncoupled ? .38 : f[muscle], armour = uncoupled ? 0.0 : f[shell];
+    const double limb = f[muscle], armour = f[shell];
     const double arm = .12 * x / (1 + 2 * armour);
     const double inertia = mass * (.28 * .28 + .12 * .12) * outer * outer / 20;
     const double drag = .018 * outer * outer * (1 + 2 * armour);
@@ -101,11 +101,12 @@ double terminal_speed(double force, double power, double drag) {
 }
 }  // namespace
 
-PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept {
+PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan, int food_g) noexcept {
     PlanGeometry g{};
     if (body.grams <= 0) return g;
     const auto& f = body.allocation.f;
-    const double m = body.grams * .001, b = std::max(0, body.brood_g) * .001, x = std::cbrt(m);
+    // b is the carried central ballast: brood and retained food. Neither is soma.
+    const double m = body.grams * .001, b = std::max(0, body.brood_g + food_g) * .001, x = std::cbrt(m);
     const int n = std::clamp<int>(plan.segment_count, 1, 8);
 
     // Reference frame: gene lengths as proportions, primitives in segment order.
@@ -135,7 +136,7 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     const double dn = std::max(.40 * d0, neck / 8), dt_ = std::max(.32 * d0, tail / 12), head = .35 * d0;
     const double vn = cylinder(dn, neck), vt = cylinder(dt_, tail), vh = 4 * pi / 3 * head * head * head;
     const double s = std::cbrt(m / (density * (v_trunk + v_legs + vn + vt + vh)));
-    // Central brood dilates only the trunk, from its soma-funded volume.
+    // Central ballast dilates only the trunk, from its soma-funded volume.
     const double wide = std::sqrt(1 + b / (density * v_trunk * s * s * s));
     const double hip = pairs > 0 ? .9 * min_leg : 0.0;
 
@@ -168,7 +169,7 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
                              sq(ux[i] + .5 * bend[i] - com));
     }
 
-    // Coaxial dermal sleeves of existing shell tissue; brood dilutes the soma share.
+    // Coaxial dermal sleeves of existing shell tissue; carried ballast dilutes the soma share.
     const double z = std::clamp(plan.armour * f[shell] * m / (m + b), 0.0, 1.0);
     const double sleeve = z / (1 + std::sqrt(1 - z));
     double width = 0, shell_m = std::numeric_limits<double>::infinity(), append = 0;
@@ -203,7 +204,7 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     // extension and (for legged plans) forebody rearing supported by the hind legs.
     const double rest_mouth_m = g.hip_m + .5 * width + .6 * g.neck_m;
     const double rear_lift_m = pairs > 0 ? std::min(.9 * g.trunk_length_m, 2.0 * g.hip_m) : 0.0;
-    g.reach_height_m = g.hip_m + .5 * width + rear_lift_m + g.neck_m + 2.0 * g.head_radius_m;
+    g.reach_height_m = standing_reach_m(g) + rear_lift_m;
     g.head_top_m = rest_mouth_m + g.head_radius_m;
     g.reach_forward_m = (neck_x + 2 * head - com) * s;
     g.inertia_kg_m2 = density * s * s * s * s * s * second;
@@ -228,7 +229,7 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     g.dry.power_W = 36 * f[muscle] * m * land;
     g.wet.power_W = 36 * f[muscle] * m * swim;
     // Borelli vertical burst-spring reach from funded leg muscle (20 J/kg_muscle burst work,
-    // ~40% of vertebrate extensor capacity; zero when legless or muscle-free, diluted by brood).
+    // ~40% of vertebrate extensor capacity; zero when legless or muscle-free, diluted by carried ballast).
     if (pairs > 0 && g.hip_m > 0.0) {
         const double jump_m = (20.0 * f[muscle] * m * land) / ((m + b) * gravity) * (g.hip_m / (g.hip_m + 0.04 * x));
         g.reach_height_m += jump_m;
@@ -243,13 +244,13 @@ PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& pl
     return g;
 }
 
-UnitSomaPlan unit_soma(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept {
+UnitSomaPlan unit_soma(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan, int food_g) noexcept {
     if (body.grams <= 0) return {};
     auto unit_body = body;
     unit_body.grams = 1000;
     unit_body.brood_g = 0;
     UnitSomaPlan out{.unit = develop(unit_body, plan)};
-    const double m = body.grams * .001, b = std::max(0, body.brood_g) * .001;
+    const double m = body.grams * .001, b = std::max(0, body.brood_g + food_g) * .001;
     double v_trunk = 0;  // m^3 per kg of soma
     for (int i = 0; i < out.unit.segment_count; ++i) {
         v_trunk += cylinder(out.unit.segments[i].diameter_m, out.unit.segments[i].length_m);
@@ -261,10 +262,10 @@ UnitSomaPlan unit_soma(const BodyBudgetV2& body, const genetics::BodyPlanGenes& 
     return out;
 }
 
-Shape express(const BodyBudgetV2& body, const PlanGeometry& g) noexcept {
+Shape express(const BodyBudgetV2& body, const PlanGeometry& g, int food_g) noexcept {
     if (body.grams <= 0) return {};
     const auto& f = body.allocation.f;
-    const double soma = body.grams * 0.001, mass = (body.grams + body.brood_g) * 0.001;
+    const double soma = body.grams * 0.001, mass = (body.grams + body.brood_g + food_g) * 0.001;
     const double x = std::cbrt(soma), x2 = x * x;
     return {mass,
             x,

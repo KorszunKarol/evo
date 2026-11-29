@@ -748,6 +748,123 @@ TEST(FloraV3, MouthBrowsesThroughBodyLedgerAndCarriesFundedEmbryo) {
     m.expect_closed();
 }
 
+// Swallowed leaf grams stay in the gut as carried mass: each one adds 1 g to the inertial body
+// without adding tissue to wound or heal. Leaves join at rest, so a moving browser keeps its planar
+// and yaw momentum and books the inelastic kinetic loss as heat; a browser at rest stays at rest.
+TEST(FloraV3, SwallowedPlantGramsHaveMechanicalMass) {
+    for (const double speed : {0.0, 0.5}) {
+        MouthFixture fixture;
+        auto& registry = fixture.fixture.app().registry();
+        auto& body = registry.get<BiomechanicsV2>(fixture.actor);
+        auto& kinematics = registry.get<KinematicsComponent>(fixture.actor);
+        auto& herb = fixture.grid.plants[8];
+        herb.id = 3;
+        herb.roots = 20;
+        herb.leaf[0] = 30;
+        fixture.grid.publish(nullptr);
+        fixture.grid.open_ledger();
+        kinematics.linear_velocity = {0.6 * speed, 0.0, -0.8 * speed};
+        body.yaw_rate = speed;
+        body.kinetic_uJ = bio::kinetic(body.shape, {.vx = 0.6 * speed, .vy = -0.8 * speed, .omega = speed});
+        fixture.ledger.opening_uJ += body.kinetic_uJ;
+        const auto initial_health_capacity = registry.get<HealthComponent>(fixture.actor).max_health;
+        const double initial_mass = body.shape.kg, initial_inertia = body.shape.inertia;
+        const auto initial_kinetic = body.kinetic_uJ;
+        const int initial_food = body.food_g;
+        fixture.feed(3600);
+        const int swallowed = body.food_g - initial_food;
+        ASSERT_GT(swallowed, 0);
+        EXPECT_EQ(swallowed, 30 - herb.leaf[0]);
+        EXPECT_NEAR(body.shape.kg, initial_mass + 0.001 * swallowed, 1e-12);
+        EXPECT_NEAR(kinematics.inverse_mass, 1.0 / body.shape.kg, 1e-12);
+        EXPECT_DOUBLE_EQ(registry.get<HealthComponent>(fixture.actor).max_health, initial_health_capacity);
+        const auto& v = kinematics.linear_velocity;
+        EXPECT_NEAR(body.shape.kg * v.x, initial_mass * 0.6 * speed, 1e-12);
+        EXPECT_NEAR(body.shape.kg * v.z, initial_mass * -0.8 * speed, 1e-12);
+        EXPECT_NEAR(body.shape.inertia * body.yaw_rate, initial_inertia * speed, 1e-12);
+        EXPECT_EQ(body.kinetic_uJ, bio::kinetic(body.shape, {.vx = v.x, .vy = v.z, .omega = body.yaw_rate}));
+        if (speed == 0.0) {
+            EXPECT_EQ(v.x, 0.0);
+            EXPECT_EQ(v.z, 0.0);
+            EXPECT_EQ(body.yaw_rate, 0.0);
+            EXPECT_EQ(body.kinetic_uJ, 0);
+        } else {
+            EXPECT_LT(body.kinetic_uJ, initial_kinetic);
+        }
+        fixture.expect_closed();
+    }
+}
+
+// Rearing and the leg-spring jump push on the ground. A legged founder floating over a 0.90 m
+// littoral bed reaches only its standing mouth height above its waterline lift: the 0.55 m band,
+// not the 1.20 m reed band its grounded reach plus the lift would meet. On a dry woody shrub the
+// same body, standing on the ground, still rears to the 0.55 m band above its standing mouth.
+TEST(FloraV3, AfloatLeggedBrowserReachesOnlyItsUnsupportedMouthHeight) {
+    for (int band : {2, 3}) {
+        MouthFixture fixture(1850);
+        auto& registry = fixture.fixture.app().registry();
+        auto& body = registry.get<BiomechanicsV2>(fixture.actor);
+        auto& plan = body.plan;
+        plan.segment_count = 2;
+        plan.segments.fill({.29f, .21f, true, .48f, .07f});
+        plan.neck_length = .42f;
+        plan.tail_length = .32f;
+        plan.armour = .65f;
+        plan.mouth = .78f;
+        body.has_plan = true;
+        refresh_biomechanics(registry, fixture.actor, body, 1.0);
+        auto& cell = fixture.grid.cells[4];
+        cell.water_depth = 0.90;
+        auto& herb = fixture.grid.plants[8];
+        herb.id = 9;
+        herb.roots = 30;
+        herb.leaf[band] = 160;
+        fixture.grid.publish(nullptr);
+        fixture.grid.open_ledger();
+        ASSERT_FLOAT_EQ(fixture.grid.morphology[8].browse_floor, flora::kLevels[band]);
+        const auto& g = body.geometry;
+        const double clearance = g.hip_m + 0.5 * g.trunk_width_m;
+        const double lift = cell.water_depth - std::max(0.02, g.hip_m + 0.85 * g.trunk_width_m);
+        ASSERT_GT(lift, kGroundContactTolerance);
+        const auto* terrain = fixture.fixture.app().world().terrain();
+        const double bed = terrain != nullptr ? terrain->height(1.5, 1.5) : 0.0;
+        registry.get<TransformComponent>(fixture.actor).position = {1.5, bed + lift + clearance, 1.5};
+        const double passive = lift + bio::standing_reach_m(g);
+        ASSERT_GT(passive, flora::kLevels[2]);
+        ASSERT_LT(passive, flora::kLevels[3]);
+        ASSERT_GT(lift + g.reach_height_m, flora::kLevels[3]);
+        fixture.feed(3600);
+        if (band == 2) EXPECT_GT(fixture.ledger.forage_g, 0);
+        else EXPECT_EQ(fixture.ledger.forage_g, 0);
+        fixture.expect_closed();
+    }
+
+    MouthFixture dry(1850);
+    auto& registry = dry.fixture.app().registry();
+    auto& body = registry.get<BiomechanicsV2>(dry.actor);
+    body.plan.segment_count = 2;
+    body.plan.segments.fill({.29f, .21f, true, .48f, .07f});
+    body.plan.neck_length = .42f;
+    body.plan.tail_length = .32f;
+    body.plan.armour = .65f;
+    body.plan.mouth = .78f;
+    body.has_plan = true;
+    refresh_biomechanics(registry, dry.actor, body, 1.0);
+    auto& shrub = dry.grid.plants[8];
+    shrub.id = 10;
+    shrub.roots = 30;
+    shrub.wood = 10;
+    shrub.leaf[2] = 160;
+    dry.grid.publish(nullptr);
+    dry.grid.open_ledger();
+    ASSERT_FLOAT_EQ(dry.grid.morphology[8].browse_floor, flora::kLevels[2]);
+    ASSERT_LT(bio::standing_reach_m(body.geometry), flora::kLevels[2]);
+    ASSERT_GE(body.geometry.reach_height_m, flora::kLevels[2]);
+    dry.feed(3600);
+    EXPECT_GT(dry.ledger.forage_g, 0);
+    dry.expect_closed();
+}
+
 
 // The funded mouth landmark sets the browse band: a long-legged, long-necked 2.5 kg plan reaches
 // shrub fruit at 0.55 m that a short plan of the same mass does not; the crown fruit of a tall

@@ -652,7 +652,7 @@ WorldSnapshot EvolutionSim::build_world_snapshot(const SnapshotConfig& config) c
             if (body->has_plan) {
                 // The expressed plan replaces the raw genes: a viewer bakes the unit-soma body once
                 // per genome and applies growth, brood and shell per instance.
-                const auto split = sim::biomechanics_v2::unit_soma(body->budget, body->plan);
+                const auto split = sim::biomechanics_v2::unit_soma(body->budget, body->plan, body->food_g);
                 const auto& unit = split.unit;
                 traits.segment_count = unit.segment_count;
                 traits.leg_pairs = unit.leg_pairs;

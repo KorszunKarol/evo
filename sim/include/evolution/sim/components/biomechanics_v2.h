@@ -56,7 +56,9 @@ Count capacity(int grams, const Genome& g);
 Count portion(Count total, int grams, int part);
 Count uj(double joules);
 
-Shape express(const BodyBudgetV2& body, bool uncoupled = false);
+// food_g is retained, unconverted gut food: central ballast with mechanical mass and trunk volume,
+// but neither tissue nor brood, so it adds no maintenance, health or reproductive material.
+Shape express(const BodyBudgetV2& body, int food_g = 0);
 
 // Funded body-plan geometry (analysis/bodyplan_physics). Lengths in metres; x runs forward
 // from the rear trunk face, heights from the substrate. Inactive segment slots stay zero.
@@ -87,17 +89,23 @@ struct MediumLoad {
     double immersion;  // floated trunk fraction u in [0, 1]
     double froude_limit_m_s{0.0};  // dry/wading stride speed cap (0 = uncapped in deep water)
 };
-// Volume-normalised development of a sanitized plan at the funded soma and brood.
-PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept;
-// The developed body as a viewer draws it: the unit-soma geometry (1 kg, no brood) depends only on
-// the plan, scaled isotropically by soma_scale = cbrt(soma kg). Brood dilates the trunk radially by
-// brood_wide, and the dermal sleeve is shell_sleeve of the dilated trunk radius.
+// Volume-normalised development of a sanitized plan at the funded soma, carrying brood and food.
+PlanGeometry develop(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan, int food_g = 0) noexcept;
+// Mouth height with the trunk on its legs and the neck raised: no rearing and no jump, which both
+// push against the ground.
+[[nodiscard]] inline double standing_reach_m(const PlanGeometry& g) noexcept {
+    return g.hip_m + .5 * g.trunk_width_m + g.neck_m + 2.0 * g.head_radius_m;
+}
+// The developed body as a viewer draws it: the unit-soma geometry (1 kg, nothing carried) depends
+// only on the plan, scaled isotropically by soma_scale = cbrt(soma kg). Carried brood and food
+// dilate the trunk radially by brood_wide, and the dermal sleeve is shell_sleeve of the dilated
+// trunk radius.
 struct UnitSomaPlan {
     PlanGeometry unit{};
     double soma_scale{}, brood_wide{1.0}, shell_sleeve{};
 };
-UnitSomaPlan unit_soma(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan) noexcept;
-Shape express(const BodyBudgetV2& body, const PlanGeometry& geometry) noexcept;
+UnitSomaPlan unit_soma(const BodyBudgetV2& body, const genetics::BodyPlanGenes& plan, int food_g = 0) noexcept;
+Shape express(const BodyBudgetV2& body, const PlanGeometry& geometry, int food_g = 0) noexcept;
 MediumLoad medium(const PlanGeometry& geometry, double immersion_depth_m, double planar_speed_m_s) noexcept;
 
 struct BodyVisualV2 {

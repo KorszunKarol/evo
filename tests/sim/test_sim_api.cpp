@@ -148,7 +148,7 @@ TEST(SimApi, VisualTraitsMatchHeritableGenomeFields) {
         EXPECT_FLOAT_EQ(traits.body_height, static_cast<float>(morphology->height));
         EXPECT_FLOAT_EQ(traits.armour, plan.armour);
         if (v2_body != nullptr && v2_body->has_plan) {
-            const auto split = sim::biomechanics_v2::unit_soma(v2_body->budget, v2_body->plan);
+            const auto split = sim::biomechanics_v2::unit_soma(v2_body->budget, v2_body->plan, v2_body->food_g);
             EXPECT_FLOAT_EQ(traits.soma_scale, static_cast<float>(split.soma_scale));
             EXPECT_FLOAT_EQ(traits.brood_wide, static_cast<float>(split.brood_wide));
             EXPECT_FLOAT_EQ(traits.shell_sleeve, static_cast<float>(split.shell_sleeve));

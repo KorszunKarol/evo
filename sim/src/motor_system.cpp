@@ -15,23 +15,6 @@
 
 namespace evolution::sim {
 
-namespace {
-
-/// Distance from the body origin down to its lowest support point.
-[[nodiscard]] double SupportClearance(const ColliderComponent &collider) noexcept {
-  double half_height = collider.sphere.radius;
-  if (collider.type == ShapeType::Aabb) {
-    half_height = collider.aabb.half_extents.y;
-  } else if (collider.type == ShapeType::CapsuleY) {
-    half_height = collider.capsule.half_height + collider.capsule.radius;
-  }
-  return half_height - collider.offset.y;
-}
-
-constexpr double kGroundContactTolerance = 0.25;
-
-}  // namespace
-
 void MotorSystem::tick(SimulationContext &context) {
   auto &registry = context.registry();
   auto &world = context.world();
@@ -73,7 +56,7 @@ void MotorSystem::tick(SimulationContext &context) {
     const auto& forward = heading.forward;
     const double speed = std::hypot(velocity.x, velocity.z);
     const double ground = terrain != nullptr ? terrain->height(position.x, position.z) : 0.0;
-    const double above_bed = position.y - SupportClearance(colliders->get(entity)) - ground;
+    const double above_bed = position.y - support_clearance(colliders->get(entity)) - ground;
     const bool grounded = above_bed <= kGroundContactTolerance;
     // A planned body meets the medium at its support plane: feet push on the ground only in
     // contact, and only the water that reaches the body pushes back on it.

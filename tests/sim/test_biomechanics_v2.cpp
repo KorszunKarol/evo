@@ -25,6 +25,7 @@
 #include "evolution/sim/evolution_tuning.h"
 #include "evolution/sim/flora_v3_system.h"
 #include "evolution/sim/frame_command_buffer.h"
+#include "evolution/sim/lifecycle_update_system.h"
 #include "evolution/sim/motor_system.h"
 #include "evolution/sim/scenario.h"
 #include "evolution/sim/scenario_resolution.h"
@@ -479,6 +480,88 @@ TEST(BiomechanicsV2, TransfersBroodAndChargeThenSettlesDeathWithoutResidual) {
     ASSERT_EQ(ledger.carcasses.size(), 1U);
     const auto bite = bio::take(ledger.carcasses.front().pool, 1);
     accept_food(mother, bite);
+    EXPECT_EQ(ledger.balance(registry).grams, 0);
+    EXPECT_EQ(ledger.balance(registry).energy_uJ, 0);
+}
+
+// Retained food is carried mass, not tissue. Carcass grams swallowed by a moving meat mouth add
+// 1 g each to the inertial body at rest (planar and yaw momentum conserved, the kinetic loss booked
+// as heat) without raising its health capacity. Building that food into brood moves no mass, and a
+// birth takes only the funded brood, leaving the parent's retained food in place.
+TEST(BiomechanicsV2, RetainedFoodIsCarriedMassAndBirthTakesOnlyFundedBrood) {
+    {
+        CorpseBesideLeaves m(reference_with(0.0), reference_with(0.75));
+        auto& registry = m.fixture.app().registry();
+        auto& body = m.body();
+        auto& kinematics = registry.get<KinematicsComponent>(m.actor);
+        const auto& health = registry.get<HealthComponent>(m.actor);
+        kinematics.linear_velocity = {0.6, 0.0, 0.2};
+        body.yaw_rate = -0.4;
+        body.kinetic_uJ = bio::kinetic(body.shape, {.vx = 0.6, .vy = 0.2, .omega = -0.4});
+        m.field->opening_uJ += body.kinetic_uJ;
+        m.expect_closed();
+        const double mass = body.shape.kg, inertia = body.shape.inertia, capacity = health.max_health;
+        const auto kinetic = body.kinetic_uJ;
+        for (std::size_t tick = 1; tick <= 60; ++tick) m.tick(tick);
+        const int eaten = body.food_g;
+        ASSERT_GT(eaten, 0);
+        EXPECT_EQ(m.corpse().pool.grams, 1850 - eaten);
+        EXPECT_NEAR(body.shape.kg, mass + 0.001 * eaten, 1e-12);
+        EXPECT_NEAR(kinematics.inverse_mass, 1.0 / body.shape.kg, 1e-12);
+        EXPECT_EQ(health.max_health, capacity);
+        const auto& v = kinematics.linear_velocity;
+        EXPECT_NEAR(body.shape.kg * v.x, mass * 0.6, 1e-12);
+        EXPECT_NEAR(body.shape.kg * v.z, mass * 0.2, 1e-12);
+        EXPECT_NEAR(body.shape.inertia * body.yaw_rate, inertia * -0.4, 1e-12);
+        EXPECT_EQ(body.kinetic_uJ, bio::kinetic(body.shape, {.vx = v.x, .vy = v.z, .omega = body.yaw_rate}));
+        EXPECT_LT(body.kinetic_uJ, kinetic);
+
+        // The adult builds its retained food into brood: grams move inside the body, mass does not.
+        body.birth_g = 1000;
+        body.budget.brood_g = 0;
+        const auto loaded = body.shape;
+        const auto moving = v;
+        const double yaw = body.yaw_rate;
+        LifecycleUpdateSystem lifecycle(m.fixture.storage());
+        FrameCommandBuffer commands;
+        SimulationContext context(registry, bio::dt, 61 * bio::dt, 61, FramePhase::ResolveEcology, &commands,
+                                  &m.fixture.app().world());
+        lifecycle.tick(context);
+        EXPECT_EQ(body.food_g, 0);
+        EXPECT_EQ(body.budget.brood_g, eaten);
+        EXPECT_EQ(body.shape.kg, loaded.kg);
+        EXPECT_EQ(body.shape.inertia, loaded.inertia);
+        EXPECT_EQ(v.x, moving.x);
+        EXPECT_EQ(v.z, moving.z);
+        EXPECT_EQ(body.yaw_rate, yaw);
+        EXPECT_NEAR(health.max_health, capacity + 0.019 * eaten, 1e-12);
+        m.expect_closed();
+    }
+
+    SimulationApp app;
+    app.world().set_evolution_tuning(std::make_unique<EvolutionTuning>());
+    genetics::GenomeStorage genomes;
+    const auto id = genomes.create_random(19);
+    auto& registry = app.registry();
+    const auto parent = app.world().create_entity();
+    ASSERT_TRUE(genetics::PhenotypeBuilder::build(id, registry, parent, genomes, &app.world()).ok);
+    auto& mother = registry.get<BiomechanicsV2>(parent);
+    mother.budget.brood_g = mother.birth_g;
+    mother.food_g = 700;
+    refresh_biomechanics(registry, parent, mother, 1.0);
+    const double loaded_kg = mother.shape.kg;
+    const double capacity = registry.get<HealthComponent>(parent).max_health;
+    EXPECT_NEAR(loaded_kg, (mother.budget.grams + mother.birth_g + 700) * 0.001, 1e-12);
+    CarcassField ledger;
+    ledger.initialize_v2(registry);
+    const auto child = app.world().create_entity();
+    ASSERT_TRUE(genetics::PhenotypeBuilder::build(id, registry, child, genomes, &app.world()).ok);
+    const int funded = registry.get<BiomechanicsV2>(child).birth_g;
+    ASSERT_TRUE(fund_biomechanics_birth(registry, app.world(), child, parent, entt::null, 1.0, 0.0));
+    EXPECT_EQ(mother.budget.brood_g, 0);
+    EXPECT_EQ(mother.food_g, 700);
+    EXPECT_NEAR(mother.shape.kg, loaded_kg - 0.001 * funded, 1e-12);
+    EXPECT_NEAR(registry.get<HealthComponent>(parent).max_health, capacity - 0.019 * funded, 1e-12);
     EXPECT_EQ(ledger.balance(registry).grams, 0);
     EXPECT_EQ(ledger.balance(registry).energy_uJ, 0);
 }
@@ -1047,7 +1130,7 @@ PlanAcceptanceRun run_plan_acceptance(std::uint32_t workers) {
 
 // A viewer bakes the unit-soma plan once per genome and expresses it per instance: scaled by
 // soma_scale, the trunk dilated by brood_wide and sleeved by shell_sleeve. That split must rebuild
-// the developed body to 0.1 mm across growth, brood and an unarmoured plan.
+// the developed body to 0.1 mm across growth, brood, retained food and an unarmoured plan.
 TEST(BiomechanicsV2, UnitSomaPlanTimesLiveExpressionReproducesDevelopedGeometry) {
     auto unarmoured = kPlanFounder;
     unarmoured.armour = 0.0f;
@@ -1055,10 +1138,11 @@ TEST(BiomechanicsV2, UnitSomaPlanTimesLiveExpressionReproducesDevelopedGeometry)
                                                               &unarmoured};
     for (const auto* plan : plans) {
         const auto reference = bio::unit_soma(plan_budget(1000, 0), *plan).unit;
-        for (const auto& [grams, brood] : {std::pair{400, 0}, std::pair{1850, 0}, std::pair{8000, 3000}}) {
+        for (const auto& [grams, brood, food] : {std::array{400, 0, 0}, std::array{1850, 0, 0}, std::array{8000, 3000, 0},
+                                                 std::array{1850, 0, 2500}, std::array{8000, 1000, 2000}}) {
             const auto budget = plan_budget(grams, brood);
-            const auto live = bio::develop(budget, *plan);
-            const auto split = bio::unit_soma(budget, *plan);
+            const auto live = bio::develop(budget, *plan, food);
+            const auto split = bio::unit_soma(budget, *plan, food);
             const auto& unit = split.unit;
             // The baked body depends on the plan alone.
             EXPECT_EQ(unit.length_m, reference.length_m);
@@ -1080,7 +1164,7 @@ TEST(BiomechanicsV2, UnitSomaPlanTimesLiveExpressionReproducesDevelopedGeometry)
             // Brood moves the centre of mass; the published origin offset puts the mouth back.
             const double origin_offset = unit.com_x_m * s - live.com_x_m;
             EXPECT_NEAR(s * unit.reach_forward_m + origin_offset, live.reach_forward_m, 1e-4);
-            if (brood == 0) {
+            if (brood + food == 0) {
                 EXPECT_EQ(wide, 1.0);
                 EXPECT_NEAR(origin_offset, 0.0, 1e-9);
             } else {
