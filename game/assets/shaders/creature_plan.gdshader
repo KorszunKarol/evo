@@ -7,7 +7,8 @@ shader_type spatial;
 //   VERTEX   = rest position in developed metres (+X forward, +Y up, Z lateral, feet at Y=0)
 //   NORMAL   = smooth outward normal
 //   COLOR    = inherited pigment (sRGB display colour from CPU, energy-dulled); ARRAY_COLOR is white
-//   CUSTOM0  = anchor xyz (metres: bone centerline, eye centre, jaw hinge, or dorsal skin under scute)
+//   CUSTOM0  = anchor xyz (metres: bone centerline, eye centre, jaw hinge, or for a scute vertex the
+//              trunk skin point radially beneath it)
 //   CUSTOM1  = RGBA8 UNORM -> bone0, bone1, upper_weight, region_id (0=trunk,1=neck,2=tail,3=head,4=jaw,5=eye,6=plate,7=leg)
 //   CUSTOM2  = RG float -> ref_len (metres), cavity_vis (0..1 anatomical recess occlusion)
 // INSTANCE_CUSTOM = (phase_rad, stride_amount 0..1, density_D, brain_B*0.999 + 2*diet)
@@ -165,16 +166,21 @@ void vertex() {
 			rest_v = vec3(VERTEX.x, axis_y + lift.y + (VERTEX.y - axis_y) * wide, VERTEX.z * wide);
 			rest_n = normalize(vec3(rest_normal.x, rest_normal.y / wide, rest_normal.z / wide));
 		} else if (region_id == 6) {
-			// Scute anchored on the dorsal skin, one segment radius above the axis: its height above
-			// the skin is the sleeve depth; no sleeve collapses it to the anchor.
-			float depth = (anchor.y - axis_y) * wide * sleeve;
+			// Scute vertex ref_len-normalised offset radially off the trunk skin point under it: it
+			// rides the dilated skin and stands sleeve x dilated local radius proud at ref_len (the
+			// crest, exact over the segment midline). No sleeve folds the shell onto the trunk axis.
 			if (sleeve <= 1e-5) {
-				rest_v = rest_anchor;
+				rest_v = vec3(anchor.x, axis_y + lift.y, 0.0);
 			} else {
-				float h_scale = depth / ref_len;
-				vec3 rel = VERTEX - anchor;
-				rest_v = rest_anchor + vec3(rel.x, rel.y * h_scale, rel.z * wide);
-				rest_n = normalize(vec3(rest_normal.x, rest_normal.y / h_scale, rest_normal.z / wide));
+				vec3 radial = vec3(0.0, anchor.y - axis_y, anchor.z);
+				float skin_r = max(length(radial), 1e-6);
+				vec3 er = radial / skin_r;
+				vec3 ec = vec3(0.0, -er.z, er.y);
+				float k = skin_r * wide * sleeve / ref_len;
+				rest_v = rest_anchor + er * (dot(VERTEX - anchor, er) * k);
+				// Inverse-transpose of the local (axial 1, circumferential wide, radial k) stretch.
+				rest_n = normalize(vec3(rest_normal.x * k, 0.0, 0.0) + ec * (dot(rest_normal, ec) * k / wide)
+						+ er * dot(rest_normal, er));
 			}
 		} else if (region_id != 7) {
 			rest_v += lift;
@@ -210,14 +216,18 @@ void vertex() {
 				n = normalize(rotate_z(vec3(rest_normal.x / env_scale.x, rest_normal.y / env_scale.y, rest_normal.z / z_scale), -gape_rad));
 			}
 		} else if (region_id == 6 && !expressed) {
-			// Armour scute: zero shell collapses inside trunk; positive shell places crown body_v2.x metres proud.
+			// Armour scute: zero shell folds onto the trunk axis; positive shell places the crest
+			// body_v2.x metres proud, radially off the fitted skin point under each vertex.
+			vec3 radial = vec3(0.0, anchor.y - bone_pivots[0].y, anchor.z);
+			vec3 er = radial / max(length(radial), 1e-6);
 			if (body_v2.x <= 1e-5) {
-				v = anchor_fit - vec3(0.0, 0.02, 0.0);
+				v = vec3(anchor.x, bone_pivots[0].y, 0.0) * env_scale;
 			} else {
-				vec3 rel = VERTEX - anchor;
 				float h_scale = clamp(body_v2.x / ref_len, 0.15, 4.0);
-				v = anchor_fit + vec3(rel.x * env_scale.x, rel.y * h_scale, rel.z * env_scale.z);
-				n = normalize(vec3(rest_normal.x / env_scale.x, rest_normal.y / h_scale, rest_normal.z / env_scale.z));
+				v = anchor_fit + er * (dot(VERTEX - anchor, er) * h_scale);
+				vec3 ec = vec3(0.0, -er.z, er.y);
+				n = normalize(vec3(rest_normal.x * h_scale, 0.0, 0.0) + ec * (dot(rest_normal, ec) * h_scale)
+						+ er * dot(rest_normal, er));
 			}
 		} else if (region_id == 7 && !expressed) {
 			// Leg: drive radial thickness from world-metre limb_radius_m, preserving segment taper.

@@ -2,6 +2,8 @@ extends SceneTree
 
 const Morphology := preload("res://scripts/CreatureMorphology.gd")
 const Renderer := preload("res://scripts/CreatureRenderer.gd")
+## Lives in the repository, outside res://; a standalone synced game/ folder has no census.
+const CENSUS_PATH := "res://../documentation/graphics/data/genome_census_seed_default.json"
 var failures := 0
 var checks := 0
 
@@ -99,9 +101,13 @@ func run() -> void:
 	sim.reset_sim(0, true)
 	sim.set_scenario_name("product_viewer")
 	sim.set_telemetry_profile("off")
-	var census: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://../documentation/graphics/data/genome_census_seed_default.json"))
+	var census: Variant = JSON.parse_string(FileAccess.get_file_as_string(CENSUS_PATH)) if FileAccess.file_exists(CENSUS_PATH) else null
+	var has_census: bool = census is Dictionary and (census as Dictionary).has("samples")
 	var expected := [[16,16,15,25,8,13], [26,28,37,42,24,23], [6,15,9,43,12,9]]
-	print("[CENSUS] tick | compact broad wader stalker upright_box low_box | expected | matched IDs")
+	if has_census:
+		print("[CENSUS] tick | compact broad wader stalker upright_box low_box | expected | matched IDs")
+	else:
+		print("[CENSUS] skipped (missing census json)")
 	for sample in 3:
 		var target: int = [3600,7200,18000][sample]
 		while sim.get_tick_count() < target:
@@ -110,6 +116,9 @@ func run() -> void:
 		check(motion.stride == 88, "native row stride 88 (got %d)" % int(motion.stride))
 		check(motion.has("genome_ids") and (motion.genome_ids as PackedInt64Array).size() == (motion.ids as PackedInt64Array).size(), "parallel genome_ids array")
 		check(motion.tick_count == target, "exact deterministic tick")
+		if not has_census:
+			print("[LIVE] tick=%d stride=%d creatures=%d" % [int(motion.tick_count), int(motion.stride), (motion.ids as PackedInt64Array).size()])
+			continue
 		var counts := [0,0,0,0,0,0]
 		var ids: PackedInt64Array = motion.ids
 		var rows: PackedFloat32Array = motion.state

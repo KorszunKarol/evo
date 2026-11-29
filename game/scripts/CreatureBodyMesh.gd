@@ -1,7 +1,7 @@
 class_name CreatureBodyMesh
 extends RefCounted
 
-const CACHE_VERSION := 10
+const CACHE_VERSION := 11
 const RESOLUTIONS := [32,30,40,38,32,32]
 const REACH := [0.30,0.30,0.55,0.40,0.40,0.40]
 ## The native baker ships with the evolution_sim GDExtension. It is looked up by name so this

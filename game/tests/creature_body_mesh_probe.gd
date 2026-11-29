@@ -111,8 +111,8 @@ func _check_expressed_plan_meshes() -> void:
 	var baker: Object = ClassDB.instantiate(&"CreaturePlanMeshBaker")
 	var cases := [
 		["legless_1seg", 1, [0], 0.0, 0.0, 0.0, 0.0, 400, 1200],
-		["ref_3seg_4leg", 3, [1, 0, 1], 0.14, 0.22, 0.5, 0.0, 1500, 2600],
-		["max_8seg_16leg", 8, [1, 1, 1, 1, 1, 1, 1, 1], 0.14, 0.22, 0.5, 0.0, 4200, 6200],
+		["ref_3seg_4leg", 3, [1, 0, 1], 0.14, 0.22, 0.5, 0.0, 1500, 3200],
+		["max_8seg_16leg", 8, [1, 1, 1, 1, 1, 1, 1, 1], 0.14, 0.22, 0.5, 0.0, 4200, 7200],
 		["zero_armour_has_no_plates", 3, [1, 0, 1], 0.14, 0.22, 0.0, 0.021, 1500, 2600],
 	]
 	for spec in cases:
@@ -136,6 +136,8 @@ func _check_expressed_plan_meshes() -> void:
 			if skin[4 * i + 3] == 6:
 				plate_vertices += 1
 		check((plate_vertices > 0) == (float(spec[5]) > 1e-4), "%s dorsal scutes only with armour (%d plate vertices)" % [label, plate_vertices])
+		if plate_vertices > 0:
+			_check_scute_contract(label, row, mesh, arrays)
 		check(tris >= int(spec[7]) and tris <= int(spec[8]), "%s tris=%d outside [%d, %d]" % [label, tris, int(spec[7]), int(spec[8])])
 		check(pivots.size() == 35 and feet.size() == 16, "%s rig array sizes" % label)
 		var neck_root: Vector3 = mesh.get_meta("neck_root", Vector3.INF)
@@ -255,6 +257,7 @@ func _check_expressed_plan_meshes() -> void:
 		var t: int = renderer.slots[ids[0]].y * 16
 		check(first_plan.trait_texels == 4, "plan buckets carry four trait texels")
 		check(is_equal_approx(first_plan.traits[t + 15], rows[83]), "behaviour texel carries the yaw rate")
+	_check_plan_bucket_eviction(renderer, gi, motion)
 	# Verify world reset clears plan buckets and unregisters CanopyGI materials.
 	var empty_reset := {"snapshot_seq": 0, "sim_time": 0.0, "stride": 88, "ids": PackedInt64Array(), "genome_ids": PackedInt64Array(), "state": PackedFloat32Array()}
 	renderer.apply_motion_state(empty_reset)
@@ -262,3 +265,83 @@ func _check_expressed_plan_meshes() -> void:
 	print("[PLAN_ROUNDTRIP] matched=%d live_plan_buckets=%d live_visible=%d/%d reset_cleanup=PASS" % [matched_plans, plan_bucket_count, plan_visible, ids.size()])
 	renderer.free()
 	sim.free()
+
+## creature_plan.gdshader scales each scute vertex radially (about the trunk axis) off the trunk
+## skin point in its CUSTOM0 by shell_sleeve x dilated local radius / ref_len. That is exact only if
+## every scute vertex lies on the radial ray through its anchor, and each plate's crest stands
+## exactly ref_len above a midline anchor one segment radius off the axis.
+func _check_scute_contract(label: String, row: PackedFloat32Array, mesh: ArrayMesh, arrays: Array) -> void:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var skin: PackedByteArray = arrays[Mesh.ARRAY_CUSTOM1]
+	var c0 := floats(arrays[Mesh.ARRAY_CUSTOM0])
+	var c2 := floats(arrays[Mesh.ARRAY_CUSTOM2])
+	var axis_y: float = (mesh.get_meta("bone_pivots") as PackedVector3Array)[0].y
+	var seg_count := int(row[33])
+	var off_ray := 0
+	var above_crest := 0
+	var crests := 0
+	for i in verts.size():
+		if skin[4 * i + 3] != 6:
+			continue
+		var anchor := Vector3(c0[3 * i], c0[3 * i + 1], c0[3 * i + 2])
+		var radial := Vector3(0.0, anchor.y - axis_y, anchor.z).normalized()
+		var rel := verts[i] - anchor
+		var t := rel.dot(radial)
+		if (rel - radial * t).length() > 1e-5:
+			off_ray += 1
+		if t > c2[2 * i] + 1e-5:
+			above_crest += 1
+		if absf(anchor.z) < 1e-6 and absf(t - c2[2 * i]) < 1e-5:
+			for s in seg_count:
+				if absf(anchor.y - axis_y - 0.5 * row[41 + 5 * s]) < 1e-5:
+					crests += 1
+					break
+	check(off_ray == 0 and above_crest == 0, "%s scute vertices on their radial anchor rays (off=%d above_crest=%d)" % [label, off_ray, above_crest])
+	check(crests >= seg_count, "%s one exact midline crest per scute (%d/%d)" % [label, crests, seg_count])
+	print("[PLAN_SCUTE] %s off_ray=%d above_crest=%d midline_crests=%d/%d" % [label, off_ray, above_crest, crests, seg_count])
+
+## Genomes that leave the snapshot keep their bucket hidden for the grace period, then release it
+## (material unregistered, GPU instance storage freed, pool tail trimmed); a returning genome rebakes.
+func _check_plan_bucket_eviction(renderer: Node3D, gi: Object, motion: Dictionary) -> void:
+	var ids: PackedInt64Array = motion.ids
+	var gids: PackedInt64Array = motion.genome_ids
+	var rows: PackedFloat32Array = motion.state
+	var stride := int(motion.stride)
+	var constants: Dictionary = renderer.get_script().get_script_constant_map()
+	var grace: int = constants["PLAN_BUCKET_GRACE_SNAPSHOTS"]
+	var first: int = constants["FIRST_PLAN_BUCKET"]
+	var full_buckets: int = renderer._plan_buckets.size()
+	var survivor := {"snapshot_seq": int(motion.snapshot_seq), "sim_time": float(motion.sim_time), "stride": stride,
+		"ids": PackedInt64Array([ids[0]]), "genome_ids": PackedInt64Array([gids[0]]), "state": rows.slice(0, stride)}
+	for k in grace:
+		survivor.snapshot_seq += 1
+		survivor.sim_time += 0.1
+		renderer.apply_motion_state(survivor)
+		if k == grace - 2:
+			var hidden := 0
+			for idx in range(first, renderer.buckets.size()):
+				var b: Variant = renderer.buckets[idx]
+				if b.active_plan and b.count == 0 and not b.instance.visible and b.instance.multimesh.visible_instance_count == 0:
+					hidden += 1
+			check(renderer._plan_buckets.size() == full_buckets and hidden == full_buckets - 1,
+				"extinct plan buckets kept hidden during grace (%d/%d hidden)" % [hidden, full_buckets - 1])
+	var active := 0
+	var resident := 0
+	var released := 0
+	for idx in range(first, renderer.buckets.size()):
+		var b: Variant = renderer.buckets[idx]
+		if b.active_plan:
+			active += 1
+			resident += b.buffer_bytes
+		elif b.instance.multimesh.instance_count == 0 and b.material == null and renderer._free_plan_slots.has(idx):
+			released += 1
+	var tail_active: bool = renderer.buckets.size() == first or renderer.buckets[-1].active_plan
+	check(renderer._plan_buckets.size() == 1 and active == 1 and gi._materials.size() == 1 and renderer._resident_plan_bytes == resident,
+		"extinct plan buckets evicted after %d snapshots (%d left, %d GI materials)" % [grace, renderer._plan_buckets.size(), gi._materials.size()])
+	check(tail_active and released == renderer.buckets.size() - first - active, "evicted buckets release GPU storage and the pool tail is trimmed")
+	renderer.apply_motion_state(motion.merged({"snapshot_seq": survivor.snapshot_seq + 1, "sim_time": survivor.sim_time + 0.1}, true))
+	var plan_visible := 0
+	for idx in range(first, renderer.buckets.size()):
+		plan_visible += renderer.buckets[idx].instance.multimesh.visible_instance_count
+	check(renderer._plan_buckets.size() == full_buckets and plan_visible == ids.size(), "returning genomes rebake into plan buckets")
+	print("[PLAN_EVICTION] grace=%d buckets %d -> %d -> %d pool=%d released=%d" % [grace, full_buckets, active, renderer._plan_buckets.size(), renderer.buckets.size() - first, released])

@@ -104,54 +104,50 @@ struct SegmentPlan {
     return std::isfinite(v) && v > 1e-6F;
 }
 
-void append_part(const SweepPart& part,
-                 std::vector<Vector3>& out_pos,
-                 std::vector<Vector3>& out_nrm,
-                 std::vector<float>& out_anchor,
-                 std::vector<std::uint8_t>& out_skin,
-                 std::vector<float>& out_ref_cavity,
-                 std::vector<std::int32_t>& out_idx) {
-    const int n_rings = static_cast<int>(part.rings.size());
-    const int sides = part.sides;
+struct PlanGeometry {
+    std::vector<Vector3> pos;
+    std::vector<Vector3> nrm;
+    std::vector<float> anchor;
+    std::vector<std::uint8_t> skin;
+    std::vector<float> ref_cavity;
+    std::vector<std::int32_t> indices;
+    std::array<Vector3, kMaxPivots> bone_pivots{};
+    std::array<Vector3, kMaxFeet> feet{};
+    float com{0.0F};
+    float front{0.0F};
+    float cy{0.0F};
+    float face{0.0F};
+    float hy{0.0F};
+    float head_r{0.0F};
+    float trunk_length{0.0F};
+    float neck{0.0F};
+    float tail{0.0F};
+    float max_girth{0.0F};
+    float armour{0.0F};
+    int leg_count{0};
+    int leg_pairs{0};
+    int seg_count{0};
+};
+
+// A closed tube: `rings` loops of `sides` vertices, then the two cap centres. Every vertex carries
+// its own anchor and sweep-axial coordinate.
+struct TubeGrid {
+    int rings{0};
+    int sides{0};
+    std::vector<Vector3> world;
+    std::vector<Vector3> anchor;
+    std::vector<float> axial;
+};
+
+void emit_tube(const SweepPart& part, const TubeGrid& grid, PlanGeometry& out) {
+    const int n_rings = grid.rings;
+    const int sides = grid.sides;
     if (n_rings < 2 || sides < 3) return;
-
     const int local_v_count = n_rings * sides + 2;
-    const int base_v = static_cast<int>(out_pos.size());
-
-    std::vector<Vector3> local_pos(static_cast<std::size_t>(local_v_count));
-    std::vector<Vector3> local_world(static_cast<std::size_t>(local_v_count));
-    std::vector<float> local_axial(static_cast<std::size_t>(local_v_count));
-
-    const float two_pi = 2.0F * std::numbers::pi_v<float>;
-    std::vector<float> cos_t(static_cast<std::size_t>(sides));
-    std::vector<float> sin_t(static_cast<std::size_t>(sides));
-    for (int s = 0; s < sides; ++s) {
-        const float theta = two_pi * static_cast<float>(s) / static_cast<float>(sides);
-        cos_t[static_cast<std::size_t>(s)] = std::cos(theta);
-        sin_t[static_cast<std::size_t>(s)] = std::sin(theta);
-    }
-
-    for (int r = 0; r < n_rings; ++r) {
-        const Ring& ring = part.rings[static_cast<std::size_t>(r)];
-        for (int s = 0; s < sides; ++s) {
-            const int idx = r * sides + s;
-            const float a = ring.axial;
-            const float b = ring.c1 + ring.r1 * cos_t[static_cast<std::size_t>(s)];
-            const float c = ring.c2 + ring.r2 * sin_t[static_cast<std::size_t>(s)];
-            local_pos[static_cast<std::size_t>(idx)] = Vector3(a, b, c);
-            local_world[static_cast<std::size_t>(idx)] = sweep_to_world(part, a, b, c);
-            local_axial[static_cast<std::size_t>(idx)] = a;
-        }
-    }
+    const int base_v = static_cast<int>(out.pos.size());
     const int cap0 = n_rings * sides;
-    const int cap1 = n_rings * sides + 1;
-    local_pos[static_cast<std::size_t>(cap0)] = Vector3(part.rings.front().axial, part.rings.front().c1, part.rings.front().c2);
-    local_world[static_cast<std::size_t>(cap0)] = sweep_to_world(part, part.rings.front().axial, part.rings.front().c1, part.rings.front().c2);
-    local_axial[static_cast<std::size_t>(cap0)] = part.rings.front().axial;
-
-    local_pos[static_cast<std::size_t>(cap1)] = Vector3(part.rings.back().axial, part.rings.back().c1, part.rings.back().c2);
-    local_world[static_cast<std::size_t>(cap1)] = sweep_to_world(part, part.rings.back().axial, part.rings.back().c1, part.rings.back().c2);
-    local_axial[static_cast<std::size_t>(cap1)] = part.rings.back().axial;
+    const int cap1 = cap0 + 1;
+    const auto at = [&](int i) -> const Vector3& { return grid.world[static_cast<std::size_t>(i)]; };
 
     std::vector<std::array<int, 3>> tris;
     tris.reserve(static_cast<std::size_t>(2 * n_rings * sides));
@@ -176,22 +172,16 @@ void append_part(const SweepPart& part,
     }
 
     std::vector<Vector3> normals(static_cast<std::size_t>(local_v_count), Vector3(0, 0, 0));
+    double signed_vol = 0.0;
     for (const auto& t : tris) {
-        const Vector3& p0 = local_world[static_cast<std::size_t>(t[0])];
-        const Vector3& p1 = local_world[static_cast<std::size_t>(t[1])];
-        const Vector3& p2 = local_world[static_cast<std::size_t>(t[2])];
+        const Vector3& p0 = at(t[0]);
+        const Vector3& p1 = at(t[1]);
+        const Vector3& p2 = at(t[2]);
         const Vector3 fn = (p1 - p0).cross(p2 - p0);
         normals[static_cast<std::size_t>(t[0])] += fn;
         normals[static_cast<std::size_t>(t[1])] += fn;
         normals[static_cast<std::size_t>(t[2])] += fn;
-    }
-
-    double signed_vol = 0.0;
-    for (const auto& t : tris) {
-        const Vector3& p0 = local_world[static_cast<std::size_t>(t[0])];
-        const Vector3& p1 = local_world[static_cast<std::size_t>(t[1])];
-        const Vector3& p2 = local_world[static_cast<std::size_t>(t[2])];
-        signed_vol += static_cast<double>(p0.dot((p1 - p0).cross(p2 - p0)));
+        signed_vol += static_cast<double>(p0.dot(fn));
     }
     const bool flip = signed_vol < 0.0;
 
@@ -204,15 +194,8 @@ void append_part(const SweepPart& part,
         Vector3 n = flip ? -normals[static_cast<std::size_t>(i)] : normals[static_cast<std::size_t>(i)];
         const float len2 = n.length_squared();
         n = len2 > 1e-16F ? n / std::sqrt(len2) : Vector3(0.0F, 1.0F, 0.0F);
-        const Vector3& wp = local_world[static_cast<std::size_t>(i)];
-        const float ax = local_axial[static_cast<std::size_t>(i)];
-
-        Vector3 anchor = part.anchor_point;
-        if (!part.fixed_anchor) {
-            const float c1 = interp_ring(part.rings, ax, &Ring::c1);
-            const float c2 = interp_ring(part.rings, ax, &Ring::c2);
-            anchor = sweep_to_world(part, ax, c1, c2);
-        }
+        const float ax = grid.axial[static_cast<std::size_t>(i)];
+        const Vector3& anchor = grid.anchor[static_cast<std::size_t>(i)];
 
         std::uint8_t upper_w = 255;
         if (part.is_leg) {
@@ -234,58 +217,210 @@ void append_part(const SweepPart& part,
             cavity = 0.85F;
         }
 
-        out_pos.push_back(wp);
-        out_nrm.push_back(n);
-        out_anchor.push_back(anchor.x);
-        out_anchor.push_back(anchor.y);
-        out_anchor.push_back(anchor.z);
-        out_skin.push_back(part.bone0);
-        out_skin.push_back(part.bone1);
-        out_skin.push_back(upper_w);
-        out_skin.push_back(static_cast<std::uint8_t>(part.region));
-        out_ref_cavity.push_back(part.ref_len);
-        out_ref_cavity.push_back(cavity);
+        out.pos.push_back(at(i));
+        out.nrm.push_back(n);
+        out.anchor.push_back(anchor.x);
+        out.anchor.push_back(anchor.y);
+        out.anchor.push_back(anchor.z);
+        out.skin.push_back(part.bone0);
+        out.skin.push_back(part.bone1);
+        out.skin.push_back(upper_w);
+        out.skin.push_back(static_cast<std::uint8_t>(part.region));
+        out.ref_cavity.push_back(part.ref_len);
+        out.ref_cavity.push_back(cavity);
     }
 
     for (const auto& t : tris) {
         if (!flip) {
-            out_idx.push_back(base_v + t[2]);
-            out_idx.push_back(base_v + t[1]);
-            out_idx.push_back(base_v + t[0]);
+            out.indices.push_back(base_v + t[2]);
+            out.indices.push_back(base_v + t[1]);
+            out.indices.push_back(base_v + t[0]);
         } else {
-            out_idx.push_back(base_v + t[0]);
-            out_idx.push_back(base_v + t[1]);
-            out_idx.push_back(base_v + t[2]);
+            out.indices.push_back(base_v + t[0]);
+            out.indices.push_back(base_v + t[1]);
+            out.indices.push_back(base_v + t[2]);
         }
     }
 }
 
-}  // namespace
+void append_part(const SweepPart& part, PlanGeometry& out) {
+    const int n_rings = static_cast<int>(part.rings.size());
+    const int sides = part.sides;
+    if (n_rings < 2 || sides < 3) return;
 
-void CreaturePlanMeshBaker::_bind_methods() {
-    using godot::D_METHOD;
-    godot::ClassDB::bind_method(D_METHOD("bake_plan", "rows", "offset"), &CreaturePlanMeshBaker::bake_plan, DEFVAL(0));
+    TubeGrid grid;
+    grid.rings = n_rings;
+    grid.sides = sides;
+    const std::size_t count = static_cast<std::size_t>(n_rings * sides + 2);
+    grid.world.reserve(count);
+    grid.anchor.reserve(count);
+    grid.axial.reserve(count);
+
+    const float two_pi = 2.0F * std::numbers::pi_v<float>;
+    std::vector<float> cos_t(static_cast<std::size_t>(sides));
+    std::vector<float> sin_t(static_cast<std::size_t>(sides));
+    for (int s = 0; s < sides; ++s) {
+        const float theta = two_pi * static_cast<float>(s) / static_cast<float>(sides);
+        cos_t[static_cast<std::size_t>(s)] = std::cos(theta);
+        sin_t[static_cast<std::size_t>(s)] = std::sin(theta);
+    }
+    const auto push = [&](float a, float b, float c) {
+        grid.world.push_back(sweep_to_world(part, a, b, c));
+        grid.axial.push_back(a);
+        if (part.fixed_anchor) {
+            grid.anchor.push_back(part.anchor_point);
+        } else {
+            grid.anchor.push_back(sweep_to_world(part, a, interp_ring(part.rings, a, &Ring::c1),
+                                                 interp_ring(part.rings, a, &Ring::c2)));
+        }
+    };
+    for (const Ring& ring : part.rings) {
+        for (int s = 0; s < sides; ++s) {
+            push(ring.axial, ring.c1 + ring.r1 * cos_t[static_cast<std::size_t>(s)],
+                 ring.c2 + ring.r2 * sin_t[static_cast<std::size_t>(s)]);
+        }
+    }
+    push(part.rings.front().axial, part.rings.front().c1, part.rings.front().c2);
+    push(part.rings.back().axial, part.rings.back().c1, part.rings.back().c2);
+    emit_tube(part, grid, out);
 }
 
-godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Array& rows, int offset) const {
-    const auto start = std::chrono::steady_clock::now();
-    godot::Dictionary out;
-    out["ok"] = false;
-
-    if (offset < 0 || offset + kPlanStrideMin > rows.size()) {
-        return out;
+// Exact point of the triangulated trunk sweep at axial x and fractional side index `side`
+// (0 = dorsal midline, `sides` = one full turn), on the same two triangles per quad that
+// emit_tube draws, so a scute anchored here lies on the rendered skin, not on its ideal ellipse.
+[[nodiscard]] Vector3 trunk_skin_point(const SweepPart& trunk, float x, float side) {
+    const std::vector<Ring>& rings = trunk.rings;
+    const int sides = trunk.sides;
+    const float two_pi = 2.0F * std::numbers::pi_v<float>;
+    x = std::clamp(x, rings.front().axial, rings.back().axial);
+    std::size_t r = 0;
+    while (r + 2 < rings.size() && x > rings[r + 1].axial) ++r;
+    const float span = rings[r + 1].axial - rings[r].axial;
+    const float tx = span > 1e-8F ? std::clamp((x - rings[r].axial) / span, 0.0F, 1.0F) : 0.0F;
+    const float wrapped = std::fmod(std::fmod(side, static_cast<float>(sides)) + static_cast<float>(sides),
+                                    static_cast<float>(sides));
+    const int s0 = std::min(static_cast<int>(std::floor(wrapped)), sides - 1);
+    const int s1 = (s0 + 1) % sides;
+    const float ts = std::clamp(wrapped - static_cast<float>(s0), 0.0F, 1.0F);
+    const auto vertex = [&](std::size_t ring, int s) {
+        const float theta = two_pi * static_cast<float>(s) / static_cast<float>(sides);
+        const Ring& q = rings[ring];
+        return Vector3(q.axial, q.c1 + q.r1 * std::cos(theta), q.c2 + q.r2 * std::sin(theta));
+    };
+    const Vector3 a = vertex(r, s0);
+    const Vector3 b = vertex(r, s1);
+    const Vector3 c = vertex(r + 1, s0);
+    const Vector3 d = vertex(r + 1, s1);
+    if (ts + tx <= 1.0F) {
+        return a + (b - a) * ts + (c - a) * tx;
     }
-    const float* row = rows.ptr() + offset;
+    return d + (c - d) * (1.0F - ts) + (b - d) * (1.0F - tx);
+}
 
+// One dorsal scute over a trunk segment: a closed shell whose every vertex sits radially (about
+// the trunk axis) `t` metres off the trunk skin point under it, carried in CUSTOM0. Across the
+// dorsal arc its outer face is a flat-topped band whose flanks taper into the skin. Along the body
+// it rises on a long, gentle leading ramp to the crest at the segment midline, holds briefly and
+// rolls off over a rounded trailing ridge that overhangs the next scute's ramp, so consecutive
+// scutes overlap like tiles. Its rim and underside stay buried, so at any shell depth the visible
+// plate meets the skin with no wall. The crest vertex is exactly ref_len off the midline skin,
+// which the shader turns into shell_sleeve x dilated radius.
+void append_plate(const SweepPart& trunk, const SegmentPlan& seg, float mid_x, float x_min, float x_max,
+                  float axis_y, float armour, PlanGeometry& out) {
+    const float crown = (0.08F + 0.04F * armour) * seg.girth;
+    const float bury = 0.12F * crown;
+    const float underside = 0.42F * crown;
+    const float x_front = std::min(mid_x + 0.90F * seg.length, x_max);
+    const float x_rear = std::max(mid_x - 0.48F * seg.length, x_min);
+    if (!(x_rear < mid_x && mid_x < x_front)) return;
+
+    // Axial samples: every trunk ring under the plate (so the shell follows its facets, including
+    // the midline crest ring), split finely across the trailing ridge and coarsely along the ramp.
+    std::vector<float> breaks{x_rear};
+    for (const Ring& ring : trunk.rings) {
+        if (ring.axial > x_rear && ring.axial < x_front) breaks.push_back(ring.axial);
+    }
+    breaks.push_back(x_front);
+    std::vector<float> xs;
+    for (std::size_t i = 0; i + 1 < breaks.size(); ++i) {
+        const float len = breaks[i + 1] - breaks[i];
+        if (len <= 1e-6F) continue;
+        const float step = (breaks[i] < mid_x ? 0.075F : 0.20F) * seg.length;
+        const int pieces = std::max(1, static_cast<int>(std::ceil(len / step - 1e-3F)));
+        for (int k = 0; k < pieces; ++k) {
+            xs.push_back(breaks[i] + len * static_cast<float>(k) / static_cast<float>(pieces));
+        }
+    }
+    xs.push_back(x_front);
+
+    // Angular samples on the trunk's side angles, so each plate edge lies in one trunk facet; the
+    // dorsal arc widens with the armour gene.
+    const int sides = trunk.sides;
+    const float side_angle = 2.0F * std::numbers::pi_v<float> / static_cast<float>(sides);
+    const int n_half = std::clamp(static_cast<int>(std::lround((0.90F + 0.40F * armour) / side_angle)), 2,
+                                  sides / 2 - 2);
+    const int n_top = 2 * n_half + 1;
+    constexpr int kUnderside = 2;
+
+    const auto smooth = [](float lo, float hi, float v) {
+        const float t = std::clamp((v - lo) / (hi - lo), 0.0F, 1.0F);
+        return t * t * (3.0F - 2.0F * t);
+    };
+    const auto across = [&](float u) { return 1.0F - smooth(0.25F, 1.0F, std::abs(u)); };
+    const auto along = [&](float s) { return s >= 0.0F ? 1.0F - smooth(0.0F, 1.0F, s) : 1.0F - smooth(0.30F, 1.0F, -s); };
+    const auto radial = [&](const Vector3& skin) {
+        const Vector3 r(0.0F, skin.y - axis_y, skin.z);
+        const float len = r.length();
+        return len > 1e-8F ? r / len : Vector3(0.0F, 1.0F, 0.0F);
+    };
+
+    TubeGrid grid;
+    grid.rings = static_cast<int>(xs.size());
+    grid.sides = n_top + kUnderside;
+    const std::size_t count = static_cast<std::size_t>(grid.rings * grid.sides + 2);
+    grid.world.reserve(count);
+    grid.anchor.reserve(count);
+    grid.axial.reserve(count);
+    const auto push = [&](float x, float side, float t) {
+        const Vector3 skin = trunk_skin_point(trunk, x, side);
+        grid.world.push_back(skin + radial(skin) * t);
+        grid.anchor.push_back(skin);
+        grid.axial.push_back(x);
+    };
+    for (const float x : xs) {
+        const float s = x >= mid_x ? (x - mid_x) / (x_front - mid_x) : (x - mid_x) / (mid_x - x_rear);
+        const float height = along(std::clamp(s, -1.0F, 1.0F));
+        for (int j = 0; j < n_top; ++j) {
+            const int k = j - n_half;
+            const float u = static_cast<float>(k) / static_cast<float>(n_half);
+            push(x, static_cast<float>(k), height * across(u) * (crown + bury) - bury);
+        }
+        for (int j = 0; j < kUnderside; ++j) {
+            const float u = 1.0F - 2.0F * static_cast<float>(j + 1) / static_cast<float>(kUnderside + 1);
+            push(x, static_cast<float>(n_half) * u, -underside);
+        }
+    }
+    const float core = -0.5F * (bury + underside);
+    push(xs.front(), 0.0F, core);
+    push(xs.back(), 0.0F, core);
+
+    SweepPart plate;
+    plate.region = kRegionPlate;
+    plate.sides = grid.sides;
+    plate.ref_len = crown;
+    emit_tube(plate, grid, out);
+}
+
+[[nodiscard]] bool build_plan_geometry(const float* row, PlanGeometry& g) {
     const float raw_count = row[33];
     const float raw_pairs = row[34];
     if (!std::isfinite(raw_count) || !std::isfinite(raw_pairs)) {
-        return out;
+        return false;
     }
     const int seg_count = static_cast<int>(std::lround(raw_count));
     const int leg_pairs = static_cast<int>(std::lround(raw_pairs));
     if (seg_count < 1 || seg_count > kMaxSegments || leg_pairs < 0 || leg_pairs > kMaxSegments) {
-        return out;
+        return false;
     }
 
     const float neck = row[36];
@@ -293,7 +428,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
     const float armour = row[38];
     const float mouth = row[39];
     if (!is_finite_nonneg(neck) || !is_finite_nonneg(tail) || !is_finite_nonneg(armour) || !std::isfinite(mouth)) {
-        return out;
+        return false;
     }
     const float mouth_clamped = std::clamp(mouth, 0.0F, 1.0F);
     const float armour_clamped = std::clamp(armour, 0.0F, 1.0F);
@@ -312,11 +447,11 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         s.leg_thickness = b[3];
         s.legs = std::isfinite(b[4]) && b[4] > 0.5F;
         if (!is_finite_pos(s.length) || !is_finite_pos(s.girth)) {
-            return out;
+            return false;
         }
         if (s.legs) {
             if (!is_finite_pos(s.leg_length) || !is_finite_pos(s.leg_thickness)) {
-                return out;
+                return false;
             }
             s.leg_thickness = std::max(s.leg_thickness, s.leg_length / 12.0F);
             min_leg = std::min(min_leg, s.leg_length);
@@ -326,7 +461,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         max_girth = std::max(max_girth, s.girth);
     }
     if (active_leg_flags != leg_pairs) {
-        return out;
+        return false;
     }
 
     const float front_girth = segs[0].girth;
@@ -395,25 +530,19 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         (6 * 20 + 2) +
         (4 * 16 + 2) +
         2 * (7 * 16 + 2) +
-        plate_count * (5 * 12 + 2) +
+        plate_count * (14 * 11 + 2) +
         2 * leg_pairs * (7 * 12 + 2));
 
-    std::vector<Vector3> pos;
-    std::vector<Vector3> nrm;
-    std::vector<float> anchor;
-    std::vector<std::uint8_t> skin;
-    std::vector<float> ref_cavity;
-    std::vector<std::int32_t> indices;
-    pos.reserve(est_v);
-    nrm.reserve(est_v);
-    anchor.reserve(est_v * 3);
-    skin.reserve(est_v * 4);
-    ref_cavity.reserve(est_v * 2);
-    indices.reserve(est_v * 6);
+    g.pos.reserve(est_v);
+    g.nrm.reserve(est_v);
+    g.anchor.reserve(est_v * 3);
+    g.skin.reserve(est_v * 4);
+    g.ref_cavity.reserve(est_v * 2);
+    g.indices.reserve(est_v * 6);
 
     // 1. Sculpted organic trunk (rear -> front) with rounded haunch/shoulder bevels and gentle inter-segment waists.
+    SweepPart trunk;
     {
-        SweepPart trunk;
         trunk.region = kRegionTrunk;
         trunk.sides = 20;
         trunk.bone0 = 0;
@@ -452,7 +581,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         add_trunk_ring(front_mid_x + 0.72F * (front - front_mid_x), 0.38F * front_girth, 0.005F * front_girth);
         add_trunk_ring(front, 0.22F * front_girth, 0.0F);
         (void)r_rear_mid;
-        append_part(trunk, pos, nrm, anchor, skin, ref_cavity, indices);
+        append_part(trunk, g);
     }
 
     // 2. Sculpted neck (optional, 4 smooth rings x 16 sides).
@@ -472,7 +601,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             const float y = cy + (hy - cy) * st;
             neck_part.rings.push_back({x, y, 0.0F, 0.5F * neck_d, 0.5F * neck_d});
         }
-        append_part(neck_part, pos, nrm, anchor, skin, ref_cavity, indices);
+        append_part(neck_part, g);
     }
 
     // 3. Sculpted tail (optional, 5 smooth rings x 14 sides).
@@ -491,7 +620,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             {rear - 0.20F * tail, cy, 0.0F, 0.24F * rear_girth, 0.22F * rear_girth},
             {rear + 0.06F * rear_len, cy, 0.0F, 0.28F * rear_girth, 0.25F * rear_girth},
         };
-        append_part(tail_part, pos, nrm, anchor, skin, ref_cavity, indices);
+        append_part(tail_part, g);
     }
 
     // 4. Sculpted head (upper cranium, brow & snout; 6 smooth rings x 20 sides).
@@ -511,7 +640,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             {face + 1.62F * head_r, hy + 0.16F * head_r, 0.0F, 0.33F * head_r, 0.5F * (0.83F * head_r + snout_w)},
             {face + 2.00F * head_r, hy + 0.18F * head_r, 0.0F, 0.16F * head_r, snout_w},
         };
-        append_part(head, pos, nrm, anchor, skin, ref_cavity, indices);
+        append_part(head, g);
     }
 
     // 5. Sculpted lower jaw (preserving the analytical ~9 mm jaw cleft; 4 rings x 16 sides).
@@ -531,7 +660,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
             {face + 1.55F * head_r, hy - 0.37F * head_r, 0.0F, 0.15F * head_r, mid_w},
             {face + 1.96F * head_r, hy - 0.32F * head_r, 0.0F, 0.10F * head_r, 0.38F * head_r},
         };
-        append_part(jaw, pos, nrm, anchor, skin, ref_cavity, indices);
+        append_part(jaw, g);
     }
 
     // 6. Bilateral smooth glossy eyes (7 rings x 16 sides).
@@ -560,12 +689,15 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         for (const auto& [u, v] : kSphereProfile) {
             eye.rings.push_back({ex + u * er, ey, ez, v * er, v * er});
         }
-        append_part(eye, pos, nrm, anchor, skin, ref_cavity, indices);
+        append_part(eye, g);
     }
 
-    // 7 & 8. Sculpted overlapping dorsal armour scutes (5 rings x 12 sides) & mirrored legs (7 rings x 12 sides).
-    std::array<Vector3, kMaxPivots> bone_pivots{};
-    std::array<Vector3, kMaxFeet> feet{};
+    // 7 & 8. Conformal overlapping dorsal scutes & mirrored legs (7 rings x 12 sides).
+    std::array<Vector3, kMaxPivots>& bone_pivots = g.bone_pivots;
+    std::array<Vector3, kMaxFeet>& feet = g.feet;
+    // Scutes stay off the rounded rump and collar caps, where the trunk closes over its axis.
+    const float plate_x_min = rear + 0.15F * (mid[static_cast<std::size_t>(seg_count - 1)] - rear);
+    const float plate_x_max = front - 0.15F * (front - mid[0]);
     bone_pivots[0] = Vector3(0.0F, cy, 0.0F);
     bone_pivots[1] = Vector3(face, hy, 0.0F);
     bone_pivots[2] = Vector3(rear, cy, 0.0F);
@@ -576,26 +708,7 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
         const float x = mid[static_cast<std::size_t>(i)];
 
         if (has_plates) {
-            const float crown_h = (0.08F + 0.04F * armour_clamped) * seg.girth;
-            SweepPart plate;
-            plate.region = kRegionPlate;
-            plate.sides = 12;
-            plate.bone0 = 0;
-            plate.bone1 = 0;
-            plate.fixed_anchor = true;
-            // Anchored on the dorsal skin, one segment radius above the trunk axis: the shader
-            // derives the sleeve depth from that radius.
-            const float skin_y = cy + 0.5F * seg.girth;
-            plate.anchor_point = Vector3(x, skin_y, 0.0F);
-            plate.ref_len = crown_h;
-            plate.rings = {
-                {x - 0.46F * seg.length, skin_y - 0.06F * seg.girth, 0.0F, 0.035F * seg.girth, 0.16F * seg.girth},
-                {x - 0.28F * seg.length, skin_y - 0.02F * seg.girth, 0.0F, 0.85F * crown_h, 0.27F * seg.girth},
-                {x - 0.08F * seg.length, skin_y + 0.005F * seg.girth, 0.0F, crown_h, 0.32F * seg.girth},
-                {x + 0.18F * seg.length, skin_y - 0.015F * seg.girth, 0.0F, 0.78F * crown_h, 0.29F * seg.girth},
-                {x + 0.43F * seg.length, skin_y - 0.045F * seg.girth, 0.0F, 0.035F * seg.girth, 0.19F * seg.girth},
-            };
-            append_part(plate, pos, nrm, anchor, skin, ref_cavity, indices);
+            append_plate(trunk, seg, x, plate_x_min, plate_x_max, cy, armour_clamped, g);
         }
 
         if (!seg.legs) continue;
@@ -638,10 +751,69 @@ godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Arr
                 {root_y - 0.14F * drop, -x - 0.28F * bend, z, radius * 1.02F, radius * 1.00F},
                 {cy - 0.22F * seg.girth, -x, z, radius * 1.05F, radius * 1.02F},
             };
-            append_part(leg, pos, nrm, anchor, skin, ref_cavity, indices);
+            append_part(leg, g);
             ++leg_index;
         }
     }
+
+    g.com = com;
+    g.front = front;
+    g.cy = cy;
+    g.face = face;
+    g.hy = hy;
+    g.head_r = head_r;
+    g.trunk_length = trunk_length;
+    g.neck = neck;
+    g.tail = tail;
+    g.max_girth = max_girth;
+    g.armour = armour_clamped;
+    g.leg_count = leg_index;
+    g.leg_pairs = leg_pairs;
+    g.seg_count = seg_count;
+    return true;
+}
+
+}  // namespace
+
+void CreaturePlanMeshBaker::_bind_methods() {
+    using godot::D_METHOD;
+    godot::ClassDB::bind_method(D_METHOD("bake_plan", "rows", "offset"), &CreaturePlanMeshBaker::bake_plan, DEFVAL(0));
+}
+
+godot::Dictionary CreaturePlanMeshBaker::bake_plan(const godot::PackedFloat32Array& rows, int offset) const {
+    const auto start = std::chrono::steady_clock::now();
+    godot::Dictionary out;
+    out["ok"] = false;
+
+    if (offset < 0 || offset + kPlanStrideMin > rows.size()) {
+        return out;
+    }
+    PlanGeometry g;
+    if (!build_plan_geometry(rows.ptr() + offset, g)) {
+        return out;
+    }
+    const std::vector<Vector3>& pos = g.pos;
+    const std::vector<Vector3>& nrm = g.nrm;
+    const std::vector<float>& anchor = g.anchor;
+    const std::vector<std::uint8_t>& skin = g.skin;
+    const std::vector<float>& ref_cavity = g.ref_cavity;
+    const std::vector<std::int32_t>& indices = g.indices;
+    const std::array<Vector3, kMaxPivots>& bone_pivots = g.bone_pivots;
+    const std::array<Vector3, kMaxFeet>& feet = g.feet;
+    const float face = g.face;
+    const float hy = g.hy;
+    const float head_r = g.head_r;
+    const float front = g.front;
+    const float cy = g.cy;
+    const float com = g.com;
+    const int leg_index = g.leg_count;
+    const int leg_pairs = g.leg_pairs;
+    const int seg_count = g.seg_count;
+    const float armour_clamped = g.armour;
+    const float trunk_length = g.trunk_length;
+    const float neck = g.neck;
+    const float tail = g.tail;
+    const float max_girth = g.max_girth;
 
     Vector3 min_p(std::numeric_limits<float>::infinity(),
                   std::numeric_limits<float>::infinity(),

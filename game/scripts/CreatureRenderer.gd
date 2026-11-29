@@ -25,6 +25,11 @@ const PLAN_TRAIT_TEXELS := 4
 const PLAN_TRAIT_ROW_INSTANCES := 16
 const PLAN_CACHE_MAX_BYTES := 32 * 1024 * 1024
 const PLAN_CACHE_MAX_ENTRIES := 512
+## A plan bucket left empty this many applied snapshots is evicted (its genome died out or left
+## view); the grace keeps a genome that blinks out for a few snapshots from rebaking.
+const PLAN_BUCKET_GRACE_SNAPSHOTS := 60
+## Index of the first plan bucket; 0..5 are the legacy archetype batches.
+const FIRST_PLAN_BUCKET := 6
 ## Object-space thigh radius and mouth half-width the legacy SDF baker uses per archetype.
 const LEG_RADIUS := [0.048, 0.048, 0.040, 0.075, 0.048, 0.048]
 const MOUTH_HALF_WIDTH := [0.068, 0.068, 0.045, 0.068, 0.068, 0.068]
@@ -52,6 +57,12 @@ class Track:
 	var behaviour := Vector4.ZERO
 	var bucket_index := 0
 	var seen_seq := -1
+	## Plan bucket key cached per genome, so a settled population formats no strings per snapshot.
+	var genome_id := 0
+	var plan_key := ""
+	## INSTANCE_CUSTOM.z/.w, resolved once per snapshot instead of per frame.
+	var custom_density := 0.0
+	var custom_mind := 0.0
 
 class Bucket:
 	var instance := MultiMeshInstance3D.new()
@@ -66,7 +77,8 @@ class Bucket:
 	var active_plan := false
 	var plan_key := ""
 	var buffer_bytes := 0
-	var last_used_seq := -1
+	var last_used_snapshot := -1
+	var visible_count := -1
 	var trait_texels := TRAIT_TEXELS
 	var trait_row_instances := TRAIT_ROW_INSTANCES
 	var developed_dims := Vector3.ONE
@@ -83,6 +95,8 @@ var _resident_plan_bytes := 0
 var _plan_baker: Object = null
 var _active: Array[Track] = []
 var _snapshot_seq := -1
+## Snapshots applied since setup; plan bucket ages are measured in these.
+var _applied_snapshots := 0
 var _sim_time := -1.0
 var _sim_interval := Tuning.FIXED_TICK_SECONDS
 var _arrival := 0.0
@@ -131,6 +145,7 @@ func _reserve(bucket: Bucket, count: int) -> void:
 	bucket.buffer.resize(bucket.capacity * BUFFER_STRIDE)
 	bucket.instance.multimesh.instance_count = bucket.capacity
 	bucket.instance.multimesh.visible_instance_count = 0
+	bucket.visible_count = 0
 	var rows := _trait_rows(bucket.capacity, bucket.trait_row_instances)
 	bucket.traits.resize(rows * bucket.trait_row_instances * bucket.trait_texels * 4)
 	bucket.traits.fill(0.0)
@@ -160,13 +175,20 @@ static func _plan_content_hash(rows: PackedFloat32Array, base: int) -> int:
 		h = (h ^ int(roundf(rows[base + k] * 10000.0))) * 1099511628211
 	return h
 
-func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, genome_id: int, seq: int) -> int:
+func _plan_key(track: Track, rows: PackedFloat32Array, base: int, genome_id: int) -> String:
+	if genome_id == 0:
+		return "p:%d" % _plan_content_hash(rows, base)
+	if track.genome_id != genome_id or track.plan_key.is_empty():
+		track.genome_id = genome_id
+		track.plan_key = "g:%d" % genome_id
+	return track.plan_key
+
+func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, key: String) -> int:
 	if _plan_baker == null:
 		return -1
-	var key := ("g:%d" % genome_id) if genome_id != 0 else ("p:%d" % _plan_content_hash(rows, base))
 	var existing: int = _plan_buckets.get(key, -1)
 	if existing >= 0:
-		buckets[existing].last_used_seq = seq
+		buckets[existing].last_used_snapshot = _applied_snapshots
 		return existing
 	var baked: Dictionary = _plan_baker.call("bake_plan", rows, base)
 	if not bool(baked.get("ok", false)):
@@ -175,7 +197,9 @@ func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, genome_id: int, s
 	var idx := -1
 	var bucket: Bucket
 	if not _free_plan_slots.is_empty():
-		idx = _free_plan_slots.pop_back()
+		# Reuse the lowest free slot, so the pool's tail drains and can be trimmed.
+		idx = _free_plan_slots.min()
+		_free_plan_slots.erase(idx)
 		bucket = buckets[idx]
 	else:
 		idx = buckets.size()
@@ -195,7 +219,7 @@ func _acquire_plan_bucket(rows: PackedFloat32Array, base: int, genome_id: int, s
 	bucket.active_plan = true
 	bucket.plan_key = key
 	bucket.buffer_bytes = int(baked.get("buffer_bytes", 0))
-	bucket.last_used_seq = seq
+	bucket.last_used_snapshot = _applied_snapshots
 	bucket.developed_dims = baked.get("developed_dims", Vector3.ONE)
 	bucket.instance.multimesh.mesh = mesh
 	bucket.instance.visible = true
@@ -234,33 +258,63 @@ func _evict_plan_bucket(idx: int) -> void:
 		canopy_gi.call("unregister_material", bucket.material)
 	bucket.material = null
 	bucket.instance.material_override = null
-	bucket.instance.multimesh.visible_instance_count = 0
-	bucket.instance.multimesh.mesh = null
 	bucket.instance.visible = false
+	# Release the GPU instance buffer, trait texture and their CPU mirrors; a reused slot regrows.
+	bucket.instance.multimesh.instance_count = 0
+	bucket.instance.multimesh.mesh = null
+	bucket.visible_count = -1
+	bucket.capacity = 0
+	bucket.buffer = PackedFloat32Array()
+	bucket.traits = PackedFloat32Array()
+	bucket.uploaded = PackedFloat32Array()
+	bucket.traits_texture = null
 	bucket.active_plan = false
 	bucket.plan_key = ""
 	bucket.buffer_bytes = 0
 	bucket.count = 0
 	_free_plan_slots.append(idx)
 
+## Frees pooled plan buckets at the end of the array; earlier free slots wait for reuse because
+## live tracks address buckets by index.
+func _trim_plan_pool() -> void:
+	while buckets.size() > FIRST_PLAN_BUCKET and not buckets[-1].active_plan:
+		var idx := buckets.size() - 1
+		_free_plan_slots.erase(idx)
+		var bucket: Bucket = buckets.pop_back()
+		remove_child(bucket.instance)
+		bucket.instance.queue_free()
+
 func _clear_plan_buckets() -> void:
-	for idx in range(6, buckets.size()):
+	for idx in range(FIRST_PLAN_BUCKET, buckets.size()):
 		if buckets[idx].active_plan:
 			_evict_plan_bucket(idx)
+	_trim_plan_pool()
+
+## Evicts plan buckets that no creature has used for the grace period.
+func _evict_stale_plan_buckets() -> void:
+	var evicted := false
+	for idx in range(FIRST_PLAN_BUCKET, buckets.size()):
+		var b := buckets[idx]
+		if b.active_plan and b.count == 0 and _applied_snapshots - b.last_used_snapshot >= PLAN_BUCKET_GRACE_SNAPSHOTS:
+			_evict_plan_bucket(idx)
+			evicted = true
+	if evicted:
+		_trim_plan_pool()
 
 func _enforce_plan_cache_budget() -> void:
 	if _resident_plan_bytes <= PLAN_CACHE_MAX_BYTES and _plan_buckets.size() <= PLAN_CACHE_MAX_ENTRIES:
 		return
 	var inactive: Array[int] = []
-	for idx in range(6, buckets.size()):
+	for idx in range(FIRST_PLAN_BUCKET, buckets.size()):
 		var b := buckets[idx]
 		if b.active_plan and b.count == 0:
 			inactive.append(idx)
-	inactive.sort_custom(func(a: int, b: int) -> bool: return buckets[a].last_used_seq < buckets[b].last_used_seq)
+	inactive.sort_custom(func(a: int, b: int) -> bool: return buckets[a].last_used_snapshot < buckets[b].last_used_snapshot)
 	for idx in inactive:
 		if _resident_plan_bytes <= PLAN_CACHE_MAX_BYTES and _plan_buckets.size() <= PLAN_CACHE_MAX_ENTRIES:
 			break
 		_evict_plan_bucket(idx)
+	_trim_plan_pool()
 
 func apply_motion_state(state: Dictionary) -> void:
 	var seq := int(state.get("snapshot_seq", -1))
@@ -278,6 +332,7 @@ func apply_motion_state(state: Dictionary) -> void:
 	_sim_interval = maxf(sim_time - _sim_time, Tuning.FIXED_TICK_SECONDS) if _sim_time >= 0.0 and not reset else Tuning.FIXED_TICK_SECONDS
 	_sim_time = sim_time
 	_snapshot_seq = seq
+	_applied_snapshots += 1
 	_interpolation = 0.0
 	var ids: PackedInt64Array = state["ids"]
 	var rows: PackedFloat32Array = state["state"]
@@ -324,6 +379,8 @@ func apply_motion_state(state: Dictionary) -> void:
 		track.coat = Morphology.energy_coat(track.visual.coat, rows[base + 8])
 		track.body_v2 = Morphology.body_v2_for(rows, base, stride)
 		track.optics = Morphology.optics_for(rows, base, stride)
+		track.custom_density = track.visual.density_D
+		track.custom_mind = track.visual.brain_B * 0.999 + 2.0 * track.visual.diet
 		track.seen_seq = seq
 
 		var bucket_idx: int = track.visual.archetype
@@ -332,7 +389,7 @@ func apply_motion_state(state: Dictionary) -> void:
 		track.origin_offset = rows[base + 87] if expressed else 0.0
 		if use_plans:
 			var gid := genome_ids[i] if has_genome_ids else 0
-			var plan_idx := _acquire_plan_bucket(rows, base, gid, seq)
+			var plan_idx := _acquire_plan_bucket(rows, base, _plan_key(track, rows, base, gid))
 			if plan_idx >= 0:
 				bucket_idx = plan_idx
 				var dev := buckets[plan_idx].developed_dims
@@ -364,11 +421,15 @@ func apply_motion_state(state: Dictionary) -> void:
 	for index in retired_count:
 		tracks.erase(_retired[index])
 
+	_evict_stale_plan_buckets()
 	_enforce_plan_cache_budget()
 
 	for bucket in buckets:
 		if bucket.count > 0:
 			_reserve(bucket, bucket.count)
+		if bucket.active_plan:
+			# Empty plan buckets in their grace period skip culling and drawing.
+			bucket.instance.visible = bucket.count > 0
 		bucket.count = 0
 	# Slot order matches advance(): _active order within each bucket.
 	for track in _active:
@@ -415,8 +476,9 @@ func advance(delta: float, paused: bool = false) -> void:
 	for bucket in buckets:
 		if bucket.count > 0:
 			bucket.instance.multimesh.buffer = bucket.buffer
-		if bucket.instance.multimesh != null:
+		if bucket.visible_count != bucket.count and bucket.instance.multimesh != null:
 			bucket.instance.multimesh.visible_instance_count = bucket.count
+			bucket.visible_count = bucket.count
 
 func track_position(id: int) -> Vector3:
 	var track: Track = tracks.get(id)
@@ -453,5 +515,5 @@ func _write_instance(bucket: Bucket, track: Track, amount: float) -> void:
 	bucket.buffer[b + 12] = track.coat.r; bucket.buffer[b + 13] = track.coat.g; bucket.buffer[b + 14] = track.coat.b; bucket.buffer[b + 15] = 1.0
 	bucket.buffer[b + 16] = track.phase
 	bucket.buffer[b + 17] = amount
-	bucket.buffer[b + 18] = track.visual.density_D
-	bucket.buffer[b + 19] = track.visual.brain_B * 0.999 + 2.0 * track.visual.diet
+	bucket.buffer[b + 18] = track.custom_density
+	bucket.buffer[b + 19] = track.custom_mind

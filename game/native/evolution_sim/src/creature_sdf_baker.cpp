@@ -415,6 +415,43 @@ void split_triangle_fans(Surface &surface) {
   }
 }
 
+// A feature thinner than the grid pitch can pinch to a single vertex, and splitting its fans
+// then leaves the far side as a loose closed island (archetype 0's rear dorsal spine tip at
+// resolution 32: 8 vertices floating off the skin). Drop islands under 1% of the surface so the
+// skin stays one continuous closed sheet; a genuinely split body is kept and still fails the probe.
+void drop_small_islands(Surface &surface) {
+  const int count = int(surface.points.size());
+  std::vector<int> parents(count);
+  for (int i = 0; i < count; ++i)
+    parents[i] = i;
+  const auto root = [&](int i) {
+    while (parents[i] != i)
+      i = parents[i] = parents[parents[i]];
+    return i;
+  };
+  for (std::size_t t = 0; t + 2 < surface.indices.size(); t += 3)
+    for (int c = 1; c < 3; ++c)
+      parents[root(surface.indices[t + c])] = root(surface.indices[t]);
+  std::vector<int> sizes(count, 0);
+  for (int i = 0; i < count; ++i)
+    ++sizes[root(i)];
+  const int keep_min = std::max(1, count / 100);
+  std::vector<int> remap(count, -1);
+  Surface kept;
+  for (int i = 0; i < count; ++i)
+    if (sizes[root(i)] >= keep_min) {
+      remap[i] = int(kept.points.size());
+      kept.points.push_back(surface.points[i]);
+    }
+  if (int(kept.points.size()) == count)
+    return;
+  for (std::size_t t = 0; t + 2 < surface.indices.size(); t += 3)
+    if (remap[surface.indices[t]] >= 0)
+      for (int c = 0; c < 3; ++c)
+        kept.indices.push_back(remap[surface.indices[t + c]]);
+  surface = std::move(kept);
+}
+
 struct MeshArrays {
   godot::PackedVector3Array v, n;
   godot::PackedColorArray color;
@@ -451,6 +488,7 @@ godot::Dictionary CreatureSdfBaker::bake(int type, int resolution) const {
   const auto a = anatomy(type);
   auto surface = surface_nets(a, std::clamp(resolution, 28, 64));
   split_triangle_fans(surface);
+  drop_small_islands(surface);
   MeshArrays m;
   for (const auto &p : surface.points) {
     float nearest = 10;
